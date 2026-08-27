@@ -52,6 +52,13 @@ import kotlin.reflect.jvm.javaField
  */
 class KtoxLoweringPass(
     private val resolution: KtoxResolution,
+    /**
+     * Whether an FQN has a transpiled artifact anywhere in the program (its own module or a
+     * classpath jar bundling transpiled output) — the language transpiler's symbol index
+     * answers it. Such a classifier has runtime identity; one without is opaque to every
+     * runtime check (see [warnUncheckedOpaqueSafeCast]).
+     */
+    private val hasEmittedSymbol: (String) -> Boolean = { false },
 ) {
     companion object {
         /**
@@ -4304,6 +4311,60 @@ class KtoxLoweringPass(
             }
             e.putUserData(SAFE_CAST_CLASS, cls.nativeName() ?: simple)
         }
+        if (cls == null) {
+            warnUncheckedOpaqueSafeCast(e, simple)
+        }
+    }
+
+    /**
+     * An `as?` whose classifier the program never emits (an extern/engine class, or any
+     * classpath type with no transpiled artifact) lowers to a type-only pass-through: it can
+     * never yield null, and a later member call on a mis-typed value errors at the CALL site —
+     * inside a host callback that treats a script error as a veto, that failure is silent.
+     * Surfaced as a warning; `@Suppress("UNCHECKED_CAST")` accepts the cast deliberately.
+     */
+    private fun warnUncheckedOpaqueSafeCast(
+        e: org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS,
+        simple: String,
+    ) {
+        val ref = e.right ?: return
+        val fqn = KtoxAnalysis.typeFqnOfTypeReference(ref) ?: return
+        // A dotless FQN is a type parameter — no classifier of its own to warn about.
+        if ('.' !in fqn) return
+        if (fqn.startsWith("kotlin.") || fqn.startsWith("java.")) return
+        if (hasEmittedSymbol(fqn)) return
+        if (isUncheckedCastSuppressed(e)) return
+        KtoxDiagnostics.warn(
+            "ktox: `as? $simple` is a type-only pass-through — `$fqn` has no runtime identity " +
+                "in the emitted program, so the safe-cast never yields null and a $simple-specific " +
+                "member call on a mis-typed value errors at runtime. Narrow with a test the " +
+                "runtime can answer (member probe, identity comparison) or accept the cast with " +
+                "@Suppress(\"UNCHECKED_CAST\").\n" +
+                "  At: ${KtoxUnsupportedException.locationOf(e)}",
+        )
+    }
+
+    /** Whether [e] sits under a `@Suppress("UNCHECKED_CAST")` — expression, declaration, or file. */
+    private fun isUncheckedCastSuppressed(e: org.jetbrains.kotlin.psi.KtElement): Boolean {
+        fun suppresses(entries: List<org.jetbrains.kotlin.psi.KtAnnotationEntry>): Boolean =
+            entries.any { ann ->
+                ann.shortName?.asString() == "Suppress" &&
+                    ann.valueArguments.any {
+                        it.getArgumentExpression()?.text?.contains("UNCHECKED_CAST") == true
+                    }
+            }
+
+        var node: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = e
+        while (node != null) {
+            if (node is org.jetbrains.kotlin.psi.KtFile) {
+                return suppresses(node.annotationEntries)
+            }
+            if (node is org.jetbrains.kotlin.psi.KtAnnotated && suppresses(node.annotationEntries)) {
+                return true
+            }
+            node = node.parent
+        }
+        return false
     }
 
     /**

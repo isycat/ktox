@@ -42,7 +42,7 @@ open class JsFileTranspiler(
     allFiles: List<KtFile> = listOf(file),
     val envConfig: JsEnvConfig = JsEnvConfig(),
     failOnUnsupported: Boolean = true,
-) : KtFileTranspiler(file, allFiles, failOnUnsupported) {
+) : KtFileTranspiler(file, allFiles, failOnUnsupported, symbolIndex) {
     internal val writer = JsWriter()
 
     /** The module system to use when emitting imports.  Defaults to ESModules. */
@@ -87,13 +87,6 @@ open class JsFileTranspiler(
      * Unannotated extension functions are included with a scoped name built from the Kotlin name.
      */
     internal val extensionFunctions: Map<String, String> by lazy { collectExtensionFunctions() }
-
-    /**
-     * True when [fqn] has a transpiled JS artifact in the program (its own module or a classpath
-     * jar bundling transpiled output) — such a class constructs normally; only index-unknown
-     * classpath data classes lower to object literals (see KtoxLoweringPass.EXTERNAL_DATA_LITERAL).
-     */
-    fun hasTranspiledSymbol(fqn: String): Boolean = symbolIndex.containsKey(fqn)
 
     /**
      * Extension names visible on SEVERAL receiver types whose scoped JS names differ — such a

@@ -33,7 +33,7 @@ class KtoxUnsupportedException(
          * available (e.g. in-memory PSI created by tests), the format falls
          * back to `name:line`.
          */
-        private fun locationOf(element: KtElement): String {
+        internal fun locationOf(element: KtElement): String {
             val line = runCatching { element.kotlinLine() }.getOrDefault(-1)
             val col = runCatching { element.kotlinColumn() }.getOrDefault(-1)
             // virtualFile is null for non-physical (light) PSI files; fall back to

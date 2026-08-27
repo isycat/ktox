@@ -36,6 +36,12 @@ abstract class KtFileTranspiler(
      * Controlled via `failOnUnsupported` in the language module's Gradle config.
      */
     val failOnUnsupported: Boolean = true,
+    /**
+     * Project-plus-library map of declaration FQN → emitted module path, from the language
+     * module's symbol index. A constructor value (not a subclass override) because the PSI
+     * lowering in `init` consults it — a subclass field is not assigned yet at that point.
+     */
+    private val transpiledSymbolIndex: Map<String, String> = emptyMap(),
 ) {
     /**
      * Whether a `fun main()` was encountered during transpilation.
@@ -619,6 +625,12 @@ abstract class KtFileTranspiler(
      */
     val resolution: KtoxResolution by lazy { KtoxResolution(file, allFiles) }
 
+    /**
+     * True when [fqn] has a transpiled artifact in the program (its own module or a classpath
+     * jar bundling transpiled output) — such a symbol has runtime identity in the emitted code.
+     */
+    fun hasTranspiledSymbol(fqn: String): Boolean = transpiledSymbolIndex.containsKey(fqn)
+
     init {
         // PSI lowering (rewritten-PSI-as-IR): core resolves @NativeName and REWRITES the tree before any
         // language code sees it — the source name no longer exists downstream, so a language module cannot
@@ -648,7 +660,7 @@ abstract class KtFileTranspiler(
                     // half-rewritten Kotlin).
                     KtoxAnalysis.prime(file)
                     KtoxTiming.count("KtoxLoweringPass.lower") {
-                        KtoxLoweringPass(resolution).lower(file)
+                        KtoxLoweringPass(resolution, ::hasTranspiledSymbol).lower(file)
                     }
                 }
             }

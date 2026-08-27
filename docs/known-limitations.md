@@ -18,6 +18,29 @@ Legend:
 
 ## 🔴 Silent miscompilation
 
+### `as?` on an extern/engine class — a pass-through that never yields null
+
+```kotlin
+val receiver = entIndexToHScript(index) as? BaseNPC   // BaseNPC: engine type, no emitted identity
+if (receiver != null) receiver.isRealHero             // errors at runtime on a non-NPC handle
+```
+
+An extern class (engine userdata like dota's `BaseNPC`, or any classpath type with no transpiled
+artifact) has no runtime identity in the emitted program, so there is nothing an `as?` guard could
+check against: the cast lowers to a type-only pass-through and **always "succeeds"**. The mismatch
+only surfaces when a type-specific member is called on the mis-typed value — a runtime error at the
+call site. Inside a host callback that treats a script error as a veto the failure is silent: dota's
+`SetItemAddedToInventoryFilter` (and the other filters) **reject the event** on error, which
+manifested as every ground drop landing in an emptied, invisible container.
+
+- **Backends:** Lua (verified); JS externs share the shape.
+- **Diagnostic:** the transpiler warns at each such cast site; `@Suppress("UNCHECKED_CAST")` on the
+  expression, declaration, or file accepts a deliberate cast (one whose value is only used behind
+  identity comparisons or member probes).
+- **Workaround:** narrow with a test the runtime can answer — an identity comparison against a known
+  handle, a member probe (`hasEngineMethod`), or a contract-backed predicate. A transpiled source
+  class or interface is unaffected (`as?` emits a real instance check for those).
+
 ### `vararg` constructor parameter — trailing elements dropped
 
 ```kotlin
