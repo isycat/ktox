@@ -3686,6 +3686,12 @@ class KtoxLoweringPass(
         // Ordered FIRST: an enum-entry read must never be treated as a field rename below.
         val receiverFqn = resolution.getReceiverFqn(receiverExpr, owner)
         if (receiverFqn != null) {
+            // An entry-level @ReplaceReferencesWithLiteral wins over the native-name global:
+            // the enum declared that no VM global exists for its entries.
+            enumEntryReplacementLiteral(receiverFqn, propName)?.let { literal ->
+                e.putUserData(ENUM_VALUE, literal)
+                return null
+            }
             resolveEnumEntryNativeName(receiverFqn, propName)?.let { entryNative ->
                 e.putUserData(ENUM_ENTRY, resolveEnumClassNativeName(receiverFqn) to entryNative)
                 return null

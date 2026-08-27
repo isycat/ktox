@@ -1708,6 +1708,21 @@ fun enumEntryNumericValue(
         }
     }.getOrNull()
 
+/**
+ * The `@ReplaceReferencesWithLiteral` value on enum entry [entryName] of classpath enum [fqn] —
+ * an enum whose native-name globals a VM does not define declares its entries this way, and
+ * every reference (bare or `.value`) then emits the literal instead of a global.
+ */
+fun enumEntryReplacementLiteral(
+    fqn: String,
+    entryName: String,
+): String? =
+    runCatching {
+        val clazz = forNameOrPropertyType(fqn) ?: return null
+        if (!clazz.isEnum) return null
+        clazz.getDeclaredField(entryName).replaceReferencesWithLiteralFromReflection()
+    }.getOrNull()
+
 fun isBareGlobalEnum(fqn: String): Boolean {
     val clazz = forNameOrPropertyType(fqn) ?: return false
     if (!clazz.isEnum) return false

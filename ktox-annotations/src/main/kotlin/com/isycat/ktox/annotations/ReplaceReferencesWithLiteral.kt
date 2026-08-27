@@ -13,7 +13,7 @@ package com.isycat.ktox.annotations
  * Any reference to `DEMO_STOP` in transpiled Lua becomes the string
  * literal `"demo_stop"`, and the property declaration itself is omitted.
  */
-@Target(AnnotationTarget.PROPERTY, AnnotationTarget.FUNCTION)
+@Target(AnnotationTarget.PROPERTY, AnnotationTarget.FUNCTION, AnnotationTarget.FIELD)
 annotation class ReplaceReferencesWithLiteral(
     val value: String,
 )

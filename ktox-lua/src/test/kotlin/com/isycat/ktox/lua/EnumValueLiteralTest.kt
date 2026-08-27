@@ -51,6 +51,23 @@ class EnumValueLiteralTest {
     }
 
     @Test
+    fun `a replace-references entry emits its literal even as a bare reference`() {
+        val lua =
+            transpileSource(
+                """
+                package t
+
+                import com.isycat.ktox.lua.fixtures.WireMode
+
+                fun f(mode: WireMode): Boolean = mode == WireMode.BURST
+                """,
+            )
+        assertTrue(lua.contains("== 3"), "the entry declared its literal:\n$lua")
+        // The name may appear in LuaLS type comments; no CODE reference may.
+        assertFalse(lua.contains("WireMode.BURST"), "no enum table reference:\n$lua")
+    }
+
+    @Test
     fun `a bare enum entry reference keeps its native global`() {
         val lua =
             transpileSource(

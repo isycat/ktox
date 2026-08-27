@@ -1537,6 +1537,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         //    Core resolves both native names; the language formats (bare global vs class-qualified).
         //    (Resolution fallback for trees the lowering did not process — e.g. no classpath context.)
         resolveQualifiedEnumEntry(receiverExpr, propName)?.let { (classNative, entryNative) ->
+            getReceiverFqn(receiverExpr)?.let { fqn ->
+                enumEntryReplacementLiteral(fqn, propName)?.let { return it }
+            }
             return transpileEnumEntryReference(classNative, entryNative)
         }
         val receiverFqn = getReceiverFqn(receiverExpr)
