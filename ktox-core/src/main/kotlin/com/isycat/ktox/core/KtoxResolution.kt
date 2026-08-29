@@ -117,7 +117,13 @@ class KtoxResolution(
     ): KtNamedDeclaration? {
         val symbols = KtoxTiming.count("rsfr.resolveSymbols") { resolveSymbols(name) }
         if (symbols.isEmpty()) return KtoxTiming.count("rsfr.resolveSymbolFallback") { resolveSymbol(name) }
-        if (receiverFqn == null) return symbols.first()
+        // A PRIVATE class member is invisible outside its class: it cannot claim an access whose
+        // receiver type is unknown or unrelated — Kotlin itself would never resolve to it. It
+        // stays a candidate only for the receiver-SCOPED matches below (a `private val values`
+        // in one class otherwise hijacked every `map.values` in the source set into a nil field
+        // read, because eligibility died on the borrowed name).
+        val unscoped = symbols.filterNot { it.isPrivateClassMember() }
+        if (receiverFqn == null) return unscoped.firstOrNull()
         val receiverSimple = receiverFqn.substringAfterLast('.').substringBefore('<').trimEnd('?')
         symbols.firstOrNull { it.enclosingClassSimpleName() == receiverSimple }?.let { return it }
         // A COMPANION member reads through the OUTER class's name (`Registry.entries`), but its
@@ -149,8 +155,14 @@ class KtoxResolution(
         // Historic fallback for an unresolvable receiver TYPE keeps member candidates, but a
         // plain top-level declaration stays excluded — it can never be the target of a
         // qualified access (#71), and accepting it blocked the classpath rename fallback.
-        return symbols.firstOrNull { it.enclosingClassSimpleName() != null || it.isExtensionCallable() }
+        return unscoped.firstOrNull { it.enclosingClassSimpleName() != null || it.isExtensionCallable() }
     }
+
+    /** A private member of a class or object — unclaimable from outside its own class. */
+    private fun KtNamedDeclaration.isPrivateClassMember(): Boolean =
+        containingClassOrObject != null &&
+            (this as? KtModifierListOwner)
+                ?.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD) == true
 
     /** The OUTER class a companion member is read through (`Registry` for `Registry.entries`), or null. */
     private fun KtNamedDeclaration.companionOwnerSimpleName(): String? {
