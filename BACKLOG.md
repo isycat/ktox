@@ -21,3 +21,15 @@ does. Silent miscompile is the worst of the three.
 
 `Regex.replace(input) { match -> ... }` refuses to transpile (good error). A
 match-result lowering would enable it; until then callers hand-roll scanners.
+
+## ktox-dota: generateKotlinTypes drifts from the committed lua types
+
+Editing a panorama override (ApiOverrides.kt / DotaPanels.kt) changes a generator input hash,
+and the next build regenerates EVERYTHING - including dota-lua-types Api.kt/Enums.kt - and the
+fresh lua output differs from what is committed: Vector fields become `Float? = null`, 21 enum
+lines (ConVar flags among them) drop, `Convars.registerCommand` starts wanting a ConVarFlags.
+Consumers (pocket2, roshandatingsim) compile against the COMMITTED generated files, so a regen
+silently breaks them. Until the generator matches its committed output, the committed generated
+lua types are the contract: restore them after any override edit and refresh source-hashes.json
+only. Root cause to find: the lua-side generator (or its dota api dump input) changed after the
+last committed generation.
