@@ -2044,13 +2044,13 @@ function ktox_random(t)
     if n == 0 then
         ktox_throw("NoSuchElementException", "Collection is empty.")
     end
-    return t[math.random(n)]
+    return t[ktox_randint(n)]
 end
 
 function ktox_randomOrNull(t)
     local n = #t
     if n == 0 then return nil end
-    return t[math.random(n)]
+    return t[ktox_randint(n)]
 end
 
 -- single: returns the single element (or single element matching fn), throws if not exactly one.
@@ -2879,12 +2879,20 @@ function ktox_unzip(t)
     return {first, second}
 end
 
+-- Collection randomness prefers the HOST engine's seeded RNG (dota's RandomInt);
+-- bare math.random is unseeded in some embedded VMs and deals the same hand
+-- every run.
+function ktox_randint(n)
+    if RandomInt ~= nil then return RandomInt(1, n) end
+    return math.random(n)
+end
+
 -- shuffled: returns a randomly shuffled copy of the sequence.
 function ktox_shuffled(t)
     local r, n = {}, #t
     for i = 1, n do r[i] = t[i] end
     for i = n, 2, -1 do
-        local j = math.random(1, i)
+        local j = ktox_randint(i)
         r[i], r[j] = r[j], r[i]
     end
     return r
