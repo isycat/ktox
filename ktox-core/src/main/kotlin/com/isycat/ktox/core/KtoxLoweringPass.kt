@@ -268,6 +268,33 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.functionValueInvoke")
 
         /**
+         * Stamped on `value.fn(args)` where `fn` is a function VALUE typed with a receiver
+         * (`fn: T.() -> R`): the qualifier is the function's FIRST ARGUMENT, not a method
+         * receiver — `fn(value, args)` in every emitter. The frontend decides
+         * ([KtoxAnalysis.invokesReceiverFunctionValue]).
+         */
+        val RECEIVER_FUNCTION_VALUE_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.receiverFunctionValueCall")
+
+        /**
+         * Stamped on a lambda LITERAL that binds a receiver of its own (`T.() -> R`): the
+         * receiver's FQN. The emitters bind it as the lambda's leading `self` parameter, and the
+         * implicit-this passes qualify the receiver's members inside it exactly as inside an
+         * `apply` block ([ThisRebinding.ReceiverLambda]).
+         */
+        val RECEIVER_LAMBDA: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.receiverLambda")
+
+        /**
+         * Stamped on a call the extension-overload arbitration decided: the receiver base name of
+         * the extension it selected. An emitter whose free-face naming is its own (JS) composes
+         * the callee from this, the source name and [CALL_EXTENSION_OVERLOAD_SUFFIX] instead of
+         * shipping core's spelling.
+         */
+        val CALL_EXTENSION_RECEIVER_BASE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.extensionReceiverBase")
+
+        /**
          * CLASSIFICATION tag: this qualified "call" is a FREE getter for an extension property on a
          * NATIVE-class receiver (`u.valid` → `CDOTA_BaseNPC_valid(u)`). The receiver is the
          * function's ARGUMENT, not a dispatch target — host class tables may never exist as globals
@@ -754,6 +781,7 @@ class KtoxLoweringPass(
         KtoxTiming.count("lower.stampResolvedCallParams") {
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
                 KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
+                if (KtoxAnalysis.invokesReceiverFunctionValue(call)) call.putUserData(RECEIVER_FUNCTION_VALUE_CALL, true)
                 // Only a SOURCE class's implicit invoke becomes a member call: its transpiled class
                 // really has the method. A CLASSPATH owner is the typings' shape (DollarStatic
                 // behind panorama's `$`) — the native it names IS callable, and the member form
@@ -763,6 +791,21 @@ class KtoxLoweringPass(
                         resolution.resolveSymbols(ownerName).filterIsInstance<KtClassOrObject>().isNotEmpty()
                     if (ownerInSource) call.putUserData(OPERATOR_INVOKE_CALL, true)
                 }
+            }
+        }
+        KtoxTiming.count("lower.stampResolvedInfixCallees") {
+            // A NAMED infix (`a says b`, `a or b`) is a call whose callee is the operation
+            // reference; stamped like a call so the emitters route it by what the frontend
+            // bound — member, extension, or stdlib operator — not by its spelling.
+            file.collectDescendantsOfType<KtBinaryExpression>().forEach { binary ->
+                if (binary.operationReference.operationSignTokenType == null) {
+                    KtoxAnalysis.resolvedInfixCallee(binary)?.let { binary.putUserData(RESOLVED_CALLEE, it) }
+                }
+            }
+        }
+        KtoxTiming.count("lower.stampReceiverLambdas") {
+            file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtLambdaExpression>().forEach { lambda ->
+                KtoxAnalysis.lambdaReceiverFqn(lambda)?.let { lambda.putUserData(RECEIVER_LAMBDA, it) }
             }
         }
         KtoxTiming.count("lower.stampStructuralEquality") {
@@ -1882,6 +1925,7 @@ class KtoxLoweringPass(
                 effective = replaced
             } else {
                 KtoxTiming.count("lower.rewriteInfixCallee") { rewriteInfixCallee(node, owner) }
+                KtoxTiming.count("lower.rewriteAmbiguousInfixCall") { rewriteAmbiguousInfixCall(node, owner) }
                 KtoxTiming.count("lower.classifyOperatorOverload") { classifyOperatorOverload(node, owner) }
             }
         }
@@ -3255,6 +3299,45 @@ class KtoxLoweringPass(
         if (!isCleanIdentifier(final)) return
         e.putUserData(SOURCE_CALLEE_NAME, source)
         opRef.getReferencedNameElement().replace(factory.createIdentifier(final))
+    }
+
+    /**
+     * The named-infix twin of [rewriteAmbiguousExtensionCall]: `a says b` selects among overloads
+     * and same-named receivers exactly as `a.says(b)` does. The frontend already bound the winner
+     * ([RESOLVED_CALLEE]); this puts the emitted declaration's identity on the tree — the free
+     * name on the operation reference, or the overload suffix and receiver base as stamps.
+     * Without it the infix spelling of an overloaded extension emitted the bare source name, a
+     * nil global.
+     */
+    private fun rewriteAmbiguousInfixCall(
+        e: KtBinaryExpression,
+        owner: KtClassOrObject?,
+    ) {
+        val opRef = e.operationReference
+        if (opRef.operationSignTokenType != null) return
+        val callee = e.getUserData(RESOLVED_CALLEE) ?: return
+        if (!callee.isExtension) return
+        val left = e.left ?: return
+        val source = e.getUserData(SOURCE_CALLEE_NAME) ?: opRef.getReferencedName()
+        if (resolution.extensionCandidates(source).size < 2) return
+        // The frontend's own declaration first; the by-type arbitration only where the callee is
+        // not source (a jar extension), whose shape the frontend still described.
+        val target =
+            callee.declaration?.takeIf { it.receiverTypeReference != null && it.parent is KtFile }
+                ?: resolution.extensionCallTarget(
+                    source,
+                    resolution.getReceiverFqn(left, owner) ?: callee.receiverFqn,
+                    listOf(e.right?.let { resolution.expressionTypeFqn(it, owner) }),
+                )
+                ?: return
+        val suffix = resolution.extensionOverloadSuffix(target)
+        if (suffix.isNotEmpty()) e.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, suffix)
+        target.extensionReceiverBaseName()?.let { e.putUserData(CALL_EXTENSION_RECEIVER_BASE, it) }
+        val free = resolution.extensionFreeNameOf(target, sourceClassResolver) ?: return
+        if (!isCleanIdentifier(free)) return
+        e.putUserData(SOURCE_CALLEE_NAME, source)
+        opRef.getReferencedNameElement().replace(factory.createIdentifier(free))
+        e.putUserData(FREE_FUNCTION_CALL, true)
     }
 
     /**
@@ -4842,16 +4925,19 @@ class KtoxLoweringPass(
         // a global no declaration ever emits.
         val receiverFqn = resolution.getReceiverFqn(e.receiverExpression, owner)
         val argTypeFqns = resolution.argumentTypeFqns(call.valueArguments, owner)
-        val free =
-            resolution.extensionCallFreeName(source, receiverFqn, argTypeFqns, sourceClassResolver)
-                ?: run {
-                    // A PRIMITIVE receiver: the prefix is the language's, so only the chosen
-                    // overload's SUFFIX can be settled here. The language routes the name as it
-                    // always did and appends this.
-                    val suffix = resolution.extensionCallOverloadSuffix(source, receiverFqn, argTypeFqns)
-                    if (suffix.isNotEmpty()) call.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, suffix)
-                    return false
-                }
+        // The frontend's own declaration first; the by-type arbitration where the callee is not
+        // source (a jar extension) or the oracle was silent.
+        val target =
+            call.getUserData(RESOLVED_CALLEE)?.declaration?.takeIf { it.receiverTypeReference != null && it.parent is KtFile }
+                ?: resolution.extensionCallTarget(source, receiverFqn, argTypeFqns)
+                ?: return false
+        // The chosen overload's SUFFIX and receiver, whatever the prefix: a language that composes
+        // its own free-face names (JS) needs both, and a PRIMITIVE receiver — whose prefix is each
+        // language's own — is routed by name and takes the suffix from here.
+        val suffix = resolution.extensionOverloadSuffix(target)
+        if (suffix.isNotEmpty()) call.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, suffix)
+        target.extensionReceiverBaseName()?.let { call.putUserData(CALL_EXTENSION_RECEIVER_BASE, it) }
+        val free = resolution.extensionFreeNameOf(target, sourceClassResolver) ?: return false
         call.putUserData(SOURCE_CALLEE_NAME, source)
         calleeRef.replace(factory.createSimpleName(free))
         e.putUserData(FREE_FUNCTION_CALL, true)

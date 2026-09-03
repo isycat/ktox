@@ -8,7 +8,7 @@ import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.isDiscardedStatement
 import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.isMapViewRead
-import com.isycat.ktox.core.rebindingScopeCall
+import com.isycat.ktox.core.rebindsThis
 import com.isycat.ktox.core.rejectMapViewMutation
 import com.isycat.ktox.core.tupleComponentIndex
 import com.isycat.ktox.core.Inline
@@ -317,12 +317,24 @@ class JsExpressionTranspiler(
      * Throws loudly when the name is extension-only and the receiver can't be typed — silently
      * picking a candidate (or degrading to method dispatch) would be wrong output.
      */
+    /** The overload suffix core stamped on [call] ([KtoxLoweringPass.CALL_EXTENSION_OVERLOAD_SUFFIX]), or "". */
+    private fun overloadSuffix(call: KtCallExpression): String =
+        call.getUserData(KtoxLoweringPass.CALL_EXTENSION_OVERLOAD_SUFFIX).orEmpty()
+
+    /** The receiver base core stamped on [call] ([KtoxLoweringPass.CALL_EXTENSION_RECEIVER_BASE]). */
+    private fun stampedReceiverBase(call: KtCallExpression): String? =
+        call.getUserData(KtoxLoweringPass.CALL_EXTENSION_RECEIVER_BASE)
+
     private fun resolveAmbiguousExtensionName(
         name: String,
         candidates: List<Pair<String, String>>,
         receiverExpr: KtExpression,
         site: KtElement,
     ): String? {
+        // Core's arbitration names the receiver where it ran (#16's frontend half): trust it.
+        (site as? KtCallExpression)?.let { stampedReceiverBase(it) }?.let { stamped ->
+            candidates.filter { it.first == stamped }.map { it.second }.distinct().singleOrNull()?.let { return it }
+        }
         val base = inferredReceiverBaseType(receiverExpr)
         if (base != null) {
             return candidates.filter { it.first == base }.map { it.second }.distinct().singleOrNull()
@@ -1139,7 +1151,7 @@ class JsExpressionTranspiler(
         // branch at all and fell through to a bare call on `with`, a RESERVED JS statement keyword:
         // `SyntaxError: Unexpected token 'with'`, which fails the whole file to parse and takes
         // every other function in it down.
-        if (e.rebindingScopeCall() != null) "self" else (receiverAlias ?: "this")
+        if (e.rebindsThis()) "self" else (receiverAlias ?: "this")
 
     override fun transpileParenthesized(
         e: KtParenthesizedExpression,
@@ -1535,7 +1547,18 @@ class JsExpressionTranspiler(
             stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
         }
         val closingIndent = writer.indentOf(writer.currentIndent)
-        return "($params) => {\n$innerWriter$closingIndent}"
+        // A receiver lambda (`T.() -> R`, the frontend's RECEIVER_LAMBDA) binds its receiver as the
+        // leading `self`: the caller passes it first (`script(scope)` / `scope.script()` alike),
+        // and `this` inside renders `self` — an arrow function has no `this` of its own to bind.
+        val allParams =
+            if (e.getUserData(KtoxLoweringPass.RECEIVER_LAMBDA) == null) {
+                params
+            } else if (params.isEmpty()) {
+                "self"
+            } else {
+                "self, $params"
+            }
+        return "($allParams) => {\n$innerWriter$closingIndent}"
     }
 
     /**
@@ -1725,7 +1748,46 @@ class JsExpressionTranspiler(
      * (#184; the lua emitter had the identical hole in its temp-chain renderer).
      */
     /** The free-function name an extension called [name] emits under, or null when none is declared. */
-    internal fun extensionFreeName(name: String): String? = fileTranspiler.extensionFunctions[name]
+    /**
+     * This emitter's free-face name for extension [source] on receiver base [receiverBase] with
+     * overload [suffix] appended: the routing tables (own declarations, imports, jar extensions)
+     * decide the scoped name, so a call and its declaration cannot spell it differently.
+     */
+    internal fun extensionCallName(
+        source: String,
+        receiverBase: String?,
+        suffix: String,
+    ): String? {
+        fileTranspiler.extensionFunctions[source]?.let { return it + suffix }
+        val candidates = fileTranspiler.ambiguousExtensionFunctions[source] ?: return null
+        return candidates
+            .filter { receiverBase != null && it.first == receiverBase }
+            .map { it.second }
+            .distinct()
+            .singleOrNull()
+            ?.let { it + suffix }
+    }
+
+    /**
+     * A named infix the frontend bound to a user function ([KtoxLoweringPass.RESOLVED_CALLEE]),
+     * rendered as that call: a MEMBER as the method call, an EXTENSION as the scoped free
+     * function its declaration emitted ([extensionCallName]). Null when nothing is stamped (a
+     * stdlib operator) or the extension routes nowhere this emitter knows.
+     */
+    internal fun userInfixCall(
+        e: KtBinaryExpression,
+        left: String,
+        right: String,
+    ): String? {
+        val callee = e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE) ?: return null
+        val opText = e.operationReference.text
+        if (!callee.isExtension) return "$left.$opText($right)"
+        val source = e.sourceCalleeName() ?: opText
+        val base = e.getUserData(KtoxLoweringPass.CALL_EXTENSION_RECEIVER_BASE) ?: callee.receiverFqn?.substringAfterLast('.')
+        val suffix = e.getUserData(KtoxLoweringPass.CALL_EXTENSION_OVERLOAD_SUFFIX).orEmpty()
+        val name = extensionCallName(source, base, suffix) ?: return null
+        return "$name($left, $right)"
+    }
 
     private fun renderExtensionSelectorCall(
         qualified: KtQualifiedExpression,
@@ -1743,17 +1805,29 @@ class JsExpressionTranspiler(
         // `recv.<Prefix>_<name>()`, whose emitted implementation takes the receiver as its
         // ARGUMENT. The tree looks like a method call, and rendering it as one called a method no
         // plain object has (#247) — the stamp is what tells the two apart.
-        if (qualified.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) return freeCall(funcName)
+        if (qualified.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
+            // Core's overload arbitration renamed the callee to ITS free-face spelling; this
+            // emitter's is scoped differently (`Receiver_N_ext_name`), so compose the same choice
+            // from the source name and the receiver base it stamped. A rewrite without the base
+            // (an extension-property read, #247) keeps the name it carries.
+            val base = stampedReceiverBase(selector)
+            val source = selector.sourceCalleeName()
+            val composed = if (base != null && source != null) extensionCallName(source, base, overloadSuffix(selector)) else null
+            return freeCall(composed ?: funcName)
+        }
         // The maps below are keyed by NAME, so ANY extension of that name in the module claims the
         // call — including one the compiler never resolved to. A class member sitting beside a
         // same-named extension was routed into the extension's free face, receiver and all (#210).
         // The frontend already picked; when it says MEMBER, this rendering does not apply.
         if (selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension == false) return null
-        fileTranspiler.extensionFunctions[funcName]?.let { return freeCall(it) }
+        // The overload core chose among same-receiver declarations rides as a suffix, exactly as
+        // the declaration emitted it (a primitive receiver's prefix is this emitter's own).
+        fileTranspiler.extensionFunctions[funcName]?.let { return freeCall(it + overloadSuffix(selector)) }
         // Same name visible on several receiver types → pick by the receiver's inferred
         // type (KTOX-ISSUES #16).
         val candidates = fileTranspiler.ambiguousExtensionFunctions[funcName] ?: return null
-        return resolveAmbiguousExtensionName(funcName, candidates, receiverExpr, selector)?.let { freeCall(it) }
+        return resolveAmbiguousExtensionName(funcName, candidates, receiverExpr, selector)
+            ?.let { freeCall(it + overloadSuffix(selector)) }
     }
 
     /**
@@ -2226,6 +2300,11 @@ class JsExpressionTranspiler(
         // function has no `.invoke` member, so the method form was a TypeError. Before the stdlib gate:
         // the receiver is a user's own property, so nothing below this claims the name.
         if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) return "$receiver($args)"
+        // `value.fn(args)` on a function VALUE typed `T.() -> R`: the qualifier is the function's
+        // first argument — the method form was `fn is not a function` on the value.
+        if (call.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
+            return if (args.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $args)"
+        }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
         // Core resolved the OVERLOAD and found no rendering for it. This has to fire BEFORE the

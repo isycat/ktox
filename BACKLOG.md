@@ -22,30 +22,11 @@ does. Silent miscompile is the worst of the three.
 `Regex.replace(input) { match -> ... }` refuses to transpile (good error). A
 match-result lowering would enable it; until then callers hand-roll scanners.
 
-## ktox-dota: generateKotlinTypes drifts from the committed lua types
+## Lua: a member named with a Lua reserved word is reachable only through calls
 
-Editing a panorama override (ApiOverrides.kt / DotaPanels.kt) changes a generator input hash,
-and the next build regenerates EVERYTHING - including dota-lua-types Api.kt/Enums.kt - and the
-fresh lua output differs from what is committed: Vector fields become `Float? = null`, 21 enum
-lines (ConVar flags among them) drop, `Convars.registerCommand` starts wanting a ConVarFlags.
-Consumers (pocket2, roshandatingsim) compile against the COMMITTED generated files, so a regen
-silently breaks them. Until the generator matches its committed output, the committed generated
-lua types are the contract: restore them after any override edit and refresh source-hashes.json
-only. Root cause to find: the lua-side generator (or its dota api dump input) changed after the
-last committed generation.
+A member FUNCTION named `or`/`then`/`end`/... emits `Row["or"] = function(self, ...)` and every
+call site (`a or b`, `a.or(b)`, `a?.or(b)`) indexes it (`a["or"](a, b)`). A member PROPERTY with
+such a name (`val end: Int`) still emits `self.end` / `x.end` - a syntax error - and so do the
+accessor faces (`x:end()` for a getter-backed one) and method references (`x::end`). JS has no
+such limit. Found via roshandatingsim questkit's `infix fun or` (2026-09-03).
 
-## Lua: a `T.() -> Unit` block does not bind its implicit receiver
-
-A lambda typed with an extension receiver (`script: SequenceScope.() -> Unit`, invoked as
-`script(scope)`) emits its body with the receiver's members as bare globals: `speaker says x`
-became `says(speaker, x)` with `speaker` unresolved (roshandatingsim questkit sequences,
-2026-09-03). Member extension functions declared inside a class lose their extension receiver
-the same way (`function Scope:or(other)` with `self` standing in for the String). Workaround:
-plain lambdas with the words as members of the enclosing object, and top-level extensions.
-
-## Lua: an infix MEMBER call lowers as a free function
-
-`speaker says x` with `infix fun says(...)` a member of SpeakerRef emitted `says(self:getSpeaker(), x)`
-- a bare global - while a top-level `infix fun SpeakerRef.says(...)` emits `SpeakerRef_says(...)`
-correctly (roshandatingsim questkit sequences, 2026-09-03). Infix members must lower as
-`receiver:method(arg)`. Workaround: declare infix verbs as top-level extensions.

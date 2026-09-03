@@ -104,20 +104,22 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 objectOwner != null &&
                     (objectOwner.isCompanion() || objectOwner.superTypeListEntries.isEmpty())
             val separator = if (isStatic) "." else ":"
+            // Reserved-word names (`or`, `then`) take the bracket form — see [luaMethodHeader].
+            val header = luaMethodHeader(ownerName ?: "", separator, kotlinName, params)
 
             when (val body = element.bodyExpression) {
                 is KtBlockExpression -> {
-                    writer.beginBlock("function $ownerName$separator$kotlinName($params)")
+                    writer.beginBlock(header)
                     emitBlock(body)
                     writer.endBlock()
                 }
 
                 null -> {
-                    writer.line("function $ownerName$separator$kotlinName($params) end")
+                    writer.line("$header end")
                 }
 
                 else -> {
-                    writer.beginBlock("function $ownerName$separator$kotlinName($params)")
+                    writer.beginBlock(header)
                     emitExpressionBody(body)
                     writer.endBlock()
                 }

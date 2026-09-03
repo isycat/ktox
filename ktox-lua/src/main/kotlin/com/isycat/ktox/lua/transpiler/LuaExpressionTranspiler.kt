@@ -3,7 +3,7 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.enclosingExtensionReceiverDeclaration
 import com.isycat.ktox.core.extensionReceiverBaseName
 import com.isycat.ktox.core.BaseTranspilerWriter
-import com.isycat.ktox.core.rebindingScopeCall
+import com.isycat.ktox.core.rebindsThis
 import com.isycat.ktox.core.rejectMapViewMutation
 import com.isycat.ktox.core.tupleComponentIndex
 import com.isycat.ktox.core.Inline
@@ -902,6 +902,11 @@ class LuaExpressionTranspiler(
         receiverExpr: KtExpression,
         site: KtElement,
     ): LuaExtensionCandidate? {
+        // Core's arbitration names the receiver where it ran (the frontend typed it — an
+        // arithmetic result, a call's value — where no spelling-based rule below can): trust it.
+        (site as? KtCallExpression)?.getUserData(KtoxLoweringPass.CALL_EXTENSION_RECEIVER_BASE)?.let { stamped ->
+            candidates.filter { it.receiverBaseType == stamped }.distinct().singleOrNull()?.let { return it }
+        }
         val base = inferredReceiverBaseType(receiverExpr)
         if (base != null) {
             return candidates.filter { it.receiverBaseType == base }.distinct().singleOrNull()
@@ -1620,6 +1625,9 @@ class LuaExpressionTranspiler(
                     // Explicit `?.invoke()` on a FUNCTION VALUE (#153/#158): the receiver IS the
                     // function — the colon form indexes the function value at runtime.
                     "$receiver($args)"
+                } else if (selectorCall.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
+                    // `value?.fn()` on a function VALUE with a receiver: the receiver is its argument.
+                    freeExtensionCall(funcName, receiver, args)
                 } else if (selectorCall.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
                     // A function-typed PROPERTY invocation: the colon form would inject the
                     // receiver as the stored lambda's first argument (KTOX-ISSUES #11).
@@ -1630,7 +1638,7 @@ class LuaExpressionTranspiler(
                     // up a method named after the PROPERTY and die.
                     "$receiver.$funcName($args)"
                 } else {
-                    "$receiver:$funcName($args)"
+                    luaMethodCall(receiver, funcName, args)
                 }
             writer.line("if $receiver ~= nil then $call end")
             return true
@@ -2363,11 +2371,12 @@ class LuaExpressionTranspiler(
         e: KtThisExpression,
         context: TranspilerContext,
     ): String =
-        // A RECEIVER-BINDING scope lambda rebinds `this` to its own receiver: every lua
-        // shape (`ktox_apply`/`ktox_safe_call`/inline run/with) binds it as the `self`
+        // A RECEIVER-BINDING scope lambda, or a receiver lambda of the user's own, rebinds
+        // `this` to its receiver: every lua shape (`ktox_apply`/`ktox_safe_call`/inline
+        // run/with, `function(self, ...)` for a `T.() -> R` literal) binds it as the `self`
         // param — the enclosing-object table name would target the WRONG object (#104:
         // `abilityIndex = slot - 1` inside apply emitted `GameMode.SetAbilityIndex`).
-        if (e.rebindingScopeCall() != null) "self" else implicitReceiver
+        if (e.rebindsThis()) "self" else implicitReceiver
 
     /**
      * Transpiles a parenthesized expression.
@@ -3012,7 +3021,7 @@ class LuaExpressionTranspiler(
                     // so it still falls through to ktoxCall below.
                     if (isInSequenceChain(e.receiverExpression)) {
                         val args = helperArgs(selector, effectiveName, context)
-                        return if (args.isEmpty()) "$receiver:$effectiveName()" else "$receiver:$effectiveName($args)"
+                        return luaMethodCall(receiver, effectiveName, args)
                     }
                     return ktoxCall(effectiveName, effectiveReceiver, helperArgs(selector, effectiveName, context))
                 }
@@ -3029,7 +3038,11 @@ class LuaExpressionTranspiler(
                 // `self` inside an extension on that object included, which is where the colon form
                 // handed the object itself to the member's first parameter.
                 val receiverIsStaticObject = receiverTypeIsStaticObject(e.receiverExpression)
-                if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
+                if (selector.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
+                    // `value.fn(args)` on a function VALUE typed `T.() -> R`: the qualifier is the
+                    // function's first argument — the colon form was a nil METHOD on the value.
+                    freeExtensionCall(nativeName, receiver, args)
+                } else if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
                     // A FREE getter (extension property on a native-class receiver, #86): the
                     // receiver is the ARGUMENT — the class table the colon form would dispatch
                     // through may never exist as a global in the running VM.
@@ -3060,7 +3073,7 @@ class LuaExpressionTranspiler(
                     // the rejection belongs here and not before the dot-syntax branches above —
                     // `Random.shuffle(xs)` is a stdlib MODULE call that shares a mutator's name.
                     rejectUnloweredCollectionMember(selector, funcName)
-                    "${luaPrefixExpression(receiver)}:$nativeName($args)"
+                    luaMethodCall(luaPrefixExpression(receiver), nativeName, args)
                 }
             }
 
@@ -3388,6 +3401,10 @@ class LuaExpressionTranspiler(
                 if (selector.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
                     return "$receiver ~= nil and $receiver($args) or nil"
                 }
+                // `value?.fn()` on a function VALUE with a receiver: the receiver is its argument.
+                if (selector.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
+                    return "$receiver ~= nil and ${freeExtensionCall(funcName, receiver, args)} or nil"
+                }
                 // Implicit `operator fun invoke` on a source-class VALUE: DOT-call the value —
                 // the emitted class's `__call` dispatches it (see the plain-dot chain).
                 if (selector.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
@@ -3417,7 +3434,7 @@ class LuaExpressionTranspiler(
                         "$receiver ~= nil and $receiver.$nativeName($args) or nil"
                     }
                 } else {
-                    "$receiver and $receiver:$nativeName($args)"
+                    "$receiver and ${luaMethodCall(receiver, nativeName, args)}"
                 }
             }
 
@@ -4275,7 +4292,7 @@ class LuaExpressionTranspiler(
                     }.joinToString("\n")
             val body = transpileBody(e.bodyExpression, context)
             writer.dedent()
-            return "function(__ktox_e)\n$unpacks\n$body\n${writer.indentOf(writer.currentIndent)}end"
+            return "function(${receiverLambdaParams(e, "__ktox_e")})\n$unpacks\n$body\n${writer.indentOf(writer.currentIndent)}end"
         }
         val params =
             if (e.valueParameters.isEmpty()) {
@@ -4307,8 +4324,25 @@ class LuaExpressionTranspiler(
         writer.dedent()
         // The closing `end` must align with the statement that opened the lambda,
         // i.e. at writer.currentIndent (not writer.currentIndent + 1).
-        return "function($params)\n$body\n${writer.indentOf(writer.currentIndent)}end"
+        return "function(${receiverLambdaParams(e, params)})\n$body\n${writer.indentOf(writer.currentIndent)}end"
     }
+
+    /**
+     * [params], led by `self` when the lambda binds a receiver of its own (`T.() -> R`, the
+     * frontend's [KtoxLoweringPass.RECEIVER_LAMBDA]): the caller passes the receiver as the first
+     * argument (`script(scope)` / `scope.script()` alike), and `this` inside renders `self`.
+     */
+    private fun receiverLambdaParams(
+        e: KtLambdaExpression,
+        params: String,
+    ): String =
+        if (e.getUserData(KtoxLoweringPass.RECEIVER_LAMBDA) == null) {
+            params
+        } else if (params.isEmpty()) {
+            "self"
+        } else {
+            "self, $params"
+        }
 
     override fun transpileAnonymousFunction(
         e: KtNamedFunction,

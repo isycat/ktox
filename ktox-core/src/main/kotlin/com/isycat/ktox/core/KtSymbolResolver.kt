@@ -34,6 +34,14 @@ data class ResolvedParamInfo(
 data class ResolvedCallee(
     val valueParameters: List<ResolvedParamInfo>,
     val isExtension: Boolean,
+    /**
+     * The FQN of the receiver the callee binds: an extension's receiver type, a member's declaring
+     * class; null for a top-level function. Emitters route a call by it (which receiver's face,
+     * member or extension) instead of guessing from the receiver's spelling.
+     */
+    val receiverFqn: String? = null,
+    /** The SOURCE declaration the frontend bound, when it is one; null for a classpath callee. */
+    val declaration: org.jetbrains.kotlin.psi.KtNamedFunction? = null,
 )
 
 /**

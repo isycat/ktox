@@ -833,3 +833,48 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
  * `self_` (#106). Field names are untouched (`self.self = self_` stays a `self` field).
  */
 internal fun luaSafeLocalName(name: String): String = if (name == "self") "self_" else name
+
+/** Lua's reserved words: a Kotlin member may be named any of them (`or`, `then`, `end`). */
+val LUA_KEYWORDS: Set<String> =
+    setOf(
+        "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
+        "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
+    )
+
+private val LUA_PLAIN_NAME = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+
+/**
+ * A member-function definition header for [name] on [owner]: the `function Owner:name(...)`
+ * shorthand where Lua's grammar allows it, the bracket assignment where the name is a reserved
+ * word (`function Row:or(` is a syntax error; `Row["or"] = function(self, ...)` is the same
+ * method). [separator] ":" binds `self`, "." (a static owner) does not.
+ */
+fun luaMethodHeader(
+    owner: String,
+    separator: String,
+    name: String,
+    params: String,
+): String =
+    if (name !in LUA_KEYWORDS) {
+        "function $owner$separator$name($params)"
+    } else {
+        val selfParam = if (separator == ":") (if (params.isEmpty()) "self" else "self, $params") else params
+        "$owner[\"$name\"] = function($selfParam)"
+    }
+
+/**
+ * The colon call of member [name] on [receiver] with [args] — `recv:name(args)` — or, for a
+ * reserved-word name Lua cannot spell after the colon, the same dispatch through an index:
+ * `recv["or"](recv, args)`, the receiver bound ONCE through a parameter when it is more than
+ * a plain name (an expression must not evaluate twice).
+ */
+fun luaMethodCall(
+    receiver: String,
+    name: String,
+    args: String,
+): String {
+    if (name !in LUA_KEYWORDS) return if (args.isEmpty()) "$receiver:$name()" else "$receiver:$name($args)"
+    val rest = if (args.isEmpty()) "" else ", $args"
+    if (LUA_PLAIN_NAME.matches(receiver)) return "$receiver[\"$name\"]($receiver$rest)"
+    return "(function(__r) return __r[\"$name\"](__r$rest) end)($receiver)"
+}

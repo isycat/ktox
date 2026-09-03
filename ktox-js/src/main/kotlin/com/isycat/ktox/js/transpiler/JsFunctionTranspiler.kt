@@ -2,6 +2,7 @@ package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.declaredExtensionOverloadSuffix
 import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -87,11 +88,13 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
             //                        NORMAL extensions reach this point and emit with the native name.
             val jsName =
                 if (receiverTypeRef != null && element.declaredNativeName() == null) {
-                    // Alias-EXPANDED receiver (#127) — must match the consumer-side routing.
+                    // Alias-EXPANDED receiver (#127) — must match the consumer-side routing. The
+                    // overload suffix is core's ([declaredExtensionOverloadSuffix]): same-receiver
+                    // overloads emitted ONE name here and the second silently replaced the first.
                     JsFileTranspiler.scopedExtensionFunctionName(
                         JsFileTranspiler.resolvedReceiverBaseText(receiverTypeRef),
                         element.name ?: name,
-                    )
+                    ) + element.declaredExtensionOverloadSuffix()
                 } else {
                     name
                 }

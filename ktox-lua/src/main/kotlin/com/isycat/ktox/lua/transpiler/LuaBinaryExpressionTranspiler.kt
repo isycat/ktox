@@ -547,13 +547,11 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 else -> {
-                    // A user's own infix extension named like a built-in operator (`or`, `and`, ...)
-                    // is that function, not the operator: `a or b` on a DSL row type must render
-                    // the call, or the Lua `or` silently answers the left operand (#241).
-                    val reservedSource = e.sourceCalleeName() ?: e.operationReference.text
-                    if (reservedSource in OPERATOR_NAMED_INFIXES) {
-                        primitiveExtensionFunctions[reservedSource]?.let { return "$it($left, $right)" }
-                    }
+                    // A named infix the frontend bound to a USER function is that function, whatever
+                    // its name: `a or b` on a DSL row type is the extension (or the member), not the
+                    // Lua `or` that silently answered the left operand (#241). Stdlib callees leave no
+                    // stamp and take the operator arms below.
+                    userInfixCall(e, left, right, luaTranspiler)?.let { return it }
                     return when (val opText = e.operationReference.text) {
                         KotlinInfix.RANGE_UNTIL -> {
                             resolveCompoundAssignOverload(
@@ -675,7 +673,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                                 sourceOp in (operatorOverloadClasses[varType] ?: emptySet())
                             ) {
                                 // Infix member method dispatch: a:method(b)
-                                "$left:$opText($right)"
+                                luaMethodCall(left, opText, right)
                             } else {
                                 // Top-level infix function (possibly mapped to a Lua name)
                                 // or unknown: fallback to free function call.
@@ -689,8 +687,42 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         return "$left $op $right"
     }
 
-    /** Infix names Kotlin's stdlib gives operator meaning; a user extension of the same name wins. */
-    private val OPERATOR_NAMED_INFIXES = setOf("and", "or", "xor", "shl", "shr", "ushr")
+    /**
+     * A named infix the frontend bound to a user function ([KtoxLoweringPass.RESOLVED_CALLEE]),
+     * rendered as that call: a MEMBER as the method call (reserved-word names included), an
+     * EXTENSION as the face its declaration emitted — the free name core already put on the
+     * operation reference, the primitive-receiver free face plus the overload suffix core
+     * stamped, or the candidate on the resolved receiver type. Null when nothing is stamped
+     * (a stdlib operator) or the extension routes nowhere this emitter knows.
+     */
+    private fun userInfixCall(
+        e: KtBinaryExpression,
+        left: String,
+        right: String,
+        luaTranspiler: LuaExpressionTranspiler?,
+    ): String? {
+        val callee = e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE) ?: return null
+        val opText = e.operationReference.text
+        if (!callee.isExtension) return luaMethodCall(left, opText, right)
+        if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) return "$opText($left, $right)"
+        val sourceOp = e.sourceCalleeName() ?: opText
+        val suffix = e.getUserData(KtoxLoweringPass.CALL_EXTENSION_OVERLOAD_SUFFIX).orEmpty()
+        luaTranspiler?.primitiveExtensionFunctions?.get(sourceOp)?.let { return "$it$suffix($left, $right)" }
+        val base = e.getUserData(KtoxLoweringPass.CALL_EXTENSION_RECEIVER_BASE) ?: callee.receiverFqn?.substringAfterLast('.')
+        val candidate =
+            luaTranspiler
+                ?.fileTranspiler
+                ?.ambiguousExtensionFunctions
+                ?.get(sourceOp)
+                ?.filter { base != null && it.receiverBaseType == base }
+                ?.distinct()
+                ?.singleOrNull() ?: return null
+        return if (candidate.isFreeFace) {
+            "${candidate.emittedName}$suffix($left, $right)"
+        } else {
+            luaMethodCall(left, candidate.emittedName, right)
+        }
+    }
 
     /**
      * Renders a comparison, parenthesizing any operand that itself renders as a top-level

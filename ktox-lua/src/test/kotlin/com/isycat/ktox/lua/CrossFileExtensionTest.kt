@@ -1,12 +1,10 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import org.junit.After
 import org.junit.Before
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -123,30 +121,34 @@ class CrossFileExtensionTest {
     }
 
     @Test
-    fun `ambiguous extension on an untypeable receiver rejects loudly`() {
-        val error =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    "Caller.kt",
-                    mapOf(
-                        "IntExtensions.kt" to
-                            """
-                            fun Int.pretty(): String = "#" + this
-                            """,
-                        "StringExtensions.kt" to
-                            """
-                            fun String.pretty(): String = "'" + this + "'"
-                            """,
-                        "Caller.kt" to
-                            """
-                            fun label(a: Int, b: Int): String {
-                                return (a + b).pretty()
-                            }
-                            """,
-                    ),
-                )
-            }
-        assertTrue("pretty" in (error.message ?: ""), "error names the ambiguous extension: ${error.message}")
+    fun `ambiguous extension on a receiver only the frontend can type routes by its choice`() {
+        // No spelling-based rule types `a + b`; the frontend does, and its choice rides on the
+        // call (CALL_EXTENSION_RECEIVER_BASE). This used to reject loudly — the honest answer
+        // while nothing could type the receiver, and a wrong one now that something can.
+        val lua =
+            transpile(
+                "Caller.kt",
+                mapOf(
+                    "IntExtensions.kt" to
+                        """
+                        fun Int.pretty(): String = "#" + this
+                        """,
+                    "StringExtensions.kt" to
+                        """
+                        fun String.pretty(): String = "'" + this + "'"
+                        """,
+                    "Caller.kt" to
+                        """
+                        fun label(a: Int, b: Int): String {
+                            return (a + b).pretty()
+                        }
+                        """,
+                ),
+            )
+        assertTrue(
+            Regex("""\w+_pretty\(\(?a \+ b\)?\)""").containsMatchIn(lua) && !lua.contains(":pretty("),
+            "the frontend's receiver type picks the Int extension's free face:\n$lua",
+        )
     }
 
     @Test

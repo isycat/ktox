@@ -1026,17 +1026,22 @@ class KtoxResolution(
         element: org.jetbrains.kotlin.psi.KtElement,
         ownerClass: KtClassOrObject?,
     ): String? {
-        val (scopeName, call) = element.rebindingScopeCall() ?: return null
-        return when (scopeName) {
-            "with" ->
-                call.valueArguments
-                    .firstOrNull()
-                    ?.getArgumentExpression()
-                    ?.let { getReceiverFqn(it, ownerClass) }
-            else ->
-                (call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)
-                    ?.receiverExpression
-                    ?.let { getReceiverFqn(it, ownerClass) }
+        return when (val rebinding = element.innermostThisRebinding()) {
+            null -> null
+            // A receiver lambda of the user's own: the frontend typed it (RECEIVER_LAMBDA).
+            is ThisRebinding.ReceiverLambda -> rebinding.receiverFqn
+            is ThisRebinding.ScopeCall ->
+                when (rebinding.name) {
+                    "with" ->
+                        rebinding.call.valueArguments
+                            .firstOrNull()
+                            ?.getArgumentExpression()
+                            ?.let { getReceiverFqn(it, ownerClass) }
+                    else ->
+                        (rebinding.call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)
+                            ?.receiverExpression
+                            ?.let { getReceiverFqn(it, ownerClass) }
+                }
         }
     }
 
@@ -1842,15 +1847,18 @@ class KtoxResolution(
     fun argumentTypeFqns(
         args: List<org.jetbrains.kotlin.psi.ValueArgument>,
         ownerClass: KtClassOrObject?,
-    ): List<String?> =
-        args.map { arg ->
-            when (val e = arg.getArgumentExpression()) {
-                null -> null
-                is KtStringTemplateExpression -> "kotlin.String"
-                is KtClassLiteralExpression -> "kotlin.reflect.KClass"
-                is KtConstantExpression -> constantTypeFqn(e)
-                else -> getReceiverFqn(e, ownerClass)
-            }
+    ): List<String?> = args.map { arg -> arg.getArgumentExpression()?.let { expressionTypeFqn(it, ownerClass) } }
+
+    /** The type an ARGUMENT expression carries, as [argumentTypeFqns] reads it — for a named infix's right operand too. */
+    fun expressionTypeFqn(
+        e: KtExpression,
+        ownerClass: KtClassOrObject?,
+    ): String? =
+        when (e) {
+            is KtStringTemplateExpression -> "kotlin.String"
+            is KtClassLiteralExpression -> "kotlin.reflect.KClass"
+            is KtConstantExpression -> constantTypeFqn(e)
+            else -> getReceiverFqn(e, ownerClass)
         }
 
     /**
@@ -2270,9 +2278,38 @@ class KtoxResolution(
         resolveSourceClass: (String) -> KtClassOrObject?,
     ): String? {
         val winner = selectExtensionOverload(source, receiverFqn, argTypeFqns) ?: return null
+        return extensionFreeNameOf(winner, resolveSourceClass)
+    }
+
+    /**
+     * The free-face name [winner] emits (prefix, @NativeName or source name, overload suffix), or
+     * null when its receiver has no core-named prefix — a primitive's is each language's own.
+     */
+    fun extensionFreeNameOf(
+        winner: KtNamedFunction,
+        resolveSourceClass: (String) -> KtClassOrObject?,
+    ): String? {
         val prefix = winner.extensionFreeReceiverPrefix(resolveSourceClass) ?: return null
         return prefix + "_" + (winner.declaredNativeName() ?: winner.name) + extensionOverloadSuffix(winner)
     }
+
+    /**
+     * The top-level extension declarations named [source] across the program — the set a call
+     * must be arbitrated among when it holds more than one.
+     */
+    fun extensionCandidates(source: String): List<KtNamedFunction> =
+        symbolIndex
+            .declarationsNamed(source)
+            .filterIsInstance<KtNamedFunction>()
+            .filter { it.receiverTypeReference != null && it.parent is org.jetbrains.kotlin.psi.KtFile }
+            .distinctBy { it.containingKtFile.name to it.textOffset }
+
+    /** The extension a call of [source] selects among several candidates — see [selectExtensionOverload]. */
+    fun extensionCallTarget(
+        source: String,
+        receiverFqn: String?,
+        argTypeFqns: List<String?>?,
+    ): KtNamedFunction? = selectExtensionOverload(source, receiverFqn, argTypeFqns)
 
     /**
      * The OVERLOAD suffix of the extension a call selects, or empty when it has none.

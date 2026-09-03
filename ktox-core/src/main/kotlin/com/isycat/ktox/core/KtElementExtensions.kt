@@ -578,18 +578,38 @@ fun KtExpression.resolveLocalPropertyDeclaration(varName: String): KtProperty? {
 }
 
 /**
- * The RECEIVER-BINDING scope-function call (`x.apply { }` / `x.run { }` / `with(x) { }`)
- * whose lambda REBINDS the implicit `this` at this element, as (scope name, call) — or
- * null when `this` is the member/extension receiver (named-function boundary) or only
- * it-binding lambdas enclose it (those pass `this` through). Purely structural + the
- * lowering's SCOPE_FUNCTION stamp — never resolves names, so emitters may use it.
+ * What REBINDS the implicit `this` at an element: a receiver-binding scope-function call
+ * (`x.apply { }` / `x.run { }` / `with(x) { }`), or a lambda literal that binds a receiver of
+ * its own (`T.() -> R`, the user-DSL block shape). Kotlin's innermost-receiver rule: the
+ * nearest one wins.
  */
-fun org.jetbrains.kotlin.psi.KtElement.rebindingScopeCall(): Pair<String, org.jetbrains.kotlin.psi.KtCallExpression>? {
+sealed class ThisRebinding {
+    data class ScopeCall(
+        val name: String,
+        val call: org.jetbrains.kotlin.psi.KtCallExpression,
+    ) : ThisRebinding()
+
+    data class ReceiverLambda(
+        val lambda: org.jetbrains.kotlin.psi.KtLambdaExpression,
+        val receiverFqn: String,
+    ) : ThisRebinding()
+}
+
+/**
+ * The innermost [ThisRebinding] enclosing this element — or null when `this` is the
+ * member/extension receiver (named-function boundary) or only it-binding lambdas enclose it
+ * (those pass `this` through). Purely structural + the lowering's SCOPE_FUNCTION and
+ * RECEIVER_LAMBDA stamps — never resolves names, so emitters may use it.
+ */
+fun org.jetbrains.kotlin.psi.KtElement.innermostThisRebinding(): ThisRebinding? {
     var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
     while (cur != null) {
         if (cur is org.jetbrains.kotlin.psi.KtNamedFunction) return null
         if (cur is org.jetbrains.kotlin.psi.KtFunctionLiteral) {
             val lambdaExpr = cur.parent as? org.jetbrains.kotlin.psi.KtLambdaExpression
+            lambdaExpr?.getUserData(KtoxLoweringPass.RECEIVER_LAMBDA)?.let {
+                return ThisRebinding.ReceiverLambda(lambdaExpr, it)
+            }
             val call =
                 when (val lambdaParent = lambdaExpr?.parent) {
                     is org.jetbrains.kotlin.psi.KtLambdaArgument ->
@@ -602,12 +622,14 @@ fun org.jetbrains.kotlin.psi.KtElement.rebindingScopeCall(): Pair<String, org.je
                 "apply", "run" -> {
                     // Only the QUALIFIED forms bind a receiver (bare `run { }` is a block).
                     val qualified = call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression
-                    if (qualified != null && qualified.selectorExpression === call) return scopeName to call
+                    if (qualified != null && qualified.selectorExpression === call) {
+                        return ThisRebinding.ScopeCall(scopeName, call)
+                    }
                 }
                 "with" -> {
                     val receiverArg = call.valueArguments.firstOrNull()?.getArgumentExpression()
                     if (receiverArg != null && receiverArg !is org.jetbrains.kotlin.psi.KtLambdaExpression) {
-                        return scopeName to call
+                        return ThisRebinding.ScopeCall(scopeName, call)
                     }
                 }
             }
@@ -617,6 +639,18 @@ fun org.jetbrains.kotlin.psi.KtElement.rebindingScopeCall(): Pair<String, org.je
     }
     return null
 }
+
+/** Whether something rebinds `this` at this element (see [innermostThisRebinding]) — emitters render `this` as the bound `self` then. */
+fun org.jetbrains.kotlin.psi.KtElement.rebindsThis(): Boolean = innermostThisRebinding() != null
+
+/**
+ * The RECEIVER-BINDING scope-function call whose lambda rebinds `this` at this element, as
+ * (scope name, call) — null when a receiver lambda of the user's own is nearer, or nothing
+ * rebinds. Callers deciding the RECEIVER TYPE go through
+ * [KtoxResolution.scopeFunctionReceiverFqnAt], which answers both shapes.
+ */
+fun org.jetbrains.kotlin.psi.KtElement.rebindingScopeCall(): Pair<String, org.jetbrains.kotlin.psi.KtCallExpression>? =
+    (innermostThisRebinding() as? ThisRebinding.ScopeCall)?.let { it.name to it.call }
 
 /** Memo for [propertyInferredType], keyed by PROPERTY node identity (position-stable). */
 private val PROPERTY_TYPE_MEMO:
@@ -3668,15 +3702,25 @@ fun KtClass.externInterfaceDefaultMembers(
  */
 fun KtNamedFunction.parameterTypeSuffix(): String =
     valueParameters.joinToString("") { param ->
+        var element = param.typeReference?.typeElement
+        if (element is org.jetbrains.kotlin.psi.KtNullableType) element = element.innerType
         val simple =
-            param.typeReference
-                ?.text
-                ?.substringBefore('<')
-                ?.substringAfterLast('.')
-                ?.trim()
-                ?.trimEnd('?')
-                ?.filter { it.isLetterOrDigit() || it == '_' }
-                .orEmpty()
+            when (element) {
+                // A function type is not the name of its return type: `says(String)` and
+                // `says(() -> String)` are different overloads, and both read `String` from the
+                // text — one emitted name for two bodies, refused as colliding.
+                is org.jetbrains.kotlin.psi.KtFunctionType ->
+                    "Fn" + element.parameters.size + (if (element.receiverTypeReference != null) "R" else "")
+                else ->
+                    param.typeReference
+                        ?.text
+                        ?.substringBefore('<')
+                        ?.substringAfterLast('.')
+                        ?.trim()
+                        ?.trimEnd('?')
+                        ?.filter { it.isLetterOrDigit() || it == '_' }
+                        .orEmpty()
+            }
         if (simple.isEmpty()) "_" else "_$simple"
     }
 

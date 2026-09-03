@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import org.junit.After
 import org.junit.Before
 import java.io.File
@@ -159,30 +158,31 @@ class JsCrossFileExtensionTest {
     }
 
     @Test
-    fun `ambiguous extension on an untypeable receiver rejects loudly`() {
-        val error =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    "Caller.kt",
-                    mapOf(
-                        "IntExtensions.kt" to
-                            """
-                            fun Int.pretty(): String = "#" + this
-                            """,
-                        "StringExtensions.kt" to
-                            """
-                            fun String.pretty(): String = "'" + this + "'"
-                            """,
-                        "Caller.kt" to
-                            """
-                            fun label(a: Int, b: Int): String {
-                                return (a + b).pretty()
-                            }
-                            """,
-                    ),
-                )
-            }
-        assertTrue("pretty" in (error.message ?: ""), "error names the ambiguous extension: ${error.message}")
+    fun `ambiguous extension on a receiver only the frontend can type routes by its choice`() {
+        // No name-based rule types `a + b`; the frontend does, and its choice rides on the call
+        // (CALL_EXTENSION_RECEIVER_BASE). This used to reject loudly — the honest answer while
+        // nothing could type the receiver, and a wrong one now that something can.
+        val js =
+            transpile(
+                "Caller.kt",
+                mapOf(
+                    "IntExtensions.kt" to
+                        """
+                        fun Int.pretty(): String = "#" + this
+                        """,
+                    "StringExtensions.kt" to
+                        """
+                        fun String.pretty(): String = "'" + this + "'"
+                        """,
+                    "Caller.kt" to
+                        """
+                        fun label(a: Int, b: Int): String {
+                            return (a + b).pretty()
+                        }
+                        """,
+                ),
+            )
+        assertTrue(js.contains("Int_N_ext_pretty((a + b))"), "the frontend's receiver type picks the extension:\n$js")
     }
 
     @Test

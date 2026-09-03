@@ -182,24 +182,79 @@ object KtoxAnalysis {
     fun resolvedCallee(call: KtCallExpression): ResolvedCallee? =
         KtoxTiming.count("KtoxAnalysis.resolvedCallee") {
             val context = contextOf(call) ?: return@count null
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
-            // A STDLIB callee is not the function that gets called. `s.startsWith(p)` is emitted as
-            // the ktox runtime's own `ktox_startsWith(s, p)`, which has its own arity and its own
-            // parameter names — so Kotlin's (`ignoreCase = false` and all) would pad an argument the
-            // target never had. Overload ambiguity is a USER-code problem; leave the mappings alone.
-            if (descriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count null
-            ResolvedCallee(
-                valueParameters =
-                    descriptor.valueParameters.map {
-                        ResolvedParamInfo(
-                            it.name.asString(),
-                            generateSequence(it) { p -> p.overriddenDescriptors.firstOrNull() }
-                                .any { p -> p.declaresDefaultValue() },
-                        )
-                    },
-                isExtension = descriptor.extensionReceiverParameter != null,
-            )
+            calleeOf(call.getResolvedCall(context)?.resultingDescriptor ?: return@count null)
         }
+
+    /**
+     * The frontend's callee of a NAMED-INFIX call (`a says b`), by [resolvedCallee]'s rule: the
+     * operation reference is the call's callee, and it resolves like any other. A stdlib callee
+     * (`Boolean.or`, `Int.shl`) answers null — those are the operators the emitters own.
+     */
+    fun resolvedInfixCallee(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): ResolvedCallee? =
+        KtoxTiming.count("KtoxAnalysis.resolvedInfixCallee") {
+            val context = contextOf(binary) ?: return@count null
+            calleeOf(binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null)
+        }
+
+    /**
+     * The receiver type a lambda literal binds as its own `this` (`T.() -> R`), or null for a
+     * plain lambda. The frontend types the literal from the parameter it is passed to (or the
+     * declaration it initializes), so a user DSL block is told apart from an `it` lambda here.
+     */
+    fun lambdaReceiverFqn(lambda: org.jetbrains.kotlin.psi.KtLambdaExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.lambdaReceiverFqn") {
+            val context = contextOf(lambda) ?: return@count null
+            val literal = context[BindingContext.FUNCTION, lambda.functionLiteral] ?: return@count null
+            literal.extensionReceiverParameter?.type?.let { fqnOf(it) }?.removeSuffix("?")
+        }
+
+    /**
+     * Whether `value.fn(args)` INVOKES a function VALUE typed with a receiver (`fn: T.() -> R`),
+     * the qualifier being the function's first argument: the frontend resolves such a call to
+     * `kotlin.FunctionN.invoke` with the qualifier as that invoke's extension receiver. A method
+     * call on the qualifier it is not, and rendered as one it was a nil method in lua and a
+     * TypeError in JS.
+     */
+    fun invokesReceiverFunctionValue(call: KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.invokesReceiverFunctionValue") {
+            val context = contextOf(call) ?: return@count false
+            val resolved = call.getResolvedCall(context) ?: return@count false
+            val descriptor = resolved.resultingDescriptor
+            if (descriptor.name.asString() != "invoke") return@count false
+            val owner = descriptor.containingDeclaration.fqNameSafe.asString()
+            if (!owner.startsWith("kotlin.Function") && !owner.startsWith("kotlin.jvm.functions.")) return@count false
+            resolved.extensionReceiver != null &&
+                (call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)?.selectorExpression === call
+        }
+
+    /**
+     * A STDLIB callee is not the function that gets called. `s.startsWith(p)` is emitted as the
+     * ktox runtime's own `ktox_startsWith(s, p)`, which has its own arity and its own parameter
+     * names — so Kotlin's (`ignoreCase = false` and all) would pad an argument the target never
+     * had. Overload ambiguity is a USER-code problem; leave the mappings alone.
+     */
+    private fun calleeOf(descriptor: org.jetbrains.kotlin.descriptors.CallableDescriptor): ResolvedCallee? {
+        if (descriptor.fqNameSafe.asString().startsWith("kotlin.")) return null
+        val extensionReceiver = descriptor.extensionReceiverParameter
+        return ResolvedCallee(
+            valueParameters =
+                descriptor.valueParameters.map {
+                    ResolvedParamInfo(
+                        it.name.asString(),
+                        generateSequence(it) { p -> p.overriddenDescriptors.firstOrNull() }
+                            .any { p -> p.declaresDefaultValue() },
+                    )
+                },
+            isExtension = extensionReceiver != null,
+            receiverFqn =
+                (extensionReceiver?.type ?: descriptor.dispatchReceiverParameter?.type)
+                    ?.let { fqnOf(it) }
+                    ?.removeSuffix("?"),
+            declaration =
+                org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor)
+                    as? org.jetbrains.kotlin.psi.KtNamedFunction,
+        )
+    }
 
     /**
      * The EXTENSION RECEIVER TYPE of a bound `recv::member` callable reference, as a base FQN with
