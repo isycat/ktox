@@ -228,6 +228,22 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether a bare call `name(args)` is Kotlin's variable-as-function form on a PROPERTY —
+     * `speaker { }` resolving to `invoke` on the class of the property `speaker` — as opposed
+     * to a local or a parameter holding the value. The name is then a property READ, never a
+     * function that happens to share it.
+     */
+    fun implicitInvokeOnProperty(call: KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.implicitInvokeOnProperty") {
+            val context = contextOf(call) ?: return@count false
+            val resolved =
+                call.getResolvedCall(context)
+                    as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall
+                    ?: return@count false
+            resolved.variableCall.resultingDescriptor is org.jetbrains.kotlin.descriptors.PropertyDescriptor
+        }
+
+    /**
      * A STDLIB callee is not the function that gets called. `s.startsWith(p)` is emitted as the
      * ktox runtime's own `ktox_startsWith(s, p)`, which has its own arity and its own parameter
      * names — so Kotlin's (`ignoreCase = false` and all) would pad an argument the target never

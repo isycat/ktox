@@ -295,7 +295,7 @@ class OperatorOverloadTest {
         """.trimIndent()).normalizeLua()
         // Bare SCREAMING_CASE handle: the uppercase ctor heuristic used to emit `:new` here,
         // silently constructing a throwaway instead of invoking the value (__call dispatches).
-        assertTrue(lua.contains("THE_HANDLE(nil, 2, function()"), "bare handle call must be a value call:\n" + lua)
+        assertTrue(lua.contains("THE_HANDLE:invoke(nil, 2, function()"), "bare handle call invokes the value (Kotlin's invoke, never a ctor):\n" + lua)
         assertTrue(!lua.contains("THE_HANDLE:new"), "operator-invoke must not hit the ctor path:\n" + lua)
         // Qualified handle: the colon form would look up a method named after the property.
         assertTrue(lua.contains("Registry.woo(nil, 2, function()"), "qualified handle call must DOT-call the value:\n" + lua)

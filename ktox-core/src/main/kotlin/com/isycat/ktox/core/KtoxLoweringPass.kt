@@ -770,6 +770,39 @@ class KtoxLoweringPass(
     }
 
     /**
+     * `speaker { … }` where `speaker` is a PROPERTY whose class declares `operator fun invoke`:
+     * Kotlin defines the call as `speaker.invoke { … }`, and that is the shape the tree takes —
+     * the property read then goes the qualified way every read goes (implicit receiver,
+     * accessor, rename) and the invoke is a member call on the value. Bare, the name was
+     * claimed by whatever function shared it (a module's `speaker(token) { }` swallowed the
+     * DSL block that meant its `speaker` property) or shipped as a nil global. Subtrees MOVE:
+     * the frontend's stamps inside the block must survive.
+     */
+    private fun rewriteImplicitInvokeOnProperty(call: KtCallExpression) {
+        val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
+        if ((call.parent as? KtQualifiedExpression)?.selectorExpression === call) return
+        val skeleton = factory.createExpression("__ktox_v.invoke()") as KtQualifiedExpression
+        val skeletonCall = skeleton.selectorExpression as KtCallExpression
+        val holder = call.parent.node
+        val calleeNode = calleeRef.node
+        call.node.removeChild(calleeNode)
+        skeleton.node.replaceChild(skeleton.receiverExpression.node, calleeNode)
+        val argList = call.valueArgumentList
+        if (argList != null) {
+            val argNode = argList.node
+            call.node.removeChild(argNode)
+            skeletonCall.node.replaceChild(skeletonCall.valueArgumentList!!.node, argNode)
+        }
+        for (lambdaArg in call.lambdaArguments.toList()) {
+            val node = lambdaArg.node
+            call.node.removeChild(node)
+            skeletonCall.node.addChild(node, null)
+        }
+        holder.replaceChild(call.node, skeleton.node)
+        call.getUserData(RESOLVED_CALLEE)?.let { skeletonCall.putUserData(RESOLVED_CALLEE, it) }
+    }
+
+    /**
      * Records the frontend's own answers on every call ([RESOLVED_CALLEE]) and every callable
      * reference ([REFERENCE_EXTENSION_RECEIVER], [REFERENCE_LHS_IS_TYPE]) in [file].
      *
@@ -789,7 +822,10 @@ class KtoxLoweringPass(
                 KtoxAnalysis.operatorInvokeOwner(call)?.let { ownerName ->
                     val ownerInSource =
                         resolution.resolveSymbols(ownerName).filterIsInstance<KtClassOrObject>().isNotEmpty()
-                    if (ownerInSource) call.putUserData(OPERATOR_INVOKE_CALL, true)
+                    if (ownerInSource) {
+                        call.putUserData(OPERATOR_INVOKE_CALL, true)
+                        if (KtoxAnalysis.implicitInvokeOnProperty(call)) rewriteImplicitInvokeOnProperty(call)
+                    }
                 }
             }
         }

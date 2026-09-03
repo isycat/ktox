@@ -83,7 +83,7 @@ class LuaMemberOverloadTest {
     }
 
     @Test
-    fun `bare operator-invoke of a member property calls the field`() {
+    fun `bare operator-invoke of a member property invokes the field's value`() {
         val file = File(tempDir, "Test.kt").apply {
             writeText(
                 """
@@ -113,7 +113,7 @@ class LuaMemberOverloadTest {
         }
         val lua = transpiler.transpile(file, allSourceFiles = listOf(file)).lines()
             .joinToString("\n") { it.trim() }
-        assertTrue("self.h(nil, function" in lua, "bare property invoke must call the FIELD:\n" + lua)
+        assertTrue("self.h:invoke(nil, function" in lua, "bare property invoke reads the FIELD and invokes its value:\n" + lua)
         assertTrue("\nh(" !in lua, "no bare global call may remain:\n" + lua)
     }
 }
