@@ -606,38 +606,62 @@ fun org.jetbrains.kotlin.psi.KtElement.innermostThisRebinding(): ThisRebinding? 
     while (cur != null) {
         if (cur is org.jetbrains.kotlin.psi.KtNamedFunction) return null
         if (cur is org.jetbrains.kotlin.psi.KtFunctionLiteral) {
-            val lambdaExpr = cur.parent as? org.jetbrains.kotlin.psi.KtLambdaExpression
-            lambdaExpr?.getUserData(KtoxLoweringPass.RECEIVER_LAMBDA)?.let {
-                return ThisRebinding.ReceiverLambda(lambdaExpr, it)
-            }
-            val call =
-                when (val lambdaParent = lambdaExpr?.parent) {
-                    is org.jetbrains.kotlin.psi.KtLambdaArgument ->
-                        lambdaParent.parent as? org.jetbrains.kotlin.psi.KtCallExpression
-                    is org.jetbrains.kotlin.psi.KtValueArgument ->
-                        lambdaParent.parent?.parent as? org.jetbrains.kotlin.psi.KtCallExpression
-                    else -> null
-                }
-            when (val scopeName = call?.getUserData(KtoxLoweringPass.SCOPE_FUNCTION)) {
-                "apply", "run" -> {
-                    // Only the QUALIFIED forms bind a receiver (bare `run { }` is a block).
-                    val qualified = call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression
-                    if (qualified != null && qualified.selectorExpression === call) {
-                        return ThisRebinding.ScopeCall(scopeName, call)
-                    }
-                }
-                "with" -> {
-                    val receiverArg = call.valueArguments.firstOrNull()?.getArgumentExpression()
-                    if (receiverArg != null && receiverArg !is org.jetbrains.kotlin.psi.KtLambdaExpression) {
-                        return ThisRebinding.ScopeCall(scopeName, call)
-                    }
-                }
-            }
+            (cur.parent as? org.jetbrains.kotlin.psi.KtLambdaExpression)?.thisRebinding()?.let { return it }
             // It-binding scope call or plain lambda: `this` passes through — keep walking.
         }
         cur = cur.parent
     }
     return null
+}
+
+/**
+ * What this lambda literal rebinds `this` to for its body: a stdlib scope function's receiver
+ * (the SCOPE_FUNCTION-classified `apply`/`run`/`with` — their emitted shapes own the binding),
+ * else a receiver of its own (RECEIVER_LAMBDA, the frontend's `T.() -> R` typing), else null.
+ */
+fun org.jetbrains.kotlin.psi.KtLambdaExpression.thisRebinding(): ThisRebinding? {
+    val call =
+        when (val lambdaParent = parent) {
+            is org.jetbrains.kotlin.psi.KtLambdaArgument ->
+                lambdaParent.parent as? org.jetbrains.kotlin.psi.KtCallExpression
+            is org.jetbrains.kotlin.psi.KtValueArgument ->
+                lambdaParent.parent?.parent as? org.jetbrains.kotlin.psi.KtCallExpression
+            else -> null
+        }
+    when (val scopeName = call?.getUserData(KtoxLoweringPass.SCOPE_FUNCTION)) {
+        "apply", "run" -> {
+            // Only the QUALIFIED forms bind a receiver (bare `run { }` is a block).
+            val qualified = call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression
+            if (qualified != null && qualified.selectorExpression === call) {
+                return ThisRebinding.ScopeCall(scopeName, call)
+            }
+        }
+        "with" -> {
+            val receiverArg = call.valueArguments.firstOrNull()?.getArgumentExpression()
+            if (receiverArg != null && receiverArg !is org.jetbrains.kotlin.psi.KtLambdaExpression) {
+                return ThisRebinding.ScopeCall(scopeName, call)
+            }
+        }
+    }
+    return getUserData(KtoxLoweringPass.RECEIVER_LAMBDA)?.let { ThisRebinding.ReceiverLambda(this, it) }
+}
+
+/**
+ * How many rebinding lambdas enclose this element, up to the named-function boundary — the
+ * innermost included, 0 outside any. An emitter that binds each receiver under its own name
+ * keys the name on this, so nested blocks never shadow each other.
+ */
+fun org.jetbrains.kotlin.psi.KtElement.thisRebindingDepth(): Int {
+    var depth = 0
+    var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
+    while (cur != null) {
+        if (cur is org.jetbrains.kotlin.psi.KtNamedFunction) return depth
+        if (cur is org.jetbrains.kotlin.psi.KtFunctionLiteral) {
+            if ((cur.parent as? org.jetbrains.kotlin.psi.KtLambdaExpression)?.thisRebinding() != null) depth++
+        }
+        cur = cur.parent
+    }
+    return depth
 }
 
 /** Whether something rebinds `this` at this element (see [innermostThisRebinding]) — emitters render `this` as the bound `self` then. */

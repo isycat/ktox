@@ -22,6 +22,13 @@ does. Silent miscompile is the worst of the three.
 `Regex.replace(input) { match -> ... }` refuses to transpile (good error). A
 match-result lowering would enable it; until then callers hand-roll scanners.
 
+## Nested receiver blocks: an outer block's member used bare in an inner block stays bare
+
+Inside `a.apply { b.apply { label } }` where only `a` has `label`, Kotlin binds the bare name to
+the OUTER receiver; the lowering qualifies only the innermost block's members, so the name ships
+bare (a nil global in lua, a ReferenceError in JS). Each block's own members, and the enclosing
+class's, are bound correctly (2026-09-04); spell the outer one `this@apply.label` for now.
+
 ## Lua: a member named with a Lua reserved word is reachable only through calls
 
 A member FUNCTION named `or`/`then`/`end`/... emits `Row["or"] = function(self, ...)` and every

@@ -8,7 +8,9 @@ import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.isDiscardedStatement
 import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.isMapViewRead
+import com.isycat.ktox.core.ThisRebinding
 import com.isycat.ktox.core.rebindsThis
+import com.isycat.ktox.core.thisRebinding
 import com.isycat.ktox.core.rejectMapViewMutation
 import com.isycat.ktox.core.tupleComponentIndex
 import com.isycat.ktox.core.Inline
@@ -1550,8 +1552,9 @@ class JsExpressionTranspiler(
         // A receiver lambda (`T.() -> R`, the frontend's RECEIVER_LAMBDA) binds its receiver as the
         // leading `self`: the caller passes it first (`script(scope)` / `scope.script()` alike),
         // and `this` inside renders `self` — an arrow function has no `this` of its own to bind.
+        // A scope function's block is rendered by its own shape (funcExpr), receiver and all.
         val allParams =
-            if (e.getUserData(KtoxLoweringPass.RECEIVER_LAMBDA) == null) {
+            if (e.thisRebinding() !is ThisRebinding.ReceiverLambda) {
                 params
             } else if (params.isEmpty()) {
                 "self"

@@ -3,7 +3,10 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.enclosingExtensionReceiverDeclaration
 import com.isycat.ktox.core.extensionReceiverBaseName
 import com.isycat.ktox.core.BaseTranspilerWriter
+import com.isycat.ktox.core.ThisRebinding
 import com.isycat.ktox.core.rebindsThis
+import com.isycat.ktox.core.thisRebinding
+import com.isycat.ktox.core.thisRebindingDepth
 import com.isycat.ktox.core.rejectMapViewMutation
 import com.isycat.ktox.core.tupleComponentIndex
 import com.isycat.ktox.core.Inline
@@ -1576,7 +1579,7 @@ class LuaExpressionTranspiler(
                 writer.indent()
                 val body = transpileBody(lambda.bodyExpression, context)
                 writer.dedent()
-                writer.line("ktox_safe_call($receiver, function(self)\n$body\n${outerIndent}end)")
+                writer.line("ktox_safe_call($receiver, function(${rebindingAliasInside(lambda)})\n$body\n${outerIndent}end)")
                 return true
             }
         }
@@ -2376,7 +2379,32 @@ class LuaExpressionTranspiler(
         // run/with, `function(self, ...)` for a `T.() -> R` literal) binds it as the `self`
         // param — the enclosing-object table name would target the WRONG object (#104:
         // `abilityIndex = slot - 1` inside apply emitted `GameMode.SetAbilityIndex`).
-        if (e.rebindsThis()) "self" else implicitReceiver
+        if (e.rebindsThis()) rebindingAlias(e.thisRebindingDepth(), e) else implicitReceiver
+
+    /**
+     * The name a rebinding lambda's receiver is bound under, [depth] blocks deep
+     * ([thisRebindingDepth]). `self` is Lua's idiom and stays wherever nothing else answers to it
+     * — a top-level function, a singleton object's member. Inside an instance method or an
+     * extension body `self` IS the enclosing receiver, which the block's bare outer-member
+     * accesses keep naming (`apply { mark(x) }` in a class calls the class's `mark` — bound as
+     * `self`, the block's receiver hijacked it), so there the receiver takes a depth-unique
+     * alias; nested blocks alias by depth everywhere.
+     */
+    internal fun rebindingAlias(
+        depth: Int,
+        at: KtElement,
+    ): String {
+        val outerSelf =
+            staticObjectName == null &&
+                (
+                    ownerClass != null ||
+                        PsiTreeUtil.getParentOfType(at, KtNamedFunction::class.java)?.receiverTypeReference != null
+                )
+        return if (!outerSelf && depth <= 1) "self" else "__this$depth"
+    }
+
+    /** The alias for the receiver of [lambda]'s own body — one block deeper than the lambda sits. */
+    private fun rebindingAliasInside(lambda: KtLambdaExpression): String = rebindingAlias(1 + lambda.thisRebindingDepth(), lambda)
 
     /**
      * Transpiles a parenthesized expression.
@@ -2947,7 +2975,7 @@ class LuaExpressionTranspiler(
                         writer.indent()
                         val body = transpileBody(lambda.bodyExpression, context)
                         writer.dedent()
-                        return "ktox_apply($receiver, function(self)\n$body\n${outerIndent}end)"
+                        return "ktox_apply($receiver, function(${rebindingAliasInside(lambda)})\n$body\n${outerIndent}end)"
                     }
                 }
                 // obj.run { ... } → (function(self) body end)(obj)
@@ -2962,7 +2990,7 @@ class LuaExpressionTranspiler(
                         writer.indent()
                         val body = transpileBody(lambda.bodyExpression, context)
                         writer.dedent()
-                        return "(function(self)\n$body\n${outerIndent}end)($receiver)"
+                        return "(function(${rebindingAliasInside(lambda)})\n$body\n${outerIndent}end)($receiver)"
                     }
                 }
                 // The Regex overloads, over lua patterns. Each is a DIFFERENT helper because the
@@ -3346,7 +3374,7 @@ class LuaExpressionTranspiler(
                         writer.indent()
                         val body = transpileBody(lambda.bodyExpression, context)
                         writer.dedent()
-                        val call = "ktox_apply($receiver, function(self)\n$body\n${outerIndent}end)"
+                        val call = "ktox_apply($receiver, function(${rebindingAliasInside(lambda)})\n$body\n${outerIndent}end)"
                         return "$receiver ~= nil and $call or nil"
                     }
                 }
@@ -3362,7 +3390,7 @@ class LuaExpressionTranspiler(
                         writer.indent()
                         val body = transpileBody(lambda.bodyExpression, context)
                         writer.dedent()
-                        val call = "(function(self)\n$body\n${outerIndent}end)($receiver)"
+                        val call = "(function(${rebindingAliasInside(lambda)})\n$body\n${outerIndent}end)($receiver)"
                         return "$receiver ~= nil and $call or nil"
                     }
                 }
@@ -3647,7 +3675,7 @@ class LuaExpressionTranspiler(
                 writer.indent()
                 val body = transpileBody(lambda.bodyExpression, context)
                 writer.dedent()
-                return "(function(self)\n$body\n${outerIndent}end)($receiverExpression)"
+                return "(function(${rebindingAliasInside(lambda)})\n$body\n${outerIndent}end)($receiverExpression)"
             }
         }
 
@@ -4335,14 +4363,12 @@ class LuaExpressionTranspiler(
     private fun receiverLambdaParams(
         e: KtLambdaExpression,
         params: String,
-    ): String =
-        if (e.getUserData(KtoxLoweringPass.RECEIVER_LAMBDA) == null) {
-            params
-        } else if (params.isEmpty()) {
-            "self"
-        } else {
-            "self, $params"
-        }
+    ): String {
+        // A scope function's block is rendered by its own shape above, receiver and all.
+        if (e.thisRebinding() !is ThisRebinding.ReceiverLambda) return params
+        val alias = rebindingAliasInside(e)
+        return if (params.isEmpty()) alias else "$alias, $params"
+    }
 
     override fun transpileAnonymousFunction(
         e: KtNamedFunction,

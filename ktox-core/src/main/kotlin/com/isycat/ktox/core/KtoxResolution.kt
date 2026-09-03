@@ -1030,18 +1030,27 @@ class KtoxResolution(
             null -> null
             // A receiver lambda of the user's own: the frontend typed it (RECEIVER_LAMBDA).
             is ThisRebinding.ReceiverLambda -> rebinding.receiverFqn
-            is ThisRebinding.ScopeCall ->
-                when (rebinding.name) {
-                    "with" ->
-                        rebinding.call.valueArguments
-                            .firstOrNull()
-                            ?.getArgumentExpression()
-                            ?.let { getReceiverFqn(it, ownerClass) }
-                    else ->
-                        (rebinding.call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)
-                            ?.receiverExpression
-                            ?.let { getReceiverFqn(it, ownerClass) }
-                }
+            is ThisRebinding.ScopeCall -> {
+                // The frontend's typing of the block first (it saw the smart casts); the
+                // receiver expression's own type where the oracle was silent.
+                val lambda =
+                    rebinding.call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                        ?: rebinding.call.valueArguments
+                            .lastOrNull()
+                            ?.getArgumentExpression() as? org.jetbrains.kotlin.psi.KtLambdaExpression
+                lambda?.getUserData(KtoxLoweringPass.RECEIVER_LAMBDA)
+                    ?: when (rebinding.name) {
+                        "with" ->
+                            rebinding.call.valueArguments
+                                .firstOrNull()
+                                ?.getArgumentExpression()
+                                ?.let { getReceiverFqn(it, ownerClass) }
+                        else ->
+                            (rebinding.call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)
+                                ?.receiverExpression
+                                ?.let { getReceiverFqn(it, ownerClass) }
+                    }
+            }
         }
     }
 
@@ -1072,6 +1081,14 @@ class KtoxResolution(
         receiverFqn: String,
         name: String,
     ): Boolean {
+        // A SOURCE member first, by name: a property whose type is INFERRED (`var label = ""`)
+        // has no declared type for the type-chain lookup below to find, and a bare write to it
+        // inside an `apply` block was never qualified — a silent GLOBAL write in lua.
+        when (val symbol = resolveSymbolForReceiver(name, receiverFqn)) {
+            is KtProperty -> if (symbol.receiverTypeReference == null && symbol.containingClassOrObject != null) return true
+            is org.jetbrains.kotlin.psi.KtParameter -> if (symbol.hasValOrVar()) return true
+            else -> {}
+        }
         if (resolveMemberPropertyTypeDeep(receiverFqn, name) != null) return true
         val normalized = receiverFqn.substringBefore('<').trimEnd('?')
         val cls =
