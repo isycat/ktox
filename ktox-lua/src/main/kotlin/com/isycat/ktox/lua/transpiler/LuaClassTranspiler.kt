@@ -265,12 +265,14 @@ object LuaClassTranspiler : KtClassTranspiler {
         // Property backing fields from constructor parameters
         transpileConstructorParamInits(cls, context)
 
-        // Primary constructor body (init block) and non-constructor, non-function member properties
-
+        // Primary constructor body (init block) and non-constructor, non-function member properties.
+        // Both run in CONSTRUCTOR scope: a primary-constructor parameter shadows a same-named
+        // member there (`var id: String = id` reads the parameter), so they render through the
+        // ctor context — the plain one read `self.id` back off the instance, i.e. nil.
         cls.body?.declarations?.forEach { decl ->
             when (decl) {
                 is KtAnonymousInitializer -> {
-                    context.transpileDefault(decl)
+                    ctorContext.transpileDefault(decl)
                 }
 
                 is KtProperty -> {
@@ -288,7 +290,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                         // Note: @get:NativeName alone does NOT eliminate the backing field — the native
                         // getter reads from it, so the field still needs to be initialised here.
                     } else if (!decl.isLocal && decl.initializer != null) {
-                        writer.line("self.$nativeName = ${context.expression(decl.initializer)}")
+                        writer.line("self.$nativeName = ${ctorContext.expression(decl.initializer)}")
                     } else if (!decl.isLocal) {
                         writer.line("self.$nativeName = nil")
                     }

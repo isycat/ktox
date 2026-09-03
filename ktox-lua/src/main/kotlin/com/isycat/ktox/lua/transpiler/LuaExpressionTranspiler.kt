@@ -3279,6 +3279,9 @@ class LuaExpressionTranspiler(
     ): String? {
         val funcName =
             (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+        // The frontend already picked (#210's lua half): a MEMBER call never routes to a same-named
+        // extension's free face, whatever the receiver's spelling can or cannot say about its type.
+        if (selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension == false) return null
         primitiveExtensionFunctions[funcName]?.let { extLuaName ->
             if (!receiverMemberShadowsExtension(qualified.receiverExpression, funcName) &&
                 classLiteralGatePasses(funcName, selector)
