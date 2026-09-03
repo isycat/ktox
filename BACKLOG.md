@@ -33,3 +33,12 @@ silently breaks them. Until the generator matches its committed output, the comm
 lua types are the contract: restore them after any override edit and refresh source-hashes.json
 only. Root cause to find: the lua-side generator (or its dota api dump input) changed after the
 last committed generation.
+
+## Lua: a `T.() -> Unit` block does not bind its implicit receiver
+
+A lambda typed with an extension receiver (`script: SequenceScope.() -> Unit`, invoked as
+`script(scope)`) emits its body with the receiver's members as bare globals: `speaker says x`
+became `says(speaker, x)` with `speaker` unresolved (roshandatingsim questkit sequences,
+2026-09-03). Member extension functions declared inside a class lose their extension receiver
+the same way (`function Scope:or(other)` with `self` standing in for the String). Workaround:
+plain lambdas with the words as members of the enclosing object, and top-level extensions.
