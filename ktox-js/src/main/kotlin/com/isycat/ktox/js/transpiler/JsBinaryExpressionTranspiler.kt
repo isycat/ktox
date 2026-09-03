@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.resolveElementComparerClass
 import com.isycat.ktox.core.resolveKeyComparerClass
 import com.isycat.ktox.core.KtoxLoweringPass
@@ -131,6 +132,12 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // JS has no such keywords, so map to the symbolic operators — parenthesised, since JS bitwise
         // precedence is lower than comparison (unlike Kotlin's infix). `and`/`or` are bitwise on integer
         // operands and logical on anything else (Boolean), mirroring the lua transpiler.
+        // A user's own infix extension named like a built-in operator (`or`, `and`, ...) is that
+        // function, not the operator: `a or b` on a DSL row type must render the call, or `||`
+        // silently answers the left operand (#241; the lua emitter had the same hole).
+        if (op in OPERATOR_NAMED_INFIXES) {
+            expr.extensionFreeName(e.sourceCalleeName() ?: op)?.let { return "$it($left, $right)" }
+        }
         when (op) {
             "and" -> return if (integerOperand(e, expr)) "($left & $right)" else "($left && $right)"
             "or" -> return if (integerOperand(e, expr)) "($left | $right)" else "($left || $right)"
@@ -474,6 +481,9 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         expr: JsExpressionTranspiler,
     ): Boolean = expr.producesInteger(e.left) || expr.producesInteger(e.right)
 }
+
+/** Infix names Kotlin's stdlib gives operator meaning; a user extension of the same name wins. */
+private val OPERATOR_NAMED_INFIXES = setOf("and", "or", "xor", "shl", "shr", "ushr")
 
 /** Kotlin's arithmetic operators, and the member each one calls. */
 private val ARITHMETIC_OPERATOR_METHODS =

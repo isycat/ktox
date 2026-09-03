@@ -547,6 +547,13 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 else -> {
+                    // A user's own infix extension named like a built-in operator (`or`, `and`, ...)
+                    // is that function, not the operator: `a or b` on a DSL row type must render
+                    // the call, or the Lua `or` silently answers the left operand (#241).
+                    val reservedSource = e.sourceCalleeName() ?: e.operationReference.text
+                    if (reservedSource in OPERATOR_NAMED_INFIXES) {
+                        primitiveExtensionFunctions[reservedSource]?.let { return "$it($left, $right)" }
+                    }
                     return when (val opText = e.operationReference.text) {
                         KotlinInfix.RANGE_UNTIL -> {
                             resolveCompoundAssignOverload(
@@ -681,6 +688,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
         return "$left $op $right"
     }
+
+    /** Infix names Kotlin's stdlib gives operator meaning; a user extension of the same name wins. */
+    private val OPERATOR_NAMED_INFIXES = setOf("and", "or", "xor", "shl", "shr", "ushr")
 
     /**
      * Renders a comparison, parenthesizing any operand that itself renders as a top-level

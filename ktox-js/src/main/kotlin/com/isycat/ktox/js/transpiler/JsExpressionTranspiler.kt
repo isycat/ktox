@@ -1724,6 +1724,9 @@ class JsExpressionTranspiler(
      * emitted `panel.someExtension()`, a TypeError, while the direct call emitted the free face
      * (#184; the lua emitter had the identical hole in its temp-chain renderer).
      */
+    /** The free-function name an extension called [name] emits under, or null when none is declared. */
+    internal fun extensionFreeName(name: String): String? = fileTranspiler.extensionFunctions[name]
+
     private fun renderExtensionSelectorCall(
         qualified: KtQualifiedExpression,
         receiver: String,
