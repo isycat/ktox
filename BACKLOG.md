@@ -42,3 +42,10 @@ became `says(speaker, x)` with `speaker` unresolved (roshandatingsim questkit se
 2026-09-03). Member extension functions declared inside a class lose their extension receiver
 the same way (`function Scope:or(other)` with `self` standing in for the String). Workaround:
 plain lambdas with the words as members of the enclosing object, and top-level extensions.
+
+## Lua: an infix MEMBER call lowers as a free function
+
+`speaker says x` with `infix fun says(...)` a member of SpeakerRef emitted `says(self:getSpeaker(), x)`
+- a bare global - while a top-level `infix fun SpeakerRef.says(...)` emits `SpeakerRef_says(...)`
+correctly (roshandatingsim questkit sequences, 2026-09-03). Infix members must lower as
+`receiver:method(arg)`. Workaround: declare infix verbs as top-level extensions.
