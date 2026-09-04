@@ -614,8 +614,18 @@ class LuaFileTranspiler(
     /** Build a comma-separated parameter list. In Lua `:` syntax `self` is implicit. */
     internal fun buildParamList(func: KtNamedFunction): String =
         func.valueParameters.joinToString(", ") { param ->
-            if (param.isVarArg) "..." else param.name ?: "_"
+            if (isRestParameter(func, param)) "..." else param.name ?: "_"
         }
+
+    /**
+     * Whether [param] takes lua's `...` — a vararg that is the LAST parameter. A vararg followed
+     * by other parameters arrives packed as one table (core packs it at every call site), and
+     * `...` anywhere but last does not parse.
+     */
+    internal fun isRestParameter(
+        func: KtNamedFunction,
+        param: KtParameter,
+    ): Boolean = param.isVarArg && param === func.valueParameters.last()
 
     /**
      * Build a comma-separated parameter list for an extension function,
@@ -624,7 +634,7 @@ class LuaFileTranspiler(
     internal fun buildExtensionParamList(func: KtNamedFunction): String {
         val valueParams =
             func.valueParameters.joinToString(", ") { param ->
-                if (param.isVarArg) "..." else param.name ?: "_"
+                if (isRestParameter(func, param)) "..." else param.name ?: "_"
             }
         return if (valueParams.isEmpty()) "self" else "self, $valueParams"
     }
@@ -664,6 +674,8 @@ class LuaFileTranspiler(
         for (param in params) {
             if (param.isVarArg) {
                 if (!emitVarargLocals) continue
+                // A vararg that is not last arrives as the table already (packed by core).
+                if (param !== params.last()) continue
                 val name = luaSafeLocalName(param.name ?: continue)
                 lines.add("local $name = {...}")
             } else {

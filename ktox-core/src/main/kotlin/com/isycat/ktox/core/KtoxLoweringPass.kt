@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -770,6 +771,72 @@ class KtoxLoweringPass(
     }
 
     /**
+     * A vararg that is not the LAST parameter (`fun tag(vararg xs: Int, sep: String = ",")`):
+     * Kotlin fills it from the positional arguments and reaches what follows by name, but no
+     * target has a rest parameter anywhere but last — lua's `function f(..., sep)` does not even
+     * parse in the game's 5.1, and the positional reordering wrote an element into the trailing
+     * slot and lost it. The elements are packed here into ONE named array argument
+     * (`xs = arrayOf(1, 2)`; a lone spread argument is the array already; none at all is an
+     * empty array), and the declaration takes that parameter plainly (the emitters gate their
+     * rest-parameter shape on the vararg being last). Subtrees MOVE: the frontend's stamps inside
+     * the elements survive.
+     */
+    private fun packLeadingVararg(call: KtCallExpression) {
+        val (paramName, supplied) = KtoxAnalysis.leadingVarargArguments(call) ?: return
+        val psiArgs = supplied.filterIsInstance<KtValueArgument>()
+        if (psiArgs.any { it.getArgumentName() != null }) return
+        val packed: org.jetbrains.kotlin.com.intellij.lang.ASTNode =
+            if (psiArgs.size == 1 && psiArgs[0].getSpreadElement() != null) {
+                detachNode(psiArgs[0].getArgumentExpression() ?: return)
+            } else {
+                val slots = psiArgs.indices.joinToString(", ") { "__ktox_v$it" }
+                val skeleton = factory.createExpression("arrayOf($slots)") as KtCallExpression
+                val placeholders = skeleton.valueArguments.map { it.getArgumentExpression() ?: return }
+                for ((i, arg) in psiArgs.withIndex()) {
+                    val placeholder = placeholders[i].node
+                    placeholder.treeParent.replaceChild(placeholder, detachNode(arg.getArgumentExpression() ?: return))
+                }
+                skeleton.node
+            }
+        val argList = call.valueArgumentList
+        if (argList == null) {
+            // Only a trailing lambda (`tag { }`): the list is created to hold the empty vararg.
+            val created = factory.createCallArguments("($paramName = __ktox_p)")
+            val holder = (created.arguments.single().getArgumentExpression() ?: return).node
+            holder.treeParent.replaceChild(holder, packed)
+            call.node.addChild(created.node, call.lambdaArguments.firstOrNull()?.node)
+            return
+        }
+        // The list is rebuilt from a text skeleton (the PSI list editors reformat, which the
+        // embedded compiler cannot): every kept argument keeps its name or spread, the packed
+        // vararg comes last by name, and the expression nodes MOVE into their slots.
+        val kept = argList.arguments.filter { it !in psiArgs }
+        val slots = mutableListOf<String>()
+        for ((i, arg) in kept.withIndex()) {
+            val name = arg.getArgumentName()?.asName?.asString()
+            val spread = if (arg.getSpreadElement() != null) "*" else ""
+            slots.add(if (name != null) "$name = __ktox_k$i" else "${spread}__ktox_k$i")
+        }
+        slots.add("$paramName = __ktox_p")
+        val rebuilt = factory.createCallArguments("(" + slots.joinToString(", ") + ")")
+        val rebuiltArgs = rebuilt.arguments
+        for ((i, arg) in kept.withIndex()) {
+            val placeholder = (rebuiltArgs[i].getArgumentExpression() ?: return).node
+            placeholder.treeParent.replaceChild(placeholder, detachNode(arg.getArgumentExpression() ?: return))
+        }
+        val holder = (rebuiltArgs.last().getArgumentExpression() ?: return).node
+        holder.treeParent.replaceChild(holder, packed)
+        argList.node.treeParent.replaceChild(argList.node, rebuilt.node)
+    }
+
+    /** [e]'s node, taken out of its tree — to be spliced elsewhere with its stamps intact. */
+    private fun detachNode(e: KtExpression): org.jetbrains.kotlin.com.intellij.lang.ASTNode {
+        val node = e.node
+        node.treeParent.removeChild(node)
+        return node
+    }
+
+    /**
      * `speaker { … }` where `speaker` is a PROPERTY whose class declares `operator fun invoke`:
      * Kotlin defines the call as `speaker.invoke { … }`, and that is the shape the tree takes —
      * the property read then goes the qualified way every read goes (implicit receiver,
@@ -815,6 +882,7 @@ class KtoxLoweringPass(
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
                 KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
                 if (KtoxAnalysis.invokesReceiverFunctionValue(call)) call.putUserData(RECEIVER_FUNCTION_VALUE_CALL, true)
+                packLeadingVararg(call)
                 // Only a SOURCE class's implicit invoke becomes a member call: its transpiled class
                 // really has the method. A CLASSPATH owner is the typings' shape (DollarStatic
                 // behind panorama's `$`) — the native it names IS callable, and the member form

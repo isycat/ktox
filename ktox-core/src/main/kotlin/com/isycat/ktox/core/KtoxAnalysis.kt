@@ -244,6 +244,26 @@ object KtoxAnalysis {
         }
 
     /**
+     * The arguments a call supplies to a vararg parameter that is NOT the last parameter — Kotlin
+     * fills it positionally and reaches what follows by name — with that parameter's name; null
+     * for any other call. Neither target has a rest parameter anywhere but last, so the lowering
+     * packs these into one array argument ([KtoxLoweringPass.packLeadingVararg]).
+     */
+    fun leadingVarargArguments(call: KtCallExpression): Pair<String, List<org.jetbrains.kotlin.psi.ValueArgument>>? =
+        KtoxTiming.count("KtoxAnalysis.leadingVarargArguments") {
+            val context = contextOf(call) ?: return@count null
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            // A STDLIB callee is not the function that gets called (`split(vararg delimiters, ..)`
+            // lowers to the runtime's own helper, which takes them positionally).
+            if (resolved.resultingDescriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count null
+            val params = resolved.resultingDescriptor.valueParameters
+            val vararg = params.firstOrNull { it.varargElementType != null } ?: return@count null
+            if (vararg.index == params.size - 1) return@count null
+            val supplied = resolved.valueArguments[vararg] ?: return@count null
+            vararg.name.asString() to supplied.arguments
+        }
+
+    /**
      * A STDLIB callee is not the function that gets called. `s.startsWith(p)` is emitted as the
      * ktox runtime's own `ktox_startsWith(s, p)`, which has its own arity and its own parameter
      * names — so Kotlin's (`ignoreCase = false` and all) would pad an argument the target never

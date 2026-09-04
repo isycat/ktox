@@ -66,7 +66,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         // Emit LuaLS @param / @return annotations before the function declaration
         if (fileTranspiler.emitLuaLsAnnotations) {
             for (param in element.valueParameters) {
-                val paramName = if (param.isVarArg) "..." else param.name ?: "_"
+                val paramName = if (fileTranspiler.isRestParameter(element, param)) "..." else param.name ?: "_"
                 val luaType = LuaFileTranspiler.kotlinTypeToLuaLs(param.typeReference?.text)
                 writer.line("---@param $paramName $luaType")
             }

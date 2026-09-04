@@ -123,8 +123,10 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
             func.valueParameters.joinToString(", ") { param ->
                 val name = param.name ?: "_"
                 // A vararg is a REST parameter: the body reads it as the array Kotlin declares it
-                // as. Declared plain, `chooses(a, b)` bound only `a` and iterated its fields.
-                if (param.isVarArg) return@joinToString "...$name"
+                // as. Declared plain, `chooses(a, b)` bound only `a` and iterated its fields. A
+                // vararg that is not last arrives packed as one array (core packs it at every
+                // call site) — JS allows a rest parameter only last.
+                if (param.isVarArg && param === func.valueParameters.last()) return@joinToString "...$name"
                 // Transpiled like any expression — raw Kotlin text leaked suffixed literals
                 // (`0.03f`) and Kotlin-only call syntax into JS (KTOX-ISSUES #24).
                 val default = param.defaultValue?.let { " = ${expr.asExpression(it, context)}" } ?: ""

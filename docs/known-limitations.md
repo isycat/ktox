@@ -54,8 +54,9 @@ is a scalar, not the expected array/table. The output loads cleanly, so no check
 
 - **Backends:** Lua (verified); JS/C++ constructors share the shape.
 - **Workaround:** in a constructor take `items: List<Int>` (or `IntArray`) instead of `vararg`.
-- Note: a *function* vararg (`fun f(vararg xs: Int)`) called positionally is handled correctly; only
-  the constructor path and the vararg-plus-named case below are affected.
+- Note: a *function* vararg (`fun f(vararg xs: Int)`) is handled correctly, last or not (a vararg
+  followed by other parameters is packed into one array at every call site); only the constructor
+  path is affected.
 
 ### Non-literal parameter default — emitted verbatim (JS, C++)
 
@@ -73,22 +74,6 @@ JS and C++ carry a parameter default into the emitted signature as the **raw Kot
   (`if xs == nil then xs = {1, 2} end`), not raw text.
 - **Workaround:** give the parameter a default that is a literal in the target language, or always
   pass the argument explicitly.
-
-### `vararg` followed by another parameter (named-only) — argument misplaced
-
-```kotlin
-fun f(vararg xs: Int, name: String = "")
-f(1, 2, name = "n")
-```
-
-A parameter after a vararg can only be supplied by name. Argument reordering writes the positional
-vararg element into the trailing parameter's slot and then overwrites it with the named argument, so a
-vararg element is silently lost (`f(1, "n")` — the `2` is gone).
-
-- **Backends:** core argument reordering (all). In Lua the emitted `function f(..., name)` is
-  *additionally* invalid (`...` must be last) and so fails `checkLuaOutput`; JS/C++ surface only the
-  silent call-site misplacement.
-- **Workaround:** do not declare parameters after a `vararg`.
 
 ### Named arguments on a **non-Kotlin** classpath class — collapse positionally
 
