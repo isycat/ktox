@@ -22,6 +22,14 @@ does. Silent miscompile is the worst of the three.
 `Regex.replace(input) { match -> ... }` refuses to transpile (good error). A
 match-result lowering would enable it; until then callers hand-roll scanners.
 
+## Identifiers that are reserved words in the target: no escaping in either emitter
+
+A Kotlin parameter or local named `default`, `class`, `delete`, `new`... emits that identifier
+verbatim into JS (`rowId(id, default)` failed the panorama parse check); the lua twin is the
+reserved-word entry below (`or`, `then`, `end`). Neither emitter renames or brackets such
+identifiers; each target needs its own keyword set applied at every identifier render site
+(2026-09-04).
+
 ## Nested receiver blocks: an outer block's member used bare in an inner block stays bare
 
 Inside `a.apply { b.apply { label } }` where only `a` has `label`, Kotlin binds the bare name to
