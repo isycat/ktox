@@ -245,9 +245,23 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
         context: TranspilerContext,
         writer: JsWriter,
     ): Boolean {
-        if (element.receiverTypeReference == null) return false
-        val prefix = element.declaredExtensionReceiverPrefix() ?: return false
+        val receiverTypeRef = element.receiverTypeReference ?: return false
         val ctx = context as? JsFileTranspiler.JsTranspilerContext ?: return false
+        // Core's prefix, or — for a Kotlin builtin receiver, whose prefix is each language's own —
+        // the scoped name this emitter's read routing expects (JsFileTranspiler
+        // .primitiveExtensionProperties). Before, `val String.shout` fell through to a
+        // receiverless `function getShout()` reading `this`, which no read site could reach.
+        val builtinBase =
+            JsFileTranspiler
+                .resolvedReceiverBaseText(receiverTypeRef)
+                .substringBefore('<')
+                .substringBefore('?')
+                .trim()
+                .takeIf { it in com.isycat.ktox.core.KotlinMetadata.KOTLIN_BUILTIN_TYPES }
+        val prefix =
+            element.declaredExtensionReceiverPrefix()
+                ?: builtinBase?.let { JsFileTranspiler.scopedExtensionFunctionName(it, "").removeSuffix("_") }
+                ?: return false
         val body = element.getter?.bodyExpression ?: return false
         // The property's own @NativeName renames the free function's suffix — the same
         // composition core's read resolution uses, so the two cannot drift apart.

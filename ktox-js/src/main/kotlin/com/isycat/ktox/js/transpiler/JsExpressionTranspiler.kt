@@ -4222,6 +4222,18 @@ class JsExpressionTranspiler(
                     return "$enumName.__ktox_prop_$propName[$receiver]"
             }
         }
+        // An extension property on a Kotlin builtin receiver reads through its free getter
+        // (`String_N_ext_shout(s)`), the way a builtin-receiver extension FUNCTION calls do —
+        // the bare field read was `undefined` on every string. The receiver's type is the
+        // frontend's where it answers, the spelling's otherwise.
+        fileTranspiler.primitiveExtensionProperties[propName]?.let { getter ->
+            val base =
+                receiverExpr?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?')?.substringAfterLast('.')
+                    ?: receiverExpr?.let { inferredReceiverBaseType(it) }
+            if (base != null && base in com.isycat.ktox.core.KotlinMetadata.KOTLIN_BUILTIN_TYPES) {
+                return "$getter($receiver)"
+            }
+        }
         // `KClass.simpleName`: a JS class IS its constructor, so the name is `.name` — and
         // `this::class` is `this.constructor`. Unhandled, `this::class.simpleName` emitted
         // `this.simpleName`, a read of nothing (undefined; a throw under `!!`).

@@ -122,6 +122,9 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
         val params =
             func.valueParameters.joinToString(", ") { param ->
                 val name = param.name ?: "_"
+                // A vararg is a REST parameter: the body reads it as the array Kotlin declares it
+                // as. Declared plain, `chooses(a, b)` bound only `a` and iterated its fields.
+                if (param.isVarArg) return@joinToString "...$name"
                 // Transpiled like any expression — raw Kotlin text leaked suffixed literals
                 // (`0.03f`) and Kotlin-only call syntax into JS (KTOX-ISSUES #24).
                 val default = param.defaultValue?.let { " = ${expr.asExpression(it, context)}" } ?: ""

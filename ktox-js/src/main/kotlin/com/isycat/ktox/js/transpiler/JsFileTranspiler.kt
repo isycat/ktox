@@ -20,6 +20,7 @@ import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtProperty
 import kotlin.reflect.KClass
 
 /**
@@ -135,6 +136,25 @@ open class JsFileTranspiler(
     }
 
     private fun collectExtensionFunctions(): Map<String, String> = extensionFunctionRouting.first
+
+    /**
+     * Extension PROPERTIES on a Kotlin builtin receiver (`val String.shout`), name → the free
+     * getter they emit (`String_N_ext_shout`). Core names no free face for a builtin receiver —
+     * the prefix is each language's own — so the read routing is this emitter's, exactly as it
+     * is for the builtin-receiver extension FUNCTIONS above (lua: `string_shout`).
+     */
+    internal val primitiveExtensionProperties: Map<String, String> by lazy {
+        val routes = LinkedHashMap<String, String>()
+        for (prop in visibleTopLevelExtensions().filterIsInstance<KtProperty>()) {
+            val receiverTypeRef = prop.receiverTypeReference ?: continue
+            val name = prop.name ?: continue
+            if (prop.declaredNativeName() != null) continue
+            val base = resolvedReceiverBaseText(receiverTypeRef).substringBefore('<').substringBefore('?').trim()
+            if (base !in com.isycat.ktox.core.KotlinMetadata.KOTLIN_BUILTIN_TYPES) continue
+            routes[name] = scopedExtensionFunctionName(base, name)
+        }
+        routes
+    }
 
     private fun makeExpression(ownerClass: KtClassOrObject?): JsExpressionTranspiler =
         JsExpressionTranspiler(writer, ownerClass, this)
