@@ -4045,7 +4045,10 @@ class KtoxLoweringPass(
                 return qualifyBareScopeMemberCall(call)
             }
             val scopeReceiverFqn = resolution.scopeFunctionReceiverFqnAt(call, owner)
-            if (scopeReceiverFqn != null && resolution.receiverTypeDeclaresFunction(scopeReceiverFqn, source)) {
+            if (scopeReceiverFqn != null &&
+                resolution.receiverTypeDeclaresFunction(scopeReceiverFqn, source) &&
+                !frontendBoundToOwner(call, owner)
+            ) {
                 return qualifyBareScopeMemberCall(call)
             }
             // Kotlin's implicit-this inside an EXTENSION body: a bare call that binds the
@@ -4149,6 +4152,35 @@ class KtoxLoweringPass(
      * returned qualified expression re-enters the dispatch so the selector machinery renames
      * the member and each emitter rebinds `this` to its scope binding.
      */
+    /**
+     * Whether the frontend bound this bare call to the ENCLOSING class's own member (declared on
+     * [owner] or a source supertype of it) rather than to the receiver of the block it sits in.
+     * The scope leg's membership test is by NAME, and a name declared on both — a `variant`
+     * member of the module beside a `Step.variant` extension — qualified the module's call onto
+     * the block's receiver, a nil method. Kotlin's innermost-receiver rule still holds: only the
+     * frontend's own answer overrides the name.
+     */
+    private fun frontendBoundToOwner(
+        call: KtCallExpression,
+        owner: KtClassOrObject?,
+    ): Boolean {
+        if (owner == null) return false
+        val bound = call.getUserData(RESOLVED_CALLEE)?.receiverFqn ?: return false
+        val boundSimple = bound.substringBefore('<').trimEnd('?').substringAfterLast('.')
+        var cls: KtClassOrObject? = owner
+        val seen = mutableSetOf<String>()
+        while (cls != null) {
+            if (cls.name == boundSimple) return true
+            cls = cls.superTypeListEntries
+                .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                .firstNotNullOfOrNull { superName ->
+                    if (!seen.add(superName)) return@firstNotNullOfOrNull null
+                    resolution.resolveSymbols(superName).filterIsInstance<KtClassOrObject>().firstOrNull()
+                }
+        }
+        return false
+    }
+
     private fun qualifyBareScopeMemberCall(call: KtCallExpression): PsiElement {
         val skeleton = factory.createExpression("this.__ktox_c()") as KtQualifiedExpression
         val skeletonCall = skeleton.selectorExpression as KtCallExpression
