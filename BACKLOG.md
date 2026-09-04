@@ -35,5 +35,6 @@ A member FUNCTION named `or`/`then`/`end`/... emits `Row["or"] = function(self, 
 call site (`a or b`, `a.or(b)`, `a?.or(b)`) indexes it (`a["or"](a, b)`). A member PROPERTY with
 such a name (`val end: Int`) still emits `self.end` / `x.end` - a syntax error - and so do the
 accessor faces (`x:end()` for a getter-backed one) and method references (`x::end`). JS has no
-such limit. Found via roshandatingsim questkit's `infix fun or` (2026-09-03).
+such limit. A LOCAL named with a reserved word (`val end = tail`) emits `local end` — a syntax error the
+load check catches. Found via roshandatingsim questkit's `infix fun or` (2026-09-03) and its `val end` (2026-09-04).
 
