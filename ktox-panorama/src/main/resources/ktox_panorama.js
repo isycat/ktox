@@ -129,6 +129,18 @@ function ktoxGraftClass(clazz, panel) {
     var owned = {};
     var pre = Object.getOwnPropertyNames(panel);
     for (var j = 0; j < pre.length; j++) owned[pre[j]] = true;
+    // The views that grafted this panel before, by name. A re-graft by the same view whose class
+    // was evaluated again (a script reload, a second load of the file) finds every member it
+    // grafted last time under a NEW function identity: that is a re-bootstrap, not a collision -
+    // the members are replaced, quietly.
+    var grafted = panel.__ktoxGraftedBy;
+    if (grafted == null) {
+        grafted = {};
+        Object.defineProperty(panel, "__ktoxGraftedBy", { value: grafted, enumerable: false, writable: true });
+    }
+    var viewName = clazz.name || "view";
+    var regraft = grafted[viewName] === true;
+    grafted[viewName] = true;
 
     var taken = {};
     var p = clazz.prototype;
@@ -150,11 +162,13 @@ function ktoxGraftClass(clazz, panel) {
             // real ones.
             if (owned[name]) {
                 if (ktoxSameMember(panel, p, name)) continue;
-                $.Msg(
-                    "[ktox] " + (clazz.name || "view") + "." + name +
-                        " collides with a member the panel already owns; the view's own is unreachable — rename it",
-                );
-                continue;
+                if (!regraft) {
+                    $.Msg(
+                        "[ktox] " + viewName + "." + name +
+                            " collides with a member the panel already owns; the view's own is unreachable — rename it",
+                    );
+                    continue;
+                }
             }
             Object.defineProperty(panel, name, Object.getOwnPropertyDescriptor(p, name));
         }
