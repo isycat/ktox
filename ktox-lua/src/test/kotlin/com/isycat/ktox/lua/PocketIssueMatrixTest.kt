@@ -1000,6 +1000,8 @@ class PocketIssueMatrixTest {
 
     @Test
     fun `issue 58 - locals and instance members still win over a same-named companion function`() {
+        // The companion's `ping` takes a parameter: an instance member and a companion member of
+        // ONE signature share one slot on the class table, and that pair is refused loudly.
         val lua = transpileSource(
             """
             class Board(val id: Int) {
@@ -1013,7 +1015,7 @@ class PocketIssueMatrixTest {
                 }
 
                 companion object {
-                    fun ping(): Int = 0
+                    fun ping(tag: String): Int = 0
 
                     fun near(a: Int): Int = 0
                 }
@@ -3336,17 +3338,31 @@ class PocketIssueMatrixTest {
             )
         // (a) a different-arity source overload is a DIFFERENT member and vetoes nothing.
         assertContains(lua, "function Sniper:OnKill(event)", message = "#174: arity-aware origination:\n$lua")
-        assertFalse(lua.contains("Sniper:onKill"), "#174: arity mismatch must not veto the rename:\n$lua")
+        assertFalse(lua.contains("Sniper:onKill(event)"), "#174: arity mismatch must not veto the rename:\n$lua")
+        // The interface's own two-parameter default is a DIFFERENT member Sniper still has.
+        assertContains(lua, "function Sniper:onKill(attacker, weapon)", message = "#174: the source default stays:\n$lua")
         // (b) NamedBase originates `name` as a CONSTRUCTOR property; the engine accessor must not win.
         assertContains(lua, "function NamedThing:getName()", message = "#174: ctor-property origination:\n$lua")
         assertFalse(lua.contains("NamedThing:GetName"), "#174: ctor-property origination shadows the accessor:\n$lua")
-        // (c) the NEAREST level decides: the engine hook is a DIRECT supertype, the source origination
-        //     sits a level deeper behind OwnRelay.
+        // (c) the NEAREST level decides the definition: the engine hook is a DIRECT supertype, the
+        //     source origination sits a level deeper behind OwnRelay — and answers through an alias,
+        //     so a caller typed as DeepCreate still reaches the override.
         assertContains(lua, "function Mixed:OnCreated()", message = "#174: nearest level wins:\n$lua")
-        assertFalse(lua.contains("Mixed:onCreated"), "#174: a deeper source origination cannot win:\n$lua")
-        // ...and a source `override` at a nearer level relays: the walk continues to the source origin.
+        assertFalse(lua.contains("function Mixed:onCreated()"), "#174: a deeper source origination cannot win:\n$lua")
+        assertContains(
+            lua,
+            "function Mixed:onCreated(...) return self:OnCreated(...) end",
+            message = "#174: the deeper root's name forwards to the definition:\n$lua",
+        )
+        // ...and a source `override` at a nearer level relays: the walk continues to the source origin,
+        // which names the definition; the engine hook it also overrides forwards to it.
         assertContains(lua, "function Relayer:onKill(event)", message = "#174: source override is a relay:\n$lua")
-        assertFalse(lua.contains("Relayer:OnKill"), "#174: relayed source origination still shadows:\n$lua")
+        assertFalse(lua.contains("function Relayer:OnKill(event)"), "#174: relayed source origination still shadows:\n$lua")
+        assertContains(
+            lua,
+            "function Relayer:OnKill(...) return self:onKill(...) end",
+            message = "#174: the engine hook reaches the relayed override:\n$lua",
+        )
     }
 
     @Test

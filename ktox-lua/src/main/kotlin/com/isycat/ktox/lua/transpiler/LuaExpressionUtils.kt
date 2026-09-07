@@ -102,6 +102,10 @@ fun emitInterfaceDefaultMembers(
                 else -> writer.line("return ${ifaceExpr.asExpression(body, ifaceContext)}")
             }
             writer.endBlock()
+            // A default whose roots emit under different names answers to every one of them.
+            for (alias in member.aliases) {
+                writer.line("function $name:$alias(...) return ${luaMethodCall("self", member.emittedName, "...")} end")
+            }
             writer.line()
         }
     }

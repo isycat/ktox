@@ -84,6 +84,89 @@ class OverloadCollisionTest {
     }
 
     @Test
+    fun `operator overloads that would take a suffix are rejected loudly`() {
+        val ex =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    class V(val n: Int) {
+                        operator fun plus(o: V): V = V(n + o.n)
+
+                        operator fun plus(d: Int): V = V(n + d)
+                    }
+
+                    fun use(): Int = (V(1) + V(2) + 3).n
+                    """,
+                )
+            }
+        assertContains(ex.message ?: "", "operator 'plus'")
+    }
+
+    @Test
+    fun `a binding among bodied overloads is rejected loudly`() {
+        val ex =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    import com.isycat.ktox.annotations.externalSource
+
+                    class Engine {
+                        fun go(x: Int): Int = externalSource()
+
+                        fun go(s: String): Int = 1
+                    }
+
+                    fun use(): Int = Engine().go(1) + Engine().go("s")
+                    """,
+                )
+            }
+        assertContains(ex.message ?: "", "binds an engine member")
+    }
+
+    @Test
+    fun `two inherited roots sharing one emitted name are rejected loudly`() {
+        val ex =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    interface Left {
+                        fun f(x: Int): String = "left"
+                    }
+
+                    interface Right {
+                        fun f(s: String): String = "right"
+                    }
+
+                    class Both : Left, Right
+
+                    fun use(): String = Both().f(1) + Both().f("s")
+                    """,
+                )
+            }
+        assertContains(ex.message ?: "", "two different members under one name")
+        assertContains(ex.message ?: "", "'f'")
+    }
+
+    @Test
+    fun `delegating an overloaded member by is rejected loudly`() {
+        val ex =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    interface I {
+                        fun f(x: Int): String
+
+                        fun f(s: String): String
+                    }
+
+                    class W(d: I) : I by d
+                    """,
+                )
+            }
+        assertContains(ex.message ?: "", "is overloaded")
+    }
+
+    @Test
     fun `extern overloads with distinct NativeNames stay supported`() {
         val lua =
             transpileSource(

@@ -58,6 +58,10 @@ fun emitInterfaceDefaults(
             else -> writer.line("return ${bodyExpr.asExpression(body, bodyContext)};")
         }
         writer.endBlock(separator)
+        // A default whose roots emit under different names answers to every one of them.
+        for (alias in member.aliases) {
+            writer.line("$alias(..._args) { return this.${member.emittedName}(..._args); }$separator")
+        }
     }
     emitAbstractPropertyAccessors(cls, context, objectLiteralStyle)
 }

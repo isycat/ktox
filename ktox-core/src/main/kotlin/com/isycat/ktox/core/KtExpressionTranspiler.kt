@@ -2768,6 +2768,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         val name = e.callableReference.getReferencedName()
+        // The lowering may have renamed the leaf to the member's emitted name; WHAT the reference
+        // names (a member, an object's static, a top-level function) is a question about the
+        // source name, the way a call's classification keys on [KtCallExpression.sourceCalleeName].
+        val sourceName = e.getUserData(KtoxLoweringPass.SOURCE_CALLEE_NAME) ?: name
         val receiver = e.receiverExpression
         return if (receiver != null) {
             val recvName = (receiver as? KtNameReferenceExpression)?.getReferencedName()
@@ -2805,17 +2809,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     transpileExplicitReceiverCallableReference(e, asExpression(receiver, context), name, context)
             }
         } else {
-            when (val kind = resolveCallableReferenceKind(name)) {
-                is CallableReferenceKind.TopLevel -> kind.name
+            when (val kind = resolveCallableReferenceKind(sourceName)) {
+                is CallableReferenceKind.TopLevel -> name
                 is CallableReferenceKind.ObjectMember ->
                     if (kind.isCompanion) {
                         // Companion members are statics — the detached qualified form is safe.
-                        "${kind.ownerName}.${kind.name}"
+                        "${kind.ownerName}.$name"
                     } else {
-                        transpileObjectMemberCallableReference(e, kind.ownerName, kind.name, context)
+                        transpileObjectMemberCallableReference(e, kind.ownerName, name, context)
                     }
                 is CallableReferenceKind.InstanceMethod ->
-                    transpileBoundCallableReference(e, kind.name, context)
+                    transpileBoundCallableReference(e, name, context)
             }
         }
     }

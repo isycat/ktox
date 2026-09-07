@@ -42,6 +42,17 @@ data class ResolvedCallee(
     val receiverFqn: String? = null,
     /** The SOURCE declaration the frontend bound, when it is one; null for a classpath callee. */
     val declaration: org.jetbrains.kotlin.psi.KtNamedFunction? = null,
+    /**
+     * The name(s) the bound MEMBER emits under, from its descriptor — source or classpath alike
+     * ([KtoxAnalysis.memberEmissionOf]); null for a callee that is not a class member.
+     */
+    val memberEmission: MemberEmission? = null,
+    /**
+     * The table a STATIC callee is called on — the class whose companion declares it, or the
+     * object itself ([KtoxAnalysis.staticOwnerOf]); null for anything else. A bare call to one
+     * is qualified onto it.
+     */
+    val staticOwner: StaticOwner? = null,
 )
 
 /**

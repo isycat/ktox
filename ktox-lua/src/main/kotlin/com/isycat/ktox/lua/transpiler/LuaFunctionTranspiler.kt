@@ -15,6 +15,24 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
  */
 object LuaFunctionTranspiler : KtFunctionTranspiler {
     /**
+     * A further name a member answers to — `function C:f(...) return self:f_Int(...) end` — in the
+     * table its definition sits in, colon or dot as that definition is.
+     */
+    override fun transpileMemberAlias(
+        element: KtNamedFunction,
+        name: String,
+        alias: String,
+        context: TranspilerContext,
+    ) {
+        val owner = context.expressionTranspiler.getOwnerClass() ?: return
+        val ownerName = owner.declaredNativeName() ?: owner.name ?: return
+        val objectOwner = element.parent?.parent as? KtObjectDeclaration
+        val isStatic = objectOwner != null && (objectOwner.isCompanion() || objectOwner.superTypeListEntries.isEmpty())
+        val forward = if (isStatic) "$ownerName.$name(...)" else luaMethodCall("self", name, "...")
+        context.writer.line("${luaMethodHeader(ownerName, if (isStatic) "." else ":", alias, "...")} return $forward end")
+    }
+
+    /**
      * Transpiles a named function.
      * Example: `fun foo() { ... }` -> `function foo() ... end`
      *

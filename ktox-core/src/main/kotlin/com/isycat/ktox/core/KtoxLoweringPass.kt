@@ -384,13 +384,22 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.callExtensionOverloadSuffix")
 
         /**
-         * Stamped on an `override` MEMBER function: the overload suffix of the declaration it
-         * overrides (empty when that declaration has none), the frontend's answer recorded while
-         * the declaration is still a node analysis can be asked about. A non-override's suffix is a
-         * fact about its own class body and needs no stamp — see [memberOverloadSuffix].
+         * Stamped on every MEMBER function: the name(s) it emits under, as the frontend's
+         * descriptor answers ([KtoxAnalysis.memberEmissionOf]) — recorded in the pre-pass, while
+         * the declaration is still a node analysis can be asked about. Every reader of a member's
+         * emitted name takes this stamp ([KtNamedFunction.memberEmission]).
          */
-        val DECLARED_MEMBER_OVERLOAD_SUFFIX: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
-            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredMemberOverloadSuffix")
+        val DECLARED_MEMBER_EMISSION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<MemberEmission> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredMemberEmission")
+
+        /**
+         * Stamped on every class and object: the emission of each member it INHERITS without
+         * declaring, keyed by the source declaration it resolves to
+         * ([KtoxAnalysis.inheritedMemberEmissions]) — what an interface default is materialized
+         * under. Recorded in the same pre-pass, for the same reason.
+         */
+        val INHERITED_MEMBER_EMISSIONS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Map<KtNamedFunction, MemberEmission>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.inheritedMemberEmissions")
 
         /**
          * CLASSIFICATION tag: this bare call's callee is a LOCAL VARIABLE holding a value (a function
@@ -754,6 +763,7 @@ class KtoxLoweringPass(
         }
         rejectNonLocalReturns(file)
         stampResolvedTargets(file)
+        stampMemberEmissions(file)
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
         // the synthesized lambda's arity and receiver type, and it can only be asked about the
         // pristine reference node.
@@ -934,6 +944,7 @@ class KtoxLoweringPass(
             file
                 .collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableReferenceExpression>()
                 .forEach { ref ->
+                    KtoxAnalysis.resolvedReferenceCallee(ref)?.let { ref.putUserData(RESOLVED_CALLEE, it) }
                     KtoxAnalysis
                         .extensionReceiverFqnOfReference(ref)
                         ?.let { ref.putUserData(REFERENCE_EXTENSION_RECEIVER, it) }
@@ -2084,9 +2095,6 @@ class KtoxLoweringPass(
                 stampExtensionReceiver(node as org.jetbrains.kotlin.psi.KtCallableDeclaration)
             }
         }
-        if (node is KtNamedFunction) {
-            KtoxTiming.count("lower.stampMemberOverloadSuffix") { stampMemberOverloadSuffix(node) }
-        }
         if (node is KtNamedDeclaration) {
             KtoxTiming.count("lower.stampDeclaredNatives") { stampDeclaredNatives(node) }
         }
@@ -2205,16 +2213,22 @@ class KtoxLoweringPass(
         e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression,
         owner: KtClassOrObject?,
     ) {
-        val receiver = e.receiverExpression ?: return
         // The frontend bound this reference to an EXTENSION, not a member — the receiver-scoped
         // member lookup below would hand back a same-named MEMBER's `@NativeName`, and the emitters
         // key their extension routing on the KOTLIN name anyway (#213).
         if (e.getUserData(REFERENCE_EXTENSION_RECEIVER) != null) return
         val source = e.callableReference.getReferencedName()
-        val final = resolution.resolveCallNativeName(source, receiver, null, owner) ?: return
+        // The frontend's member first, on every spelling: a reference expands to a call of the
+        // member's emitted name (`function(...) return v:f_Int(...) end`), and a bare `::f` binds
+        // the implicit receiver the same way `v::f` binds its explicit one.
+        val final =
+            frontendMemberName(e.getUserData(RESOLVED_CALLEE))
+                ?: e.receiverExpression?.let { receiver -> resolution.resolveCallNativeName(source, receiver, null, owner) }
+                ?: return
         if (final == source) return
         // Accessor/call-form results (`GetX()`) can't be a reference's identifier leaf.
         if (final.any { it == '.' || it == '(' || it == ')' }) return
+        e.putUserData(SOURCE_CALLEE_NAME, source)
         e.callableReference.replace(factory.createSimpleName(final))
     }
 
@@ -3347,33 +3361,70 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Stamps an `override` member with the overload suffix of the declaration it overrides
-     * ([KtoxAnalysis.overriddenSourceRoot]) — empty included — so every later reader takes the
-     * frontend's answer off the tree instead of asking analysis about a lowered node.
+     * Records the frontend's emission of every MEMBER function ([DECLARED_MEMBER_EMISSION]) and
+     * every class's inherited members ([INHERITED_MEMBER_EMISSIONS]) in [file] — a PRE-pass, like
+     * [stampResolvedTargets], because a lowered declaration is no longer a node analysis can be
+     * asked about — and refuses, loudly, the shapes no emitted name can carry:
+     *  - an `operator` function that would take an overload suffix: its call sites are operator
+     *    TOKENS (`a + b`, `x[i]`, `f(x)` through `__call`), which carry no name to route;
+     *  - an unannotated `externalSource()` binding that would take a suffix: it emits no
+     *    definition, and the engine's member keeps the engine's name;
+     *  - two DIFFERENT members of one class emitting one name — members inherited from two
+     *    supertypes, each uncontested where it is declared, sharing one slot here.
      */
-    private fun stampMemberOverloadSuffix(decl: KtNamedFunction) {
-        if (!decl.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) return
-        if (decl.getUserData(DECLARED_MEMBER_OVERLOAD_SUFFIX) != null) return
-        decl.putUserData(DECLARED_MEMBER_OVERLOAD_SUFFIX, decl.memberOverloadSuffix())
+    private fun stampMemberEmissions(file: KtFile) {
+        KtoxTiming.count("lower.stampMemberEmissions") {
+            for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
+                if (function.parent !is org.jetbrains.kotlin.psi.KtClassBody) continue
+                val emission = KtoxAnalysis.memberEmission(function) ?: continue
+                function.putUserData(DECLARED_MEMBER_EMISSION, emission)
+                if (emission.suffix.isEmpty()) continue
+                if (function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD)) {
+                    throw KtoxUnsupportedException(
+                        "ktox: operator '${function.name}' in '${function.containingClassOrObject?.name}' " +
+                            "(${file.name}) is one of several overloads and would emit as '${emission.name}', " +
+                            "but its call sites are operator tokens, which carry no name to route. Give the " +
+                            "overloads one signature or distinct names (line ${function.kotlinLine()}).",
+                    )
+                }
+                if (function.isExternalBinding()) {
+                    throw KtoxUnsupportedException(
+                        "ktox: '${function.name}' in '${function.containingClassOrObject?.name}' (${file.name}) " +
+                            "binds an engine member and emits no definition, yet it is one of several overloads " +
+                            "and would be called as '${emission.name}' — a name the engine does not have. " +
+                            "Declare engine overloads on an extern (@NativeName) type, or give them distinct " +
+                            "@NativeName values (line ${function.kotlinLine()}).",
+                    )
+                }
+            }
+            for (cls in file.collectDescendantsOfType<KtClassOrObject>()) {
+                cls.putUserData(INHERITED_MEMBER_EMISSIONS, KtoxAnalysis.inheritedMemberEmissions(cls))
+                KtoxAnalysis.memberEmissionCollisionOf(cls)?.let { collision ->
+                    throw KtoxUnsupportedException(
+                        "ktox: '${cls.name ?: "object"}' (${file.name}) would emit two different members under " +
+                            "one name — $collision. Every target has one slot per name, so one of them would " +
+                            "silently answer both. Override the pair explicitly under distinct names " +
+                            "(line ${cls.kotlinLine()}).",
+                    )
+                }
+            }
+        }
     }
 
     /**
-     * The emitted name of the SOURCE MEMBER the frontend bound a call to, when that member has
-     * same-named siblings in its class body or carries an overload suffix — the one question the
-     * by-name resolution cannot answer: it took whichever same-named member the index yielded (or
-     * the argument matcher liked) and shipped THAT sibling's `@NativeName` on a call the frontend
-     * had bound to another. Null for every other call, which keeps its name-keyed route.
+     * The emitted name of the MEMBER the frontend bound a call to, when the by-name route cannot
+     * be trusted with it: the member's Kotlin name is shared in its slot space (a by-name pick
+     * took whichever same-named member the index yielded, or the argument matcher liked, and
+     * shipped THAT sibling's `@NativeName`), or the member emits under another name than its
+     * Kotlin one. Null for every other call, which keeps its name-keyed route.
      *
-     * Read ahead of [KtoxResolution.resolveCallNativeName] on every call face — dotted, bare and
-     * named infix. The name is [emittedFunctionName]'s, so the declaration cannot emit another.
+     * Read ahead of [KtoxResolution.resolveCallNativeName] on every call face — dotted, bare,
+     * named infix and callable reference. The name is the descriptor's ([MemberEmission]), the
+     * same the declaration emits under, for a source callee and a classpath one alike.
      */
     private fun frontendMemberName(callee: ResolvedCallee?): String? {
-        val decl = callee?.takeIf { !it.isExtension }?.declaration ?: return null
-        if (decl.receiverTypeReference != null) return null
-        val body = decl.parent as? org.jetbrains.kotlin.psi.KtClassBody ?: return null
-        val overloaded = body.declarations.any { it is KtNamedFunction && it !== decl && it.name == decl.name }
-        if (!overloaded && decl.memberOverloadSuffix().isEmpty()) return null
-        return decl.emittedFunctionName(sourceClassResolver)
+        val emission = callee?.takeIf { !it.isExtension }?.memberEmission ?: return null
+        return emission.name.takeIf { emission.routesByFrontend }
     }
 
     /**
@@ -4146,13 +4197,26 @@ class KtoxLoweringPass(
                 source -> null
                 else -> frontendFinal
             }
-        // A renamed COMPANION member is still the companion's: the bare rename alone would ship an
-        // unqualified global (nil in both targets), so the dotted target takes it first.
-        if (frontendFinal != null && final != null) {
-            companionCalleeTarget(call, source, owner)?.let { dotted ->
-                call.putUserData(SOURCE_CALLEE_NAME, source)
-                call.putUserData(DOTTED_NATIVE_CALLEE, dotted)
-                return null
+        // A STATIC member the frontend routes is still its table's: the bare rename alone would
+        // ship an unqualified global (nil in both targets), so the dotted target takes it first —
+        // onto the class whose companion declares it, or the object itself, as the descriptor
+        // says. An INSTANCE-LIKE object's member dispatches colon, which no dotted stamp can
+        // carry: inside the object the emitter qualifies the renamed callee itself; from outside
+        // (a member import) the shape is refused, as it is for the un-renamed call.
+        if (frontendFinal != null) {
+            call.getUserData(RESOLVED_CALLEE)?.staticOwner?.let { staticOwner ->
+                if (!staticOwner.instanceLike) {
+                    call.putUserData(SOURCE_CALLEE_NAME, source)
+                    call.putUserData(DOTTED_NATIVE_CALLEE, "${staticOwner.name}.$frontendFinal")
+                    return null
+                }
+                if ((owner as? KtObjectDeclaration)?.name != staticOwner.name) {
+                    throw KtoxUnsupportedException(
+                        "ktox: bare call '$source' via member-import of INSTANCE-LIKE object '${staticOwner.name}' " +
+                            "(${call.containingKtFile.name}) — colon dispatch cannot ride the dotted callee " +
+                            "stamp; call it qualified (${staticOwner.name}.$source(...)) instead.",
+                    )
+                }
             }
         }
         if (final == null) {
@@ -4368,6 +4432,13 @@ class KtoxLoweringPass(
             }
         }
 
+        // The frontend's own binding first: it already chose between an instance member, a
+        // companion member and an overload of either, and names the class whose companion
+        // declares the callee. The walk below is the answer for an un-analyzed tree only.
+        call.getUserData(RESOLVED_CALLEE)?.let { callee ->
+            val staticOwner = callee.staticOwner?.takeIf { it.isCompanion } ?: return null
+            return "${staticOwner.name}.${callee.memberEmission?.name ?: source}"
+        }
         // Every enclosing class (a nested class sees its outers' companions too), each walked
         // up its SOURCE supertype chain — a base class's companion members are in scope for
         // subclasses and are emitted on the BASE class's table.

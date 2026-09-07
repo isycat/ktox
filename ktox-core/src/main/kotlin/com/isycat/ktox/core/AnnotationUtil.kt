@@ -1086,15 +1086,22 @@ fun org.jetbrains.kotlin.psi.KtNamedFunction.findEmittedNameCollision(
                 // Same RECEIVER scope: an extension `fun Foo.reset()` and a plain `fun reset()`
                 // emit into different scopes.
                 (other.receiverTypeReference?.text == receiverTypeReference?.text) &&
-                (
-                    other.declaredExtensionFreeName()
-                        ?: (
-                            (other.declaredNativeName() ?: other.name).orEmpty() +
-                                other.declaredExtensionOverloadSuffix() +
-                                other.memberOverloadSuffix()
-                        )
-                ) == emittedName
+                emittedName in other.emittedNames()
         }
+}
+
+/**
+ * Every name a sibling declaration takes in its scope: an extension's free face, else a
+ * member's frontend emission and aliases ([KtNamedFunction.memberEmission]), else the
+ * annotation chain's plain name.
+ */
+private fun org.jetbrains.kotlin.psi.KtNamedFunction.emittedNames(): List<String> {
+    declaredExtensionFreeName()?.let { return listOf(it) }
+    if (receiverTypeReference != null) {
+        return listOf((declaredNativeName() ?: name).orEmpty() + declaredExtensionOverloadSuffix())
+    }
+    val emission = memberEmission() ?: return listOf((declaredNativeName() ?: name).orEmpty())
+    return listOf(emission.name) + emission.aliases
 }
 
 /**

@@ -1,5 +1,8 @@
 package com.isycat.ktox.core
 
+import org.jetbrains.kotlin.builtins.getReceiverTypeFromFunctionType
+import org.jetbrains.kotlin.builtins.getValueParameterTypesFromFunctionType
+import org.jetbrains.kotlin.builtins.isBuiltinFunctionalType
 import org.jetbrains.kotlin.com.intellij.openapi.project.Project
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtElement
@@ -269,7 +272,8 @@ object KtoxAnalysis {
      * names — so Kotlin's (`ignoreCase = false` and all) would pad an argument the target never
      * had. Overload ambiguity is a USER-code problem; leave the mappings alone.
      */
-    private fun calleeOf(descriptor: org.jetbrains.kotlin.descriptors.CallableDescriptor): ResolvedCallee? {
+    private fun calleeOf(callee: org.jetbrains.kotlin.descriptors.CallableDescriptor): ResolvedCallee? {
+        val descriptor = unwrapImportedFromObject(callee)
         if (descriptor.fqNameSafe.asString().startsWith("kotlin.")) return null
         val extensionReceiver = descriptor.extensionReceiverParameter
         return ResolvedCallee(
@@ -289,8 +293,57 @@ object KtoxAnalysis {
             declaration =
                 org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor)
                     as? org.jetbrains.kotlin.psi.KtNamedFunction,
+            memberEmission =
+                (descriptor as? org.jetbrains.kotlin.descriptors.FunctionDescriptor)?.let { memberEmissionOf(it) },
+            staticOwner = staticOwnerOf(descriptor),
         )
     }
+
+    /**
+     * A member imported by name from an object (`import Util.removeThing`) reaches the frontend
+     * as a wrapper that presents it as a top-level function; the member it wraps is the
+     * declaration the object's scope holds.
+     */
+    private fun unwrapImportedFromObject(
+        descriptor: org.jetbrains.kotlin.descriptors.CallableDescriptor,
+    ): org.jetbrains.kotlin.descriptors.CallableDescriptor =
+        (descriptor as? org.jetbrains.kotlin.resolve.ImportedFromObjectCallableDescriptor<*>)?.callableFromObject
+            ?: descriptor
+
+    /**
+     * The table a STATIC member's call is qualified onto: the class whose COMPANION declares
+     * [descriptor], or the named OBJECT that declares it — null for an instance member, a
+     * top-level function, or an anonymous object's member.
+     */
+    private fun staticOwnerOf(descriptor: org.jetbrains.kotlin.descriptors.CallableDescriptor): StaticOwner? {
+        val owner =
+            descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor ?: return null
+        if (owner.isCompanionObject) {
+            val outer = owner.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor ?: return null
+            return StaticOwner(outer.name.asString(), isCompanion = true, instanceLike = false)
+        }
+        if (owner.kind != org.jetbrains.kotlin.descriptors.ClassKind.OBJECT || owner.name.isSpecial) return null
+        // An object that extends something is an INSTANCE of it (#152): its members dispatch colon.
+        val instanceLike =
+            owner.typeConstructor.supertypes.any { !org.jetbrains.kotlin.builtins.KotlinBuiltIns.isAnyOrNullableAny(it) }
+        return StaticOwner(owner.name.asString(), isCompanion = false, instanceLike = instanceLike)
+    }
+
+    /**
+     * The frontend's callee of a `::` REFERENCE — a bound `recv::member`, a bare `::member` — by
+     * [resolvedCallee]'s rule, functions only: a property reference is an accessor, not a call.
+     */
+    fun resolvedReferenceCallee(e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression): ResolvedCallee? =
+        KtoxTiming.count("KtoxAnalysis.resolvedReferenceCallee") {
+            val context = contextOf(e) ?: return@count null
+            val descriptor =
+                e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                    ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
+                        as? org.jetbrains.kotlin.descriptors.FunctionDescriptor
+                    ?: return@count null
+            if (descriptor !is org.jetbrains.kotlin.descriptors.FunctionDescriptor) return@count null
+            calleeOf(descriptor)
+        }
 
     /**
      * The EXTENSION RECEIVER TYPE of a bound `recv::member` callable reference, as a base FQN with
@@ -318,53 +371,362 @@ object KtoxAnalysis {
         }
 
     /**
-     * The ROOT declaration an `override` member overrides — the one with no `override` of its
-     * own, reached through the frontend's overridden-descriptor chain — when that root is a
-     * SOURCE function; null for a non-override, a root on the classpath, or no analysis.
+     * The name(s) a class MEMBER function is emitted and called under, from the frontend's
+     * descriptor alone — null for anything that is not a plain member (a top-level or local
+     * function, a constructor, a member with a receiver of its own).
      *
-     * Which overloads a member has is a fact about the class that DECLARES it, so an override
-     * emits under the root's name: the base's call sites reach the override only there. A
-     * by-name walk of the supertype list cannot pair an override with its root among overloads
-     * (`f(Int)` beside `f(String)`); the frontend already has.
+     * ONE rule for every side: the declaration emitter, every call face (dotted, bare, named
+     * infix, callable reference, the companion face), an interface default copied into an
+     * implementor, and a consumer whose callee exists on the classpath only (a library module the
+     * consumer compiles against, with no source declaration to hand back). A library and its
+     * consumer agree because both read the same descriptor facts:
+     *  - an OVERRIDE emits under its ROOTS' names — the declarations with no `override` of their
+     *    own, reached through the overridden-descriptor chain. Which overloads a member has is a
+     *    fact about the class that DECLARES it, so the base's call sites reach the override only
+     *    there. Roots that emit under different names (`interface A { f(Int); f(String) }` beside
+     *    `interface B { f(Int) }`) give the override ALIASES: the emitters define every name;
+     *  - a ROOT's name is its `@NativeName`, else its Kotlin name, plus its parameter types
+     *    ([parameterSuffixOf]) when another function of the same emitted base shares its SLOT
+     *    SPACE — the declaring class's member scope, inherited members included, and its
+     *    companion's (a companion's statics land on the class table beside the instance methods).
+     *    Only a member whose name is its own is suffixed ([namesItself]): an `external` binding,
+     *    a member of an extern (definition-suppressed) type, a literal-replaced function and a
+     *    `@NativeName` member short of NORMAL keep the engine's name — and still occupy the slot
+     *    they name;
+     *  - [MemberEmission.overloaded] says whether the Kotlin name is shared in that slot space —
+     *    the case where a by-name callee pick is wrong and the frontend's answer must route.
      */
-    fun overriddenSourceRoot(function: org.jetbrains.kotlin.psi.KtNamedFunction): org.jetbrains.kotlin.psi.KtNamedFunction? =
-        KtoxTiming.count("KtoxAnalysis.overriddenSourceRoot") {
-            if (!function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) return@count null
-            // A declaration the LOWERING wrote (a delegation forwarder) was never analyzed: the
-            // lazy resolver has no descriptor for it and says so by throwing, not by answering null.
-            if (function.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true) return@count null
-            val context = contextOf(function) ?: return@count null
+    fun memberEmissionOf(callee: org.jetbrains.kotlin.descriptors.FunctionDescriptor): MemberEmission? =
+        KtoxTiming.count("KtoxAnalysis.memberEmissionOf") {
             val descriptor =
+                unwrapImportedFromObject(callee) as? org.jetbrains.kotlin.descriptors.FunctionDescriptor ?: return@count null
+            if (descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor) return@count null
+            if (descriptor.extensionReceiverParameter != null) return@count null
+            val original = descriptor.original
+            if (original.containingDeclaration !is org.jetbrains.kotlin.descriptors.ClassDescriptor) return@count null
+            val real = org.jetbrains.kotlin.resolve.DescriptorUtils.unwrapFakeOverride(original)
+            val realOwner =
+                real.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor ?: return@count null
+            val rootNames = rootsOf(original).map { rootEmissionOf(it) }
+            // An override that names ITSELF (`@NativeName("FindEngine") override fun find`) is that
+            // name — a binding nearer the receiver's type than the root's — and its roots' names
+            // are the aliases the base's call sites reach it through.
+            val ownName = if (real.overriddenDescriptors.isEmpty()) null else nativeNameOf(real)
+            val primary = if (ownName != null) ownName to "" else rootNames.first()
+            val furtherRoots = if (ownName != null) rootNames else rootNames.drop(1)
+            val kotlinName = original.name.asString()
+            MemberEmission(
+                kotlinName = kotlinName,
+                name = primary.first,
+                suffix = primary.second,
+                aliases = furtherRoots.map { it.first }.distinct().filter { it != primary.first },
+                overloaded =
+                    slotSpaceOf(realOwner).any { slot ->
+                        slot.original !== real.original && slot.name.asString() == kotlinName
+                    },
+            )
+        }
+
+    /**
+     * [memberEmissionOf] for a SOURCE declaration — null for a non-member, a declaration the
+     * lowering synthesized (never analyzed), or no analysis.
+     */
+    fun memberEmission(function: org.jetbrains.kotlin.psi.KtNamedFunction): MemberEmission? =
+        KtoxTiming.count("KtoxAnalysis.memberEmission") {
+            if (function.receiverTypeReference != null) return@count null
+            if (function.parent !is org.jetbrains.kotlin.psi.KtClassBody) return@count null
+            memberEmissionOf(functionDescriptorOf(function) ?: return@count null)
+        }
+
+    /**
+     * The emission of every member [cls] INHERITS without declaring (the frontend's fake
+     * overrides), keyed by the SOURCE declaration each one resolves to — the interface default an
+     * implementor has to materialize under exactly the name and aliases its own member carries,
+     * roots in every supertype included. Empty without analysis.
+     */
+    fun inheritedMemberEmissions(
+        cls: org.jetbrains.kotlin.psi.KtClassOrObject,
+    ): Map<org.jetbrains.kotlin.psi.KtNamedFunction, MemberEmission> =
+        KtoxTiming.count("KtoxAnalysis.inheritedMemberEmissions") {
+            if (cls.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true) return@count emptyMap()
+            val context = contextOf(cls) ?: return@count emptyMap()
+            val classDescriptor =
                 try {
-                    context[BindingContext.FUNCTION, function]
+                    context[BindingContext.CLASS, cls]
+                } catch (e: org.jetbrains.kotlin.resolve.lazy.NoDescriptorForDeclarationException) {
+                    null
+                } ?: return@count emptyMap()
+            val result = java.util.IdentityHashMap<org.jetbrains.kotlin.psi.KtNamedFunction, MemberEmission>()
+            for (member in memberFunctionsOf(classDescriptor)) {
+                if (member.kind != org.jetbrains.kotlin.descriptors.CallableMemberDescriptor.Kind.FAKE_OVERRIDE) continue
+                val real = org.jetbrains.kotlin.resolve.DescriptorUtils.unwrapFakeOverride(member)
+                val declaration =
+                    org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(real.original)
+                        as? org.jetbrains.kotlin.psi.KtNamedFunction ?: continue
+                memberEmissionOf(member)?.let { result[declaration] = it }
+            }
+            result
+        }
+
+    /**
+     * Two DIFFERENT members of [cls] that emit one name — each a root uncontested where it is
+     * declared, brought together by [cls]'s supertypes (`interface A { fun f(x: Int) }` beside
+     * `interface B { fun f(s: String) }`), or an alias of one landing on another's name — described
+     * for the refusal, or null when every name is one member's. Any's members are one member
+     * wherever they appear.
+     */
+    fun memberEmissionCollisionOf(cls: org.jetbrains.kotlin.psi.KtClassOrObject): String? =
+        KtoxTiming.count("KtoxAnalysis.memberEmissionCollisionOf") {
+            if (cls.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true) return@count null
+            val context = contextOf(cls) ?: return@count null
+            val classDescriptor =
+                try {
+                    context[BindingContext.CLASS, cls]
                 } catch (e: org.jetbrains.kotlin.resolve.lazy.NoDescriptorForDeclarationException) {
                     null
                 } ?: return@count null
-            // Level order over every overridden descriptor: the first root that maps back to a
-            // source declaration answers, whichever supertype-list position it sits at.
-            var frontier: List<org.jetbrains.kotlin.descriptors.FunctionDescriptor> = listOf(descriptor)
-            var depth = 0
-            while (frontier.isNotEmpty() && depth < MAX_OVERRIDE_WALK) {
-                val next = mutableListOf<org.jetbrains.kotlin.descriptors.FunctionDescriptor>()
-                for (candidate in frontier) {
-                    val overridden = candidate.overriddenDescriptors
-                    if (overridden.isEmpty()) {
-                        if (candidate === descriptor) continue
-                        val declaration =
-                            org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(candidate.original)
-                                as? org.jetbrains.kotlin.psi.KtNamedFunction
-                        if (declaration != null && declaration !== function) return@count declaration
-                    } else {
-                        next += overridden
-                    }
+            val owners = java.util.HashMap<String, org.jetbrains.kotlin.descriptors.CallableMemberDescriptor>()
+            for (slot in slotSpaceOf(classDescriptor)) {
+                val real = org.jetbrains.kotlin.resolve.DescriptorUtils.unwrapFakeOverride(slot).original
+                // Bindings name the engine's members: two of them under one name are one engine
+                // function, and a member beside a binding is either suffixed (a contested root)
+                // or an override of it (a definition is what an override means). Two definitions
+                // under one native name are the declaration emitter's loud refusal.
+                if (!namesItself(real)) continue
+                val rootOwner = primaryRootOf(real).containingDeclaration
+                if (rootOwner.fqNameSafe.asString() == "kotlin.Any") continue
+                val emission = memberEmissionOf(slot) ?: continue
+                for (name in listOf(emission.name) + emission.aliases) {
+                    val other = owners.putIfAbsent(name, real) ?: continue
+                    if (other === real) continue
+                    return@count "'$name' is ${describe(other)} and ${describe(real)}"
                 }
-                frontier = next
-                depth++
             }
             null
         }
 
+    private fun describe(descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor): String =
+        "`${org.jetbrains.kotlin.renderer.DescriptorRenderer.SHORT_NAMES_IN_TYPES.render(descriptor)}` " +
+            "from ${descriptor.containingDeclaration.name.asString()}"
+
+    private fun functionDescriptorOf(
+        function: org.jetbrains.kotlin.psi.KtNamedFunction,
+    ): org.jetbrains.kotlin.descriptors.FunctionDescriptor? {
+        // A declaration the LOWERING wrote (a delegation forwarder) was never analyzed: the lazy
+        // resolver has no descriptor for it and says so by throwing, not by answering null.
+        if (function.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true) return null
+        val context = contextOf(function) ?: return null
+        return try {
+            context[BindingContext.FUNCTION, function]
+        } catch (e: org.jetbrains.kotlin.resolve.lazy.NoDescriptorForDeclarationException) {
+            null
+        }
+    }
+
+    /**
+     * The first of [rootsOf] — the root that names an override — without the walk's bookkeeping,
+     * for the slot scans that ask it of every member of a class.
+     */
+    private fun primaryRootOf(
+        descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor,
+    ): org.jetbrains.kotlin.descriptors.CallableMemberDescriptor {
+        var frontier: List<org.jetbrains.kotlin.descriptors.CallableMemberDescriptor> = listOf(descriptor.original)
+        var depth = 0
+        while (depth < MAX_OVERRIDE_WALK) {
+            val next = ArrayList<org.jetbrains.kotlin.descriptors.CallableMemberDescriptor>()
+            for (candidate in frontier) {
+                val overridden = candidate.overriddenDescriptors
+                if (overridden.isEmpty()) return candidate
+                for (parent in overridden) next += parent.original
+            }
+            frontier = next
+            depth++
+        }
+        return descriptor.original
+    }
+
+    /**
+     * The declarations with no `override` of their own that [descriptor] ultimately overrides, in
+     * level order over the overridden-descriptor chain — [descriptor] itself when it overrides
+     * nothing. A fake override (an inherited member, as the frontend lists it in a subclass's
+     * scope) walks up like any other.
+     */
+    private fun rootsOf(
+        descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor,
+    ): List<org.jetbrains.kotlin.descriptors.CallableMemberDescriptor> {
+        val roots = mutableListOf<org.jetbrains.kotlin.descriptors.CallableMemberDescriptor>()
+        val seen =
+            java.util.Collections.newSetFromMap(
+                java.util.IdentityHashMap<org.jetbrains.kotlin.descriptors.CallableMemberDescriptor, Boolean>(),
+            )
+        var frontier = listOf(descriptor.original)
+        var depth = 0
+        while (frontier.isNotEmpty() && depth < MAX_OVERRIDE_WALK) {
+            val next = mutableListOf<org.jetbrains.kotlin.descriptors.CallableMemberDescriptor>()
+            for (candidate in frontier) {
+                if (!seen.add(candidate)) continue
+                val overridden = candidate.overriddenDescriptors
+                if (overridden.isEmpty()) {
+                    roots += candidate
+                } else {
+                    next += overridden.map { it.original }
+                }
+            }
+            frontier = next
+            depth++
+        }
+        return roots.ifEmpty { listOf(descriptor.original) }
+    }
+
+    /** A ROOT's emitted name and the overload suffix inside it (empty when uncontested). */
+    private fun rootEmissionOf(root: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor): Pair<String, String> {
+        val base = emittedBaseOf(root)
+        val owner = root.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor ?: return base to ""
+        if (!namesItself(root)) return base to ""
+        val contested =
+            slotSpaceOf(owner).any { slot ->
+                slot.original !== root.original && emittedBaseOf(primaryRootOf(slot)) == base
+            }
+        if (!contested) return base to ""
+        val suffix = parameterSuffixOf(root)
+        return (base + suffix) to suffix
+    }
+
+    /**
+     * Every function that lands on [owner]'s emitted table: its own member scope (inherited members
+     * as the frontend's fake overrides), its companion's, and — for a companion — the class it
+     * belongs to. Member extensions are left out: they emit and route as extensions.
+     *
+     * Computed per call, never cached here: a cache keyed by the class descriptor would hold, in
+     * its values, the descriptors that hold that key, and pin every analysis session for the
+     * process's life. The member scope itself is the frontend's memoized one.
+     */
+    private fun slotSpaceOf(
+        owner: org.jetbrains.kotlin.descriptors.ClassDescriptor,
+    ): List<org.jetbrains.kotlin.descriptors.FunctionDescriptor> {
+        val scopes = mutableListOf(owner)
+        owner.companionObjectDescriptor?.let { scopes += it }
+        if (owner.isCompanionObject) {
+            (owner.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor)?.let { scopes += it }
+        }
+        return scopes.flatMap { scope -> memberFunctionsOf(scope) }
+    }
+
+    private fun memberFunctionsOf(
+        owner: org.jetbrains.kotlin.descriptors.ClassDescriptor,
+    ): List<org.jetbrains.kotlin.descriptors.FunctionDescriptor> =
+        owner.unsubstitutedMemberScope
+            .getContributedDescriptors(org.jetbrains.kotlin.resolve.scopes.DescriptorKindFilter.FUNCTIONS) { true }
+            .filterIsInstance<org.jetbrains.kotlin.descriptors.FunctionDescriptor>()
+            .filter { it !is org.jetbrains.kotlin.descriptors.ConstructorDescriptor && it.extensionReceiverParameter == null }
+
+    /** A member's base name before any overload suffix: its `@NativeName`, else its Kotlin name. */
+    private fun emittedBaseOf(descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor): String =
+        nativeNameOf(descriptor) ?: descriptor.name.asString()
+
+    /**
+     * Whether [descriptor]'s emitted name is its own to choose — the only members an overload
+     * suffix is written into. A BINDING keeps the engine's name whatever its overloads: an
+     * `external` function, a member of an extern (definition-suppressed) type, a literal-replaced
+     * function, and a `@NativeName` member short of `TranspileBehavior.NORMAL` — the annotation
+     * names the engine's member, and two members naming one engine member are that member,
+     * dispatched by the engine (a panel's `BLoadLayoutSnippet` over a String and a KClass). Only
+     * NORMAL asks for a definition under the native name, and takes a suffix like any other.
+     */
+    private fun namesItself(descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor): Boolean {
+        if (descriptor.isExternal) return false
+        if (isLiteralReplaced(descriptor)) return false
+        val owner = descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor
+        if (owner != null && isDefinitionSuppressedClass(owner)) return false
+        if (nativeNameOf(descriptor) == null) return true
+        return hasNormalBehavior(descriptor)
+    }
+
+    /**
+     * The SOURCE declaration [descriptor] was resolved from, when it is one — its annotations are
+     * read off the tree, the way the declaration emitter reads them, so the two cannot disagree
+     * on a value the frontend resolved differently (or not at all). A classpath declaration has
+     * only its descriptor's. A declaration of another KIND is not the descriptor's own: a data
+     * class's synthesized `toString` points its source at the CLASS, whose `@NativeName` names
+     * the class, not the member.
+     */
+    private fun sourceOf(descriptor: org.jetbrains.kotlin.descriptors.DeclarationDescriptor): org.jetbrains.kotlin.psi.KtAnnotated? {
+        val declaration = org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor.original)
+        return when (descriptor) {
+            is org.jetbrains.kotlin.descriptors.FunctionDescriptor -> declaration as? org.jetbrains.kotlin.psi.KtNamedFunction
+            is org.jetbrains.kotlin.descriptors.ClassDescriptor -> declaration as? org.jetbrains.kotlin.psi.KtClassOrObject
+            else -> declaration as? org.jetbrains.kotlin.psi.KtAnnotated
+        }
+    }
+
+    /** An EXTERN type: `@NativeName` on the class with the definition suppressed (not NORMAL). */
+    private fun isDefinitionSuppressedClass(owner: org.jetbrains.kotlin.descriptors.ClassDescriptor): Boolean {
+        sourceOf(owner)?.let { return it.isDefinitionSuppressed() }
+        val annotation = owner.annotations.findAnnotation(NATIVE_NAME_FQN) ?: return false
+        return transpileBehaviorOf(annotation) != "NORMAL"
+    }
+
+    private fun isLiteralReplaced(descriptor: org.jetbrains.kotlin.descriptors.DeclarationDescriptor): Boolean {
+        sourceOf(descriptor)?.let { return it.replaceReferencesWithLiteral() != null }
+        return descriptor.annotations.hasAnnotation(REPLACE_REFERENCES_WITH_LITERAL_FQN)
+    }
+
+    private fun hasNormalBehavior(descriptor: org.jetbrains.kotlin.descriptors.DeclarationDescriptor): Boolean {
+        sourceOf(descriptor)?.let { return it.hasExplicitNormalBehavior() }
+        val annotation = descriptor.annotations.findAnnotation(NATIVE_NAME_FQN) ?: return false
+        return transpileBehaviorOf(annotation) == "NORMAL"
+    }
+
+    private fun nativeNameOf(descriptor: org.jetbrains.kotlin.descriptors.DeclarationDescriptor): String? {
+        sourceOf(descriptor)?.let { return it.nativeName() }
+        val annotation = descriptor.annotations.findAnnotation(NATIVE_NAME_FQN) ?: return null
+        val value =
+            annotation.allValueArguments[org.jetbrains.kotlin.name.Name.identifier("value")]
+                as? org.jetbrains.kotlin.resolve.constants.StringValue ?: return null
+        return value.value.trim().takeIf { it.isNotEmpty() }
+    }
+
+    private fun transpileBehaviorOf(annotation: org.jetbrains.kotlin.descriptors.annotations.AnnotationDescriptor): String? =
+        (
+            annotation.allValueArguments[org.jetbrains.kotlin.name.Name.identifier("transpileBehavior")]
+                as? org.jetbrains.kotlin.resolve.constants.EnumValue
+        )?.enumEntryName?.asString()
+
+    /**
+     * A member's parameter types as a name-safe suffix — `(index: Int)` → `_Int`, `(vararg
+     * choices: Choice)` → `_VarargChoice`, `(text: () -> String)` → `_Fn0` — the spelling the
+     * extension free face uses ([KtNamedFunction.parameterTypeSuffix]), so overloads read alike
+     * on both faces. Empty for a member with no parameters.
+     */
+    private fun parameterSuffixOf(descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor): String =
+        descriptor.valueParameters.joinToString("") { parameter ->
+            val elementType = parameter.varargElementType
+            val simple = (if (elementType != null) "Vararg" else "") + typeSuffixNameOf(elementType ?: parameter.type)
+            if (simple.isEmpty()) "_" else "_$simple"
+        }
+
+    private fun typeSuffixNameOf(type: KotlinType): String {
+        // A typealias reads as the alias it was written with, the way the source text does.
+        (type as? org.jetbrains.kotlin.types.AbbreviatedType)
+            ?.abbreviation
+            ?.constructor
+            ?.declarationDescriptor
+            ?.name
+            ?.takeUnless { it.isSpecial }
+            ?.let { return it.asString().filter { c -> c.isLetterOrDigit() || c == '_' } }
+        if (type.isBuiltinFunctionalType) {
+            val receiver = type.getReceiverTypeFromFunctionType()
+            val parameters = type.getValueParameterTypesFromFunctionType()
+            return "Fn" + parameters.size + (if (receiver != null) "R" else "")
+        }
+        val name = type.constructor.declarationDescriptor?.name?.takeUnless { it.isSpecial }?.asString().orEmpty()
+        return name.filter { it.isLetterOrDigit() || it == '_' }
+    }
+
     private const val MAX_OVERRIDE_WALK = 32
+    private val NATIVE_NAME_FQN = org.jetbrains.kotlin.name.FqName("com.isycat.ktox.annotations.NativeName")
+    private val REPLACE_REFERENCES_WITH_LITERAL_FQN =
+        org.jetbrains.kotlin.name.FqName("com.isycat.ktox.annotations.ReplaceReferencesWithLiteral")
 
     /**
      * Whether the left side of a `::` reference is a TYPE (`Npc::poke` — UNBOUND, the first call
@@ -472,12 +834,16 @@ object KtoxAnalysis {
                         valueParameters =
                             descriptor.valueParameters.map {
                                 ResolvedParamInfo(
-                            it.name.asString(),
-                            generateSequence(it) { p -> p.overriddenDescriptors.firstOrNull() }
-                                .any { p -> p.declaresDefaultValue() },
-                        )
+                                    it.name.asString(),
+                                    generateSequence(it) { p -> p.overriddenDescriptors.firstOrNull() }
+                                        .any { p -> p.declaresDefaultValue() },
+                                )
                             },
                         isExtension = descriptor.extensionReceiverParameter != null,
+                        memberEmission =
+                            (unwrapImportedFromObject(descriptor) as? org.jetbrains.kotlin.descriptors.FunctionDescriptor)
+                                ?.let { memberEmissionOf(it) },
+                        staticOwner = staticOwnerOf(unwrapImportedFromObject(descriptor)),
                     ),
             )
         }
@@ -811,6 +1177,40 @@ object KtoxAnalysis {
         return if (type.isMarkedNullable) "$fqn?" else fqn
     }
 }
+
+/**
+ * The name(s) a class MEMBER function is emitted and called under — see
+ * [KtoxAnalysis.memberEmissionOf] for the rule. Stamped on the declaration
+ * ([KtoxLoweringPass.DECLARED_MEMBER_EMISSION]) and carried by every [ResolvedCallee] the
+ * frontend binds to a member, so the declaration and every call face spell one name.
+ */
+data class MemberEmission(
+    /** The Kotlin name the member was declared with. */
+    val kotlinName: String,
+    /** The emitted name: the root's `@NativeName` or Kotlin name, plus [suffix]. */
+    val name: String,
+    /** The overload suffix inside [name] (`_Int`), empty for an uncontested base name. */
+    val suffix: String,
+    /** The other roots' emitted names an override answers to as well — each distinct from [name]. */
+    val aliases: List<String>,
+    /** Whether another function of the same Kotlin name shares the member's slot space. */
+    val overloaded: Boolean,
+) {
+    /** Whether a call face has to take [name] over the by-name route: the slot is contested or renamed. */
+    val routesByFrontend: Boolean
+        get() = overloaded || name != kotlinName || aliases.isNotEmpty()
+}
+
+/**
+ * The table a STATIC member is called on — see [KtoxAnalysis.staticOwnerOf]. [name] is the class
+ * whose companion declares the member, or the object itself; [instanceLike] marks an object with
+ * supertypes, whose members dispatch colon (#152) and cannot take the dotted stamp.
+ */
+data class StaticOwner(
+    val name: String,
+    val isCompanion: Boolean,
+    val instanceLike: Boolean,
+)
 
 /**
  * What an unbound `Type::member` reference NAMES, as the frontend bound it — the input to the

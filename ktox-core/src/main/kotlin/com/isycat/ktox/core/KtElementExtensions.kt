@@ -1,7 +1,6 @@
 package com.isycat.ktox.core
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
-import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import java.lang.reflect.Method
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
@@ -3481,6 +3480,11 @@ data class InterfaceDefaultMember(
      * silently leave whichever loaded last answering BOTH call sites.
      */
     val overloadSuffix: String = "",
+    /**
+     * The further names the implementor's member answers to ([MemberEmission.aliases]) — a
+     * default whose roots emit under different names is materialized under every one of them.
+     */
+    val aliases: List<String> = emptyList(),
 ) {
     /** The free function this member emits as on [iface] — see [externInterfaceDefaultFreeName]. */
     fun freeNameOn(iface: KtClass): String =
@@ -3519,17 +3523,32 @@ private val ANY_MEMBER_NAMES = setOf("equals", "hashCode", "toString")
 fun KtClassOrObject.unprovidedInterfaceDefaults(
     resolveClass: (String) -> KtClassOrObject?,
 ): List<InterfaceDefaultMember> {
+    // Functions are keyed by their EMITTED names: an implementor that overrides `f(Int)` still owes
+    // the interface's `f(String)` default, and the two are `f_Int` and `f_String` on its table. An
+    // override provides every alias it answers to — the default whose root is one of them is its.
     val providedFunctions = mutableSetOf<String>()
     val providedProperties = mutableSetOf<String>()
     val interfaces = mutableListOf<KtClass>()
     val seen = mutableSetOf<String>()
+    val inherited = inheritedMemberEmissions()
 
     fun collect(
         node: KtClassOrObject,
         provides: Boolean,
     ) {
         if (provides) {
-            node.body?.declarations?.filterIsInstance<KtNamedFunction>()?.mapNotNullTo(providedFunctions) { it.name }
+            node.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.forEach { fn ->
+                    val emission = fn.memberEmission()
+                    if (emission == null) {
+                        fn.name?.let(providedFunctions::add)
+                    } else {
+                        providedFunctions += emission.name
+                        providedFunctions += emission.aliases
+                    }
+                }
             node.body?.declarations?.filterIsInstance<KtProperty>()?.mapNotNullTo(providedProperties) { it.name }
             node.primaryConstructor
                 ?.valueParameters
@@ -3567,13 +3586,17 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
             // `externalSource` marker — a nil global — installed over the engine's own member on
             // every implementor (the KTOX-ISSUES #42 stub-clobber shape, on the materializer).
             if (fn.isExternalBinding()) continue
-            if (!providedFunctions.add(sourceName)) continue
+            // The name and aliases the IMPLEMENTOR's own member carries for this default — its
+            // roots in every supertype, not just the declaring interface's view of itself.
+            val emission = inherited[fn]
+            if (!providedFunctions.add(emission?.name ?: sourceName)) continue
             members +=
                 InterfaceDefaultMember(
                     declaringInterface = iface,
-                    emittedName = resolveNativeName(fn, sourceName) ?: sourceName,
+                    emittedName = emission?.name ?: resolveNativeName(fn, sourceName) ?: sourceName,
                     function = fn,
                     body = body,
+                    aliases = emission?.aliases.orEmpty(),
                 )
         }
         for (prop in declarations.filterIsInstance<KtProperty>()) {
@@ -3754,62 +3777,45 @@ fun KtNamedFunction.parameterTypeSuffix(): String =
     }
 
 /**
- * The suffix a MEMBER function's emitted name needs to keep its OVERLOADS apart — `_Int`,
- * `_VarargChoice` — or empty when its class body emits only one function under its base name.
- *
- * A class table has one slot per name, the way a file scope does, so two overloads emitting one
- * name silently overwrite each other; an extension already carries its parameter types in the
- * free face, and a member's method name takes them the same way. Only members that COLLIDE are
- * suffixed: an overload that names itself apart with `@NativeName` keeps that native name, and a
- * lone member keeps its Kotlin one.
- *
- * An OVERRIDE takes the suffix of the declaration it overrides (the frontend's answer, through
- * its root in source — [KtoxAnalysis.overriddenSourceRoot]): the base's call sites reach the
- * override only under the base's name. Bindings (`external fun`, suppressed definitions) emit no
- * definition and are never suffixed.
+ * The frontend's emission of this MEMBER function — the [KtoxLoweringPass.DECLARED_MEMBER_EMISSION]
+ * stamp the lowering wrote before touching the tree, else the analysis asked directly (a
+ * declaration in a file this run resolves against but never lowers). Null for a non-member, a
+ * declaration the lowering synthesized, or no analysis — the readers then fall back to the
+ * annotation chain and emit the plain name, and two plain names in one scope are refused loudly.
  */
-fun KtNamedFunction.memberOverloadSuffix(): String {
-    if (receiverTypeReference != null) return ""
-    val body = parent as? org.jetbrains.kotlin.psi.KtClassBody ?: return ""
-    if (!emitsUnderMemberName()) return ""
-    if (hasModifier(KtTokens.OVERRIDE_KEYWORD)) {
-        getUserData(KtoxLoweringPass.DECLARED_MEMBER_OVERLOAD_SUFFIX)?.let { return it }
-        return KtoxAnalysis.overriddenSourceRoot(this)?.memberOverloadSuffix().orEmpty()
-    }
-    val base = memberEmittedBaseName()
-    val collides =
-        body.declarations.any { other ->
-            other is KtNamedFunction &&
-                other !== this &&
-                other.receiverTypeReference == null &&
-                other.emitsUnderMemberName() &&
-                other.memberEmittedBaseName() == base
-        }
-    return if (collides) parameterTypeSuffix() else ""
+fun KtNamedFunction.memberEmission(): MemberEmission? {
+    getUserData(KtoxLoweringPass.DECLARED_MEMBER_EMISSION)?.let { return it }
+    if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) return null
+    return KtoxAnalysis.memberEmission(this)?.also { putUserData(KtoxLoweringPass.DECLARED_MEMBER_EMISSION, it) }
 }
 
 /**
- * The name a function is emitted and called under: its `@NativeName`, else the native name an
- * override inherits from a classpath supertype, else its Kotlin name — plus its member overload
- * suffix. ONE rule for the declaration emitter and every call site the frontend binds to a member,
- * so the two cannot name different functions. An extension's receiver prefix is the emitter's to add.
+ * The suffix a MEMBER function's emitted name carries to keep its OVERLOADS apart — `_Int`,
+ * `_VarargChoice` — or empty when nothing else in its slot space emits its base name. The
+ * frontend's answer ([KtoxAnalysis.memberEmissionOf]), read off the declaration's stamp.
  */
-fun KtNamedFunction.emittedFunctionName(resolveSource: (String) -> KtClassOrObject?): String =
-    (declaredNativeName() ?: resolveInheritedNativeName(resolveSource) ?: name ?: "unknown") + memberOverloadSuffix()
-
-/** The name a member emits under before any overload suffix: its `@NativeName`, else its Kotlin name. */
-private fun KtNamedFunction.memberEmittedBaseName(): String = declaredNativeName() ?: name.orEmpty()
+fun KtNamedFunction.memberOverloadSuffix(): String = memberEmission()?.suffix.orEmpty()
 
 /**
- * Whether this member occupies a slot of its own in the class table — anything but a binding to a
- * native the table already carries (`external fun`, a suppressed `@NativeName` definition, any
- * member of an EXTERN interface, which emits no table at all) or a literal-replaced function.
+ * The other names this member ANSWERS to beside its emitted one — an override whose roots emit
+ * under different names carries one alias per further root. Empty for everything else.
  */
-private fun KtNamedFunction.emitsUnderMemberName(): Boolean =
-    !(isExternalBinding() && !hasExplicitNormalBehavior()) &&
-        replaceReferencesWithLiteral() == null &&
-        !isDefinitionSuppressed() &&
-        containingClassOrObject?.isExternInterface() != true
+fun KtNamedFunction.memberAliases(): List<String> = memberEmission()?.aliases.orEmpty()
+
+/**
+ * The name a function is emitted and called under. A MEMBER's is the frontend's
+ * ([memberEmission]: the root's `@NativeName` or Kotlin name, plus its overload suffix); anything
+ * else is its `@NativeName`, else the native name an override inherits from a classpath supertype,
+ * else its Kotlin name. ONE rule for the declaration emitter and every call site the frontend binds
+ * to a member, so the two cannot name different functions. An extension's receiver prefix is the
+ * emitter's to add.
+ */
+fun KtNamedFunction.emittedFunctionName(resolveSource: (String) -> KtClassOrObject?): String =
+    memberEmission()?.name
+        ?: declaredNativeName()
+        ?: resolveInheritedNativeName(resolveSource)
+        ?: name
+        ?: "unknown"
 
 /** The accessor name a default-getter property materializes under: `moveId` → `getMoveId`. */
 fun externInterfaceDefaultAccessorName(propertyName: String): String =
@@ -3860,7 +3866,20 @@ fun KtClassOrObject.inheritsAnything(
  * function; the object-literal path bypasses that dispatch, so it asks here instead.
  */
 fun KtNamedFunction.objectExpressionMemberName(resolveClass: (String) -> KtClassOrObject?): String? =
-    declaredNativeName() ?: resolveInheritedNativeName(resolveClass) ?: name
+    memberEmission()?.name ?: declaredNativeName() ?: resolveInheritedNativeName(resolveClass) ?: name
+
+/**
+ * The frontend's emission of every member this declaration INHERITS without declaring, keyed by
+ * the source declaration each resolves to — the [KtoxLoweringPass.INHERITED_MEMBER_EMISSIONS]
+ * stamp, else the analysis asked directly (a declaration this run never lowers). Empty for a
+ * synthesized declaration or no analysis; the interface-default materialization then keys on the
+ * Kotlin names.
+ */
+fun KtClassOrObject.inheritedMemberEmissions(): Map<KtNamedFunction, MemberEmission> {
+    getUserData(KtoxLoweringPass.INHERITED_MEMBER_EMISSIONS)?.let { return it }
+    if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) return emptyMap()
+    return KtoxAnalysis.inheritedMemberEmissions(this).also { putUserData(KtoxLoweringPass.INHERITED_MEMBER_EMISSIONS, it) }
+}
 
 /**
  * Rejects, LOUDLY, every object-expression member shape neither dynamic target can lower — the

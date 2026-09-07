@@ -41,6 +41,7 @@ import com.isycat.ktox.core.isDefinitionSuppressed
 import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
+import com.isycat.ktox.core.memberAliases
 import com.isycat.ktox.core.objectExpressionMemberName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.validateObjectExpressionMembers
@@ -1203,6 +1204,11 @@ class JsExpressionTranspiler(
             if (fn.bodyExpression == null) return@forEach
             if (fn.replaceReferencesWithLiteral() != null || fn.isDefinitionSuppressed()) return@forEach
             members.add(transpileObjectLiteralMethod(fn, declaration, context))
+            // An override whose roots emit under different names answers to every one.
+            val emitted = fn.objectExpressionMemberName { resolveSourceSymbol(it) as? KtClassOrObject } ?: "_"
+            for (alias in fn.memberAliases()) {
+                members.add("$alias(..._args) { return this.$emitted(..._args); }")
+            }
         }
         val base: String?
         if (constructed) {

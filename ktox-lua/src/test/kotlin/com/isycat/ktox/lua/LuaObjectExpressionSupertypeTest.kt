@@ -209,22 +209,50 @@ class LuaObjectExpressionSupertypeTest {
 
     @Test
     fun `colliding members of an object expression are rejected loudly`() {
+        // Overloads are told apart by their parameter types; two members naming ONE native name
+        // are the collision that remains.
         val ex =
             assertFailsWith<KtoxUnsupportedException> {
                 transpile(
                     """
+                    import com.isycat.ktox.annotations.NativeName
+
                     fun probe(): String {
                         val x =
                             object {
-                                fun f(a: Int): Int = a
-                                fun f(a: Int, b: Int): Int = a + b
+                                @NativeName("f")
+                                fun g(a: Int): Int = a
+
+                                @NativeName("f")
+                                fun h(a: Int, b: Int): Int = a + b
                             }
-                        return "" + x.f(1)
+                        return "" + x.g(1)
                     }
                     """,
                 )
             }
         assertContains(ex.message.orEmpty(), "f")
+    }
+
+    @Test
+    fun `overloads of an object expression emit and route under their own names`() {
+        val lua =
+            transpile(
+                """
+                fun probe(): String {
+                    val x =
+                        object {
+                            fun f(a: Int): Int = a
+                            fun f(a: Int, b: Int): Int = a + b
+                        }
+                    return "" + x.f(1) + x.f(2, 3)
+                }
+                """,
+            )
+        assertContains(lua, "f_Int = function(self, a)", message = "the one-parameter overload takes its own key:\n$lua")
+        assertContains(lua, "f_Int_Int = function(self, a, b)", message = "…and so does the two-parameter one:\n$lua")
+        assertContains(lua, "x:f_Int(1)", message = "the one-argument call reaches its overload:\n$lua")
+        assertContains(lua, "x:f_Int_Int(2, 3)", message = "the two-argument call reaches its overload:\n$lua")
     }
 
     @Test

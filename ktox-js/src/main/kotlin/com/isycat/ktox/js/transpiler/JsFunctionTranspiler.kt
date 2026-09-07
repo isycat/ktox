@@ -26,6 +26,49 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
  * - The `name` parameter is already resolved by core (includes `@NativeName` substitution).
  */
 object JsFunctionTranspiler : KtFunctionTranspiler {
+    /**
+     * Where a member sits, which decides its shorthand: a class body, a companion (`static`), an
+     * object literal (trailing comma), an enum's companion (the enum's object literal, #131).
+     */
+    private class MemberPlacement(
+        element: KtNamedFunction,
+        objectMembersEmitClassStyle: Boolean,
+    ) {
+        val ownerClass = element.parent?.parent as? KtClass
+        val isInObjectDecl = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == false
+
+        // An override transpiler re-housing an object's members inside a class construct flips
+        // objectMembersEmitClassStyle — the member still emits method shorthand, but in CLASS
+        // syntax (no trailing object-literal comma).
+        // An ENUM's companion emits into the enum's OBJECT LITERAL (enums are frozen object
+        // literals, not classes — `static` would be a syntax error there), so it takes the
+        // object-literal face: method shorthand + trailing comma (#131).
+        val companionOwner = (element.parent?.parent as? KtObjectDeclaration)?.takeIf { it.isCompanion() }
+        val isInEnumCompanion = (companionOwner?.parent?.parent as? KtClass)?.isEnum() == true
+        val isInObject = (isInObjectDecl && !objectMembersEmitClassStyle) || isInEnumCompanion
+        val isInCompanion = companionOwner != null && !isInEnumCompanion
+        val isMember = ownerClass != null || isInCompanion || isInObjectDecl || isInEnumCompanion
+    }
+
+    /**
+     * A further name a member answers to — `f(..._args) { return this.f_Int(..._args); }` — in
+     * the body its definition sits in, `static` where that definition is.
+     */
+    override fun transpileMemberAlias(
+        element: KtNamedFunction,
+        name: String,
+        alias: String,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer as? JsWriter ?: return
+        val ctx = context as? JsFileTranspiler.JsTranspilerContext ?: return
+        val placement = MemberPlacement(element, ctx.fileTranspiler.objectMembersEmitClassStyle)
+        if (!placement.isMember) return
+        val staticKw = if (placement.isInCompanion) "static " else ""
+        val separator = if (placement.isInObject) "," else ""
+        writer.line("$staticKw$alias(..._args) { return this.$name(..._args); }$separator")
+    }
+
     override fun transpileNamedFunction(
         element: KtNamedFunction,
         name: String,
@@ -37,18 +80,12 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
         val expr = ctx.expressionTranspiler
 
         val receiverTypeRef = element.receiverTypeReference
-        val ownerClass = element.parent?.parent as? KtClass
-        val isInObjectDecl = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == false
-        // An override transpiler re-housing an object's members inside a class construct flips
-        // objectMembersEmitClassStyle — the member still emits method shorthand, but in CLASS
-        // syntax (no trailing object-literal comma).
-        // An ENUM's companion emits into the enum's OBJECT LITERAL (enums are frozen object
-        // literals, not classes — `static` would be a syntax error there), so it takes the
-        // object-literal face: method shorthand + trailing comma (#131).
-        val companionOwner = (element.parent?.parent as? KtObjectDeclaration)?.takeIf { it.isCompanion() }
-        val isInEnumCompanion = (companionOwner?.parent?.parent as? KtClass)?.isEnum() == true
-        val isInObject = (isInObjectDecl && !fileTranspiler.objectMembersEmitClassStyle) || isInEnumCompanion
-        val isInCompanion = companionOwner != null && !isInEnumCompanion
+        val placement = MemberPlacement(element, fileTranspiler.objectMembersEmitClassStyle)
+        val ownerClass = placement.ownerClass
+        val isInObjectDecl = placement.isInObjectDecl
+        val isInEnumCompanion = placement.isInEnumCompanion
+        val isInObject = placement.isInObject
+        val isInCompanion = placement.isInCompanion
         val isAbstract = element.hasModifier(KtTokens.ABSTRACT_KEYWORD)
 
         // Abstract methods have no body — skip them in JS (no runtime representation).

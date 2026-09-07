@@ -50,6 +50,7 @@ import com.isycat.ktox.core.implementedSourceInterfaceNames
 import com.isycat.ktox.core.inheritsAnything
 import com.isycat.ktox.core.isDefinitionSuppressed
 import com.isycat.ktox.core.kotlinLine
+import com.isycat.ktox.core.memberAliases
 import com.isycat.ktox.core.objectExpressionMemberName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.resolveArrayReceiverType
@@ -2528,6 +2529,8 @@ class LuaExpressionTranspiler(
                 is KtNamedFunction -> {
                     val name = emittedObjectMemberName(decl) ?: continue
                     inner.line("self.$name = ${objectMemberFunction(decl, e, memberContext)}")
+                    // An override whose roots emit under different names answers to every one.
+                    for (alias in decl.memberAliases()) inner.line("self.$alias = self.$name")
                 }
 
                 is KtProperty -> {
@@ -3887,8 +3890,9 @@ class LuaExpressionTranspiler(
         // Implicit-this member detection keys on the SOURCE name (the lowering stamp) — the tree
         // callee may already carry the final native name.
         val sourceCallee = e.sourceCalleeName() ?: calleeName
-        // Inside a singleton `object`: an unqualified call would hit a non-existent global.
-        staticObjectMethodReceiver(calleeRef, calleeName)?.let { objName ->
+        // Inside a singleton `object`: an unqualified call would hit a non-existent global. The
+        // SOURCE name finds the member; the resolved callee is what the object's table holds.
+        staticObjectMethodReceiver(calleeRef, sourceCallee)?.let { objName ->
             val instanceLike =
                 (ownerClass as? KtObjectDeclaration)
                     ?.let { !it.isCompanion() && it.superTypeListEntries.isNotEmpty() } == true
