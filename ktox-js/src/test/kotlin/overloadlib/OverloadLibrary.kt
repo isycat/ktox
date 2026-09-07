@@ -43,3 +43,44 @@ class Pair2 {
 
     fun f(s: String): String = "str:" + s
 }
+
+/** A questkit value shape: what the `@NativeName` forms of `objective` take. */
+class ObjectiveSpec(
+    val label: String,
+)
+
+/**
+ * The questkit shape: an UNANNOTATED member beside `@NativeName` singles of the same Kotlin name.
+ * Its base name is uncontested — no other member emits `objective` — so it emits plain, and a
+ * consumer that sees only this class's descriptor calls it plain.
+ */
+open class QuestModule {
+    val log = mutableListOf<String>()
+
+    @NativeName("objective_spec")
+    fun objective(spec: ObjectiveSpec): String {
+        log.add("spec:" + spec.label)
+        return "spec"
+    }
+
+    @NativeName("objective_id_spec")
+    fun objective(
+        id: String,
+        spec: ObjectiveSpec,
+    ): String {
+        log.add("idspec:" + id)
+        return "idspec"
+    }
+
+    fun objective(
+        id: String,
+        kind: Int,
+        textToken: String,
+        target: String = "",
+        hook: String = "",
+    ): String {
+        log.add("plain:" + id + ":" + kind + ":" + textToken + ":" + target + ":" + hook)
+        return "plain"
+    }
+}
+

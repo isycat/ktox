@@ -55,7 +55,8 @@ class LuaMemberOverloadFacesTest {
         entry: String = "probe",
     ): Pair<String, String> {
         val lua = transpile(source, "Test.kt")
-        return lua to run(listOf(lua), entry)
+        val got = runCatching { run(listOf(lua), entry) }.getOrElse { throw AssertionError("lua raised ${it.message}:\n$lua", it) }
+        return lua to got
     }
 
     @Test
@@ -532,4 +533,79 @@ class LuaMemberOverloadFacesTest {
             }
         assertContains(thrown.message.orEmpty(), "'toString' is overloaded in `I`")
     }
+
+    /**
+     * questkit's `objective`: an UNANNOTATED form beside `@NativeName` singles of the same Kotlin
+     * name. Its base name is uncontested, so the library emits it plain — and a consumer that sees
+     * only the compiled class calls it plain: the descriptor's own emission, never the by-name
+     * classpath matcher's pick of a sibling's `@NativeName`.
+     */
+    @Test
+    fun `a classpath consumer calls an unannotated member beside NativeName siblings by its own name`() {
+        val librarySource = File("src/test/kotlin/overloadlib/OverloadLibrary.kt")
+        val libraryLua = transpile(librarySource.readText(), "OverloadLibrary.kt")
+        val consumerLua =
+            transpile(
+                """
+                import overloadlib.ObjectiveSpec
+                import overloadlib.QuestModule
+
+                class Briefing : QuestModule() {
+                    fun build(): String =
+                        objective("briefing", 1, "Hear io out", hook = "X") + "," +
+                            objective(ObjectiveSpec("s")) + "," +
+                            objective("i", ObjectiveSpec("t"))
+                }
+
+                fun probe(): String {
+                    val b = Briefing()
+                    val m = QuestModule()
+                    val dotted = m.objective("dotted", 2, "t") + "," + m.objective(ObjectiveSpec("u"))
+                    return b.build() + " " + dotted + " | " + b.log.joinToString(";") + " | " + m.log.joinToString(";")
+                }
+                """,
+                "Consumer.kt",
+            )
+        val got = run(listOf(libraryLua, consumerLua))
+        assertEquals(
+            "plain,spec,idspec plain,spec | plain:briefing:1:Hear io out::X;spec:s;idspec:i | plain:dotted:2:t::;spec:u",
+            got,
+            "library:\n$libraryLua\nconsumer:\n$consumerLua",
+        )
+        assertContains(consumerLua, "self:objective(\"briefing\"", message = "the plain overload keeps its own name:\n$consumerLua")
+        assertContains(consumerLua, "m:objective(\"dotted\"", message = "the dotted face keeps its own name:\n$consumerLua")
+    }
+
+    /** The source twin of the classpath shape: the annotated siblings declared first, the plain form last. */
+    @Test
+    fun `an unannotated member beside NativeName siblings keeps its own name on every face`() {
+        val (lua, got) =
+            probe(
+                """
+                import com.isycat.ktox.annotations.NativeName
+
+                class Spec(val label: String)
+
+                open class Module {
+                    @NativeName("objective_spec")
+                    fun objective(spec: Spec): String = "spec:" + spec.label
+
+                    @NativeName("objective_id_spec")
+                    fun objective(id: String, spec: Spec): String = "idspec:" + id
+
+                    fun objective(id: String, kind: Int, text: String, target: String = "", hook: String = ""): String =
+                        "plain:" + id + ":" + kind + ":" + hook
+                }
+
+                class Briefing : Module() {
+                    fun build(): String = objective("b", 1, "t", hook = "X") + " " + objective(Spec("s")) + " " + objective("i", Spec("t"))
+                }
+
+                fun probe(): String = Briefing().build() + " " + Module().objective("d", 2, "t")
+                """,
+            )
+        assertEquals("plain:b:1:X spec:s idspec:i plain:d:2:", got, lua)
+        assertContains(lua, "self:objective(\"b\", 1, \"t\", nil, \"X\")", message = "the plain overload keeps its own name:\n$lua")
+    }
+
 }

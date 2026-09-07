@@ -3903,9 +3903,19 @@ class LuaExpressionTranspiler(
             // receiver is its own global table. Bailing here emitted the call as a bare nil global
             // (pocket2 KTOX-ISSUES #260: Sandstorm's residual called the WeatherEffect-inherited
             // chip() and crashed the field tick). Colon always: an inherited member implies a
-            // supertype, whose members are defined colon-style.
+            // supertype, whose members are defined colon-style. The member's NAME is the
+            // frontend's where it bound one — never a same-named sibling's `@NativeName`.
+            implicitThisMemberName(e)?.let { return "$staticObjectName:$it" }
             ownerInheritedFunctionNativeName(sourceCallee)?.let { return "$staticObjectName:$it" }
             return null
+        }
+        // The member the FRONTEND bound the call to, reached through this class's own `self`: its
+        // emitted name is the descriptor's. The by-name walks below — the classpath matcher, the
+        // source supertype scan — pick whichever same-named sibling is listed first, and beside
+        // `@NativeName` siblings that is another overload's name.
+        implicitThisMemberName(e)?.let {
+            rejectSelfBeforeSelf(e)
+            return "self:$it"
         }
         // The lowering may have ALREADY resolved an overload rename into the TREE callee — that
         // answer is arg-aware; the by-name member lookups below are not. Honor it whenever the

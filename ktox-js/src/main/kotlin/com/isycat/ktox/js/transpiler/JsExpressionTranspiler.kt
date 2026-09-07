@@ -4523,6 +4523,18 @@ class JsExpressionTranspiler(
             return if (args.isEmpty()) "$invokeJsName($callee)" else "$invokeJsName($callee, $args)"
         }
 
+        // The member the FRONTEND bound a bare call to, reached through this class's own `this`:
+        // its emitted name is the descriptor's — never a same-named sibling's `@NativeName` a
+        // by-name walk lists first — and a SOURCE supertype's member is qualified like a classpath
+        // one, which the body-and-classpath check below does not see (a bare ReferenceError).
+        if (calleeName != null) {
+            implicitThisMemberName(e)?.let { member ->
+                val receiver =
+                    ownerObjectName().takeUnless { context.objectMembersEmitClassStyle } ?: "this"
+                return if (args.isEmpty()) "$receiver.$member()" else "$receiver.$member($args)"
+            }
+        }
+
         // Bare call to a function member of the enclosing class/object → qualify with the implicit
         // receiver so it resolves at runtime. Inside `object GameHud`, `onState()` must lower to
         // `GameHud.onState()` (singleton global), and inside a class to `this.onState()` — never a

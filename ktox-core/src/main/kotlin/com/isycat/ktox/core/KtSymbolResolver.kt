@@ -59,6 +59,15 @@ data class ResolvedCallee(
      * bind the call.
      */
     val owner: CalleeOwner? = null,
+    /**
+     * The SOURCE class or object whose implicit `this` the call dispatches on — a bare call to a
+     * member (its own or an inherited one) written inside that declaration, as the frontend bound
+     * it. Null for an explicit receiver, an extension receiver, a static, a top-level callee, or a
+     * receiver class with no source declaration. The emitters spell that receiver themselves
+     * (`self:`, `this.`); which member it reaches, and under what name, is
+     * [memberEmission]'s answer — never a walk over the enclosing class's supertypes by name.
+     */
+    val implicitReceiverClass: KtClassOrObject? = null,
 )
 
 /**

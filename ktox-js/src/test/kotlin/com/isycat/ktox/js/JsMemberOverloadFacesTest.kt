@@ -505,4 +505,77 @@ class JsMemberOverloadFacesTest {
             }
         assertContains(thrown.message.orEmpty(), "'toString' is overloaded in `I`")
     }
+
+    /**
+     * questkit's `objective`: an UNANNOTATED form beside `@NativeName` singles of the same Kotlin
+     * name. Its base name is uncontested, so the library emits it plain — and a consumer that sees
+     * only the compiled class calls it plain: the descriptor's own emission, never the by-name
+     * classpath matcher's pick of a sibling's `@NativeName`.
+     */
+    @Test
+    fun `a classpath consumer calls an unannotated member beside NativeName siblings by its own name`() {
+        val librarySource = File("src/test/kotlin/overloadlib/OverloadLibrary.kt")
+        val libraryJs = transpile(librarySource.readText(), "OverloadLibrary.kt")
+        val consumerJs =
+            transpile(
+                """
+                import overloadlib.ObjectiveSpec
+                import overloadlib.QuestModule
+
+                class Briefing : QuestModule() {
+                    fun build(): String =
+                        objective("briefing", 1, "Hear io out", hook = "X") + "," +
+                            objective(ObjectiveSpec("s")) + "," +
+                            objective("i", ObjectiveSpec("t"))
+                }
+
+                fun probe(): String {
+                    val b = Briefing()
+                    val m = QuestModule()
+                    val dotted = m.objective("dotted", 2, "t") + "," + m.objective(ObjectiveSpec("u"))
+                    return b.build() + " " + dotted + " | " + b.log.joinToString(";") + " | " + m.log.joinToString(";")
+                }
+                """,
+                "Consumer.kt",
+            )
+        assertRuns(
+            listOf(libraryJs, consumerJs),
+            "plain,spec,idspec plain,spec | plain:briefing:1:Hear io out::X;spec:s;idspec:i | plain:dotted:2:t::;spec:u",
+        )
+        assertContains(consumerJs, "this.objective(\"briefing\"", message = "the plain overload keeps its own name:\n$consumerJs")
+        assertContains(consumerJs, "m.objective(\"dotted\"", message = "the dotted face keeps its own name:\n$consumerJs")
+    }
+
+    /** The source twin of the classpath shape: the annotated siblings declared first, the plain form last. */
+    @Test
+    fun `an unannotated member beside NativeName siblings keeps its own name on every face`() {
+        assertProbe(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class Spec(val label: String)
+
+            open class Module {
+                @NativeName("objective_spec")
+                fun objective(spec: Spec): String = "spec:" + spec.label
+
+                @NativeName("objective_id_spec")
+                fun objective(id: String, spec: Spec): String = "idspec:" + id
+
+                fun objective(id: String, kind: Int, text: String, target: String = "", hook: String = ""): String =
+                    "plain:" + id + ":" + kind + ":" + hook
+            }
+
+            class Briefing : Module() {
+                fun build(): String = objective("b", 1, "t", hook = "X") + " " + objective(Spec("s")) + " " + objective("i", Spec("t"))
+            }
+
+            fun probe(): String = Briefing().build() + " " + Module().objective("d", 2, "t")
+            """,
+            "plain:b:1:X spec:s idspec:i plain:d:2:",
+        ).also { js ->
+            assertContains(js, "this.objective(\"b\", 1, \"t\", undefined, \"X\")", message = "the plain overload keeps its own name:\n$js")
+        }
+    }
+
 }

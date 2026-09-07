@@ -909,6 +909,28 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     }
 
     /**
+     * The emitted name of the MEMBER a bare [call] reaches through the enclosing class's own
+     * implicit `this`, as the frontend bound it ([ResolvedCallee.implicitReceiverClass] is the
+     * declaration the call is written in) — the receiver the emitters spell `self:` / `this.`.
+     * Null for every other shape: an explicit receiver, a static (an object's or companion's
+     * member), an extension, an outer class's member, a callee the frontend did not bind.
+     *
+     * The name is the descriptor's own ([MemberEmission.name]) — what no walk over the enclosing
+     * class's supertypes by name can answer: beside `@NativeName` siblings of the same Kotlin
+     * name, [ownerInheritedFunctionNativeName] hands an unannotated member whichever sibling the
+     * classpath (or the source) lists first — valid code calling the wrong overload.
+     */
+    fun implicitThisMemberName(call: KtCallExpression): String? {
+        val callee = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE) ?: return null
+        if (callee.isExtension || callee.staticOwner != null) return null
+        val emission = callee.memberEmission ?: return null
+        val owner = getOwnerClass() ?: return null
+        if (callee.implicitReceiverClass !== owner) return null
+        if (callee.declaration?.replaceReferencesWithLiteral() != null) return null
+        return emission.name
+    }
+
+    /**
      * If the enclosing class inherits — but does not itself declare — a member **function** named [name]
      * from a compiled supertype, returns its native name (`@NativeName` if present, else [name]); else
      * `null`. The function analog of [ownerInheritedPropertyNativeName]: a bare call to an inherited member

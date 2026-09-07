@@ -202,8 +202,21 @@ object KtoxAnalysis {
     fun resolvedCallee(call: KtCallExpression): ResolvedCallee? =
         KtoxTiming.count("KtoxAnalysis.resolvedCallee") {
             val context = contextOf(call) ?: return@count null
-            calleeOf(call.getResolvedCall(context)?.resultingDescriptor ?: return@count null, call.project)
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            calleeOf(resolved.resultingDescriptor, call.project, implicitReceiverClassOf(resolved))
         }
+
+    /**
+     * The SOURCE declaration of the class whose implicit `this` [resolved] dispatches on — see
+     * [ResolvedCallee.implicitReceiverClass]. A receiver the call spells, an extension's receiver
+     * parameter and a call through a function value are not one.
+     */
+    private fun implicitReceiverClassOf(resolved: org.jetbrains.kotlin.resolve.calls.model.ResolvedCall<*>): KtClassOrObject? {
+        val receiver =
+            resolved.dispatchReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitClassReceiver
+                ?: return null
+        return sourceOf(receiver.classDescriptor) as? KtClassOrObject
+    }
 
     /**
      * The frontend's callee of a NAMED-INFIX call (`a says b`), by [resolvedCallee]'s rule: the
@@ -295,11 +308,13 @@ object KtoxAnalysis {
     private fun calleeOf(
         callee: CallableDescriptor,
         project: Project,
+        implicitReceiverClass: KtClassOrObject? = null,
     ): ResolvedCallee? {
         val descriptor = unwrapImportedFromObject(callee)
         if (isStandardLibrary(descriptor, project)) return null
         val extensionReceiver = descriptor.extensionReceiverParameter
         return ResolvedCallee(
+            implicitReceiverClass = implicitReceiverClass,
             valueParameters =
                 descriptor.valueParameters.map {
                     ResolvedParamInfo(
