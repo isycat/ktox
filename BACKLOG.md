@@ -14,6 +14,12 @@ same emission, for a source callee and for one on the classpath alone.
 
 The contract that follows, deliberate:
 
+- **The runtime's classes keep the runtime's names.** A member of a Java class (`java.util.HashMap`
+  behind the `HashMap` alias, `StringBuilder`) or of the standard library (a built-in, or a class
+  compiled into the archive the built-ins load from — `Random`, `Regex`) has no emission of its
+  own: `scripted.remove(key)` is `ktox_removeKey(...)` / `Map.delete`, never `remove_K`, whatever
+  the member's overloads. Keyed on the descriptor (`JavaClassDescriptor`, `KotlinBuiltIns.isBuiltIn`,
+  the built-in `Unit`'s archive), not on a `kotlin.` name prefix.
 - **Engine faces are extern types.** Overloads of a member are told apart by the emitted name,
   so `interface I { fun f(x: Int); fun f(s: String) }` emits and calls `f_Int`/`f_String` even
   when `I` only ever types a handle the engine provides (`external fun makeI(): I`). A type the
@@ -39,7 +45,13 @@ The contract that follows, deliberate:
   uncontested where it is declared) — every target has one slot per name.
 - `class W(d: I) : I by d` where `I` overloads a member is still refused: the forwarders are
   synthesized under the plain name. The fix is one forwarder per overload, stamped with the
-  supertype member's emission and the forwarded call's `RESOLVED_CALLEE`.
+  supertype member's emission and the forwarded call's `RESOLVED_CALLEE`. `Any`'s members count
+  as overloads here: `fun toString(prefix: String)` in `I` shares its slot with `toString()`, so
+  the delegation is refused rather than forwarded under a name the class's own `toString` holds.
+- A bare call to an overloaded member of an INSTANCE-LIKE object (an object with a supertype)
+  from anywhere but that object's own body — a member import — is refused: colon dispatch cannot
+  ride the dotted callee stamp. "Its own body" is the object's declaration by identity, so a
+  namesake (`Outer.Util` beside `Util`) is not mistaken for it.
 
 ## Lua: non-local `return` inside an if-EXPRESSION miscompiles (2026-09)
 
