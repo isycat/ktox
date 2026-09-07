@@ -134,6 +134,16 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.implicitReceiverBinding")
 
         /**
+         * The EXTENSION PROPERTY a `::name` reference binds
+         * ([KtoxAnalysis.extensionPropertyOfReference]), stamped in the same pre-pass as
+         * [RESOLVED_CALLEE]: a property reference is a read of the getter, and an extension
+         * property's getter is a free face the emitters render receiver first — the member
+         * expansion (`self:p(...)`) is a nil method.
+         */
+        val REFERENCE_EXTENSION_PROPERTY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<ExtensionPropertyReference> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.referenceExtensionProperty")
+
+        /**
          * The EXTENSION RECEIVER TYPE FQN a bound `recv::member` reference RESOLVES to — present
          * only when the frontend bound the reference to an extension, stamped in the same pre-pass
          * and for the same reason as [RESOLVED_CALLEE].
@@ -984,6 +994,15 @@ class KtoxLoweringPass(
                     KtoxAnalysis
                         .extensionReceiverFqnOfReference(ref)
                         ?.let { ref.putUserData(REFERENCE_EXTENSION_RECEIVER, it) }
+                    KtoxAnalysis.extensionPropertyOfReference(ref)?.let { property ->
+                        // The getter's free face, composed as the declaration emitters compose it:
+                        // core's receiver prefix and the property's own emitted name.
+                        val name = property.declaredNativeName() ?: property.name ?: return@let
+                        val prefix =
+                            property.declaredExtensionReceiverPrefix()
+                                ?: property.extensionFreeReceiverPrefix(sourceClassResolver)
+                        ref.putUserData(REFERENCE_EXTENSION_PROPERTY, ExtensionPropertyReference(name, prefix?.let { "${it}_$name" }))
+                    }
                     KtoxAnalysis.referenceLhsIsType(ref)?.let { ref.putUserData(REFERENCE_LHS_IS_TYPE, it) }
                     KtoxAnalysis
                         .referenceStaticOwnerName(ref)
@@ -1007,17 +1026,19 @@ class KtoxLoweringPass(
         KtoxTiming.count("lower.bindBareExtensionReferences") {
             for (ref in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableReferenceExpression>()) {
                 if (ref.receiverExpression != null) continue
-                if (ref.getUserData(RESOLVED_CALLEE)?.isExtension != true) continue
+                // An extension FUNCTION's or PROPERTY's receiver: the frontend stamps both.
+                val extensionReceiver = ref.getUserData(REFERENCE_EXTENSION_RECEIVER) ?: continue
                 if (KtoxAnalysis.bareExtensionReferenceBindsInnermostThis(ref) != true) continue
-                val callee = ref.getUserData(RESOLVED_CALLEE) ?: continue
-                val extensionReceiver = ref.getUserData(REFERENCE_EXTENSION_RECEIVER)
+                val callee = ref.getUserData(RESOLVED_CALLEE)
+                val extensionProperty = ref.getUserData(REFERENCE_EXTENSION_PROPERTY)
                 val bound =
                     factory.createExpression("this::${ref.callableReference.text}")
                         as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression ?: continue
                 // The stamps go on the element the tree holds: a replacement inserts a copy.
                 val inserted = ref.replace(bound) as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression ?: continue
-                inserted.putUserData(RESOLVED_CALLEE, callee)
-                extensionReceiver?.let { inserted.putUserData(REFERENCE_EXTENSION_RECEIVER, it) }
+                callee?.let { inserted.putUserData(RESOLVED_CALLEE, it) }
+                inserted.putUserData(REFERENCE_EXTENSION_RECEIVER, extensionReceiver)
+                extensionProperty?.let { inserted.putUserData(REFERENCE_EXTENSION_PROPERTY, it) }
             }
         }
     }
@@ -3842,6 +3863,10 @@ class KtoxLoweringPass(
         if (parent is KtCallExpression && parent.calleeExpression === ref) return null
         if (parent is org.jetbrains.kotlin.psi.KtValueArgumentName) return null
         if (parent is org.jetbrains.kotlin.psi.KtImportDirective) return null
+        // The leaf of a `::name` reference is not a read of the name: what the reference names,
+        // and through which receiver, is the reference's own question ([bindBareExtensionReferences],
+        // [rewriteCallableReference]) — a `this.` spliced in here leaves the reference without a leaf.
+        if (parent is org.jetbrains.kotlin.psi.KtCallableReferenceExpression) return null
         // A TYPE POSITION is not a read at all. The name-based rules below cannot tell the
         // difference — a CLASSPATH type is not a source KtClassOrObject, so the class guard
         // misses it — and an extension's OWN receiver type reference sits inside that

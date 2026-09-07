@@ -1715,9 +1715,23 @@ class LuaExpressionTranspiler(
         name: String,
         context: TranspilerContext,
     ): String =
-        extensionReferenceFreeName(e, name)
-            ?.let { "function(...) return ${freeExtensionCall(it, receiver, "...")} end" }
+        extensionPropertyReferenceGetter(e)
+            ?.let { "function(...) return $it($receiver) end" }
+            ?: extensionReferenceFreeName(e, name)
+                ?.let { "function(...) return ${freeExtensionCall(it, receiver, "...")} end" }
             ?: "function(...) return $receiver:$name(...) end"
+
+    /**
+     * The free GETTER a bound reference to an EXTENSION PROPERTY reads through — the name core
+     * composed for a class receiver, else this emitter's own for a builtin receiver (the
+     * `string_shout` face every read of the property already routes to) — or null when the
+     * reference names no extension property. A property reference is a read of the getter, and a
+     * colon expansion of it (`self:p(...)`) is a nil method.
+     */
+    private fun extensionPropertyReferenceGetter(e: KtCallableReferenceExpression): String? {
+        val property = e.getUserData(KtoxLoweringPass.REFERENCE_EXTENSION_PROPERTY) ?: return null
+        return property.freeName ?: extensionProperties[property.name]
+    }
 
     /**
      * A Kotlin collection member that CORE classified as the stdlib's, but which no `ktox_` helper

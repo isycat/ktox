@@ -293,6 +293,27 @@ object KtoxAnalysis {
     }
 
     /**
+     * The EXTENSION PROPERTY a `::name` reference binds — bare through a receiver in scope, or
+     * `recv::name` — as its SOURCE declaration; null for a member or top-level property, a
+     * function, a classpath extension property (no declaration to name a free face from), or no
+     * analysis. A property reference is a read of the property's getter, and an extension
+     * property's getter is the free face its declaration emits, receiver first.
+     */
+    fun extensionPropertyOfReference(e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression): org.jetbrains.kotlin.psi.KtProperty? =
+        KtoxTiming.count("KtoxAnalysis.extensionPropertyOfReference") {
+            val context = contextOf(e) ?: return@count null
+            val descriptor =
+                e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                    ?: context[BindingContext.REFERENCE_TARGET, e.callableReference] as? CallableDescriptor
+                    ?: return@count null
+            if (descriptor !is org.jetbrains.kotlin.descriptors.PropertyDescriptor) return@count null
+            if (descriptor.extensionReceiverParameter == null) return@count null
+            if (isStandardLibrary(descriptor, e.project)) return@count null
+            org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor.original)
+                as? org.jetbrains.kotlin.psi.KtProperty
+        }
+
+    /**
      * Whether the frontend bound [call] to a STANDARD LIBRARY function ([isStandardLibrary]) — the
      * callee a language lowering owns, whatever same-named declaration a by-name walk turns up for
      * the site. A call THROUGH a value (`fn(3)` on a function-typed local or property, resolved to

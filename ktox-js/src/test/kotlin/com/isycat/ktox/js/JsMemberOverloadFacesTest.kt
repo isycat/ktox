@@ -746,4 +746,36 @@ class JsMemberOverloadFacesTest {
         assertContains(consumerJs, "Statics.objective_Int(7)", message = "the companion overload is the class's static:\n$consumerJs")
     }
 
+    /**
+     * A bare `::p` the frontend binds to an EXTENSION PROPERTY through the implicit `this` — beside
+     * a same-named member property, and with none — is the extension's getter applied to `this`,
+     * exactly as a bound extension FUNCTION reference is. It emitted the bare name before: a
+     * ReferenceError, valid until it ran.
+     */
+    @Test
+    fun `a bare reference to an extension property through the implicit this takes the extension`() {
+        assertProbe(
+            """
+            open class Base
+
+            val Base.p: String
+                get() = "prop"
+
+            class V : Base() {
+                val p: Int = 4
+
+                fun r(): () -> String = ::p
+            }
+
+            class W : Base() {
+                fun r(): () -> String = ::p
+            }
+
+            fun Base.viaExt(): () -> String = ::p
+
+            fun probe(): String = V().r()() + " " + W().r()() + " " + V().viaExt()() + " " + V().p
+            """,
+            "prop prop prop 4",
+        )
+    }
 }

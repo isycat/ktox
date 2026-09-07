@@ -115,6 +115,17 @@ data class ImplicitReceiverBinding(
         get() = owner as? KtClassOrObject
 }
 
+/**
+ * A `::name` reference the frontend bound to an EXTENSION PROPERTY, stamped on the reference
+ * ([KtoxLoweringPass.REFERENCE_EXTENSION_PROPERTY]) so the emitters render the getter's free face
+ * applied to the receiver — the way a bound extension FUNCTION reference renders — instead of the
+ * member expansion a by-name walk produces. [freeName] is the getter core names for a class
+ * receiver (`Base_p`); null for a receiver whose free face each language names itself.
+ */
+data class ExtensionPropertyReference(
+    val name: String,
+    val freeName: String?,
+)
 
 /**
  * The kind of declaration a callee is declared in: a package (a top-level function), a class (an

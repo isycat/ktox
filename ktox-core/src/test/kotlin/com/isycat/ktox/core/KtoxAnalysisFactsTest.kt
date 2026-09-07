@@ -177,6 +177,15 @@ class KtoxAnalysisFactsTest {
         assertNull(KtoxAnalysis.implicitReceiverBindingOf(call("total()"))?.owner, "a receiver the call spells")
     }
 
+    @Test
+    fun `a reference to an extension property is that property, a member reference is not`() {
+        val property = KtoxAnalysis.extensionPropertyOfReference(referenceIn("viaProp"))
+        assertEquals("p", property?.name, "the extension property's declaration")
+        assertEquals("Base", property?.receiverTypeReference?.text)
+        assertNull(KtoxAnalysis.extensionPropertyOfReference(referenceIn("ownMember")), "a member function reference")
+        assertNull(KtoxAnalysis.extensionPropertyOfReference(referenceIn("own")), "an extension function reference")
+    }
+
     private companion object {
         val SOURCE =
             """

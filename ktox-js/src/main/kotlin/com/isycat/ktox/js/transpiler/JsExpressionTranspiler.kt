@@ -1028,9 +1028,23 @@ class JsExpressionTranspiler(
         name: String,
         context: TranspilerContext,
     ): String =
-        extensionReferenceFreeName(e, name)
-            ?.let { "(..._args) => $it($receiver, ..._args)" }
+        extensionPropertyReferenceGetter(e)
+            ?.let { "() => $it($receiver)" }
+            ?: extensionReferenceFreeName(e, name)
+                ?.let { "(..._args) => $it($receiver, ..._args)" }
             ?: "(..._args) => $receiver.$name(..._args)"
+
+    /**
+     * The free GETTER a bound reference to an EXTENSION PROPERTY reads through — the name core
+     * composed for a class receiver, else this emitter's own for a builtin receiver (the
+     * `String_N_ext_shout` face every read of the property already routes to) — or null when the
+     * reference names no extension property. A property reference is a read of the getter, and a
+     * method expansion of it (`self.p(...)`) is a TypeError.
+     */
+    private fun extensionPropertyReferenceGetter(e: KtCallableReferenceExpression): String? {
+        val property = e.getUserData(KtoxLoweringPass.REFERENCE_EXTENSION_PROPERTY) ?: return null
+        return property.freeName ?: fileTranspiler.primitiveExtensionProperties[property.name]
+    }
 
     /**
      * The scoped free-function name a `::` reference routes to, or null when the reference names a
