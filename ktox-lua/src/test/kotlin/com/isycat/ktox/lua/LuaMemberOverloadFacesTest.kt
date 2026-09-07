@@ -1,11 +1,13 @@
 package com.isycat.ktox.lua
 
+import com.isycat.ktox.core.KtoxUnsupportedException
 import org.luaj.vm2.lib.jse.JsePlatform
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -420,5 +422,60 @@ class LuaMemberOverloadFacesTest {
                 """,
             )
         assertEquals("top:1 mem:a", got, lua)
+    }
+
+    @Test
+    fun `a bare overload call inside an instance-like object dispatches on the object`() {
+        val (lua, got) =
+            probe(
+                """
+                open class Base
+
+                object Inst : Base() {
+                    fun go(x: Int): String = "gi" + x
+
+                    fun go(s: String): String = "gs" + s
+
+                    fun both(): String = go(1) + go("a")
+                }
+
+                fun probe(): String = Inst.both() + " " + Inst.go(2)
+                """,
+            )
+        assertEquals("gi1gsa gi2", got, lua)
+    }
+
+    /**
+     * The refusal is keyed on the object's IDENTITY: `Outer.Util` and `Util` share a simple name, and
+     * comparing names let the member import into the namesake through as a bare global.
+     */
+    @Test
+    fun `a member import of an instance-like object's overload into its namesake is refused`() {
+        val thrown =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    import Outer.Util.go
+
+                    open class Base
+
+                    object Outer {
+                        object Util : Base() {
+                            fun go(x: Int): String = "gi" + x
+
+                            fun go(s: String): String = "gs" + s
+                        }
+                    }
+
+                    object Util {
+                        fun run(): String = go(1) + go("a")
+                    }
+
+                    fun probe(): String = Util.run()
+                    """,
+                    "Test.kt",
+                )
+            }
+        assertContains(thrown.message.orEmpty(), "INSTANCE-LIKE object 'Util'")
     }
 }

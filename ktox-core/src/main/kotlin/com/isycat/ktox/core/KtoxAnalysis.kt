@@ -432,12 +432,22 @@ object KtoxAnalysis {
         val owner = descriptor.containingDeclaration as? ClassDescriptor ?: return null
         if (owner.isCompanionObject) {
             val outer = owner.containingDeclaration as? ClassDescriptor ?: return null
-            return StaticOwner(outer.name.asString(), isCompanion = true, instanceLike = false)
+            return StaticOwner(
+                outer.name.asString(),
+                isCompanion = true,
+                instanceLike = false,
+                declaration = sourceOf(outer) as? KtClassOrObject,
+            )
         }
         if (owner.kind != ClassKind.OBJECT || owner.name.isSpecial) return null
         // An object that extends something is an INSTANCE of it (#152): its members dispatch colon.
         val instanceLike = owner.typeConstructor.supertypes.any { !KotlinBuiltIns.isAnyOrNullableAny(it) }
-        return StaticOwner(owner.name.asString(), isCompanion = false, instanceLike = instanceLike)
+        return StaticOwner(
+            owner.name.asString(),
+            isCompanion = false,
+            instanceLike = instanceLike,
+            declaration = sourceOf(owner) as? KtClassOrObject,
+        )
     }
 
     /**
@@ -1334,11 +1344,15 @@ data class MemberEmission(
  * The table a STATIC member is called on — see [KtoxAnalysis.staticOwnerOf]. [name] is the class
  * whose companion declares the member, or the object itself; [instanceLike] marks an object with
  * supertypes, whose members dispatch colon (#152) and cannot take the dotted stamp.
+ * [declaration] is that class's or object's SOURCE declaration — the identity a "called from
+ * inside the object itself" question compares against, since two objects can share a simple name
+ * (`Outer.Util` beside `Util`) — or null for a classpath owner.
  */
 data class StaticOwner(
     val name: String,
     val isCompanion: Boolean,
     val instanceLike: Boolean,
+    val declaration: KtClassOrObject? = null,
 )
 
 /**

@@ -4202,7 +4202,9 @@ class KtoxLoweringPass(
         // onto the class whose companion declares it, or the object itself, as the descriptor
         // says. An INSTANCE-LIKE object's member dispatches colon, which no dotted stamp can
         // carry: inside the object the emitter qualifies the renamed callee itself; from outside
-        // (a member import) the shape is refused, as it is for the un-renamed call.
+        // (a member import) the shape is refused, as it is for the un-renamed call. "Inside" is
+        // the object's own declaration, by identity — a simple name is shared by `Outer.Util`
+        // and `Util`, and the member import into the namesake shipped a bare global.
         if (frontendFinal != null) {
             call.getUserData(RESOLVED_CALLEE)?.staticOwner?.let { staticOwner ->
                 if (!staticOwner.instanceLike) {
@@ -4210,7 +4212,7 @@ class KtoxLoweringPass(
                     call.putUserData(DOTTED_NATIVE_CALLEE, "${staticOwner.name}.$frontendFinal")
                     return null
                 }
-                if ((owner as? KtObjectDeclaration)?.name != staticOwner.name) {
+                if (staticOwner.declaration == null || staticOwner.declaration !== owner) {
                     throw KtoxUnsupportedException(
                         "ktox: bare call '$source' via member-import of INSTANCE-LIKE object '${staticOwner.name}' " +
                             "(${call.containingKtFile.name}) — colon dispatch cannot ride the dotted callee " +
