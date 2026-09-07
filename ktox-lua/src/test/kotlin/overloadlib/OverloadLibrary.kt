@@ -1,0 +1,45 @@
+package overloadlib
+
+import com.isycat.ktox.annotations.NativeName
+
+/**
+ * A COMPILED library with overloaded members, consumed by transpiled sources that see it on the
+ * classpath only — no source declaration for the frontend to hand back (the roshandatingsim
+ * shape: the lua module has `compileOnly(project(":questkit"))`). The consumer's emitted names
+ * must be the names this library emits under, from the descriptor alone.
+ *
+ * The library's own lua is produced from this same file by the test, so the two sides of the
+ * contract come from one declaration.
+ */
+class Choice(
+    val text: String,
+)
+
+/** The questkit shape: a vararg form beside `@NativeName` singles. */
+class Voice {
+    val log = mutableListOf<String>()
+
+    fun chooses(vararg choices: Choice): String {
+        log.add("vararg:" + choices.size)
+        return "vararg"
+    }
+
+    @NativeName("chooses_text")
+    infix fun chooses(text: String): String {
+        log.add("text:" + text)
+        return "text"
+    }
+
+    @NativeName("chooses_row")
+    infix fun chooses(choice: Choice): String {
+        log.add("row:" + choice.text)
+        return "row"
+    }
+}
+
+/** Unannotated overloads: emitted under parameter-typed names. */
+class Pair2 {
+    fun f(x: Int): String = "int:" + x
+
+    fun f(s: String): String = "str:" + s
+}

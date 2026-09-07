@@ -1,0 +1,374 @@
+package com.isycat.ktox.js
+
+import org.junit.Assume.assumeTrue
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Every FACE of a call to an overloaded MEMBER reaches the overload the frontend bound it to, and
+ * the declaration emits under the same name that face spells — for a callee declared in source and
+ * for one that exists on the classpath only. Executed under node, because each of these misrouted
+ * SILENTLY: valid JS that ran the wrong overload, or a TypeError at the first call.
+ *
+ * The faces: a subclass overload beside an inherited member, a companion overload beside an
+ * instance member (bare and dotted), an override with roots that emit under different names, a
+ * bound callable reference, an interface default copied into an implementor, an override of a
+ * `@NativeName` root, the bare face inside the class, the classpath library consumer, and
+ * questkit's four-overload set with a function-typed member.
+ */
+class JsMemberOverloadFacesTest {
+    private val tempDir: File = Files.createTempDirectory("ktox-js-member-overload-faces").toFile()
+
+    private val nodeOnPath: Boolean by lazy {
+        runCatching {
+            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
+        }.getOrDefault(false)
+    }
+
+    private fun transpile(
+        source: String,
+        fileName: String,
+    ): String {
+        val transpiler = KotlinToJsTranspiler(useV8 = true)
+        return try {
+            val file = File(tempDir, fileName).apply { writeText(source.trimIndent()) }
+            transpiler.transpile(file, allSourceFiles = listOf(file))
+        } finally {
+            transpiler.close()
+        }
+    }
+
+    private fun assertRuns(
+        chunks: List<String>,
+        expected: String,
+        entry: String = "probe",
+    ) {
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        val script =
+            "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" +
+                chunks.joinToString("\n") + "\n" +
+                "const got = String($entry());\n" +
+                "if (got !== \"$expected\") { console.log(\"$entry() answered \" + got); process.exit(1); }\n"
+        val file = File(tempDir, "member-overload-faces.js").apply { writeText(script) }
+        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n${chunks.joinToString("\n")}")
+    }
+
+    private fun assertProbe(
+        source: String,
+        expected: String,
+        entry: String = "probe",
+    ): String {
+        val js = transpile(source, "Test.kt")
+        assertRuns(listOf(js), expected, entry)
+        return js
+    }
+
+    @Test
+    fun `a subclass overload beside an inherited member does not shadow it`() {
+        assertProbe(
+            """
+            open class B {
+                fun f(x: Int): String = "B-int:" + x
+            }
+
+            class S : B() {
+                fun f(x: String): String = "S-str:" + x
+            }
+
+            fun probe(): String {
+                val s = S()
+                val asBase: B = S()
+                return s.f(1) + " | " + s.f("a") + " | " + asBase.f(2)
+            }
+            """,
+            "B-int:1 | S-str:a | B-int:2",
+        )
+    }
+
+    @Test
+    fun `a companion overload beside an instance member routes bare and dotted`() {
+        assertProbe(
+            """
+            class C {
+                fun f(x: Int): String = "inst:" + x
+
+                fun go(): String = f("a") + " " + f(1)
+
+                companion object {
+                    fun f(x: String): String = "comp:" + x
+
+                    fun pair(): String = f("p") + " " + C().f(3)
+                }
+            }
+
+            fun probe(): String = C().go() + " " + C.f("z") + " " + C.pair()
+            """,
+            "comp:a inst:1 comp:z comp:p inst:3",
+        )
+    }
+
+    @Test
+    fun `an override with roots of different emitted names answers to every root`() {
+        assertProbe(
+            """
+            interface A {
+                fun f(x: Int): String
+
+                fun f(s: String): String
+            }
+
+            interface B {
+                fun f(x: Int): String
+            }
+
+            class C : A, B {
+                override fun f(x: Int): String = "int:" + x
+
+                override fun f(s: String): String = "str:" + s
+            }
+
+            fun probe(): String {
+                val a: A = C()
+                val b: B = C()
+                val c = C()
+                return a.f(1) + " " + a.f("x") + " " + b.f(2) + " " + c.f(3) + " " + c.f("y")
+            }
+            """,
+            "int:1 str:x int:2 int:3 str:y",
+        )
+    }
+
+    @Test
+    fun `a bound callable reference to an overloaded member forwards to that overload`() {
+        assertProbe(
+            """
+            class V {
+                fun f(x: Int): String = "int:" + x
+
+                fun f(s: String): String = "str:" + s
+
+                fun own(): (Int) -> String = ::f
+
+                fun ownText(): (String) -> String = ::f
+            }
+
+            fun probe(): String {
+                val v = V()
+                val g: (Int) -> String = v::f
+                val h: (String) -> String = v::f
+                return g(1) + " " + h("a") + " " + v.own()(2) + " " + v.ownText()("b")
+            }
+            """,
+            "int:1 str:a int:2 str:b",
+        )
+    }
+
+    @Test
+    fun `interface default overloads materialize in an implementor under their own names`() {
+        assertProbe(
+            """
+            interface I {
+                fun f(x: Int): String = "i-int:" + x
+
+                fun f(s: String): String = "i-str:" + s
+            }
+
+            class C : I
+
+            class D : I {
+                override fun f(x: Int): String = "d-int:" + x
+            }
+
+            fun probe(): String {
+                val c = C()
+                val d = D()
+                val asI: I = D()
+                return c.f(1) + " " + c.f("a") + " " + d.f(2) + " " + d.f("b") + " " + asI.f(3) + " " + asI.f("c")
+            }
+            """,
+            "i-int:1 i-str:a d-int:2 i-str:b d-int:3 i-str:c",
+        )
+    }
+
+    @Test
+    fun `an override takes its NativeName root's name beside an unannotated overload`() {
+        val js =
+            assertProbe(
+                """
+                import com.isycat.ktox.annotations.NativeName
+
+                open class B {
+                    @NativeName("Engine_f")
+                    open fun f(x: Int): String = "B" + x
+
+                    fun f(s: String): String = "Bs" + s
+                }
+
+                class S : B() {
+                    override fun f(x: Int): String = "S" + x
+                }
+
+                fun probe(): String {
+                    val s = S()
+                    val asBase: B = S()
+                    return s.f(1) + " " + asBase.f(2) + " " + s.f("a") + " " + asBase.f(7) + asBase.f("q")
+                }
+                """,
+                "S1 S2 Bsa S7Bsq",
+            )
+        assertTrue(js.contains("Engine_f(x)"), "the override emits under its root's native name:\n$js")
+    }
+
+    @Test
+    fun `the bare face inside the class and the companion face run`() {
+        assertProbe(
+            """
+            class Timers {
+                fun createTimer(delay: Float): Int = 1
+
+                fun createTimer(delay: Float, repeats: Int): Int = 2
+
+                fun both(): Int = createTimer(1f) * 10 + createTimer(1f, 2)
+
+                fun viaCompanion(): String = make(2) + " " + make("y")
+
+                companion object {
+                    fun make(kind: Int): String = "int:" + kind
+
+                    fun make(kind: String): String = "str:" + kind
+
+                    fun pair(): String = make(1) + " " + make("x")
+                }
+            }
+
+            fun probe(): String =
+                "" + Timers().both() + " " + Timers.pair() + " " + Timers().viaCompanion() + " " +
+                    Timers.make(3) + " " + Timers.make("z")
+            """,
+            "12 int:1 str:x int:2 str:y int:3 str:z",
+        )
+    }
+
+    @Test
+    fun `questkit's four chooses overloads route by the frontend`() {
+        assertProbe(
+            """
+            class Choice(val text: String)
+
+            class Row(val text: String)
+
+            class Step(val count: Int)
+
+            class PlayerVoice {
+                val log = mutableListOf<String>()
+
+                fun chooses(vararg choices: Choice): Step {
+                    log.add("many:" + choices.size)
+                    return Step(choices.size)
+                }
+
+                infix fun chooses(text: String): Row {
+                    log.add("text:" + text)
+                    return Row(text)
+                }
+
+                infix fun chooses(text: () -> String): Row {
+                    val t = text()
+                    log.add("fn:" + t)
+                    return Row(t)
+                }
+
+                infix fun chooses(choice: Choice): Row {
+                    log.add("row:" + choice.text)
+                    return Row(choice.text)
+                }
+            }
+
+            fun probe(): String {
+                val player = PlayerVoice()
+                val a = Choice("a")
+                val s1 = player.chooses(a, Choice("b")).count
+                val r1 = (player chooses "Okay").text
+                val r2 = (player chooses { "Late" }).text
+                val r3 = (player chooses a).text
+                val r4 = player.chooses(a).text
+                val r5 = player.chooses { "Block" }.text
+                return "" + s1 + "," + r1 + "," + r2 + "," + r3 + "," + r4 + "," + r5 + " | " + player.log.joinToString(";")
+            }
+            """,
+            "2,Okay,Late,a,a,Block | many:2;text:Okay;fn:Late;row:a;row:a;fn:Block",
+        )
+    }
+
+    @Test
+    fun `an object literal overriding an overloaded member answers through the interface`() {
+        assertProbe(
+            """
+            interface I {
+                fun f(x: Int): String
+
+                fun f(s: String): String
+
+                fun both(): String = f(1) + "+" + f("d")
+            }
+
+            fun make(tag: String): I =
+                object : I {
+                    override fun f(x: Int): String = tag + "-int:" + x
+
+                    override fun f(s: String): String = tag + "-str:" + s
+                }
+
+            fun probe(): String {
+                val o = make("o")
+                return o.f(2) + " " + o.f("a") + " " + o.both()
+            }
+            """,
+            "o-int:2 o-str:a o-int:1+o-str:d",
+        )
+    }
+
+    /**
+     * The library is compiled on the test classpath ([overloadlib.Voice], [overloadlib.Pair2]);
+     * the consumer is transpiled with the library as a classpath dependency only, and runs against
+     * the JS the library's own source emits.
+     */
+    @Test
+    fun `a consumer of a classpath library calls the names the library emits`() {
+        val librarySource = File("src/test/kotlin/overloadlib/OverloadLibrary.kt")
+        assertTrue(librarySource.isFile, "the fixture library source must be readable from the module dir: ${librarySource.absolutePath}")
+        val libraryJs = transpile(librarySource.readText(), "OverloadLibrary.kt")
+        val consumerJs =
+            transpile(
+                """
+                import overloadlib.Choice
+                import overloadlib.Pair2
+                import overloadlib.Voice
+
+                fun probe(): String {
+                    val v = Voice()
+                    val a = Choice("a")
+                    val b = Choice("b")
+                    val r1 = v.chooses(a, b)
+                    val r2 = v chooses "hi"
+                    val r3 = v chooses a
+                    val r4 = v.chooses(a)
+                    val r5 = v.chooses()
+                    val p = Pair2()
+                    return r1 + "," + r2 + "," + r3 + "," + r4 + "," + r5 + " | " + v.log.joinToString(";") +
+                        " | " + p.f(1) + " " + p.f("s")
+                }
+                """,
+                "Consumer.kt",
+            )
+        assertRuns(
+            listOf(libraryJs, consumerJs),
+            "vararg,text,row,row,vararg | vararg:2;text:hi;row:a;row:a;vararg:0 | int:1 str:s",
+        )
+    }
+}
