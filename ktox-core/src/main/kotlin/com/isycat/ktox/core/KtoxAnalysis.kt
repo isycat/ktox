@@ -1,17 +1,37 @@
 package com.isycat.ktox.core
 
+import org.jetbrains.kotlin.builtins.KotlinBuiltIns
 import org.jetbrains.kotlin.builtins.getReceiverTypeFromFunctionType
 import org.jetbrains.kotlin.builtins.getValueParameterTypesFromFunctionType
 import org.jetbrains.kotlin.builtins.isBuiltinFunctionalType
 import org.jetbrains.kotlin.com.intellij.openapi.project.Project
+import org.jetbrains.kotlin.com.intellij.openapi.vfs.VfsUtilCore
+import org.jetbrains.kotlin.descriptors.CallableDescriptor
+import org.jetbrains.kotlin.descriptors.CallableMemberDescriptor
+import org.jetbrains.kotlin.descriptors.ClassDescriptor
+import org.jetbrains.kotlin.descriptors.ClassKind
+import org.jetbrains.kotlin.descriptors.DeclarationDescriptor
+import org.jetbrains.kotlin.descriptors.FunctionDescriptor
+import org.jetbrains.kotlin.descriptors.ModuleDescriptor
+import org.jetbrains.kotlin.descriptors.PackageFragmentDescriptor
+import org.jetbrains.kotlin.load.java.descriptors.JavaClassDescriptor
+import org.jetbrains.kotlin.load.kotlin.JvmPackagePartSource
+import org.jetbrains.kotlin.load.kotlin.KotlinJvmBinarySourceElement
+import org.jetbrains.kotlin.load.kotlin.VirtualFileFinder
+import org.jetbrains.kotlin.load.kotlin.VirtualFileKotlinClass
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.resolve.BindingContext
 import org.jetbrains.kotlin.resolve.calls.util.getResolvedCall
+import org.jetbrains.kotlin.resolve.descriptorUtil.classId
 import org.jetbrains.kotlin.resolve.descriptorUtil.fqNameSafe
+import org.jetbrains.kotlin.resolve.descriptorUtil.module
+import org.jetbrains.kotlin.serialization.deserialization.descriptors.DeserializedMemberDescriptor
 import org.jetbrains.kotlin.types.KotlinType
 import java.util.Collections
+import java.util.Optional
 import java.util.WeakHashMap
 
 /**
@@ -185,7 +205,7 @@ object KtoxAnalysis {
     fun resolvedCallee(call: KtCallExpression): ResolvedCallee? =
         KtoxTiming.count("KtoxAnalysis.resolvedCallee") {
             val context = contextOf(call) ?: return@count null
-            calleeOf(call.getResolvedCall(context)?.resultingDescriptor ?: return@count null)
+            calleeOf(call.getResolvedCall(context)?.resultingDescriptor ?: return@count null, call.project)
         }
 
     /**
@@ -196,7 +216,10 @@ object KtoxAnalysis {
     fun resolvedInfixCallee(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): ResolvedCallee? =
         KtoxTiming.count("KtoxAnalysis.resolvedInfixCallee") {
             val context = contextOf(binary) ?: return@count null
-            calleeOf(binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null)
+            calleeOf(
+                binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null,
+                binary.project,
+            )
         }
 
     /**
@@ -258,7 +281,7 @@ object KtoxAnalysis {
             val resolved = call.getResolvedCall(context) ?: return@count null
             // A STDLIB callee is not the function that gets called (`split(vararg delimiters, ..)`
             // lowers to the runtime's own helper, which takes them positionally).
-            if (resolved.resultingDescriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count null
+            if (isStandardLibrary(resolved.resultingDescriptor, call.project)) return@count null
             val params = resolved.resultingDescriptor.valueParameters
             val vararg = params.firstOrNull { it.varargElementType != null } ?: return@count null
             if (vararg.index == params.size - 1) return@count null
@@ -272,9 +295,12 @@ object KtoxAnalysis {
      * names — so Kotlin's (`ignoreCase = false` and all) would pad an argument the target never
      * had. Overload ambiguity is a USER-code problem; leave the mappings alone.
      */
-    private fun calleeOf(callee: org.jetbrains.kotlin.descriptors.CallableDescriptor): ResolvedCallee? {
+    private fun calleeOf(
+        callee: CallableDescriptor,
+        project: Project,
+    ): ResolvedCallee? {
         val descriptor = unwrapImportedFromObject(callee)
-        if (descriptor.fqNameSafe.asString().startsWith("kotlin.")) return null
+        if (isStandardLibrary(descriptor, project)) return null
         val extensionReceiver = descriptor.extensionReceiverParameter
         return ResolvedCallee(
             valueParameters =
@@ -293,11 +319,88 @@ object KtoxAnalysis {
             declaration =
                 org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor)
                     as? org.jetbrains.kotlin.psi.KtNamedFunction,
-            memberEmission =
-                (descriptor as? org.jetbrains.kotlin.descriptors.FunctionDescriptor)?.let { memberEmissionOf(it) },
+            memberEmission = (descriptor as? FunctionDescriptor)?.let { memberEmissionOf(it, project) },
             staticOwner = staticOwnerOf(descriptor),
         )
     }
+
+    /**
+     * Whether [descriptor] is the STANDARD LIBRARY's: a built-in (declared by a `.kotlin_builtins`
+     * package fragment — `kotlin.Any`, the collection interfaces, `kotlin.String`), or a
+     * declaration compiled into the same archive the frontend loads the built-ins' own class files
+     * from (`kotlin.random.Random`, `kotlin.text.Regex`, the `kotlin.text.substring` extensions).
+     * The standard library is the library that implements the built-ins, and that is what tells
+     * its compiled classes from any other Kotlin library on the classpath: a jar's classes carry
+     * no module marker the frontend keeps, and a name prefix is a spelling, not a fact.
+     *
+     * A standard-library callable is not the function that gets called — the ktox runtime's own
+     * helper is (`ktox_startsWith`, `ktox_removeKey`), with its own face and arity — so nothing
+     * that names or shapes a call reads the frontend's answer for one.
+     */
+    private fun isStandardLibrary(
+        descriptor: DeclarationDescriptor,
+        project: Project,
+    ): Boolean {
+        if (KotlinBuiltIns.isBuiltIn(descriptor)) return true
+        val archive = binaryArchiveOf(descriptor) ?: return false
+        return archive == standardLibraryArchiveOf(project, descriptor.module)
+    }
+
+    /**
+     * A class ktox emits no definition for, whose members keep the runtime's names whatever their
+     * overloads: a Java class (the JDK's `HashMap` behind the Kotlin alias, `StringBuilder`) and
+     * the standard library's. Their calls are the language lowering's — `remove` is
+     * `ktox_removeKey`, never `remove_K`.
+     */
+    private fun isRuntimeOwned(
+        owner: ClassDescriptor,
+        project: Project,
+    ): Boolean = owner is JavaClassDescriptor || isStandardLibrary(owner, project)
+
+    /**
+     * The path of the archive [descriptor] was deserialized from — a class's own binary, a
+     * top-level declaration's or typealias's package part — or null for a source declaration, a
+     * Java class (the Java class finder's, never the standard library's) and a class loaded from
+     * a directory root.
+     */
+    private fun binaryArchiveOf(descriptor: DeclarationDescriptor): String? {
+        var current: DeclarationDescriptor? = descriptor
+        while (current != null && current !is PackageFragmentDescriptor) {
+            val binary =
+                when (current) {
+                    is ClassDescriptor -> (current.source as? KotlinJvmBinarySourceElement)?.binaryClass
+                    is DeserializedMemberDescriptor -> (current.containerSource as? JvmPackagePartSource)?.knownJvmBinaryClass
+                    else -> null
+                }
+            (binary as? VirtualFileKotlinClass)?.file?.let { file ->
+                return VfsUtilCore.getVirtualFileForJar(file)?.path
+            }
+            current = current.containingDeclaration
+        }
+        return null
+    }
+
+    private val standardLibraryArchives: MutableMap<Project, Optional<String>> =
+        Collections.synchronizedMap(WeakHashMap())
+
+    /**
+     * The archive [project]'s analysis loads the built-ins' class files from — the compiled class
+     * of the built-in `Unit`, asked of the same class finder that resolved every classpath
+     * declaration. Null when the built-ins come from no archive at all.
+     */
+    private fun standardLibraryArchiveOf(
+        project: Project,
+        module: ModuleDescriptor,
+    ): String? =
+        standardLibraryArchives
+            .getOrPut(project) {
+                Optional.ofNullable(
+                    module.builtIns.unit.classId
+                        ?.let { VirtualFileFinder.SERVICE.getInstance(project, null).findVirtualFileWithHeader(it) }
+                        ?.let { VfsUtilCore.getVirtualFileForJar(it) }
+                        ?.path,
+                )
+            }.orElse(null)
 
     /**
      * A member imported by name from an object (`import Util.removeThing`) reaches the frontend
@@ -315,17 +418,15 @@ object KtoxAnalysis {
      * [descriptor], or the named OBJECT that declares it — null for an instance member, a
      * top-level function, or an anonymous object's member.
      */
-    private fun staticOwnerOf(descriptor: org.jetbrains.kotlin.descriptors.CallableDescriptor): StaticOwner? {
-        val owner =
-            descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor ?: return null
+    private fun staticOwnerOf(descriptor: CallableDescriptor): StaticOwner? {
+        val owner = descriptor.containingDeclaration as? ClassDescriptor ?: return null
         if (owner.isCompanionObject) {
-            val outer = owner.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor ?: return null
+            val outer = owner.containingDeclaration as? ClassDescriptor ?: return null
             return StaticOwner(outer.name.asString(), isCompanion = true, instanceLike = false)
         }
-        if (owner.kind != org.jetbrains.kotlin.descriptors.ClassKind.OBJECT || owner.name.isSpecial) return null
+        if (owner.kind != ClassKind.OBJECT || owner.name.isSpecial) return null
         // An object that extends something is an INSTANCE of it (#152): its members dispatch colon.
-        val instanceLike =
-            owner.typeConstructor.supertypes.any { !org.jetbrains.kotlin.builtins.KotlinBuiltIns.isAnyOrNullableAny(it) }
+        val instanceLike = owner.typeConstructor.supertypes.any { !KotlinBuiltIns.isAnyOrNullableAny(it) }
         return StaticOwner(owner.name.asString(), isCompanion = false, instanceLike = instanceLike)
     }
 
@@ -341,8 +442,8 @@ object KtoxAnalysis {
                     ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
                         as? org.jetbrains.kotlin.descriptors.FunctionDescriptor
                     ?: return@count null
-            if (descriptor !is org.jetbrains.kotlin.descriptors.FunctionDescriptor) return@count null
-            calleeOf(descriptor)
+            if (descriptor !is FunctionDescriptor) return@count null
+            calleeOf(descriptor, e.project)
         }
 
     /**
@@ -365,7 +466,7 @@ object KtoxAnalysis {
                     ?: return@count null
             // Same carve-out as [resolvedCallee]: a stdlib callable is not the function that gets
             // called — it is emitted as the ktox runtime's own helper, with its own face.
-            if (descriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count null
+            if (isStandardLibrary(descriptor, e.project)) return@count null
             val receiverType = descriptor.extensionReceiverParameter?.type ?: return@count null
             fqnOf(receiverType)?.removeSuffix("?")
         }
@@ -394,20 +495,26 @@ object KtoxAnalysis {
      *    `@NativeName` member short of NORMAL keep the engine's name — and still occupy the slot
      *    they name;
      *  - [MemberEmission.overloaded] says whether the Kotlin name is shared in that slot space —
-     *    the case where a by-name callee pick is wrong and the frontend's answer must route.
+     *    the case where a by-name callee pick is wrong and the frontend's answer must route;
+     *  - a member of a class ktox emits NO definition for — a Java class, the standard library's
+     *    ([isRuntimeOwned]) — has no emission at all: its name is the runtime's, and the language
+     *    lowering renders its calls (`HashMap.remove` is `ktox_removeKey`, whatever `remove`'s
+     *    overloads), the way it did before any member carried a descriptor's name.
      */
-    fun memberEmissionOf(callee: org.jetbrains.kotlin.descriptors.FunctionDescriptor): MemberEmission? =
+    fun memberEmissionOf(
+        callee: FunctionDescriptor,
+        project: Project,
+    ): MemberEmission? =
         KtoxTiming.count("KtoxAnalysis.memberEmissionOf") {
-            val descriptor =
-                unwrapImportedFromObject(callee) as? org.jetbrains.kotlin.descriptors.FunctionDescriptor ?: return@count null
+            val descriptor = unwrapImportedFromObject(callee) as? FunctionDescriptor ?: return@count null
             if (descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor) return@count null
             if (descriptor.extensionReceiverParameter != null) return@count null
             val original = descriptor.original
-            if (original.containingDeclaration !is org.jetbrains.kotlin.descriptors.ClassDescriptor) return@count null
+            if (original.containingDeclaration !is ClassDescriptor) return@count null
             val real = org.jetbrains.kotlin.resolve.DescriptorUtils.unwrapFakeOverride(original)
-            val realOwner =
-                real.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor ?: return@count null
-            val rootNames = rootsOf(original).map { rootEmissionOf(it) }
+            val realOwner = real.containingDeclaration as? ClassDescriptor ?: return@count null
+            if (isRuntimeOwned(realOwner, project)) return@count null
+            val rootNames = rootsOf(original).map { rootEmissionOf(it, project) }
             // An override that names ITSELF (`@NativeName("FindEngine") override fun find`) is that
             // name — a binding nearer the receiver's type than the root's — and its roots' names
             // are the aliases the base's call sites reach it through.
@@ -435,7 +542,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.memberEmission") {
             if (function.receiverTypeReference != null) return@count null
             if (function.parent !is org.jetbrains.kotlin.psi.KtClassBody) return@count null
-            memberEmissionOf(functionDescriptorOf(function) ?: return@count null)
+            memberEmissionOf(functionDescriptorOf(function) ?: return@count null, function.project)
         }
 
     /**
@@ -463,7 +570,7 @@ object KtoxAnalysis {
                 val declaration =
                     org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(real.original)
                         as? org.jetbrains.kotlin.psi.KtNamedFunction ?: continue
-                memberEmissionOf(member)?.let { result[declaration] = it }
+                memberEmissionOf(member, cls.project)?.let { result[declaration] = it }
             }
             result
         }
@@ -492,10 +599,10 @@ object KtoxAnalysis {
                 // function, and a member beside a binding is either suffixed (a contested root)
                 // or an override of it (a definition is what an override means). Two definitions
                 // under one native name are the declaration emitter's loud refusal.
-                if (!namesItself(real)) continue
+                if (!namesItself(real, cls.project)) continue
                 val rootOwner = primaryRootOf(real).containingDeclaration
                 if (rootOwner.fqNameSafe.asString() == "kotlin.Any") continue
-                val emission = memberEmissionOf(slot) ?: continue
+                val emission = memberEmissionOf(slot, cls.project) ?: continue
                 for (name in listOf(emission.name) + emission.aliases) {
                     val other = owners.putIfAbsent(name, real) ?: continue
                     if (other === real) continue
@@ -579,10 +686,13 @@ object KtoxAnalysis {
     }
 
     /** A ROOT's emitted name and the overload suffix inside it (empty when uncontested). */
-    private fun rootEmissionOf(root: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor): Pair<String, String> {
+    private fun rootEmissionOf(
+        root: CallableMemberDescriptor,
+        project: Project,
+    ): Pair<String, String> {
         val base = emittedBaseOf(root)
-        val owner = root.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor ?: return base to ""
-        if (!namesItself(root)) return base to ""
+        val owner = root.containingDeclaration as? ClassDescriptor ?: return base to ""
+        if (!namesItself(root, project)) return base to ""
         val contested =
             slotSpaceOf(owner).any { slot ->
                 slot.original !== root.original && emittedBaseOf(primaryRootOf(slot)) == base
@@ -631,13 +741,18 @@ object KtoxAnalysis {
      * function, and a `@NativeName` member short of `TranspileBehavior.NORMAL` — the annotation
      * names the engine's member, and two members naming one engine member are that member,
      * dispatched by the engine (a panel's `BLoadLayoutSnippet` over a String and a KClass). Only
-     * NORMAL asks for a definition under the native name, and takes a suffix like any other.
+     * NORMAL asks for a definition under the native name, and takes a suffix like any other. The
+     * runtime's own members ([isRuntimeOwned]) are bindings of the same kind: a root in
+     * `MutableList` or `java.util.ArrayList` names what the runtime calls it.
      */
-    private fun namesItself(descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor): Boolean {
+    private fun namesItself(
+        descriptor: CallableMemberDescriptor,
+        project: Project,
+    ): Boolean {
         if (descriptor.isExternal) return false
         if (isLiteralReplaced(descriptor)) return false
-        val owner = descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor
-        if (owner != null && isDefinitionSuppressedClass(owner)) return false
+        val owner = descriptor.containingDeclaration as? ClassDescriptor
+        if (owner != null && (isRuntimeOwned(owner, project) || isDefinitionSuppressedClass(owner))) return false
         if (nativeNameOf(descriptor) == null) return true
         return hasNormalBehavior(descriptor)
     }
@@ -776,11 +891,13 @@ object KtoxAnalysis {
      * Everything the lowering needs to REPLACE an unbound `Type::member` reference with the lambda
      * Kotlin defines it as — see [KtoxLoweringPass.rewriteUnboundMemberReferences].
      *
-     * Deliberately NO `kotlin.*` carve-out, unlike [resolvedCallee] and
+     * Deliberately answered for the standard library too, unlike [resolvedCallee] and
      * [extensionReceiverFqnOfReference]: those answer "what does this call site's own emission look
      * like", where a stdlib callable is not the function that gets called. This answers "what access
      * does this reference NAME", and the stdlib members are precisely the ones that must be lowered —
-     * `String::isEmpty` has to become the read `it.isEmpty()` so the mapping fires (#253).
+     * `String::isEmpty` has to become the read `it.isEmpty()` so the mapping fires (#253). Which of
+     * the two a target is travels as [ReferenceTarget.standardLibrary], so the synthesized call
+     * carries the callee only when its face is the callee's.
      *
      * [callArity] — how many arguments the call site passes, receiver included — is read from the
      * EXPECTED type, not from the reference's own. They differ exactly when Kotlin ADAPTS the
@@ -813,6 +930,7 @@ object KtoxAnalysis {
                     ?.type
             ReferenceTarget(
                 targetFqn = descriptor.fqNameSafe.asString(),
+                standardLibrary = isStandardLibrary(descriptor, e.project),
                 callArity = callArity,
                 isProperty = descriptor is org.jetbrains.kotlin.descriptors.PropertyDescriptor,
                 // The LHS type is what the synthesized parameter IS (`String::isEmpty` takes a
@@ -841,8 +959,8 @@ object KtoxAnalysis {
                             },
                         isExtension = descriptor.extensionReceiverParameter != null,
                         memberEmission =
-                            (unwrapImportedFromObject(descriptor) as? org.jetbrains.kotlin.descriptors.FunctionDescriptor)
-                                ?.let { memberEmissionOf(it) },
+                            (unwrapImportedFromObject(descriptor) as? FunctionDescriptor)
+                                ?.let { memberEmissionOf(it, e.project) },
                         staticOwner = staticOwnerOf(unwrapImportedFromObject(descriptor)),
                     ),
             )
@@ -1042,7 +1160,7 @@ object KtoxAnalysis {
                 .getContributedDescriptors(
                     org.jetbrains.kotlin.resolve.scopes.DescriptorKindFilter.CALLABLES,
                 ).asSequence()
-                .filterIsInstance<org.jetbrains.kotlin.descriptors.CallableMemberDescriptor>()
+                .filterIsInstance<CallableMemberDescriptor>()
                 .filter { it.visibility.isPublicAPI }
                 .filterNot { it.name.asString() in ANY_MEMBERS }
                 .mapNotNull { descriptorAsDelegatedMember(it) }
@@ -1124,7 +1242,7 @@ object KtoxAnalysis {
         }
 
     private fun descriptorAsDelegatedMember(
-        descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor,
+        descriptor: CallableMemberDescriptor,
     ): DelegatedMember? {
         val returnType = descriptor.returnType ?: return null
         return DelegatedMember(
@@ -1225,6 +1343,12 @@ data class StaticOwner(
  */
 data class ReferenceTarget(
     val targetFqn: String,
+    /**
+     * Whether the target is the standard library's ([KtoxAnalysis.isStandardLibrary]) — lowered
+     * to the runtime's own helper, whose face is not the Kotlin declaration's, so the synthesized
+     * call carries no [callee] stamp.
+     */
+    val standardLibrary: Boolean,
     val callArity: Int,
     val isProperty: Boolean,
     val receiverTypeFqn: String?,

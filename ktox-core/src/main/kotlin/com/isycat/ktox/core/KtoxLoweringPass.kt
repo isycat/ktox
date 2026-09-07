@@ -1026,7 +1026,7 @@ class KtoxLoweringPass(
                 call?.valueArguments?.forEachIndexed { i, arg ->
                     argTypeFqns.getOrNull(i)?.let { arg.getArgumentExpression()?.putUserData(RETURN_TYPE_FQN, it) }
                 }
-                if (!target.targetFqn.startsWith("kotlin.")) {
+                if (!target.standardLibrary) {
                     // The same carve-out [KtoxAnalysis.resolvedCallee] makes, and for its reason: a
                     // stdlib callable is emitted as the runtime's own helper, whose face is not the
                     // Kotlin declaration's.
