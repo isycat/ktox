@@ -2216,6 +2216,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         )
 
     companion object {
+        /**
+         * The name an OUTER declaration's `this` is captured under where an object expression is
+         * created ([KtoxLoweringPass.CAPTURED_OUTER_THIS]) and read under inside the object's
+         * members ([KtoxLoweringPass.THIS_TARGET]) — one spelling for both ends, in every target.
+         */
+        fun outerThisAlias(target: KtClassOrObject): String = "__ktox_this_${target.name}"
+
         /** Compound-assignment operator tokens that may require setter dispatch. */
         val COMPOUND_ASSIGN_TOKENS: Set<IElementType> =
             setOf(

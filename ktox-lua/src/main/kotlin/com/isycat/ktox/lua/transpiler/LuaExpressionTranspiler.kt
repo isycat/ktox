@@ -2400,13 +2400,29 @@ class LuaExpressionTranspiler(
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,
-    ): String =
+    ): String {
+        // A `this@Outer` the lowering spelled for a bare member call bound through an OUTER
+        // declaration's receiver: that declaration's own receiver where this emitter IS the
+        // declaration, else the alias the enclosing object expression captured it under —
+        // whatever block rebinds `this` around the call.
+        e.getUserData(KtoxLoweringPass.THIS_TARGET)?.let { return outerThisReference(it) }
         // A RECEIVER-BINDING scope lambda, or a receiver lambda of the user's own, rebinds
         // `this` to its receiver: every lua shape (`ktox_apply`/`ktox_safe_call`/inline
         // run/with, `function(self, ...)` for a `T.() -> R` literal) binds it as the `self`
         // param — the enclosing-object table name would target the WRONG object (#104:
         // `abilityIndex = slot - 1` inside apply emitted `GameMode.SetAbilityIndex`).
-        if (e.rebindsThis()) rebindingAlias(e.thisRebindingDepth(), e) else implicitReceiver
+        return if (e.rebindsThis()) rebindingAlias(e.thisRebindingDepth(), e) else implicitReceiver
+    }
+
+    /**
+     * How [target]'s `this` is reached from the declaration this emitter renders: the implicit
+     * receiver itself (`self`, or a singleton's table) when that declaration IS the target — a
+     * receiver lambda in between keeps `self` for the class, its own receiver aliased by depth —
+     * else the upvalue an enclosing object expression captured it under
+     * ([KtExpressionTranspiler.outerThisAlias]; see [transpileObjectLiteral]).
+     */
+    private fun outerThisReference(target: KtClassOrObject): String =
+        if (target === ownerClass) implicitReceiver else KtExpressionTranspiler.outerThisAlias(target)
 
     /**
      * The name a rebinding lambda's receiver is bound under, [depth] blocks deep
@@ -2461,14 +2477,27 @@ class LuaExpressionTranspiler(
             declaration.inheritsAnything(resolveClass) { resolveSourceSymbols(it) } ||
                 declaration.body?.anonymousInitializers.orEmpty().isNotEmpty()
         e.validateObjectExpressionMembers(resolveClass, constructed)
-        if (!constructed) return transpileObjectTable(e, context)
-        val luaContext =
-            context as? LuaFileTranspiler.LuaTranspilerContext
-                ?: throw KtoxUnsupportedException(
-                    "object expression with a supertype needs the file transpiler's context to " +
-                        "construct its base — none was available here",
-                )
-        return transpileObjectInstance(e, luaContext)
+        val literal =
+            if (!constructed) {
+                transpileObjectTable(e, context)
+            } else {
+                val luaContext =
+                    context as? LuaFileTranspiler.LuaTranspilerContext
+                        ?: throw KtoxUnsupportedException(
+                            "object expression with a supertype needs the file transpiler's context to " +
+                                "construct its base — none was available here",
+                        )
+                transpileObjectInstance(e, luaContext)
+            }
+        // The OUTER receivers the object's members reach through (`this@Outer.name(...)`, the
+        // lowering's [KtoxLoweringPass.CAPTURED_OUTER_THIS]): inside a member `self` is the
+        // object's own, so each outer instance is taken as an upvalue here, where it is still in
+        // scope — under the alias the members read it by.
+        val captured = e.getUserData(KtoxLoweringPass.CAPTURED_OUTER_THIS).orEmpty()
+        if (captured.isEmpty()) return literal
+        val aliases = captured.joinToString(", ") { KtExpressionTranspiler.outerThisAlias(it) }
+        val receivers = captured.joinToString(", ") { outerThisReference(it) }
+        return "(function($aliases) return $literal end)($receivers)"
     }
 
     /**

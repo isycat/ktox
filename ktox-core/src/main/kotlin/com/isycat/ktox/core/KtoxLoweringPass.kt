@@ -134,6 +134,26 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.implicitReceiverBinding")
 
         /**
+         * The declaration whose `this` a SYNTHESIZED this-expression names — the OUTER class or
+         * object the lowering spelled a bare member call's receiver as (`this@Outer.name(...)`,
+         * the owner of [IMPLICIT_RECEIVER_BINDING]), by identity. The emitters render it as their
+         * own receiver when the declaration they emit IS that one, else as the alias the enclosing
+         * object expression captured it under ([CAPTURED_OUTER_THIS]).
+         */
+        val THIS_TARGET: org.jetbrains.kotlin.com.intellij.openapi.util.Key<KtClassOrObject> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.thisTarget")
+
+        /**
+         * The outer declarations whose `this` an OBJECT EXPRESSION's members reach through
+         * ([THIS_TARGET]), stamped on the literal: its emission captures each one where the object
+         * is created — an upvalue of the outer receiver, named [KtExpressionTranspiler.outerThisAlias]
+         * — for the members' bodies to call through, where the object's own receiver has taken
+         * the language's `self`/`this`.
+         */
+        val CAPTURED_OUTER_THIS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<KtClassOrObject>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.capturedOuterThis")
+
+        /**
          * The EXTENSION PROPERTY a `::name` reference binds
          * ([KtoxAnalysis.extensionPropertyOfReference]), stamped in the same pre-pass as
          * [RESOLVED_CALLEE]: a property reference is a read of the getter, and an extension
@@ -4232,34 +4252,84 @@ class KtoxLoweringPass(
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return null
         val source = calleeRef.getReferencedName()
         val callee = call.getUserData(RESOLVED_CALLEE)
+        val binding = call.getUserData(IMPLICIT_RECEIVER_BINDING)
+        // The callee identifier of a call THROUGH A VALUE — a local's or a property's `invoke`,
+        // a function-typed local — names the value, never the member the frontend bound the call
+        // to: the member routes below rename and qualify callees, and neither applies to it. The
+        // invoke's own route is [OPERATOR_INVOKE_CALL] (a property's read is spelled out in the
+        // pre-pass); the value's name keeps the classifications below.
+        val throughValue = binding?.throughValue == true
+        val receiverKind = if (binding != null) bareCallReceiverOf(call, binding) else BareCallReceiver.UNSPELLED
+        // A STATIC member the frontend bound is its table's, whatever `this` is in scope: a
+        // companion's member, a named object's own — from a member import, from a nested
+        // declaration alike — and an enum's synthesized `values`/`valueOf`. The dotted target is
+        // the descriptor's owner and the member's emitted name; the by-name walks over the file's
+        // imports and the enclosing class's companions answer only for a call the frontend did
+        // not bind (they handed a bound INHERITED member to a same-named import, and a classpath
+        // object's member import to a bare global). A named object's own member called from its
+        // own body under its Kotlin name is left to the emitter, which spells the object's table
+        // itself; an INSTANCE-LIKE object's member dispatches colon, which no dotted stamp
+        // carries, and takes the receiver routes below as a class member does.
+        val staticOwner = callee?.takeIf { it.isBoundMember && !throughValue }?.staticOwner
+        if (staticOwner != null && !staticOwner.instanceLike) {
+            val ownBody = receiverKind == BareCallReceiver.ENCLOSING_THIS && !staticOwner.isCompanion
+            if (!ownBody || callee.memberEmission?.routesByFrontend == true) {
+                call.putUserData(SOURCE_CALLEE_NAME, source)
+                call.putUserData(DOTTED_NATIVE_CALLEE, "${staticOwner.name}.${callee.memberEmission?.name ?: source}")
+                return null
+            }
+        }
         // The CALL half of #104's innermost-receiver rule: a bare call inside a receiver-binding
         // scope lambda (`label(...).apply { addClass("x") }`) binds the SCOPE receiver's member —
         // qualify to `this.name(...)` in place so the qualified machinery renames it and the
         // emitters rebind `this` to the scope binding. WHICH receiver a bare call binds is the
         // frontend's answer ([IMPLICIT_RECEIVER_BINDING]): the block's own, the enclosing class's,
-        // an outer one, none. The by-name qualification asks instead which declaration in scope
-        // happens to declare the name, and answered for a top-level callee whose name a lambda's
-        // receiver type also carried (`self:signal(...)`, a nil method) and for a class's own
-        // member from inside `other.run { }` — it is the route for an un-analyzed tree, and for a
-        // receiver no `this` at the call spells.
-        val binding = call.getUserData(IMPLICIT_RECEIVER_BINDING)
-        when (if (binding != null) bareCallReceiverOf(call, binding) else BareCallReceiver.UNSPELLED) {
+        // an outer class's (captured where an object expression is created, else refused), an
+        // outer block's (refused), none. The by-name qualification asks instead which declaration
+        // in scope happens to declare the name, and answered for a top-level callee whose name a
+        // lambda's receiver type also carried (`self:signal(...)`, a nil method) and for a class's
+        // own member from inside `other.run { }` — it is the route for an un-analyzed tree, and
+        // for a receiver the frontend bound to no program declaration.
+        when (receiverKind) {
             BareCallReceiver.INNERMOST_THIS -> return qualifyBareScopeMemberCall(call)
+            BareCallReceiver.OUTER_THIS -> return qualifyBareOuterMemberCall(call, source, checkNotNull(binding))
             BareCallReceiver.ENCLOSING_THIS, BareCallReceiver.NONE -> Unit
-            BareCallReceiver.UNSPELLED -> qualifyBareCallByName(call, source, owner)?.let { return it }
+            BareCallReceiver.UNSPELLED -> {
+                if (binding?.owner != null && callee != null) refuseUnspelledReceiver(call, source, binding)
+                qualifyBareCallByName(call, source, owner)?.let { return it }
+            }
         }
         classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
         classifyExternalDataConstruction(call, source)
         // The implicit-`this` face of the #231 lowering — same rewrite the qualified path runs.
         rewriteNativeKClassLiteralArgs(call, source, receiverExpr = null, owner = owner)
-        // The descriptor's name: a member's emission, a top-level function's own name (its
+        // A bound MEMBER's route is its descriptor's and nothing else: the receiver the frontend
+        // dispatched on (the emitters spell it, `self:` / `Object:` / `this.`) and the name its
+        // emission carries, renamed here when it is not the Kotlin name. None of the by-name
+        // passes below run for it — the reflected facade walk, the stdlib classification of the
+        // name, the extern-binding enforcement — each of which decides by what else in scope
+        // happens to share the name. An instance-like object's member reached from outside the
+        // object's own declaration (a member import) is refused: colon dispatch cannot ride the
+        // dotted callee stamp. "Inside" is the declaration by identity — a simple name is shared
+        // by `Outer.Util` and `Util`.
+        if (callee != null && callee.isBoundMember && !throughValue) {
+            if (staticOwner != null && (staticOwner.declaration == null || staticOwner.declaration !== owner)) {
+                throw KtoxUnsupportedException(
+                    "ktox: bare call '$source' via member-import of INSTANCE-LIKE object '${staticOwner.name}' " +
+                        "(${call.containingKtFile.name}) — colon dispatch cannot ride the dotted callee " +
+                        "stamp; call it qualified (${staticOwner.name}.$source(...)) instead.",
+                )
+            }
+            renameBoundCallee(call, calleeRef, source, callee.memberEmission?.name ?: source)
+            return null
+        }
+        // The descriptor's name for a FREE callee: a top-level function's own name (its
         // `@NativeName` else its Kotlin name, for a source and a classpath declaration alike), a
         // local function's Kotlin name. The by-name resolution answers only for a call the frontend
         // did not bind — for a bound one it picked a same-named sibling's `@NativeName` off a
         // reflected facade class in whichever order the JVM listed the overloads.
         val frontendFinal =
-            frontendMemberName(callee)
-                ?: callee?.topLevelEmission
+            callee?.topLevelEmission
                 ?: source.takeIf { callee?.owner == CalleeOwner.LOCAL }
         val final =
             when (frontendFinal) {
@@ -4269,40 +4339,14 @@ class KtoxLoweringPass(
                         null,
                         call.valueArguments,
                         owner,
-                        // Same rule on the implicit-`this` face: a bare call the frontend bound to an inherited
-                        // member is not up for grabs by a same-named extension in scope.
+                        // Same rule on the implicit-`this` face: a bare call the frontend bound to a
+                        // member of the runtime's own is not up for grabs by a same-named extension in scope.
                         frontendResolvedToMember = callee?.isExtension == false,
                     )
-                // The bound callee keeps its Kotlin name: nothing to rename, and the plain-member
-                // classification below is its route — never the by-name pick, which could still
-                // ship a sibling overload's rename.
+                // The bound callee keeps its Kotlin name: nothing to rename.
                 source -> null
                 else -> frontendFinal
             }
-        // A STATIC member the frontend routes is still its table's: the bare rename alone would
-        // ship an unqualified global (nil in both targets), so the dotted target takes it first —
-        // onto the class whose companion declares it, or the object itself, as the descriptor
-        // says. An INSTANCE-LIKE object's member dispatches colon, which no dotted stamp can
-        // carry: inside the object the emitter qualifies the renamed callee itself; from outside
-        // (a member import) the shape is refused, as it is for the un-renamed call. "Inside" is
-        // the object's own declaration, by identity — a simple name is shared by `Outer.Util`
-        // and `Util`, and the member import into the namesake shipped a bare global.
-        if (frontendFinal != null) {
-            call.getUserData(RESOLVED_CALLEE)?.staticOwner?.let { staticOwner ->
-                if (!staticOwner.instanceLike) {
-                    call.putUserData(SOURCE_CALLEE_NAME, source)
-                    call.putUserData(DOTTED_NATIVE_CALLEE, "${staticOwner.name}.$frontendFinal")
-                    return null
-                }
-                if (staticOwner.declaration == null || staticOwner.declaration !== owner) {
-                    throw KtoxUnsupportedException(
-                        "ktox: bare call '$source' via member-import of INSTANCE-LIKE object '${staticOwner.name}' " +
-                            "(${call.containingKtFile.name}) — colon dispatch cannot ride the dotted callee " +
-                            "stamp; call it qualified (${staticOwner.name}.$source(...)) instead.",
-                    )
-                }
-            }
-        }
         if (final == null) {
             // A callee the frontend bound to a top-level or local function has its name and no
             // table: the by-name claims below — a companion's or an imported object's same-named
@@ -4398,8 +4442,19 @@ class KtoxLoweringPass(
         ENCLOSING_THIS,
 
         /**
-         * A receiver no `this` at the call spells — an outer class's, an outer block's — or a call
-         * the frontend did not bind: the by-name qualification's, the gap BACKLOG records.
+         * An OUTER class's or object's `this`, dispatching one of its members from a declaration
+         * nested in it — an object expression's member, a lambda inside one. Spelled
+         * `this@Outer.name(...)`, the receiver captured where the object expression is created
+         * ([qualifyBareOuterMemberCall]); refused where nothing captures it.
+         */
+        OUTER_THIS,
+
+        /**
+         * A receiver no `this` at the call spells and nothing captures — an outer block's, an
+         * enclosing extension's from inside a block that rebinds `this`, an outer class's
+         * function-typed property or extension — or a call the frontend did not bind. A bound
+         * program callee is refused here ([refuseUnspelledReceiver]); the rest is the by-name
+         * qualification's, the route for an un-analyzed tree.
          */
         UNSPELLED,
     }
@@ -4427,8 +4482,113 @@ class KtoxLoweringPass(
             // An extension on the class's `this`: its free face takes the receiver as an argument.
             binding.extension -> if (binding.innermost) BareCallReceiver.INNERMOST_THIS else BareCallReceiver.UNSPELLED
             receiverClass === enclosingClass -> BareCallReceiver.ENCLOSING_THIS
-            else -> BareCallReceiver.UNSPELLED
+            else -> BareCallReceiver.OUTER_THIS
         }
+    }
+
+    /**
+     * Spells a bare member call bound through an OUTER class's or object's `this` as the qualified
+     * call it is — `this@Outer.name(args)`, the this-expression carrying the outer declaration by
+     * identity ([THIS_TARGET]) — and stamps every object expression between the call and that
+     * declaration to CAPTURE the receiver where it is created ([CAPTURED_OUTER_THIS]): inside the
+     * object's members the language's `self`/`this` is the object's own, and the outer instance
+     * is reachable only as an upvalue taken at the creation site. Refused loudly when no object
+     * expression is what separates the call from its receiver — an inner class, a local class —
+     * or the outer declaration has no name to spell: neither target captures those, and the bare
+     * global the call emitted before was nil at the first call.
+     */
+    private fun qualifyBareOuterMemberCall(
+        call: KtCallExpression,
+        source: String,
+        binding: ImplicitReceiverBinding,
+    ): PsiElement {
+        val outer = checkNotNull(binding.ownerClass)
+        val literals = mutableListOf<org.jetbrains.kotlin.psi.KtObjectLiteralExpression>()
+        var current: PsiElement? = call.parent
+        while (current != null && current !== outer) {
+            if (current is KtClassOrObject) {
+                val literal =
+                    (current as? KtObjectDeclaration)
+                        ?.takeIf { it.isObjectLiteral() }
+                        ?.parent as? org.jetbrains.kotlin.psi.KtObjectLiteralExpression
+                        ?: throw KtoxUnsupportedException(
+                            "ktox: bare call '$source' (${call.containingKtFile.name} line ${call.kotlinLine()}) binds a " +
+                                "member of the OUTER declaration '${outer.name}' from inside " +
+                                "'${current.name ?: "an anonymous declaration"}', which no target reaches the outer " +
+                                "instance from. Pass the outer instance in explicitly and call the member on it.",
+                        )
+                literals += literal
+            }
+            current = current.parent
+        }
+        val outerName = outer.name
+        if (current == null || outerName == null) {
+            throw KtoxUnsupportedException(
+                "ktox: bare call '$source' (${call.containingKtFile.name} line ${call.kotlinLine()}) binds a member of " +
+                    "an OUTER declaration no `this@` at the call can name. Bind the receiver to a local where it " +
+                    "is in scope (`val outer = this`) and call `outer.$source(...)`.",
+            )
+        }
+        for (literal in literals) {
+            val captured = literal.getUserData(CAPTURED_OUTER_THIS).orEmpty()
+            if (captured.none { it === outer }) literal.putUserData(CAPTURED_OUTER_THIS, captured + outer)
+        }
+        val skeleton = factory.createExpression("this@$outerName.__ktox_c()") as KtQualifiedExpression
+        (skeleton.receiverExpression as KtThisExpression).putUserData(THIS_TARGET, outer)
+        val skeletonCall = skeleton.selectorExpression as KtCallExpression
+        val callNode = call.node
+        val holder = call.parent.node
+        holder.replaceChild(callNode, skeleton.node)
+        skeleton.node.replaceChild(skeletonCall.node, callNode)
+        return skeleton
+    }
+
+    /**
+     * Refuses a bare call the frontend bound through a receiver no `this` at the call spells and
+     * nothing captures — an OUTER BLOCK's receiver (`v.run { other.run { chooses("x") } }`), an
+     * enclosing extension's receiver from inside a block that rebinds `this`, an outer class's
+     * function-typed property or extension from inside an object expression. The by-name
+     * qualification shipped these as a bare global (nil at the first call) or on the wrong
+     * receiver; the shape is named so the caller can bind the receiver where it is in scope.
+     */
+    private fun refuseUnspelledReceiver(
+        call: KtCallExpression,
+        source: String,
+        binding: ImplicitReceiverBinding,
+    ): Nothing {
+        val owner = binding.owner
+        val receiver =
+            when {
+                owner is org.jetbrains.kotlin.psi.KtFunctionLiteral -> "the receiver of an OUTER block"
+                binding.ownerClass != null && binding.throughValue ->
+                    "a function-typed property of the OUTER declaration '${binding.ownerClass?.name}', called through its value,"
+                binding.ownerClass != null && binding.extension ->
+                    "an extension on the OUTER declaration '${binding.ownerClass?.name}'"
+                owner is KtNamedDeclaration -> "the receiver of the enclosing extension '${owner.name}' from inside a block that rebinds `this`"
+                else -> "an outer receiver"
+            }
+        throw KtoxUnsupportedException(
+            "ktox: bare call '$source' (${call.containingKtFile.name} line ${call.kotlinLine()}) binds $receiver — " +
+                "a receiver no `this` at the call spells and neither target captures here. Bind the receiver to a " +
+                "local where it is in scope (`val outer = this`) and call `outer.$source(...)`.",
+        )
+    }
+
+    /**
+     * Renames a bound member call's callee to its emitted name when that is not the Kotlin name
+     * (an overload suffix, a `@NativeName`), keeping the source name for the emission decisions
+     * keyed on it. A name no identifier can carry is left for the emitters to refuse.
+     */
+    private fun renameBoundCallee(
+        call: KtCallExpression,
+        calleeRef: KtNameReferenceExpression,
+        source: String,
+        emitted: String,
+    ) {
+        if (emitted == source) return
+        if (emitted.any { it == '.' || it == '(' || it == ')' }) return
+        call.putUserData(SOURCE_CALLEE_NAME, source)
+        calleeRef.replace(factory.createSimpleName(if (isCleanIdentifier(emitted)) emitted else "`$emitted`"))
     }
 
     /**

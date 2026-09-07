@@ -718,6 +718,16 @@ object KtoxAnalysis {
      */
     private fun staticOwnerOf(descriptor: CallableDescriptor): StaticOwner? {
         val owner = descriptor.containingDeclaration as? ClassDescriptor ?: return null
+        // An enum's synthesized statics (`values()`, `valueOf(name)`) dispatch on no instance:
+        // they are the enum table's, from its own body and from a nested declaration alike.
+        if (owner.kind == ClassKind.ENUM_CLASS && descriptor.dispatchReceiverParameter == null) {
+            return StaticOwner(
+                owner.name.asString(),
+                isCompanion = false,
+                instanceLike = false,
+                declaration = sourceOf(owner) as? KtClassOrObject,
+            )
+        }
         if (owner.isCompanionObject) {
             val outer = owner.containingDeclaration as? ClassDescriptor ?: return null
             return StaticOwner(

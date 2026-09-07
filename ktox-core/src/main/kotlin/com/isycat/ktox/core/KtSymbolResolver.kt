@@ -84,6 +84,15 @@ data class ResolvedCallee(
      */
     val isFree: Boolean
         get() = !isExtension && (owner == CalleeOwner.PACKAGE || owner == CalleeOwner.LOCAL)
+
+    /**
+     * Whether the frontend bound the call to a MEMBER ktox emits — a class's, an object's, a
+     * companion's, an enum's static — whose route is its descriptor's ([memberEmission],
+     * [staticOwner], the receiver binding) and never a by-name pass. False for an extension, a
+     * free callee and a member of a class the runtime owns, which keep their own routes.
+     */
+    val isBoundMember: Boolean
+        get() = !isExtension && memberEmission != null
 }
 
 /**

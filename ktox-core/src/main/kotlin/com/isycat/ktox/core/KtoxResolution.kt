@@ -952,6 +952,11 @@ class KtoxResolution(
                 // (`recordedBoards[randomInt(...)]` read lua index 0 — nil).
                 KtoxTiming.count("grf.crossFileCollection") { indexedCrossFileCollectionValueType(ref) }
             } ?: (receiver as? KtThisExpression)?.let {
+                // A SYNTHESIZED `this@Outer` names its declaration by identity — the outer class
+                // the lowering spelled a bare member call's receiver as, whatever block rebinds
+                // `this` around the call.
+                receiver.getUserData(KtoxLoweringPass.THIS_TARGET)?.let { target -> target.fqName?.asString() ?: target.name }
+            } ?: (receiver as? KtThisExpression)?.let {
                 // `this` inside a RECEIVER-BINDING scope lambda (`x.apply { … }`) is the
                 // SCOPE receiver, not the enclosing class — the oracle answers this for
                 // pristine nodes, but the lowering's SYNTHESIZED `this.<name>` nodes

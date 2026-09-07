@@ -1157,7 +1157,12 @@ class JsExpressionTranspiler(
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,
-    ): String =
+    ): String {
+        // A `this@Outer` the lowering spelled for a bare member call bound through an OUTER
+        // declaration's receiver: that declaration's own receiver where this emitter IS the
+        // declaration, else the alias the enclosing object expression captured it under —
+        // whatever block rebinds `this` around the call.
+        e.getUserData(KtoxLoweringPass.THIS_TARGET)?.let { return outerThisReference(it) }
         // EVERY receiver-rebinding scope call binds `this` to the emitted `self` parameter —
         // `apply`, a qualified `run`, and `with` alike (core's rebindingScopeCall classifies all
         // three; the lua emitter has always honoured all three).
@@ -1169,7 +1174,18 @@ class JsExpressionTranspiler(
         // branch at all and fell through to a bare call on `with`, a RESERVED JS statement keyword:
         // `SyntaxError: Unexpected token 'with'`, which fails the whole file to parse and takes
         // every other function in it down.
-        if (e.rebindsThis()) "self" else (receiverAlias ?: "this")
+        return if (e.rebindsThis()) "self" else (receiverAlias ?: "this")
+    }
+
+    /**
+     * How [target]'s `this` is reached from the declaration this emitter renders: `this` itself
+     * (or the alias an object literal's init block binds it under) when that declaration IS the
+     * target — a lambda in between is an arrow function and keeps it — else the closure variable
+     * an enclosing object expression captured it under ([KtExpressionTranspiler.outerThisAlias];
+     * see [transpileObjectLiteral]).
+     */
+    private fun outerThisReference(target: KtClassOrObject): String =
+        if (target === ownerClass) (receiverAlias ?: "this") else KtExpressionTranspiler.outerThisAlias(target)
 
     override fun transpileParenthesized(
         e: KtParenthesizedExpression,
@@ -1253,7 +1269,18 @@ class JsExpressionTranspiler(
                 base != null -> "Object.assign($base, $literal)"
                 else -> literal
             }
-        if (initBlocks.isEmpty()) return value
+        // The OUTER receivers the object's members reach through (`this@Outer.name(...)`, the
+        // lowering's [KtoxLoweringPass.CAPTURED_OUTER_THIS]): inside a method shorthand `this`
+        // is the object's own, so each outer instance is taken as a closure variable here, where
+        // it is still in scope — under the alias the members read it by.
+        val captured = e.getUserData(KtoxLoweringPass.CAPTURED_OUTER_THIS).orEmpty()
+        fun capturing(expression: String): String {
+            if (captured.isEmpty()) return expression
+            val aliases = captured.joinToString(", ") { KtExpressionTranspiler.outerThisAlias(it) }
+            val receivers = captured.joinToString(", ") { outerThisReference(it) }
+            return "(($aliases) => ($expression))($receivers)"
+        }
+        if (initBlocks.isEmpty()) return capturing(value)
 
         val initWriter = writer.createInnerWriter().also { it.indent() }
         // `self`, not `this`: inside the arrow IIFE `this` is the enclosing scope's, and the init
@@ -1269,7 +1296,7 @@ class JsExpressionTranspiler(
         }
         val inner = writer.indentOf(writer.currentIndent + 1)
         val closing = writer.indentOf(writer.currentIndent)
-        return "(() => {\n${inner}const self = $value;\n$initWriter${inner}return self;\n$closing})()"
+        return capturing("(() => {\n${inner}const self = $value;\n$initWriter${inner}return self;\n$closing})()")
     }
 
     /**

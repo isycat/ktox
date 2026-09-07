@@ -924,4 +924,182 @@ class LuaMemberOverloadFacesTest {
         )
     }
 
+    /**
+     * A bare call the frontend binds to an INHERITED member is that member, whatever same-named
+     * object function the file imports: Kotlin scopes the implicit receiver's members ahead of an
+     * explicit import. The by-name walk over the imports handed the call to the import; the
+     * import binds only where no `this` in scope has the member.
+     */
+    @Test
+    fun `a bare call bound to an inherited member is never handed to a same-named member import`() {
+        val libraryLua = transpile(libraryText, "OverloadLibrary.kt")
+        val consumerLua =
+            transpile(
+                """
+                package p
+
+                import overloadlib.QuestModule
+                import p.Reg.objective
+
+                object Reg {
+                    fun objective(id: String, kind: Int, textToken: String): String = "reg:" + id
+                }
+
+                class C : QuestModule() {
+                    fun go(): String = objective("o", 1, "t")
+                }
+
+                fun viaImport(): String = objective("top", 1, "t")
+
+                fun probe(): String {
+                    val c = C()
+                    return c.go() + " " + viaImport() + " " + c.log.joinToString(";")
+                }
+                """,
+                "Consumer.kt",
+            )
+        val diagnostics = "library:\n$libraryLua\nconsumer:\n$consumerLua"
+        assertContains(consumerLua, "self:objective(\"o\"", message = "the inherited member wins over the import:\n$diagnostics")
+        assertContains(consumerLua, "Reg.objective(\"top\"", message = "the member import binds where no this has the member:\n$diagnostics")
+        assertEquals("plain reg:top plain:o:1:t::", runOrFail(listOf(libraryLua, consumerLua), diagnostics), diagnostics)
+    }
+
+    /**
+     * A bare member call bound through an OUTER receiver — the enclosing class's `this` from
+     * inside an anonymous object's member, or a lambda in it — reaches the outer instance: the
+     * object captures it where it is created. It emitted a bare global before (nil at the call).
+     */
+    @Test
+    fun `a bare member call bound through an outer receiver reaches the outer instance from an anonymous object`() {
+        val libraryLua = transpile(libraryText, "OverloadLibrary.kt")
+        val consumerLua =
+            transpile(
+                """
+                import overloadlib.ObjectiveSpec
+                import overloadlib.QuestModule
+
+                interface Go {
+                    fun go(): String
+                }
+
+                class Outer : QuestModule() {
+                    fun viaObject(): String {
+                        val o = object {
+                            fun x(): String = objective("x", 1, "t") + "," + objective(ObjectiveSpec("xs"))
+                        }
+                        return o.x()
+                    }
+
+                    fun viaTyped(): Go =
+                        object : Go {
+                            override fun go(): String = objective("g", 2, "t") + "," + objective(ObjectiveSpec("gs"))
+                        }
+
+                    fun viaLambdaInObject(): String {
+                        val o = object {
+                            fun x(): String = listOf(1, 2).map { objective("m", it, "t") }.joinToString("+")
+                        }
+                        return o.x()
+                    }
+                }
+
+                fun probe(): String {
+                    val outer = Outer()
+                    return outer.viaObject() + " " + outer.viaTyped().go() + " " + outer.viaLambdaInObject() + " " + outer.log.joinToString(";")
+                }
+                """,
+                "Consumer.kt",
+            )
+        val diagnostics = "library:\n$libraryLua\nconsumer:\n$consumerLua"
+        assertFalse(consumerLua.contains("return objective("), "no bare global call may remain:\n$diagnostics")
+        assertEquals(
+            "plain,spec plain,spec plain+plain plain:x:1:t::;spec:xs;plain:g:2:t::;spec:gs;plain:m:1:t::;plain:m:2:t::",
+            runOrFail(listOf(libraryLua, consumerLua), diagnostics),
+            diagnostics,
+        )
+    }
+
+    /**
+     * A bare member call bound through an OUTER BLOCK's receiver — `v.run { other.run { chooses("x") } }`
+     * where only `v` has the member — has no `this` at the call that spells it and no capture the
+     * emitters make: refused loudly, naming the shape, never a bare global.
+     */
+    @Test
+    fun `a bare member call bound through an outer block's receiver is refused loudly`() {
+        val thrown =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    import overloadlib.Pair2
+                    import overloadlib.Voice
+
+                    class Nested {
+                        fun viaBlocks(): String {
+                            val v = Voice()
+                            return v.run { Pair2().run { chooses("x") } }
+                        }
+                    }
+
+                    fun probe(): String = Nested().viaBlocks()
+                    """,
+                    "Consumer.kt",
+                )
+            }
+        val message = thrown.message.orEmpty()
+        assertTrue("chooses" in message && "outer" in message.lowercase(), "the refusal names the call and the shape: $message")
+    }
+
+    /**
+     * A bound member the frontend answers for keeps its route beside every same-named claimant the
+     * by-name passes know: a member-imported classpath object function, a stdlib function of the
+     * name (`maxOf`), and a top-level extern binding. The member is called, as the frontend bound
+     * it; the import, the stdlib lowering and the binding answer only where no `this` has the member.
+     */
+    @Test
+    fun `a bound uncontested member beside a same-named import, stdlib function and extern binding still calls the member`() {
+        val libraryLua = transpile(libraryText, "OverloadLibrary.kt")
+        val consumerLua =
+            transpile(
+                """
+                import com.isycat.ktox.annotations.NativeName
+                import overloadlib.QuestModule
+                import overloadlib.Registry.objective
+
+                open class Calc {
+                    fun maxOf(a: Int, b: Int): String = "member-max:" + a + "/" + b
+
+                    fun thing(x: Int): String = "member-thing:" + x
+                }
+
+                @NativeName("EngineThing")
+                external fun thing(x: Int): String
+
+                class Beside : Calc() {
+                    fun go(): String = maxOf(1, 2) + " " + thing(3)
+                }
+
+                class Imported : QuestModule() {
+                    fun go(): String = objective("o", 1, "t")
+                }
+
+                fun viaImport(): String = objective("top", 2, "u")
+
+                fun probe(): String = Beside().go() + " " + Imported().go() + " " + viaImport() + " " + thing(4)
+                """,
+                "Consumer.kt",
+            )
+        val prelude = "EngineThing = function(x) return \"engine:\" .. tostring(x) end"
+        val diagnostics = "library:\n$libraryLua\nconsumer:\n$consumerLua"
+        assertContains(consumerLua, "self:maxOf(1, 2)", message = "the member of the stdlib's name is the member:\n$diagnostics")
+        assertContains(consumerLua, "self:thing(3)", message = "the member of the binding's name is the member:\n$diagnostics")
+        assertContains(consumerLua, "self:objective(\"o\"", message = "the member of the import's name is the member:\n$diagnostics")
+        assertContains(consumerLua, "Registry.objective(\"top\"", message = "the import binds at the top level:\n$diagnostics")
+        assertContains(consumerLua, "EngineThing(4)", message = "the binding binds at the top level:\n$diagnostics")
+        assertEquals(
+            "member-max:1/2 member-thing:3 plain registry:top:2:u engine:4",
+            runOrFail(listOf(prelude, libraryLua, consumerLua), diagnostics),
+            diagnostics,
+        )
+    }
+
 }

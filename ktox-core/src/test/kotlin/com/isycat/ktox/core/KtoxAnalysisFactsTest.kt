@@ -212,6 +212,23 @@ class KtoxAnalysisFactsTest {
         assertFalse(KtoxAnalysis.operatorInvokeIsMemberCall(call("invoke(4)")), "an explicit invoke is already a method call")
     }
 
+    @Test
+    fun `a bound member is its descriptor's beside a same-named import and an enum static is the enum's`() {
+        val inherited = KtoxAnalysis.resolvedCallee(call("objective(\"i\")"))
+        assertEquals(true, inherited?.isBoundMember)
+        assertNull(inherited?.staticOwner, "the implicit receiver's inherited member, not the import")
+        assertSame(classNamed("Imp"), inherited?.implicitReceiverClass)
+        val imported = KtoxAnalysis.resolvedCallee(call("objective(\"t\")"))
+        assertEquals("Reg", imported?.staticOwner?.name, "the member import binds the object's member where no this has it")
+        assertEquals(true, imported?.isBoundMember)
+        val values = KtoxAnalysis.resolvedCallee(call("values()"))
+        assertEquals("Kind", values?.staticOwner?.name, "an enum's synthesized static is the enum table's")
+        assertEquals(false, values?.staticOwner?.instanceLike)
+        assertEquals(true, values?.isBoundMember)
+        assertEquals(false, KtoxAnalysis.resolvedCallee(call("deco(1)"))?.isBoundMember, "an extension is not a member")
+        assertEquals(false, KtoxAnalysis.resolvedCallee(call("signalTop(\"x\")"))?.isBoundMember, "a top-level function is not a member")
+    }
+
     private companion object {
         val SOURCE =
             """
