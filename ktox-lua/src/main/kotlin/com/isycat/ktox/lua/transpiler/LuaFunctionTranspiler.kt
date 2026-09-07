@@ -1,11 +1,13 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
+import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredExtensionFreeName
 import com.isycat.ktox.core.declaredExtensionOverloadSuffix
 import com.isycat.ktox.core.declaredExtensionReceiverPrefix
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.kotlinLine
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
@@ -204,7 +206,17 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 }
             }
         } else if (element.isLocal) {
-            // Local (nested) function: must be `local function` to stay block-scoped in Lua
+            // Local (nested) function: must be `local function` to stay block-scoped in Lua. Its
+            // name is the statement's own identifier, which Lua's grammar spells only for a
+            // non-keyword — there is no bracket form for a local, so a reserved-word name is
+            // refused here rather than emitted as the load-time syntax error the whole file dies of.
+            if (kotlinName in LUA_KEYWORDS) {
+                throw KtoxUnsupportedException(
+                    "ktox: local function '$kotlinName' (${element.containingKtFile.name} line " +
+                        "${element.kotlinLine()}) is named with a Lua reserved word, which a " +
+                        "`local function` cannot carry — rename it.",
+                )
+            }
             when (val body = element.bodyExpression) {
                 is KtBlockExpression -> {
                     writer.beginBlock("local function $kotlinName($params)")

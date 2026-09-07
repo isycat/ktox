@@ -450,4 +450,33 @@ class JsRuntimeOwnedMemberTest {
         assertContains(js, "ref(3)", message = js)
         assertContains(js, "d.invoke(4)", message = js)
     }
+
+    /**
+     * A receiver function value called BARE inside an extension body — `fn()` on a `Ctx.() -> R`
+     * inside `fun Ctx.dsl` — passes the extension's own receiver, Kotlin's implicit `this`, as the
+     * value's receiver: the frontend binds the invoke's receiver there, and the lowering spells it.
+     * It emitted `fn()` before, and the lambda read its receiver off undefined. The lambda binds
+     * that receiver as its leading `self`, and reads `n` off it.
+     */
+    @Test
+    fun `a receiver function value called bare in an extension body takes the extension's receiver`() {
+        val js =
+            assertProbe(
+                """
+                class Ctx(val n: Int)
+
+                fun Ctx.dsl(fn: Ctx.() -> String): String = fn() + "/" + this.fn()
+
+                class Host(val ctx: Ctx) {
+                    fun through(fn: Ctx.() -> String): String = ctx.fn()
+
+                    fun withReceiver(fn: Ctx.() -> String): String = Ctx(5).fn()
+                }
+
+                fun probe(): String = Ctx(5).dsl { "n:" + n } + " " + Host(Ctx(7)).through { "h:" + n } + " " + Host(Ctx(1)).withReceiver { "recv:" + n }
+                """,
+                "n:5/n:5 h:7 recv:5",
+            )
+        assertContains(js, "fn(self)", message = "the bare invoke passes the receiver:\n$js")
+    }
 }

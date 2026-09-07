@@ -2311,9 +2311,14 @@ class JsExpressionTranspiler(
                         else -> asExpression(argExpr, context)
                     }
                 }
+            // The trailing block renders as any lambda argument does ([transpileLambda]): a receiver
+            // lambda (`T.() -> R`) binds its receiver as the leading `self` there, which the hand-built
+            // stdlib shape ([lambdaStr]) never declared — `h.through { n }` read `self` off nothing.
             val callArgs =
                 if (call.lambdaArguments.isNotEmpty()) {
-                    val lambda = lambdaStr(implicitReturn = true)
+                    val lambda =
+                        call.lambdaArguments.firstOrNull()?.getLambdaExpression()?.let { transpileLambda(it, context) }
+                            ?: lambdaStr(implicitReturn = true)
                     if (positional.isEmpty()) lambda else "$positional, $lambda"
                 } else {
                     positional
