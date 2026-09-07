@@ -374,4 +374,24 @@ class JsMemberOverloadFacesTest {
             "vararg,text,row,row,vararg | vararg:2;text:hi;row:a;row:a;vararg:0 | int:1 str:s",
         )
     }
+
+    @Test
+    fun `a bare reference to a top-level function beside a same-named member takes the top-level`() {
+        assertProbe(
+            """
+            fun f(x: Int): String = "top:" + x
+
+            class V {
+                fun f(s: String): String = "mem:" + s
+
+                fun own(): (Int) -> String = ::f
+
+                fun ownMember(): (String) -> String = ::f
+            }
+
+            fun probe(): String = V().own()(1) + " " + V().ownMember()("a")
+            """,
+            "top:1 mem:a",
+        )
+    }
 }

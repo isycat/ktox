@@ -400,4 +400,25 @@ class LuaMemberOverloadFacesTest {
             "library:\n$libraryLua\nconsumer:\n$consumerLua",
         )
     }
+
+    @Test
+    fun `a bare reference to a top-level function beside a same-named member takes the top-level`() {
+        val (lua, got) =
+            probe(
+                """
+                fun f(x: Int): String = "top:" + x
+
+                class V {
+                    fun f(s: String): String = "mem:" + s
+
+                    fun own(): (Int) -> String = ::f
+
+                    fun ownMember(): (String) -> String = ::f
+                }
+
+                fun probe(): String = V().own()(1) + " " + V().ownMember()("a")
+                """,
+            )
+        assertEquals("top:1 mem:a", got, lua)
+    }
 }

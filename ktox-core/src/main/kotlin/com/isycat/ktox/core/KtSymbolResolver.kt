@@ -53,7 +53,25 @@ data class ResolvedCallee(
      * is qualified onto it.
      */
     val staticOwner: StaticOwner? = null,
+    /**
+     * The kind of declaration the callee is DECLARED in — what a bare `::name` reference names
+     * ([KtExpressionTranspiler.resolveCallableReferenceKind]). Null when the frontend did not
+     * bind the call.
+     */
+    val owner: CalleeOwner? = null,
 )
+
+/**
+ * The kind of declaration a callee is declared in: a package (a top-level function), a class (an
+ * instance member), an object — named, anonymous or companion — or another callable (a local
+ * function, reached bare like a top-level one).
+ */
+enum class CalleeOwner {
+    PACKAGE,
+    CLASS,
+    OBJECT,
+    LOCAL,
+}
 
 /**
  * Utility to resolve parameter names from Kotlin calls using PSI and classpath reflection.

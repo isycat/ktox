@@ -321,8 +321,18 @@ object KtoxAnalysis {
                     as? org.jetbrains.kotlin.psi.KtNamedFunction,
             memberEmission = (descriptor as? FunctionDescriptor)?.let { memberEmissionOf(it, project) },
             staticOwner = staticOwnerOf(descriptor),
+            owner = ownerOf(descriptor),
         )
     }
+
+    /** The kind of declaration [descriptor] is declared in — see [CalleeOwner]. */
+    private fun ownerOf(descriptor: CallableDescriptor): CalleeOwner? =
+        when (val container = descriptor.containingDeclaration) {
+            is PackageFragmentDescriptor -> CalleeOwner.PACKAGE
+            is ClassDescriptor -> if (container.kind == ClassKind.OBJECT) CalleeOwner.OBJECT else CalleeOwner.CLASS
+            is CallableDescriptor -> CalleeOwner.LOCAL
+            else -> null
+        }
 
     /**
      * Whether [descriptor] is the STANDARD LIBRARY's: a built-in (declared by a `.kotlin_builtins`
@@ -962,6 +972,7 @@ object KtoxAnalysis {
                             (unwrapImportedFromObject(descriptor) as? FunctionDescriptor)
                                 ?.let { memberEmissionOf(it, e.project) },
                         staticOwner = staticOwnerOf(unwrapImportedFromObject(descriptor)),
+                        owner = ownerOf(unwrapImportedFromObject(descriptor)),
                     ),
             )
         }

@@ -2625,14 +2625,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * Resolves the [CallableReferenceKind] for a bare `::name` callable reference.
      *
      * Resolution order:
-     * 0. **The enclosing declaration's own member** ([ownerCallableReference]): an unqualified
+     * 0. **The frontend's binding** ([frontendCallableReference]): [callee] is the declaration the
+     *    reference resolves to, and where it is declared is the whole question. Everything below
+     *    is the answer for a reference the frontend did not bind.
+     * 1. **The enclosing declaration's own member** ([ownerCallableReference]): an unqualified
      *    `::name` binds where it is WRITTEN, and only a scope search answers that.
-     * 1. **PSI (source files)**: [resolveSourceSymbol] finds the declaration.
+     * 2. **PSI (source files)**: [resolveSourceSymbol] finds the declaration.
      *    - `parent is KtFile`  → [CallableReferenceKind.TopLevel]
      *    - `parent.parent is KtObjectDeclaration`  → [CallableReferenceKind.ObjectMember]
      *      (uses the companion's enclosing class name or the object's own name)
      *    - anything else  → [CallableReferenceKind.InstanceMethod]
-     * 2. **Import FQN (classpath/JAR)**: when PSI has no useful parent (e.g., a mock
+     * 3. **Import FQN (classpath/JAR)**: when PSI has no useful parent (e.g., a mock
      *    created from a compiled JAR), look at the import via [resolveFqn] on
      *    [getSourceFile].
      *    - FQN contains `.Companion.`  → [CallableReferenceKind.ObjectMember] with the
@@ -2641,11 +2644,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      *      convention for file-level functions)
      *    - otherwise  → [CallableReferenceKind.InstanceMethod] (safest fallback)
      */
-    fun resolveCallableReferenceKind(name: String): CallableReferenceKind {
-        // ── 0. The declaration the reference is WRITTEN IN ───────────────────
+    fun resolveCallableReferenceKind(
+        name: String,
+        callee: ResolvedCallee? = null,
+    ): CallableReferenceKind {
+        // ── 0. The declaration the FRONTEND bound ─────────────────────────────
+        frontendCallableReference(name, callee)?.let { return it }
+
+        // ── 1. The declaration the reference is WRITTEN IN ───────────────────
         ownerCallableReference(name)?.let { return it }
 
-        // ── 1. PSI-based (source files) ──────────────────────────────────────
+        // ── 2. PSI-based (source files) ──────────────────────────────────────
         val resolved = resolveSourceSymbol(name)
         if (resolved != null) {
             when {
@@ -2670,7 +2679,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             // Fall through to FQN check before giving up.
         }
 
-        // ── 2. FQN-based (classpath / import resolution) ──────────────────────
+        // ── 3. FQN-based (classpath / import resolution) ──────────────────────
         val sourceFile = getSourceFile()
         if (sourceFile != null) {
             val fqn = resolveFqn(name, sourceFile)
@@ -2689,7 +2698,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             }
         }
 
-        // ── 3. A member of the implicit receiver, or nothing anyone can name ──
+        // ── 4. A member of the implicit receiver, or nothing anyone can name ──
         // The old fallback called every unresolved name an instance method and emitted a read of it on
         // `this`: from a top-level function that is a TypeError, and from a class body it is a method
         // the object does not have. `::println` is the shape — a stdlib function whose rendering lives
@@ -2703,6 +2712,33 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             "ktox: `::$name` names nothing in scope this target can reference — " +
                 "write the lambda (`{ $name(it) }`) if it is a stdlib function",
         )
+    }
+
+    /**
+     * The kind the FRONTEND bound a bare `::name` to, from where the callee is DECLARED: a package
+     * (a top-level function, the bare name), an object or companion (a static of that table), a
+     * class (a member of the implicit receiver), another function (a local, reached bare like a
+     * top-level one). Null for a reference the frontend did not bind, or one bound to an
+     * extension — those keep the source-set walk.
+     *
+     * The walk cannot answer this. A bare `::f` beside a same-named member of the enclosing class
+     * binds to whichever declaration the expected type selects, and asking whether the class HAS
+     * an `f` handed every one of them to the member: a top-level `f` was expanded to `self:f(...)`
+     * in both targets, valid code calling the wrong function.
+     */
+    private fun frontendCallableReference(
+        name: String,
+        callee: ResolvedCallee?,
+    ): CallableReferenceKind? {
+        if (callee == null || callee.isExtension) return null
+        return when (callee.owner) {
+            CalleeOwner.PACKAGE, CalleeOwner.LOCAL -> CallableReferenceKind.TopLevel(name)
+            CalleeOwner.OBJECT ->
+                callee.staticOwner?.let { CallableReferenceKind.ObjectMember(it.name, name, it.isCompanion) }
+                    ?: CallableReferenceKind.InstanceMethod(name)
+            CalleeOwner.CLASS -> CallableReferenceKind.InstanceMethod(name)
+            null -> null
+        }
     }
 
     /**
@@ -2809,7 +2845,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     transpileExplicitReceiverCallableReference(e, asExpression(receiver, context), name, context)
             }
         } else {
-            when (val kind = resolveCallableReferenceKind(sourceName)) {
+            when (val kind = resolveCallableReferenceKind(sourceName, e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE))) {
                 is CallableReferenceKind.TopLevel -> name
                 is CallableReferenceKind.ObjectMember ->
                     if (kind.isCompanion) {
