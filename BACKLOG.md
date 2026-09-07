@@ -2,6 +2,70 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## A bound member's route is its descriptor's; the outer this is captured (2026-09)
+
+- **A bound MEMBER call never enters a by-name pass.** In `rewriteBareCallee` a call the frontend
+  bound to a member ktox emits (`ResolvedCallee.isBoundMember`: a class's, an object's, a
+  companion's, an enum's synthesized `values`/`valueOf`) is routed by its descriptor alone — the
+  receiver binding, the emission's name, `StaticOwner` — and returns before
+  `resolveCallNativeName` (the reflected facade walk), `classifyStdlibBareCall`,
+  `enforceBareExternCall`, `companionCalleeTarget` and `memberImportCalleeTarget`, which decide by
+  whatever else in scope shares the name and run only for a call the frontend did not bind. A
+  static member's table is the descriptor's owner: a companion's, a named object's (its body, a
+  member import, a nested declaration alike), an enum's. The walk over the file's imports handed
+  a bound INHERITED member to a same-named `import Reg.objective` (Kotlin scopes the implicit
+  receiver's members ahead of an explicit import — `Reg.objective(...)` ran the import's body),
+  and a CLASSPATH object's member import to a bare global.
+- **A property invoked bare is the property read and its class's `invoke`, in every shape.**
+  `OPERATOR_INVOKE_CALL` keys on `KtoxAnalysis.operatorInvokeIsMemberCall`: the invoke's owner is a
+  class ktox emits — a source class or a classpath one, a library's handle class from its jar as
+  much as from its sources — and not an extern (definition-suppressed) face such as panorama's
+  `DollarStatic` behind `$`, the runtime's, an `external` or literal-replaced invoke. The by-name
+  test for a SOURCE declaration of the owner handed every classpath handle to the method form:
+  questkit's `wingmanBriefing(hidden = true) { }` on a `questHandle(...)` val emitted
+  `self:briefing(nil, nil, true, ...)` from the jar — the module as `invoke`'s first argument —
+  and `self.briefing:invoke(...)` from the sources. Both shapes emit one program now.
+- **A bare member call bound through an OUTER class's `this` is captured where the object
+  expression is created.** The lowering spells it `this@Outer.name(...)` (the this-expression
+  carrying its declaration by identity, `THIS_TARGET`) and stamps every object expression between
+  the call and the outer declaration (`CAPTURED_OUTER_THIS`); each emits as
+  `(function(__ktox_this_Outer) return {...} end)(self)` /
+  `((__ktox_this_Outer) => ({...}))(this)`, and the members call `__ktox_this_Outer:name(...)`.
+  It emitted a bare global before (nil, a ReferenceError) — the by-name capture validation saw
+  only SOURCE members. Refused loudly, naming the shape: an OUTER BLOCK's receiver
+  (`v.run { other.run { chooses("x") } }`), an enclosing extension's receiver from inside a block
+  that rebinds `this`, an outer class's function-typed property or extension from inside an object
+  expression, an inner class's or a local class's outer instance, an anonymous outer — bind the
+  receiver to a local where it is in scope (`val outer = this`). A bare property READ of an outer
+  member from inside an object expression keeps the by-name refusal (source members) and stays
+  bare for a classpath member: read it through a local too.
+- **A delegate is a `Map` by its type's supertypes** (`PropertyDelegateTarget.delegateIsMap` —
+  the built-in, a class under it, a type parameter bounded by one), and **a `Delegates` factory is
+  told by its descriptor** (`PropertyDelegateTarget.factory`: the standard library's
+  `kotlin.properties.Delegates` owning the member, an import alias included). The four-entry FQN
+  set refused `class Holder<M : Map<String, String>>(m: M) { val name: String by m }` as compiled
+  code no target emits.
+- **A classpath EXTENSION overload set routes by its descriptor's free face**
+  (`ResolvedCallee.extensionEmission`: the receiver base and the overload suffix its declaration
+  emitted under, stamped as `CALL_EXTENSION_RECEIVER_BASE`/`CALL_EXTENSION_OVERLOAD_SUFFIX` where no
+  source declaration answers). The emitters' jar-extension routing admits a file's extensions
+  only under `@file:KtoxLibrarySource` — the marker a published ktox library carries, the jar
+  bundling its transpiled output — and appended no suffix for a classpath set, so both
+  `decorate(1)` and `decorate("s")` on `fun QuestModule.decorate(Int)`/`(String)` reached the
+  unsuffixed name nobody emits. Known limit: the suffix counts peers in the descriptor's own
+  package, where the declaration side counts its whole source set — an overload set of one name
+  and receiver split across the packages of one library is named per package here.
+- **Recorded, not fixed:** the JS emitter's stdlib branches (`println`, `with`, the precondition
+  family, the collection factories — `JsExpressionTranspiler.transpileFunctionCall`) key on the
+  callee's spelling under the `STDLIB_ELIGIBLE` gate ahead of the frontend's callee;
+  `KtElementExtensions.bindLambdaParamFromMethod` reflects over a runtime `Class` as a fallback for
+  a lambda literal the frontend did not type; a member EXTENSION declared inside a class
+  (`private fun String.ext()`) emits as a method of the class and is called on the receiver (the
+  entry below) — declare extensions at the top level.
+- **Still refused, as recorded below:** by-delegation of an overloaded member, two different members
+  under one emitted name, operator overloads, a stdlib supplied as a class directory, a bare
+  extension reference bound through an OUTER receiver, a local function named with a Lua keyword.
+
 ## Bare calls on every receiver, and a top-level callee's own name (2026-09)
 
 - **A top-level callee is named by its own descriptor.** `ResolvedCallee.topLevelEmission` — the
@@ -42,10 +106,10 @@ Known transpiler gaps, found in production use. Newest first.
 - **Refused loudly:** a local function named with a Lua reserved word (`fun local()` — a
   `local function` has no bracket form).
 - **Still open:** a bare member call bound through an OUTER receiver — an outer class's `this` from
-  an inner class, an outer block's receiver from an inner block — keeps the by-name qualification
-  (the nested-blocks entry below); a member EXTENSION (`private fun String.ext()` declared inside a
-  class) emits as a method of the class (`function Briefing:ext()`) and its call sites index the
-  receiver (`("s"):ext()`), a nil method — declare extensions at the top level.
+  an object expression is captured, the rest refused (the entry above); a member EXTENSION
+  (`private fun String.ext()` declared inside a class) emits as a method of the class
+  (`function Briefing:ext()`) and its call sites index the receiver (`("s"):ext()`), a nil method
+  — declare extensions at the top level.
 
 ## Bare faces and stdlib facts: what the frontend decides (2026-09)
 
@@ -204,9 +268,10 @@ identifiers; each target needs its own keyword set applied at every identifier r
 ## Nested receiver blocks: an outer block's member used bare in an inner block stays bare
 
 Inside `a.apply { b.apply { label } }` where only `a` has `label`, Kotlin binds the bare name to
-the OUTER receiver; the lowering qualifies only the innermost block's members, so the name ships
-bare (a nil global in lua, a ReferenceError in JS). Each block's own members, and the enclosing
-class's, are bound correctly (2026-09-04); spell the outer one `this@apply.label` for now.
+the OUTER receiver; the lowering qualifies only the innermost block's members, so a property READ
+ships bare (a nil global in lua, a ReferenceError in JS) and a member CALL bound that way is
+refused loudly (the entry at the top). Each block's own members, and the enclosing class's, are
+bound correctly (2026-09-04); bind the outer receiver to a local before the inner block.
 
 ## Lua: a member named with a Lua reserved word is reachable only through calls
 
