@@ -186,6 +186,8 @@ class LuaMemberOverloadFacesTest {
                 """,
             )
         assertEquals("i-int:1 i-str:a d-int:2 i-str:b d-int:3 i-str:c", got, lua)
+        // The default D overrides is provided under the override's name; nothing spells `f`.
+        assertTrue(!lua.contains("function D:f("), "an overridden default is not materialized again:\n$lua")
     }
 
     @Test

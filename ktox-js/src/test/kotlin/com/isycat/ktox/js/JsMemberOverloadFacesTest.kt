@@ -170,29 +170,32 @@ class JsMemberOverloadFacesTest {
 
     @Test
     fun `interface default overloads materialize in an implementor under their own names`() {
-        assertProbe(
-            """
-            interface I {
-                fun f(x: Int): String = "i-int:" + x
+        val js =
+            assertProbe(
+                """
+                interface I {
+                    fun f(x: Int): String = "i-int:" + x
 
-                fun f(s: String): String = "i-str:" + s
-            }
+                    fun f(s: String): String = "i-str:" + s
+                }
 
-            class C : I
+                class C : I
 
-            class D : I {
-                override fun f(x: Int): String = "d-int:" + x
-            }
+                class D : I {
+                    override fun f(x: Int): String = "d-int:" + x
+                }
 
-            fun probe(): String {
-                val c = C()
-                val d = D()
-                val asI: I = D()
-                return c.f(1) + " " + c.f("a") + " " + d.f(2) + " " + d.f("b") + " " + asI.f(3) + " " + asI.f("c")
-            }
-            """,
-            "i-int:1 i-str:a d-int:2 i-str:b d-int:3 i-str:c",
-        )
+                fun probe(): String {
+                    val c = C()
+                    val d = D()
+                    val asI: I = D()
+                    return c.f(1) + " " + c.f("a") + " " + d.f(2) + " " + d.f("b") + " " + asI.f(3) + " " + asI.f("c")
+                }
+                """,
+                "i-int:1 i-str:a d-int:2 i-str:b d-int:3 i-str:c",
+            )
+        // The default D overrides is provided under the override's name; nothing spells `f`.
+        assertTrue(!js.contains("f(x) {"), "an overridden default is not materialized again:\n$js")
     }
 
     @Test

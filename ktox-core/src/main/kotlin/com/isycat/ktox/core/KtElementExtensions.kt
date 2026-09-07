@@ -3587,8 +3587,11 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
             // every implementor (the KTOX-ISSUES #42 stub-clobber shape, on the materializer).
             if (fn.isExternalBinding()) continue
             // The name and aliases the IMPLEMENTOR's own member carries for this default — its
-            // roots in every supertype, not just the declaring interface's view of itself.
-            val emission = inherited[fn]
+            // roots in every supertype, not just the declaring interface's view of itself. A
+            // default the implementor (or a source superclass) DECLARES is no inherited member of
+            // its scope; it is keyed by the interface declaration's own emission, the name the
+            // override took, so a provided `f_Int` is not materialized again under `f`.
+            val emission = inherited[fn] ?: fn.memberEmission()
             if (!providedFunctions.add(emission?.name ?: sourceName)) continue
             members +=
                 InterfaceDefaultMember(
