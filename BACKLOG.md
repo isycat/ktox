@@ -2,6 +2,88 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## Bare faces and stdlib facts: what the frontend decides (2026-09)
+
+- **A bare member call's name is its descriptor's.** Inside a class, `objective(...)` bound to an
+  inherited member emits `self:objective(...)` / `this.objective(...)` under `MemberEmission.name`,
+  whatever `@NativeName` siblings share the Kotlin name
+  (`KtExpressionTranspiler.implicitThisMemberName`, keyed on `ResolvedCallee.implicitReceiverClass`
+  — the class whose `this` the frontend dispatches on, by identity). The by-name walks over the
+  enclosing class's supertypes (`ownerInheritedFunctionNativeName`, the classpath matcher) answer
+  only for a call the frontend did not bind. Questkit's `objective(id, kind, …)` beside
+  `@NativeName("objective_spec")` and `("objective_id_spec")` shipped as
+  `self:objective_id_spec(…)` from a jar consumer and `self:objective_spec(…)` from a source
+  subclass; JS shipped a bare `objective(…)` for a source-inherited routed member.
+- **A bare `::f` bound to an extension is bound through a receiver in scope, and only that.**
+  Kotlin — K1 and K2 alike — resolves a bare `::f` to an extension `T.f` only when a `this` of
+  type `T` is in scope, and the value is then BOUND (`() -> R`); with no such receiver `::f` is
+  unresolved, and beside a same-named member of the enclosing class the member wins even when its
+  type mismatches (a compile error, not a routing question). The lowering spells the binding as
+  `this::f` (`KtoxLoweringPass.bindBareExtensionReferences`, keyed on
+  `KtoxAnalysis.bareExtensionReferenceBindsInnermostThis`) and the bound-reference path renders the
+  free face receiver-first (`function(...) return Base_f(self, ...) end`,
+  `(..._args) => Base_N_ext_f(this, ..._args)`). A binding through an OUTER receiver — an outer
+  class's `this`, an enclosing receiver block — is refused loudly at emission
+  (`CallableReferenceKind.Extension`); the by-name walk handed it to the same-named member before.
+- **An instance-like object's member reference forwards through the object on every face.** A bare
+  `::go` inside the object, a member-imported `::go` and the explicit `Inst::go` all emit
+  `function(...) return Inst:go(...) end` in lua (JS already forwarded), keyed on
+  `StaticOwner.instanceLike`; the loud refusal stays the core default for a target without a
+  forwarder. The bare face emitted a detached `Inst.go` before — an argument shift.
+- **The stdlib's facts are the descriptors'.** `STANDARD_LIBRARY_CALLEE`, stamped in the pre-pass
+  from `KtoxAnalysis.resolvesToStandardLibrary` / `infixResolvesToStandardLibrary`, replaces the
+  `CLASSPATH_ORIGIN startsWith("kotlin.")` handle on the range-operator claim and the stdlib bare
+  call — a call through a function value is never the stdlib's, and the normalized range skeleton
+  carries the verdict (a user `infix fun Ruler.step` claimed the stdlib `step` on an `IntRange`
+  before, in both targets). `isStandardLibraryOwnedReceiver` replaces the simple-name and
+  package-prefix receiver test: a built-in scalar, `String`/`CharSequence`, or a runtime-owned
+  classifier under the built-ins' `Iterable`/`Map`/`Iterator`/`Map.Entry` or in the stdlib's
+  sequences package — which now includes the JDK's `HashMap`/`ArrayList` behind their aliases
+  (`java.util.` never matched the `kotlin.collections.` prefix) and no longer a program class named
+  `String` or `List`; `Any`, `Comparable` and `Array` receivers stay outside the family, as before.
+  `constructsRuntimeOwnedClass` and `isRuntimeOwnedType` replace the `kotlin.`/`java.` prefixes on
+  the external-data-literal and opaque safe-cast paths; a function type's `invoke` is
+  `FunctionClassDescriptor` + `OperatorNameConventions.INVOKE`, not a `kotlin.Function` prefix.
+  Left as it was: a program extension declared on a stdlib receiver type (`fun List<Int>.total()`)
+  is marked stdlib-eligible by receiver type before the frontend's callee is read — harmless while
+  the name has no stdlib lowering, wrong the day it has one.
+- **Still refused, as recorded below:** by-delegation of an overloaded member, two different members
+  under one name, operator overloads, a stdlib supplied as a class directory.
+
+## A program class named `List` (or any collection factory's name) is a collection to the PSI check
+
+`resolvesToCollectionType` keys on the constructor's NAME: `val mine = List()` on a program
+`class List { fun isEmpty(): String }` classifies `mine.isEmpty()` as the stdlib's and emits
+`ktox_isEmpty(mine)` / `mine.length === 0` — a boolean where the program's method should have
+answered. The frontend types the receiver as the program's class; the structural escape runs
+before it is asked (2026-09).
+
+## Two lua tests called a `kotlin.math` extension as a free function
+
+`roundToInt(x)` and `roundToLong(x)` are unresolved references in Kotlin (K1 and K2 alike:
+`Double.roundToInt()` is an extension). The lowering routed them to `ktox_math` only through the
+`CLASSPATH_ORIGIN startsWith("kotlin.")` carve-out on the explicit import's jar declaration; with
+the stdlib verdict keyed on the frontend, an unresolvable call has no verdict and the by-name
+claim stands. The tests now spell the call Kotlin resolves, `x.roundToInt()` (2026-09).
+
+## JS: `this` inside a receiver lambda renders as an unbound `self`
+
+A receiver lambda passed to a PROGRAM function (`fun withReceiver(fn: Ctx.() -> String)`, called as
+`{ "recv:" + n }`) emits `() => { return "recv:" + self.n; }` — the lambda declares no `self`
+parameter, a ReferenceError when it runs. The lua twin binds it. Found by the runtime-owned probes
+(2026-09).
+
+## JS: a comparison-shaped stdlib lowering inside a string concatenation loses its parentheses
+
+`"" + xs.isEmpty() + " "` emits `"" + xs.length === 0 + " "`, which compares the concatenation
+`"" + xs.length` with `0 + " "` — `false`, whatever the list. Every lowering that renders an
+operator needs parentheses when it lands in an operand position (2026-09).
+
+## `hashMapOf(…)` has no lowering in either target
+
+`hashMapOf("k" to 5)` emits the bare name — a nil global in lua and a ReferenceError in JS — while
+`mapOf`, `mutableMapOf` and `HashMap()` lower (2026-09).
+
 ## Member overloads: the contract, and the shapes refused loudly (2026-09)
 
 A class member's emitted name is the frontend's descriptor's (`KtoxAnalysis.memberEmissionOf`):
