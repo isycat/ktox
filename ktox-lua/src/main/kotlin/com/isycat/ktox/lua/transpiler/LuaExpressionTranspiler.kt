@@ -3899,9 +3899,30 @@ class LuaExpressionTranspiler(
         resolvedCallee: String,
     ): String? {
         if (calleeRef == null || calleeName == null) return null
+        // The frontend bound the call to a top-level or local function: no receiver, whatever the
+        // enclosing declaration declares under the name.
+        if (bareCallIsFree(e)) return null
         // Implicit-this member detection keys on the SOURCE name (the lowering stamp) — the tree
         // callee may already carry the final native name.
         val sourceCallee = e.sourceCalleeName() ?: calleeName
+        // The member the FRONTEND bound the call to, reached through the declaration's own `this`:
+        // its emitted name is the descriptor's, and its receiver is the object's own table when the
+        // declaration is a named object — colon when the object is an instance of its supertype
+        // (its members define colon, #152), dot for a plain object's own — else `self`. The by-name
+        // walks below — the object body scan, the classpath matcher, the source supertype scan —
+        // answer only for a call the frontend did not bind, or bound through a receiver no `self`
+        // here names; for a bound one they picked whichever same-named sibling was listed first,
+        // and beside `@NativeName` siblings that is another overload's name.
+        implicitThisMemberName(e)?.let { member ->
+            staticObjectName?.let { objName ->
+                val instanceLike =
+                    (ownerClass as? KtObjectDeclaration)
+                        ?.let { !it.isCompanion() && it.superTypeListEntries.isNotEmpty() } == true
+                return "$objName${if (instanceLike) ":" else "."}$member"
+            }
+            rejectSelfBeforeSelf(e)
+            return "self:$member"
+        }
         // Inside a singleton `object`: an unqualified call would hit a non-existent global. The
         // SOURCE name finds the member; the resolved callee is what the object's table holds.
         staticObjectMethodReceiver(calleeRef, sourceCallee)?.let { objName ->
@@ -3915,19 +3936,9 @@ class LuaExpressionTranspiler(
             // receiver is its own global table. Bailing here emitted the call as a bare nil global
             // (pocket2 KTOX-ISSUES #260: Sandstorm's residual called the WeatherEffect-inherited
             // chip() and crashed the field tick). Colon always: an inherited member implies a
-            // supertype, whose members are defined colon-style. The member's NAME is the
-            // frontend's where it bound one — never a same-named sibling's `@NativeName`.
-            implicitThisMemberName(e)?.let { return "$staticObjectName:$it" }
+            // supertype, whose members are defined colon-style.
             ownerInheritedFunctionNativeName(sourceCallee)?.let { return "$staticObjectName:$it" }
             return null
-        }
-        // The member the FRONTEND bound the call to, reached through this class's own `self`: its
-        // emitted name is the descriptor's. The by-name walks below — the classpath matcher, the
-        // source supertype scan — pick whichever same-named sibling is listed first, and beside
-        // `@NativeName` siblings that is another overload's name.
-        implicitThisMemberName(e)?.let {
-            rejectSelfBeforeSelf(e)
-            return "self:$it"
         }
         // The lowering may have ALREADY resolved an overload rename into the TREE callee — that
         // answer is arg-aware; the by-name member lookups below are not. Honor it whenever the
@@ -4397,6 +4408,19 @@ class LuaExpressionTranspiler(
         if (e.thisRebinding() !is ThisRebinding.ReceiverLambda) return params
         val alias = rebindingAliasInside(e)
         return if (params.isEmpty()) alias else "$alias, $params"
+    }
+
+    /**
+     * A local `fun loc() { … }` declares `local function loc(...)` in the body it sits in, through
+     * this transpiler — the enclosing class stays its owner, so a bare member call inside it
+     * renders `self:member(...)` with `self` an upvalue, the way the surrounding body renders it.
+     * The file-level default context has no owner, and emitted the member call as a bare nil global.
+     */
+    override fun transpileLocalFunctionDeclaration(
+        e: KtNamedFunction,
+        context: TranspilerContext,
+    ) {
+        LuaFunctionTranspiler.transpile(e, context)
     }
 
     override fun transpileAnonymousFunction(

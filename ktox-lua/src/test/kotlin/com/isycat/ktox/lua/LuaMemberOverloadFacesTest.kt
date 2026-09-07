@@ -708,4 +708,79 @@ class LuaMemberOverloadFacesTest {
             )
         assertEquals("ig3 ig4", got, lua)
     }
+
+    /**
+     * Every FACE a bare call to an INHERITED classpath member has takes the descriptor's name and
+     * the receiver the frontend dispatched on: an object body (colon, the object being an instance
+     * of its supertype), a bare `run` block and an `other.run` block (the class's own `this` and the
+     * block's receiver, as Kotlin's innermost-receiver rule binds them), a local function, an
+     * anonymous object, and the class body beside a same-named COMPANION overload. The by-name
+     * walks over the enclosing declaration's supertypes handed every one of these whichever
+     * `@NativeName` sibling the classpath listed first — `Q:objective_id_spec(...)` for the plain
+     * form and for the spec form alike.
+     */
+    @Test
+    fun `every bare face of an inherited classpath member takes the descriptor's name and receiver`() {
+        val librarySource = File("src/test/kotlin/overloadlib/OverloadLibrary.kt")
+        val libraryLua = transpile(librarySource.readText(), "OverloadLibrary.kt")
+        val consumerLua =
+            transpile(
+                """
+                import overloadlib.ObjectiveSpec
+                import overloadlib.QuestModule
+
+                object Q : QuestModule() {
+                    fun build(): String = objective("o", 1, "t") + "," + objective(ObjectiveSpec("s")) + "," + objective("i", ObjectiveSpec("u"))
+                }
+
+                interface Go {
+                    fun go(): String
+                }
+
+                class Blocks : QuestModule() {
+                    fun viaRun(): String = run { objective("r", 1, "t") + "," + objective(ObjectiveSpec("s")) }
+
+                    fun viaOther(other: QuestModule): String = other.run { objective("x", 2, "t") + "," + objective(ObjectiveSpec("y")) }
+
+                    fun viaLocal(): String {
+                        fun loc(): String = objective("l", 1, "t") + "," + objective(ObjectiveSpec("m"))
+                        return loc()
+                    }
+
+                    fun viaAnonymous(): Go =
+                        object : QuestModule(), Go {
+                            override fun go(): String = objective("a", 1, "t") + "," + objective(ObjectiveSpec("b")) + "," + log.joinToString(";")
+                        }
+                }
+
+                class Statics : QuestModule() {
+                    fun both(): String = objective(7) + "," + objective("c", 1, "t") + "," + objective(ObjectiveSpec("d"))
+
+                    companion object {
+                        fun objective(n: Int): String = "companion:" + n
+                    }
+                }
+
+                fun probe(): String {
+                    val b = Blocks()
+                    val other = QuestModule()
+                    return Q.build() + " " + b.viaRun() + " " + b.viaOther(other) + " " + b.viaLocal() + " " + b.viaAnonymous().go() + " " +
+                        Statics().both() + " | " + Q.log.joinToString(";") + " | " + b.log.joinToString(";") + " | " + other.log.joinToString(";")
+                }
+                """,
+                "Consumer.kt",
+            )
+        val diagnostics = "library:\n$libraryLua\nconsumer:\n$consumerLua"
+        val got = runCatching { run(listOf(libraryLua, consumerLua)) }.getOrElse { throw AssertionError("lua raised ${it.message}:\n$diagnostics", it) }
+        assertEquals(
+            "plain,spec,idspec plain,spec plain,spec plain,spec plain,spec,plain:a:1:t::;spec:b companion:7,plain,spec" +
+                " | plain:o:1:t::;spec:s;idspec:i | plain:r:1:t::;spec:s;plain:l:1:t::;spec:m | plain:x:2:t::;spec:y",
+            got,
+            diagnostics,
+        )
+        assertContains(consumerLua, "Q:objective(\"o\"", message = "the object body dispatches the plain form colon under its own name:\n$diagnostics")
+        assertContains(consumerLua, "Q:objective_spec(", message = "the object body dispatches the spec form under its native name:\n$diagnostics")
+        assertContains(consumerLua, "Statics.objective_Int(7)", message = "the companion overload is the class table's static:\n$diagnostics")
+    }
+
 }

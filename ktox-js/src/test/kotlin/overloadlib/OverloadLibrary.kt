@@ -89,3 +89,26 @@ data class Row(
     val id: Int,
     val label: String,
 )
+
+/** The world-hook shape questkit's typed `signal` takes. */
+class WorldHook(
+    val tag: String,
+)
+
+/**
+ * The questkit trio: a TOP-LEVEL function beside a `@NativeName` overload of the same Kotlin
+ * name. The plain form emits and is called `signal`; the annotated one `signal_hook`. A consumer
+ * that sees only the compiled facade class names each call from the frontend's descriptor —
+ * never from the order `Class.getMethods()` happens to list the two under.
+ */
+fun signal(
+    hook: String,
+    amount: Int = 1,
+): String = "signal:" + hook + ":" + amount
+
+@NativeName("signal_hook")
+fun signal(
+    hook: WorldHook,
+    amount: Int = 1,
+): String = "hook:" + hook.tag + ":" + amount
+

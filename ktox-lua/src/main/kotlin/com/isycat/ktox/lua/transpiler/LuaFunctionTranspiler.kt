@@ -112,8 +112,10 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             writer.line("return ${expressionTranspiler.asExpression(body, context)}")
         }
 
-        // Determine the transpilation style based on the context
-        if (owner != null) {
+        // Determine the transpilation style based on the context. A LOCAL function sits in a body
+        // and transpiles in that body's context — its owner is the enclosing class, whose `self`
+        // is an upvalue inside it — but it is no member of that class: it declares `local`.
+        if (owner != null && !element.isLocal) {
             // Member function: dispatch based on companion/object status. An object WITH
             // supertypes is INSTANCE-LIKE (#152) — its members define COLON so interface-typed
             // vals/params dispatch correctly; plain objects and companions stay dot-static.

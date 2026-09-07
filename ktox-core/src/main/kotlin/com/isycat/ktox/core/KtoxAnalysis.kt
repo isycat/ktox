@@ -220,6 +220,79 @@ object KtoxAnalysis {
     }
 
     /**
+     * How [call] reaches its IMPLICIT receiver — see [ImplicitReceiverBinding]. The receiver the
+     * frontend chose is one of the `this`es in scope at the call, and which one is the whole
+     * question a bare call's emission turns on: the enclosing class's own (the emitters' `self:` /
+     * `this.`), a receiver lambda's or an extension declaration's (the lowering spells it `this.`
+     * and the emitters bind it by depth), an outer one, or none at all. A call THROUGH a value the
+     * receiver holds (`cb(5)` on a function-typed property) answers for the property's receiver,
+     * flagged [ImplicitReceiverBinding.throughValue]. Null outside the analyzed tree.
+     */
+    fun implicitReceiverBindingOf(call: KtCallExpression): ImplicitReceiverBinding? =
+        KtoxTiming.count("KtoxAnalysis.implicitReceiverBindingOf") {
+            val context = contextOf(call) ?: return@count null
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            val variableAsFunction = resolved as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall
+            // A receiver function value called bare (`fn()` on a `Ctx.() -> R` inside `fun Ctx.dsl`)
+            // takes the innermost `this` as the value's receiver — the invoke's implicit extension
+            // receiver, not the variable's.
+            val valueReceiver =
+                variableAsFunction?.functionCall?.extensionReceiver
+                    as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
+            val receiverCall = variableAsFunction?.variableCall ?: resolved
+            val extension = valueReceiver != null || receiverCall.resultingDescriptor.extensionReceiverParameter != null
+            val receiver = valueReceiver ?: if (extension) receiverCall.extensionReceiver else receiverCall.dispatchReceiver
+            val implicit =
+                receiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
+                    ?: return@count ImplicitReceiverBinding(
+                        owner = null,
+                        innermost = false,
+                        extension = extension,
+                        throughValue = variableAsFunction != null,
+                    )
+            val owner = thisOwnerDeclarationOf(implicit)
+            ImplicitReceiverBinding(
+                owner = owner,
+                innermost = owner != null && owner === innermostThisOwnerOf(call, context),
+                extension = extension,
+                throughValue = variableAsFunction != null,
+            )
+        }
+
+    /**
+     * The declaration whose `this` [receiver] is, as the node [innermostThisOwnerOf] answers with:
+     * a class or object, a receiver lambda's function literal, an extension function, an extension
+     * property (an accessor's receiver is its property's). Null for a receiver with no source.
+     */
+    private fun thisOwnerDeclarationOf(
+        receiver: org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver,
+    ): org.jetbrains.kotlin.com.intellij.psi.PsiElement? {
+        val declaration =
+            org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(receiver.declarationDescriptor)
+                ?: return null
+        return (declaration as? org.jetbrains.kotlin.psi.KtPropertyAccessor)?.property ?: declaration
+    }
+
+    /**
+     * The name a TOP-LEVEL function is emitted and called under, from its descriptor alone — the
+     * same answer for a source declaration (its `@NativeName`, else the file-scoped name its
+     * emitter renders) and for one compiled onto the classpath (its annotation, else its Kotlin
+     * name). Null for anything that is not a top-level function, and for one whose references a
+     * literal replaces. The declaration side writes no overload suffix into a top-level name:
+     * two bodied top-level functions under one emitted name are refused there, so the only pair a
+     * consumer meets is one told apart by `@NativeName` — questkit's `signal` beside
+     * `signal_hook` — and this is what names each of its calls.
+     */
+    private fun topLevelEmissionOf(descriptor: CallableDescriptor): String? {
+        if (descriptor !is FunctionDescriptor || descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor) return null
+        if (descriptor.containingDeclaration !is PackageFragmentDescriptor) return null
+        if (descriptor.extensionReceiverParameter != null) return null
+        if (isLiteralReplaced(descriptor)) return null
+        (sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction)?.let { return it.declaredNativeName() ?: it.name }
+        return nativeNameOf(descriptor) ?: descriptor.name.asString()
+    }
+
+    /**
      * Whether the frontend bound [call] to a STANDARD LIBRARY function ([isStandardLibrary]) — the
      * callee a language lowering owns, whatever same-named declaration a by-name walk turns up for
      * the site. A call THROUGH a value (`fn(3)` on a function-typed local or property, resolved to
@@ -361,8 +434,11 @@ object KtoxAnalysis {
             val context = contextOf(call) ?: return@count false
             val resolved = call.getResolvedCall(context) ?: return@count false
             if (!isFunctionTypeInvoke(resolved.resultingDescriptor)) return@count false
-            resolved.extensionReceiver != null &&
-                (call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)?.selectorExpression === call
+            val receiver = resolved.extensionReceiver ?: return@count false
+            // The qualifier spelled, or Kotlin's implicit one: `fn()` inside `fun Ctx.dsl(fn: Ctx.()
+            // -> R)` passes the extension's own receiver, which the lowering then spells `this.`.
+            (call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)?.selectorExpression === call ||
+                receiver is org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
         }
 
     /**
@@ -436,6 +512,7 @@ object KtoxAnalysis {
             memberEmission = (descriptor as? FunctionDescriptor)?.let { memberEmissionOf(it, project) },
             staticOwner = staticOwnerOf(descriptor),
             owner = ownerOf(descriptor),
+            topLevelEmission = topLevelEmissionOf(descriptor),
         )
     }
 

@@ -139,16 +139,72 @@ class KtoxAnalysisFactsTest {
         assertNull(KtoxAnalysis.resolvedCallee(call("total()"))?.implicitReceiverClass, "a receiver the call spells")
     }
 
+    @Test
+    fun `a top-level callee is named by its own descriptor and is free of every receiver`() {
+        val plain = KtoxAnalysis.resolvedCallee(call("signalTop(\"x\")"))
+        val hooked = KtoxAnalysis.resolvedCallee(call("signalTop(Hook(\"h\"))"))
+        assertEquals("signalTop", plain?.topLevelEmission, "the unannotated overload keeps its Kotlin name")
+        assertEquals("hooked", hooked?.topLevelEmission, "the annotated overload takes its @NativeName")
+        assertTrue(plain?.isFree == true && hooked?.isFree == true, "a top-level callee is free")
+        assertNull(KtoxAnalysis.resolvedCallee(call("objective(\"b\")"))?.topLevelEmission, "a member has no top-level name")
+        assertEquals(false, KtoxAnalysis.resolvedCallee(call("objective(\"b\")"))?.isFree, "a member is not free")
+        assertNull(KtoxAnalysis.resolvedCallee(call("f()"))?.topLevelEmission, "an extension has no top-level name")
+    }
+
+    @Test
+    fun `a bare call's implicit receiver is the this the frontend bound, innermost or not`() {
+        val briefing = classNamed("Briefing")
+        val own = KtoxAnalysis.implicitReceiverBindingOf(call("objective(\"b\")"))
+        assertSame(briefing, own?.owner, "the class's own this")
+        assertEquals(true, own?.innermost, "nothing rebinds this in a method body")
+        val outer = KtoxAnalysis.implicitReceiverBindingOf(call("objective(\"d\")"))
+        assertSame(briefing, outer?.owner, "the outer class's this from an inner class")
+        assertEquals(false, outer?.innermost, "the inner class's this is the innermost")
+        val block = KtoxAnalysis.implicitReceiverBindingOf(call("objective(\"r\")"))
+        assertTrue(block?.owner is org.jetbrains.kotlin.psi.KtFunctionLiteral, "the block's own receiver, a lambda literal")
+        assertEquals(true, block.innermost)
+        val throughReceiverValue = KtoxAnalysis.implicitReceiverBindingOf(call("fn()"))
+        assertTrue(throughReceiverValue?.owner is KtNamedFunction, "a receiver function value called bare in an extension body: the extension's own receiver")
+        assertEquals(true, throughReceiverValue?.extension)
+        assertEquals(true, throughReceiverValue?.throughValue)
+        val throughValue = KtoxAnalysis.implicitReceiverBindingOf(call("cb(5)"))
+        assertSame(briefing, throughValue?.owner, "a function-typed property's receiver")
+        assertEquals(true, throughValue?.throughValue, "called through the stored value")
+        val extension = KtoxAnalysis.implicitReceiverBindingOf(call("f()"))
+        assertSame(classNamed("V"), extension?.owner, "an extension on the class's own this")
+        assertEquals(true, extension?.extension)
+        assertNull(KtoxAnalysis.implicitReceiverBindingOf(call("signalTop(\"x\")"))?.owner, "a top-level callee has no implicit receiver")
+        assertNull(KtoxAnalysis.implicitReceiverBindingOf(call("total()"))?.owner, "a receiver the call spells")
+    }
+
     private companion object {
         val SOURCE =
             """
+            import com.isycat.ktox.annotations.NativeName
             import kotlin.math.truncate
+            import kotlin.reflect.KProperty
 
             open class Base
 
             fun Base.f(): String = "ext"
 
             fun f(x: Int): String = "top:" + x
+
+            class Hook(val tag: String)
+
+            fun signalTop(hook: String, amount: Int = 1): String = "signal:" + hook
+
+            @NativeName("hooked")
+            fun signalTop(hook: Hook, amount: Int = 1): String = "hook:" + hook.tag
+
+            val Base.p: String
+                get() = "prop"
+
+            class Named {
+                operator fun getValue(thisRef: Any?, property: KProperty<*>): String = property.name
+            }
+
+            fun <T> each(value: T, fn: (T) -> String): String = fn(value)
 
             class Ring : Iterable<Int> {
                 override fun iterator(): Iterator<Int> = listOf(1).iterator()
@@ -166,6 +222,8 @@ class KtoxAnalysisFactsTest {
 
             class Ctx(val n: Int)
 
+            fun Ctx.callFn(fn: Ctx.() -> String): String = fn()
+
             class Ruler(val marks: Int)
 
             infix fun Ruler.step(n: Int): String = "ruler:" + marks + "/" + n
@@ -179,7 +237,13 @@ class KtoxAnalysisFactsTest {
             }
 
             class Briefing : Module() {
+                val cb: (Int) -> Int = { it }
+
                 fun build(): String = objective("b")
+
+                fun viaOther(other: Module): String = other.run { objective("r") }
+
+                fun viaCb(): Int = cb(5)
 
                 inner class Deep {
                     fun reach(): String = objective("d")
@@ -194,6 +258,10 @@ class KtoxAnalysisFactsTest {
                 fun ownMember(): (String) -> String = ::f
 
                 fun ownTop(): (Int) -> String = ::f
+
+                fun viaProp(): () -> String = ::p
+
+                fun viaExtCall(): String = f()
 
                 inner class In {
                     fun viaOuter(): () -> String = ::f
@@ -237,9 +305,13 @@ class KtoxAnalysisFactsTest {
                 max(1, 2)
                 xs.total()
                 fn(3)
+                fn.invoke(3)
                 d(3)
                 d.invoke(4)
                 Ctx(5).ctxFn()
+                each(Bag()) { b -> "" }
+                signalTop("x")
+                signalTop(Hook("h"))
                 for (i in 0 until 9 step 3) {
                     println(i)
                 }

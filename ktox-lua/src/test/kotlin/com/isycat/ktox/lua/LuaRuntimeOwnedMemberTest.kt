@@ -390,4 +390,29 @@ class LuaRuntimeOwnedMemberTest {
             )
         assertEquals("twice:6 recv:5 arg:6 twice:8", got, lua)
     }
+    /**
+     * A receiver function value called BARE inside an extension body — `fn()` on a `Ctx.() -> R`
+     * inside `fun Ctx.dsl` — passes the extension's own receiver, Kotlin's implicit `this`, as the
+     * value's receiver: the frontend binds the invoke's receiver there, and the lowering spells it.
+     * It emitted `fn()` before, and the lambda read its receiver off nil.
+     */
+    @Test
+    fun `a receiver function value called bare in an extension body takes the extension's receiver`() {
+        val (lua, got) =
+            probe(
+                """
+                class Ctx(val n: Int)
+
+                fun Ctx.dsl(fn: Ctx.() -> String): String = fn() + "/" + this.fn()
+
+                class Host(val ctx: Ctx) {
+                    fun through(fn: Ctx.() -> String): String = ctx.fn()
+                }
+
+                fun probe(): String = Ctx(5).dsl { "n:" + n } + " " + Host(Ctx(7)).through { "h:" + n }
+                """,
+            )
+        assertEquals("n:5/n:5 h:7", got, lua)
+        assertContains(lua, "fn(self)", message = "the bare invoke passes the receiver:\n$lua")
+    }
 }

@@ -124,6 +124,16 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.standardLibraryCallee")
 
         /**
+         * How this call reaches its IMPLICIT receiver ([KtoxAnalysis.implicitReceiverBindingOf]),
+         * stamped in the same pre-pass as [RESOLVED_CALLEE] and for the same reason. The lowering
+         * spells the receiver Kotlin chose — `this.` for a receiver lambda's or an extension's own,
+         * nothing for the enclosing class's (the emitters' `self:`) or for a callee with none —
+         * where it used to ask by name which declaration in scope happens to declare the callee.
+         */
+        val IMPLICIT_RECEIVER_BINDING: org.jetbrains.kotlin.com.intellij.openapi.util.Key<ImplicitReceiverBinding> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.implicitReceiverBinding")
+
+        /**
          * The EXTENSION RECEIVER TYPE FQN a bound `recv::member` reference RESOLVES to — present
          * only when the frontend bound the reference to an extension, stamped in the same pre-pass
          * and for the same reason as [RESOLVED_CALLEE].
@@ -908,6 +918,7 @@ class KtoxLoweringPass(
         }
         holder.replaceChild(call.node, skeleton.node)
         call.getUserData(RESOLVED_CALLEE)?.let { skeletonCall.putUserData(RESOLVED_CALLEE, it) }
+        call.getUserData(IMPLICIT_RECEIVER_BINDING)?.let { skeletonCall.putUserData(IMPLICIT_RECEIVER_BINDING, it) }
     }
 
     /**
@@ -922,6 +933,7 @@ class KtoxLoweringPass(
         KtoxTiming.count("lower.stampResolvedCallParams") {
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
                 KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
+                KtoxAnalysis.implicitReceiverBindingOf(call)?.let { call.putUserData(IMPLICIT_RECEIVER_BINDING, it) }
                 if (KtoxAnalysis.resolvesToStandardLibrary(call)) call.putUserData(STANDARD_LIBRARY_CALLEE, true)
                 if (KtoxAnalysis.invokesReceiverFunctionValue(call)) call.putUserData(RECEIVER_FUNCTION_VALUE_CALL, true)
                 packLeadingVararg(call)
@@ -4193,51 +4205,36 @@ class KtoxLoweringPass(
         if ((call.parent as? KtQualifiedExpression)?.selectorExpression == call) return null
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return null
         val source = calleeRef.getReferencedName()
-        // The CALL half of #104's innermost-receiver rule: a bare call inside a
-        // receiver-binding scope lambda (`label(...).apply { addClass("x") }`) binds the
-        // SCOPE receiver's member when the receiver's type declares it — qualify to
-        // `this.name(...)` in place so the qualified machinery renames it and the emitters
-        // rebind `this` to the scope binding. Without this, the bare form emitted a GLOBAL
-        // call from free functions (a TypeError killing every unit-frame update) or was
-        // claimed by the ENCLOSING class's member rewrite (`this.AddClass` stamped tooltip
-        // type-icon classes onto the player-frame ROOT) — pocket2 KTOX-ISSUES #139.
-        if (!localCallableShadows(call, source)) {
-            // A bare call to a function-typed PROPERTY of the enclosing class calls THROUGH the stored
-            // value, and unqualified it emitted a receiverless global — nil in lua, undefined in JS,
-            // and nothing in either language declares it. `this.` puts it back on the instance, where
-            // the function-property classification renders it as a plain call rather than a method.
-            if (owner != null && ownerDeclaresFunctionTypedProperty(owner, source)) {
-                return qualifyBareScopeMemberCall(call)
-            }
-            val scopeReceiverFqn = resolution.scopeFunctionReceiverFqnAt(call, owner)
-            if (scopeReceiverFqn != null &&
-                resolution.receiverTypeDeclaresFunction(scopeReceiverFqn, source) &&
-                !frontendBoundToOwner(call, owner)
-            ) {
-                return qualifyBareScopeMemberCall(call)
-            }
-            // Kotlin's implicit-this inside an EXTENSION body: a bare call that binds the
-            // extension receiver (member of the receiver type, or another extension on it)
-            // qualifies to `this.name(...)` BEFORE the rename machinery — the bare form
-            // emitted a receiverless global, sometimes natively RENAMED
-            // (`findAllModifiers()` → bare `FindAllModifiers()`), always wrong (#166).
-            extensionReceiverFqnAt(call)?.let { extFqn ->
-                if (resolution.bareCallBindsExtensionReceiver(extFqn, source, call.valueArguments.size)) {
-                    return qualifyBareScopeMemberCall(call)
-                }
-            }
-            // The CALL half of #185: an EXTENSION FUNCTION declared on the enclosing CLASS's own
-            // type or a supertype, called bare on Kotlin's implicit `this`. #166 covers the same
-            // binding inside an EXTENSION body; from a class body it emitted a receiverless global.
-            if (owner != null && resolution.bareBindsOwnerExtension(owner, source, true, call.valueArguments.size)) {
-                return qualifyBareScopeMemberCall(call)
-            }
+        val callee = call.getUserData(RESOLVED_CALLEE)
+        // The CALL half of #104's innermost-receiver rule: a bare call inside a receiver-binding
+        // scope lambda (`label(...).apply { addClass("x") }`) binds the SCOPE receiver's member —
+        // qualify to `this.name(...)` in place so the qualified machinery renames it and the
+        // emitters rebind `this` to the scope binding. WHICH receiver a bare call binds is the
+        // frontend's answer ([IMPLICIT_RECEIVER_BINDING]): the block's own, the enclosing class's,
+        // an outer one, none. The by-name qualification asks instead which declaration in scope
+        // happens to declare the name, and answered for a top-level callee whose name a lambda's
+        // receiver type also carried (`self:signal(...)`, a nil method) and for a class's own
+        // member from inside `other.run { }` — it is the route for an un-analyzed tree, and for a
+        // receiver no `this` at the call spells.
+        val binding = call.getUserData(IMPLICIT_RECEIVER_BINDING)
+        when (if (binding != null) bareCallReceiverOf(call, binding) else BareCallReceiver.UNSPELLED) {
+            BareCallReceiver.INNERMOST_THIS -> return qualifyBareScopeMemberCall(call)
+            BareCallReceiver.ENCLOSING_THIS, BareCallReceiver.NONE -> Unit
+            BareCallReceiver.UNSPELLED -> qualifyBareCallByName(call, source, owner)?.let { return it }
         }
         classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
         classifyExternalDataConstruction(call, source)
         // The implicit-`this` face of the #231 lowering — same rewrite the qualified path runs.
         rewriteNativeKClassLiteralArgs(call, source, receiverExpr = null, owner = owner)
-        val frontendFinal = frontendMemberName(call.getUserData(RESOLVED_CALLEE))
+        // The descriptor's name: a member's emission, a top-level function's own name (its
+        // `@NativeName` else its Kotlin name, for a source and a classpath declaration alike), a
+        // local function's Kotlin name. The by-name resolution answers only for a call the frontend
+        // did not bind — for a bound one it picked a same-named sibling's `@NativeName` off a
+        // reflected facade class in whichever order the JVM listed the overloads.
+        val frontendFinal =
+            frontendMemberName(callee)
+                ?: callee?.topLevelEmission
+                ?: source.takeIf { callee?.owner == CalleeOwner.LOCAL }
         val final =
             when (frontendFinal) {
                 null ->
@@ -4248,9 +4245,9 @@ class KtoxLoweringPass(
                         owner,
                         // Same rule on the implicit-`this` face: a bare call the frontend bound to an inherited
                         // member is not up for grabs by a same-named extension in scope.
-                        frontendResolvedToMember = call.getUserData(RESOLVED_CALLEE)?.isExtension == false,
+                        frontendResolvedToMember = callee?.isExtension == false,
                     )
-                // The bound member keeps its Kotlin name: nothing to rename, and the plain-member
+                // The bound callee keeps its Kotlin name: nothing to rename, and the plain-member
                 // classification below is its route — never the by-name pick, which could still
                 // ship a sibling overload's rename.
                 source -> null
@@ -4281,6 +4278,11 @@ class KtoxLoweringPass(
             }
         }
         if (final == null) {
+            // A callee the frontend bound to a top-level or local function has its name and no
+            // table: the by-name claims below — a companion's or an imported object's same-named
+            // member, the stdlib lowering of the name, an extern binding the rename never reached —
+            // are for a call it did not bind.
+            if (callee?.isFree == true) return null
             companionCalleeTarget(call, source, owner)?.let { dotted ->
                 call.putUserData(SOURCE_CALLEE_NAME, source)
                 call.putUserData(DOTTED_NATIVE_CALLEE, dotted)
@@ -4350,33 +4352,99 @@ class KtoxLoweringPass(
      * returned qualified expression re-enters the dispatch so the selector machinery renames
      * the member and each emitter rebinds `this` to its scope binding.
      */
+    /** What a bare call's implicit receiver is at the call site — see [bareCallReceiverOf]. */
+    private enum class BareCallReceiver {
+        /** No implicit receiver: a top-level or local function, a value a local holds. Nothing qualifies it. */
+        NONE,
+
+        /**
+         * The `this` a bare `this` at the call names, and one the emitters do not spell for a bare
+         * call: a receiver lambda's or an extension declaration's own receiver, the class's own
+         * `this` for an EXTENSION callee (a free face that takes it as an argument), or a
+         * function-typed member property called through its value. Spelled `this.name(...)`.
+         */
+        INNERMOST_THIS,
+
+        /**
+         * The class or object the call is written in, dispatching one of its members: the emitters
+         * spell that receiver themselves (`self:`, `Object:`, `this.`), under the descriptor's name.
+         */
+        ENCLOSING_THIS,
+
+        /**
+         * A receiver no `this` at the call spells — an outer class's, an outer block's — or a call
+         * the frontend did not bind: the by-name qualification's, the gap BACKLOG records.
+         */
+        UNSPELLED,
+    }
+
     /**
-     * Whether the frontend bound this bare call to the ENCLOSING class's own member (declared on
-     * [owner] or a source supertype of it) rather than to the receiver of the block it sits in.
-     * The scope leg's membership test is by NAME, and a name declared on both — a `variant`
-     * member of the module beside a `Step.variant` extension — qualified the module's call onto
-     * the block's receiver, a nil method. Kotlin's innermost-receiver rule still holds: only the
-     * frontend's own answer overrides the name.
+     * Where a bare [call]'s implicit receiver is, from the frontend's [binding] — see
+     * [BareCallReceiver]. A class's `this` counts as the enclosing one when it is the nearest
+     * class or object the call is written in, whatever lambdas sit between: the emitters bind a
+     * receiver lambda's `this` under a name of its own and keep `self` for the class's.
      */
-    private fun frontendBoundToOwner(
+    private fun bareCallReceiverOf(
         call: KtCallExpression,
-        owner: KtClassOrObject?,
-    ): Boolean {
-        if (owner == null) return false
-        val bound = call.getUserData(RESOLVED_CALLEE)?.receiverFqn ?: return false
-        val boundSimple = bound.substringBefore('<').trimEnd('?').substringAfterLast('.')
-        var cls: KtClassOrObject? = owner
-        val seen = mutableSetOf<String>()
-        while (cls != null) {
-            if (cls.name == boundSimple) return true
-            cls = cls.superTypeListEntries
-                .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
-                .firstNotNullOfOrNull { superName ->
-                    if (!seen.add(superName)) return@firstNotNullOfOrNull null
-                    resolution.resolveSymbols(superName).filterIsInstance<KtClassOrObject>().firstOrNull()
-                }
+        binding: ImplicitReceiverBinding,
+    ): BareCallReceiver {
+        if (binding.owner == null) return BareCallReceiver.NONE
+        val receiverClass = binding.ownerClass
+        val enclosingClass =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(call, KtClassOrObject::class.java)
+        return when {
+            // A receiver parameter's `this` — a receiver lambda's, an extension's own.
+            receiverClass == null -> if (binding.innermost) BareCallReceiver.INNERMOST_THIS else BareCallReceiver.UNSPELLED
+            // The stored function value of a member property: read off the instance, then called.
+            binding.throughValue ->
+                if (receiverClass === enclosingClass) BareCallReceiver.INNERMOST_THIS else BareCallReceiver.UNSPELLED
+            // An extension on the class's `this`: its free face takes the receiver as an argument.
+            binding.extension -> if (binding.innermost) BareCallReceiver.INNERMOST_THIS else BareCallReceiver.UNSPELLED
+            receiverClass === enclosingClass -> BareCallReceiver.ENCLOSING_THIS
+            else -> BareCallReceiver.UNSPELLED
         }
-        return false
+    }
+
+    /**
+     * The by-name qualification of a bare call onto `this` — the route for a tree analysis never
+     * saw, and for a receiver the frontend bound that no `this` at the call spells. Each leg asks
+     * which declaration in scope declares the name: a function-typed property of the enclosing
+     * class (called through the stored value), the receiver-binding scope lambda's receiver type
+     * (pocket2 KTOX-ISSUES #139), the enclosing extension body's receiver (#166), an extension on
+     * the enclosing class's own type (#185). Null when none claims it.
+     */
+    private fun qualifyBareCallByName(
+        call: KtCallExpression,
+        source: String,
+        owner: KtClassOrObject?,
+    ): PsiElement? {
+        if (localCallableShadows(call, source)) return null
+        // A bare call to a function-typed PROPERTY of the enclosing class calls THROUGH the stored
+        // value, and unqualified it emitted a receiverless global — nil in lua, undefined in JS,
+        // and nothing in either language declares it. `this.` puts it back on the instance, where
+        // the function-property classification renders it as a plain call rather than a method.
+        if (owner != null && ownerDeclaresFunctionTypedProperty(owner, source)) {
+            return qualifyBareScopeMemberCall(call)
+        }
+        val scopeReceiverFqn = resolution.scopeFunctionReceiverFqnAt(call, owner)
+        if (scopeReceiverFqn != null && resolution.receiverTypeDeclaresFunction(scopeReceiverFqn, source)) {
+            return qualifyBareScopeMemberCall(call)
+        }
+        // Kotlin's implicit-this inside an EXTENSION body: a bare call that binds the extension
+        // receiver (member of the receiver type, or another extension on it) qualifies to
+        // `this.name(...)` BEFORE the rename machinery — the bare form emitted a receiverless
+        // global, sometimes natively RENAMED (`findAllModifiers()` → bare `FindAllModifiers()`).
+        extensionReceiverFqnAt(call)?.let { extFqn ->
+            if (resolution.bareCallBindsExtensionReceiver(extFqn, source, call.valueArguments.size)) {
+                return qualifyBareScopeMemberCall(call)
+            }
+        }
+        // An EXTENSION FUNCTION declared on the enclosing CLASS's own type or a supertype, called
+        // bare on Kotlin's implicit `this`; from a class body it emitted a receiverless global.
+        if (owner != null && resolution.bareBindsOwnerExtension(owner, source, true, call.valueArguments.size)) {
+            return qualifyBareScopeMemberCall(call)
+        }
+        return null
     }
 
     private fun qualifyBareScopeMemberCall(call: KtCallExpression): PsiElement {

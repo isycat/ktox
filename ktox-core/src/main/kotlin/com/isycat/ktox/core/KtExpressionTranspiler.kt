@@ -262,10 +262,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     transpileTryAsExpression(e, context) ?: transpileOther(e, context)
                 }
             // An anonymous function (`fun(a, b) { … }`, no name) used as an expression is a function
-            // VALUE — emit it as one (language-specific). A named local function keeps the default path.
+            // VALUE — emit it as one (language-specific). A named LOCAL function is declared where it
+            // sits, in the scope it sits in; any other named function keeps the default path.
             is KtNamedFunction ->
                 if (e.name == null) {
                     transpileAnonymousFunction(e, context)
+                } else if (e.isLocal) {
+                    inlineOrOther { transpileLocalFunctionDeclaration(e, context) }
                 } else {
                     inlineOrOther { context.transpileDefault(e) }
                 }
@@ -909,26 +912,36 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     }
 
     /**
-     * The emitted name of the MEMBER a bare [call] reaches through the enclosing class's own
+     * The emitted name of the MEMBER a bare [call] reaches through the enclosing declaration's own
      * implicit `this`, as the frontend bound it ([ResolvedCallee.implicitReceiverClass] is the
-     * declaration the call is written in) — the receiver the emitters spell `self:` / `this.`.
-     * Null for every other shape: an explicit receiver, a static (an object's or companion's
-     * member), an extension, an outer class's member, a callee the frontend did not bind.
+     * class or object the call is written in, an anonymous object included) — the receiver the
+     * emitters spell `self:`, `Object:` or `this.`. Null for every other shape: an explicit
+     * receiver, a companion's member (the lowering stamps its dotted callee), an extension, an
+     * outer class's member, a callee the frontend did not bind.
      *
      * The name is the descriptor's own ([MemberEmission.name]) — what no walk over the enclosing
-     * class's supertypes by name can answer: beside `@NativeName` siblings of the same Kotlin
+     * declaration's supertypes by name can answer: beside `@NativeName` siblings of the same Kotlin
      * name, [ownerInheritedFunctionNativeName] hands an unannotated member whichever sibling the
      * classpath (or the source) lists first — valid code calling the wrong overload.
      */
     fun implicitThisMemberName(call: KtCallExpression): String? {
         val callee = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE) ?: return null
-        if (callee.isExtension || callee.staticOwner != null) return null
+        if (callee.isExtension || callee.staticOwner?.isCompanion == true) return null
         val emission = callee.memberEmission ?: return null
         val owner = getOwnerClass() ?: return null
         if (callee.implicitReceiverClass !== owner) return null
         if (callee.declaration?.replaceReferencesWithLiteral() != null) return null
         return emission.name
     }
+
+    /**
+     * Whether a bare [call] is FREE — the frontend bound it to a top-level or local function
+     * ([ResolvedCallee.isFree]). Such a call takes no receiver, whatever member of the enclosing
+     * declaration shares its name: the by-name walks ([ownerDeclaresMemberFunction],
+     * [ownerInheritedFunctionNativeName]) answer only for a call the frontend did not bind, or one
+     * it bound through a receiver no `self` at the call names.
+     */
+    fun bareCallIsFree(call: KtCallExpression): Boolean = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isFree == true
 
     /**
      * If the enclosing class inherits — but does not itself declare — a member **function** named [name]
@@ -2295,6 +2308,19 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtNamedFunction,
         context: TranspilerContext,
     ): String
+
+    /**
+     * Declares a LOCAL named function (`fun loc() { … }` inside a body) where it sits — in the
+     * scope of the declaration it is written in, so a bare member call inside it reaches the
+     * enclosing class's `this` the way it does in the surrounding body. The default hands it to
+     * the file's function transpiler in a fresh file-level context, which has no owner to spell.
+     */
+    fun transpileLocalFunctionDeclaration(
+        e: KtNamedFunction,
+        context: TranspilerContext,
+    ) {
+        context.transpileDefault(e)
+    }
 
     /**
      * Transpiles an object literal expression.

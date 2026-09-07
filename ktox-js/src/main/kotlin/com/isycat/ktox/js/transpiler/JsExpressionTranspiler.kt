@@ -4524,10 +4524,18 @@ class JsExpressionTranspiler(
             return if (args.isEmpty()) "$invokeJsName($callee)" else "$invokeJsName($callee, $args)"
         }
 
-        // The member the FRONTEND bound a bare call to, reached through this class's own `this`:
-        // its emitted name is the descriptor's — never a same-named sibling's `@NativeName` a
-        // by-name walk lists first — and a SOURCE supertype's member is qualified like a classpath
-        // one, which the body-and-classpath check below does not see (a bare ReferenceError).
+        // The frontend bound the call to a top-level or local function: a plain call, whatever
+        // member of the enclosing declaration shares its name.
+        if (calleeName != null && bareCallIsFree(e)) {
+            return if (args.isEmpty()) "$resolvedCallee()" else "$resolvedCallee($args)"
+        }
+
+        // The member the FRONTEND bound a bare call to, reached through this declaration's own
+        // `this` — a class's, an object's, an anonymous object's: its emitted name is the
+        // descriptor's — never a same-named sibling's `@NativeName` a by-name walk lists first —
+        // and a SOURCE supertype's member is qualified like a classpath one, which the
+        // body-and-classpath check below does not see (a bare ReferenceError). That check answers
+        // only for a call the frontend did not bind.
         if (calleeName != null) {
             implicitThisMemberName(e)?.let { member ->
                 val receiver =

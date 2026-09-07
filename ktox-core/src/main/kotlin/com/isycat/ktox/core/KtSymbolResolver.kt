@@ -68,7 +68,53 @@ data class ResolvedCallee(
      * [memberEmission]'s answer — never a walk over the enclosing class's supertypes by name.
      */
     val implicitReceiverClass: KtClassOrObject? = null,
-)
+    /**
+     * The name a TOP-LEVEL function callee is emitted and called under — its `@NativeName`, else
+     * its Kotlin name, from its own descriptor ([KtoxAnalysis.topLevelEmissionOf]); null for
+     * every other callee. A source declaration's is the name its declaration emitter renders; a
+     * classpath declaration's is read off its descriptor's annotations — never off the order a
+     * reflected facade class lists same-named methods in.
+     */
+    val topLevelEmission: String? = null,
+) {
+    /**
+     * Whether the callee is reached BARE, with no receiver of any kind: a top-level function or a
+     * local one. The enclosing declaration's same-named members have nothing to do with such a
+     * call, whatever a by-name walk finds under the name.
+     */
+    val isFree: Boolean
+        get() = !isExtension && (owner == CalleeOwner.PACKAGE || owner == CalleeOwner.LOCAL)
+}
+
+/**
+ * How a call reaches its IMPLICIT receiver, as the frontend bound it — see
+ * [KtoxAnalysis.implicitReceiverBindingOf]. Stamped on every analyzed call
+ * ([KtoxLoweringPass.IMPLICIT_RECEIVER_BINDING]) so the lowering spells the receiver Kotlin
+ * chose, instead of asking by name which enclosing declaration happens to declare the callee.
+ */
+data class ImplicitReceiverBinding(
+    /**
+     * The declaration whose `this` the implicit receiver is: the class or object the call is written
+     * in (or an outer one), a receiver lambda's function literal, an extension function, or an
+     * extension property. Null when the call has no implicit receiver at all — a top-level or local
+     * callee, a callee reached through a local value, or a receiver the call spells.
+     */
+    val owner: org.jetbrains.kotlin.com.intellij.psi.PsiElement?,
+    /** Whether that `this` is the one a bare `this` written at the call names — the innermost. */
+    val innermost: Boolean,
+    /** Whether the implicit receiver fills the callee's EXTENSION receiver (else its dispatch receiver). */
+    val extension: Boolean,
+    /**
+     * Whether the call goes THROUGH a value the receiver holds — `cb(5)` on a function-typed
+     * property — rather than to a member of the receiver's class.
+     */
+    val throughValue: Boolean,
+) {
+    /** The class or object whose `this` the receiver is, when it is one. */
+    val ownerClass: KtClassOrObject?
+        get() = owner as? KtClassOrObject
+}
+
 
 /**
  * The kind of declaration a callee is declared in: a package (a top-level function), a class (an
