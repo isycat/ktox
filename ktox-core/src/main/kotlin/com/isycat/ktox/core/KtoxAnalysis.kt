@@ -50,9 +50,6 @@ import java.util.WeakHashMap
  * node identities.
  */
 object KtoxAnalysis {
-    /** The members every type has and no `by` clause forwards — see [delegatedMembersOf]. */
-    private val ANY_MEMBERS = setOf("equals", "hashCode", "toString")
-
     // WEAK on both sides: the map key is the parser's Project, and a strongly-held provider
     // lambda captures the parser → environment → THAT SAME PROJECT, which would pin every
     // entry (and its recorded analysis) forever. The owning [KotlinParser] keeps the only
@@ -566,6 +563,21 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether [function] is one of `Any`'s members — `equals`, `hashCode`, `toString` in `Any`'s own
+     * signatures, declared or overridden — by the overridden chain: a member whose root is
+     * declared in `Any`. A same-named OVERLOAD (`toString(prefix: String)`) is an ordinary member
+     * of its interface, materialized and forwarded like any other. False for a non-member, a
+     * declaration the lowering synthesized, or no analysis.
+     */
+    fun overridesAnyMember(function: org.jetbrains.kotlin.psi.KtNamedFunction): Boolean =
+        KtoxTiming.count("KtoxAnalysis.overridesAnyMember") {
+            overridesAnyMember(functionDescriptorOf(function) ?: return@count false)
+        }
+
+    private fun overridesAnyMember(descriptor: CallableMemberDescriptor): Boolean =
+        rootsOf(descriptor).any { root -> (root.containingDeclaration as? ClassDescriptor)?.let(KotlinBuiltIns::isAny) == true }
+
+    /**
      * The emission of every member [cls] INHERITS without declaring (the frontend's fake
      * overrides), keyed by the SOURCE declaration each one resolves to — the interface default an
      * implementor has to materialize under exactly the name and aliases its own member carries,
@@ -620,8 +632,8 @@ object KtoxAnalysis {
                 // or an override of it (a definition is what an override means). Two definitions
                 // under one native name are the declaration emitter's loud refusal.
                 if (!namesItself(real, cls.project)) continue
-                val rootOwner = primaryRootOf(real).containingDeclaration
-                if (rootOwner.fqNameSafe.asString() == "kotlin.Any") continue
+                val rootOwner = primaryRootOf(real).containingDeclaration as? ClassDescriptor
+                if (rootOwner != null && KotlinBuiltIns.isAny(rootOwner)) continue
                 val emission = memberEmissionOf(slot, cls.project) ?: continue
                 for (name in listOf(emission.name) + emission.aliases) {
                     val other = owners.putIfAbsent(name, real) ?: continue
@@ -1165,8 +1177,9 @@ object KtoxAnalysis {
      * `by` on `Loud` while declaring nothing, and a PSI walk over the interface body sees an empty
      * class. The scope answers for classpath interfaces too, which have no PSI at all here.
      *
-     * `equals`/`hashCode`/`toString` are excluded: they are Any's, and Kotlin delegates no member of
-     * Any — a delegating wrapper prints as itself, not as what it wraps.
+     * `Any`'s members ([overridesAnyMember]) are excluded: Kotlin delegates none of them — a
+     * delegating wrapper prints as itself, not as what it wraps. A same-named overload the
+     * supertype declares (`toString(prefix: String)`) is forwarded like any other member.
      *
      * Null (not empty) when analysis cannot answer, which is the caller's cue to reject loudly
      * rather than emit a class whose delegated half silently does not exist.
@@ -1183,8 +1196,8 @@ object KtoxAnalysis {
                 ).asSequence()
                 .filterIsInstance<CallableMemberDescriptor>()
                 .filter { it.visibility.isPublicAPI }
-                .filterNot { it.name.asString() in ANY_MEMBERS }
-                .mapNotNull { descriptorAsDelegatedMember(it) }
+                .filterNot { overridesAnyMember(it) }
+                .mapNotNull { descriptorAsDelegatedMember(it, entry.project) }
                 // One entry per SIGNATURE: overloads of one arity are distinct members, and the
                 // lowering has to see both to refuse forwarding them under one name.
                 .distinctBy { member -> member.name + member.parameters.joinToString(",") { it.typeText } }
@@ -1264,12 +1277,17 @@ object KtoxAnalysis {
 
     private fun descriptorAsDelegatedMember(
         descriptor: CallableMemberDescriptor,
+        project: Project,
     ): DelegatedMember? {
         val returnType = descriptor.returnType ?: return null
         return DelegatedMember(
             name = descriptor.name.asString(),
             isProperty = descriptor is org.jetbrains.kotlin.descriptors.PropertyDescriptor,
             isMutable = (descriptor as? org.jetbrains.kotlin.descriptors.PropertyDescriptor)?.isVar == true,
+            // The supertype's slot space, `Any`'s members included: a forwarder is synthesized under
+            // the plain name, and `toString(prefix)` beside `toString()` is the emitted class's own
+            // `toString` answering a call it was never meant for.
+            overloaded = (descriptor as? FunctionDescriptor)?.let { memberEmissionOf(it, project) }?.overloaded == true,
             // A member with a receiver of its own (`fun Move.cost()` declared IN the interface)
             // forwards as `with(delegate) { … }`, not as a call on it — reported, not dropped, so
             // the lowering can reject it loudly.
@@ -1392,6 +1410,8 @@ data class DelegatedMember(
     val isProperty: Boolean,
     /** A `var` property: the forwarder needs a setter as well as a getter. */
     val isMutable: Boolean,
+    /** Whether another function of the supertype's slot space shares the name ([MemberEmission.overloaded]). */
+    val overloaded: Boolean,
     val hasExtensionReceiver: Boolean,
     val typeText: String,
     val parameters: List<DelegatedParameter>,

@@ -3491,9 +3491,20 @@ data class InterfaceDefaultMember(
         externInterfaceDefaultFreeName(iface, emittedName + overloadSuffix)
 }
 
-/** The members every type has — an interface cannot legally implement them, and no `by` clause
- * forwards them (see [KtoxAnalysis.delegatedMembersOf]), so they are never materialized either. */
-private val ANY_MEMBER_NAMES = setOf("equals", "hashCode", "toString")
+/**
+ * Whether this member function is one of `Any`'s — `equals`, `hashCode`, `toString` in `Any`'s own
+ * signatures, declared or overridden — as the frontend's overridden chain says
+ * ([KtoxAnalysis.overridesAnyMember]): the lowering's pre-pass stamp, else the analysis asked
+ * directly for a declaration in a file this run resolves against but never lowers. An interface
+ * cannot legally implement one, and no `by` clause forwards one, so none is ever materialized. A
+ * same-named OVERLOAD (`toString(prefix: String)`) is an ordinary member, and keying the skip on
+ * the name dropped its default from every implementor. False without analysis.
+ */
+fun KtNamedFunction.overridesAnyMember(): Boolean {
+    getUserData(KtoxLoweringPass.OVERRIDES_ANY_MEMBER)?.let { return it }
+    if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) return false
+    return KtoxAnalysis.overridesAnyMember(this).also { putUserData(KtoxLoweringPass.OVERRIDES_ANY_MEMBER, it) }
+}
 
 /**
  * Every default-bodied method AND default-getter property of this declaration's SOURCE interface
@@ -3512,7 +3523,7 @@ private val ANY_MEMBER_NAMES = setOf("equals", "hashCode", "toString")
  *    interface default over it would answer the default forever;
  *  - a source SUPERCLASS provides for its subclasses, an interface provides for nobody;
  *  - the first interface in the walk wins a duplicated default name;
- *  - an Any member ([ANY_MEMBER_NAMES]) never materializes: Kotlin forbids an interface implementing
+ *  - an Any member ([overridesAnyMember]) never materializes: Kotlin forbids an interface implementing
  *    one, and a `by`-delegating wrapper deliberately keeps `Any`'s (delegatedMembersOf forwards
  *    none) — materializing an invalid interface `toString` would also diverge from lua's own
  *    fqn-fallback emission.
@@ -3580,7 +3591,7 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
         for (fn in declarations.filterIsInstance<KtNamedFunction>()) {
             val body = fn.bodyExpression ?: continue
             val sourceName = fn.name ?: continue
-            if (sourceName in ANY_MEMBER_NAMES) continue
+            if (fn.overridesAnyMember()) continue
             // An `externalSource()`/`external` member is the RUNTIME's, not a default: the handle
             // already carries it. Materializing one emitted a stub whose body CALLS the
             // `externalSource` marker — a nil global — installed over the engine's own member on
@@ -3700,7 +3711,7 @@ fun KtClass.externInterfaceDefaultMembers(
         val declarations = iface.body?.declarations.orEmpty()
         for (fn in declarations.filterIsInstance<KtNamedFunction>()) {
             val name = fn.name ?: continue
-            if (name in ANY_MEMBER_NAMES) continue
+            if (fn.overridesAnyMember()) continue
             if (!fn.isOwnInterfaceDefault()) continue
             // Keyed on the SIGNATURE, not the name: overloads are separate members, and an override
             // further down still shadows the declaration it overrides because it repeats its

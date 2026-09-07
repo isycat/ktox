@@ -451,4 +451,58 @@ class JsMemberOverloadFacesTest {
             }
         assertContains(thrown.message.orEmpty(), "INSTANCE-LIKE object 'Util'")
     }
+
+    @Test
+    fun `an interface default overloading an Any member's name materializes in the implementor`() {
+        val js =
+            assertProbe(
+                """
+                interface I {
+                    fun toString(prefix: String): String = prefix + "!"
+
+                    fun equals(other: Int): Boolean = other == 1
+
+                    fun hashCode(seed: Int): Int = seed + 1
+                }
+
+                class C : I
+
+                fun probe(): String {
+                    val c = C()
+                    return c.toString("a") + " " + c.equals(1) + " " + c.hashCode(2)
+                }
+                """,
+                "a! true 3",
+            )
+        assertContains(js, "toString_String(prefix)", message = "the overload is not one of Any's:\n$js")
+    }
+
+    /** The `by` twin: `toString(prefix)` shares its name with Any's `toString()` in the supertype's slot space. */
+    @Test
+    fun `delegating an interface whose overload shares an Any member's name is refused`() {
+        val thrown =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    interface I {
+                        fun toString(prefix: String): String
+
+                        fun name(): String
+                    }
+
+                    class Impl : I {
+                        override fun toString(prefix: String): String = prefix + "?"
+
+                        override fun name(): String = "impl"
+                    }
+
+                    class W(d: I) : I by d
+
+                    fun probe(): String = W(Impl()).toString("a") + " " + W(Impl()).name()
+                    """,
+                    "Test.kt",
+                )
+            }
+        assertContains(thrown.message.orEmpty(), "'toString' is overloaded in `I`")
+    }
 }

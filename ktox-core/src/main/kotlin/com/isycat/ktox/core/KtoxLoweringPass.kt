@@ -393,6 +393,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredMemberEmission")
 
         /**
+         * Stamped on every MEMBER function in the same pre-pass: whether it is one of `Any`'s
+         * members by the frontend's overridden chain ([KtoxAnalysis.overridesAnyMember]) — the
+         * members no interface default materializes and no `by` clause forwards. Read through
+         * [KtNamedFunction.overridesAnyMember].
+         */
+        val OVERRIDES_ANY_MEMBER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.overridesAnyMember")
+
+        /**
          * Stamped on every class and object: the emission of each member it INHERITS without
          * declaring, keyed by the source declaration it resolves to
          * ([KtoxAnalysis.inheritedMemberEmissions]) — what an interface default is materialized
@@ -1117,7 +1126,17 @@ class KtoxLoweringPass(
         }
         // An OVERLOADED member emits under a parameter-typed name ([memberOverloadSuffix]) and the
         // forwarders are synthesized under the plain one: the emitted class would carry a
-        // forwarder no call reaches, forwarding to a method the delegate does not have.
+        // forwarder no call reaches, forwarding to a method the delegate does not have. The
+        // frontend's slot space counts `Any`'s members, which are never forwarded but still hold
+        // their name: a `toString(prefix)` forwarder under the plain name is the class's own
+        // `toString` answering a call it was never meant for.
+        forwarded.firstOrNull { !it.isProperty && it.overloaded }?.let { member ->
+            throw KtoxUnsupportedException(
+                "ktox: cannot lower `$supertype by …` on '${klass.name}' (${klass.containingKtFile.name}) — " +
+                    "'${member.name}' is overloaded in `$supertype` (Any's members hold their names too), and " +
+                    "a `by` forwarder carries one name. Override each overload explicitly (line ${entry.kotlinLine()}).",
+            )
+        }
         forwarded.filterNot { it.isProperty }.groupBy { it.name }.values.firstOrNull { it.size > 1 }?.let { overloads ->
             throw KtoxUnsupportedException(
                 "ktox: cannot lower `$supertype by …` on '${klass.name}' (${klass.containingKtFile.name}) — " +
@@ -3376,6 +3395,7 @@ class KtoxLoweringPass(
         KtoxTiming.count("lower.stampMemberEmissions") {
             for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
                 if (function.parent !is org.jetbrains.kotlin.psi.KtClassBody) continue
+                function.putUserData(OVERRIDES_ANY_MEMBER, KtoxAnalysis.overridesAnyMember(function))
                 val emission = KtoxAnalysis.memberEmission(function) ?: continue
                 function.putUserData(DECLARED_MEMBER_EMISSION, emission)
                 if (emission.suffix.isEmpty()) continue
