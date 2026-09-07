@@ -390,6 +390,52 @@ class LuaRuntimeOwnedMemberTest {
             )
         assertEquals("twice:6 recv:5 arg:6 twice:8", got, lua)
     }
+
+    /**
+     * An explicit `.invoke(…)` on a function VALUE — a `(Int) -> String`, a `Function1`, a
+     * `KFunction1` — is the value's call, by the callee's descriptor (the function class's own
+     * `invoke`, whichever face inherits it); the program's `operator fun invoke` stays a member
+     * call. Beside it, a delegate operator's `KProperty<*>` parameter — the compiler's own
+     * classification of the declared type — arrives as the property's name.
+     */
+    @Test
+    fun `an explicit invoke on a function value is the value's call and a delegate's KProperty is its name`() {
+        val (lua, got) =
+            probe(
+                """
+                import kotlin.reflect.KFunction1
+                import kotlin.reflect.KProperty
+
+                class Doubler {
+                    operator fun invoke(x: Int): String = "twice:" + (x * 2)
+                }
+
+                class Named {
+                    operator fun getValue(thisRef: Any?, property: KProperty<*>): String = "named:" + property.name
+                }
+
+                class Holder {
+                    val label: String by Named()
+                }
+
+                fun greet(n: Int): String = "hi:" + n
+
+                fun probe(): String {
+                    val plain: (Int) -> String = { "arg:" + it }
+                    val typed: Function1<Int, String> = { "fn:" + it }
+                    val ref: KFunction1<Int, String> = ::greet
+                    val d = Doubler()
+                    return plain.invoke(1) + " " + typed.invoke(2) + " " + ref.invoke(3) + " " + d.invoke(4) + " " + Holder().label
+                }
+                """,
+            )
+        assertEquals("arg:1 fn:2 hi:3 twice:8 named:label", got, lua)
+        assertContains(lua, "plain(1)", message = lua)
+        assertContains(lua, "typed(2)", message = lua)
+        assertContains(lua, "ref(3)", message = lua)
+        assertContains(lua, "d:invoke(4)", message = lua)
+    }
+
     /**
      * A receiver function value called BARE inside an extension body — `fn()` on a `Ctx.() -> R`
      * inside `fun Ctx.dsl` — passes the extension's own receiver, Kotlin's implicit `this`, as the

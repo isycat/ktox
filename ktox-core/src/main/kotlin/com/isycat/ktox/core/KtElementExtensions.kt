@@ -800,12 +800,14 @@ private fun KtExpression.resolveLocalVariableTypeInner(varName: String): String?
                 val inferred = inferImplicitItType(current)
                 if (inferred != null) return inferred
             }
-            // Not a collection chain: type the parameter from the CALLED function's declared
-            // signature (source or JAR), unifying generics — `listenToGameEvent(ENTITY_KILLED,
-            // { event -> … })` binds `event` to the EventKey's payload type.
+            // Not a collection chain: the type the frontend gave the parameter, inferred from the
+            // called function's signature whatever generics it unified — `listenToGameEvent(
+            // ENTITY_KILLED, { event -> … })` binds `event` to the EventKey's payload type. The
+            // declared-signature walk (source or JAR) is the answer for a literal analysis never saw.
             val untypedIndex =
                 if (isImplicitIt) 0 else current.valueParameters.indexOfFirst { it.name == varName && it.typeReference == null }
             if (untypedIndex >= 0) {
+                KtoxAnalysis.lambdaParameterTypeFqn(current, untypedIndex)?.let { return it }
                 inferLambdaParamTypeFromCallee(current, untypedIndex)?.let { return it }
             }
         } else if (current is KtNamedFunction) {
@@ -1649,7 +1651,14 @@ private fun bindLambdaParamFromMethod(
     val file = call.containingKtFile
     val paramTypes = method.genericParameterTypes
     val fnType = paramTypes.getOrNull(argIndex) as? java.lang.reflect.ParameterizedType ?: return null
-    if ((fnType.rawType as? Class<*>)?.name?.startsWith("kotlin.jvm.functions.Function") != true) return null
+    // The parameter is a function type when its raw class implements `kotlin.Function`, the face
+    // every `FunctionN` implements — asked of the class's own loader, the one the jar was read through.
+    val raw = fnType.rawType as? Class<*> ?: return null
+    val functionFace =
+        runCatching {
+            Class.forName(kotlin.Function::class.java.name, false, raw.classLoader ?: ClassLoader.getSystemClassLoader())
+        }.getOrNull() ?: return null
+    if (!functionFace.isAssignableFrom(raw)) return null
     val target = unwrapReflectType(fnType.actualTypeArguments.getOrNull(paramIndex) ?: return null)
     reflectTypeName(target)?.let { return it }
     val typeVar = target as? java.lang.reflect.TypeVariable<*> ?: return null

@@ -1322,15 +1322,14 @@ class KtoxLoweringPass(
                 if (!function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD)) continue
                 for (parameter in function.valueParameters) {
                     val declared = parameter.typeReference ?: continue
-                    val declaredFqn = KtoxAnalysis.typeFqnOfTypeReference(declared)?.removeSuffix("?")
+                    // The compiler's own classification of the resolved type; the spelling only
+                    // where analysis is unavailable.
                     val isKProperty =
-                        if (declaredFqn != null) {
-                            declaredFqn.startsWith("kotlin.reflect.KProperty") ||
-                                declaredFqn.startsWith("kotlin.reflect.KMutableProperty")
-                        } else {
-                            declared.text.substringAfterLast('.').substringBefore('<').trim() in
-                                KPROPERTY_SIMPLE_NAMES
-                        }
+                        KtoxAnalysis.isKPropertyTypeReference(declared)
+                            ?: (
+                                declared.text.substringAfterLast('.').substringBefore('<').trim() in
+                                    KPROPERTY_SIMPLE_NAMES
+                            )
                     if (!isKProperty) continue
                     val name = parameter.name ?: continue
                     declared.parent.node.replaceChild(declared.node, factory.createType("String").node)
@@ -1435,7 +1434,9 @@ class KtoxLoweringPass(
             target.provideDelegateFqn != null -> lowerProvidedDelegatedProperty(property, target, where)
             target.delegateTypeFqn?.removeSuffix("?") in MAP_DELEGATE_TYPES ->
                 lowerMapDelegatedProperty(property, target)
-            target.getValueFqn.startsWith("kotlin.properties.") ->
+            // A member of the standard library's property-delegate interfaces — what the `Delegates`
+            // factories build: only the three direct factories inline.
+            target.getValueIsStandardPropertyDelegate ->
                 lowerDelegatesFactoryProperty(property, target, where)
             target.getValueIsSourceDeclared -> lowerCustomDelegatedProperty(property, target)
             else ->
@@ -4749,14 +4750,9 @@ class KtoxLoweringPass(
         receiverExpr: KtExpression?,
     ) {
         if (source != "invoke" || receiverExpr == null) return
-        val fqn = KtoxAnalysis.typeFqnOf(receiverExpr)?.trimEnd('?')
-        if (fqn != null && (
-                fqn.startsWith("kotlin.Function") ||
-                    fqn.startsWith("kotlin.jvm.functions.") ||
-                    fqn.startsWith("kotlin.reflect.KFunction") ||
-                    fqn.startsWith("kotlin.coroutines.SuspendFunction")
-            )
-        ) {
+        // The callee's descriptor: the `invoke` a function type declares — a `Function`, a
+        // `KFunction`, a `SuspendFunction` value alike — as opposed to a program class's own.
+        if (KtoxAnalysis.invokesFunctionValue(call)) {
             call.putUserData(FUNCTION_VALUE_INVOKE, true)
             return
         }

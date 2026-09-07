@@ -112,3 +112,8 @@ fun signal(
     amount: Int = 1,
 ): String = "hook:" + hook.tag + ":" + amount
 
+/** A jar callee typing its lambda's parameter through a generic signature the consumer never spells. */
+fun <T> pick(
+    value: T,
+    fn: (T) -> String,
+): String = fn(value)

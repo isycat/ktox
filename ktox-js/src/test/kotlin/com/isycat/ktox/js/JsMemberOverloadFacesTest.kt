@@ -778,4 +778,27 @@ class JsMemberOverloadFacesTest {
             "prop prop prop 4",
         )
     }
+
+    /**
+     * A classpath callee's LAMBDA parameter is typed by the frontend — `pick(row) { r -> … }` binds
+     * `r` to the `T` the jar's generic signature unifies — so a member read on it routes as it does
+     * on any typed value; the declared-signature walk over the compiled method answers only for a
+     * literal analysis never saw.
+     */
+    @Test
+    fun `a classpath callee's lambda parameter is typed by the frontend`() {
+        val librarySource = File("src/test/kotlin/overloadlib/OverloadLibrary.kt")
+        val libraryJs = transpile(librarySource.readText(), "OverloadLibrary.kt")
+        val consumerJs =
+            transpile(
+                """
+                import overloadlib.Choice
+                import overloadlib.pick
+
+                fun probe(): String = pick(Choice("a")) { c -> "picked:" + c.text } + " " + pick(3) { n -> "n:" + (n + 1) }
+                """,
+                "Consumer.kt",
+            )
+        assertRuns(listOf(libraryJs, consumerJs), "picked:a n:4")
+    }
 }

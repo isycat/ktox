@@ -186,6 +186,18 @@ class KtoxAnalysisFactsTest {
         assertNull(KtoxAnalysis.extensionPropertyOfReference(referenceIn("own")), "an extension function reference")
     }
 
+    @Test
+    fun `an explicit invoke is the function type's own, a delegate parameter is the compiler's KProperty, a lambda parameter is typed by the frontend`() {
+        assertTrue(KtoxAnalysis.invokesFunctionValue(call("invoke(3)")), "invoke on a function value")
+        assertFalse(KtoxAnalysis.invokesFunctionValue(call("invoke(4)")), "the program's own invoke operator")
+        val getValue = file.collectDescendantsOfType<KtNamedFunction>().first { it.name == "getValue" }
+        assertEquals(true, KtoxAnalysis.isKPropertyTypeReference(getValue.valueParameters[1].typeReference!!), "KProperty<*>")
+        assertEquals(false, KtoxAnalysis.isKPropertyTypeReference(getValue.valueParameters[0].typeReference!!), "Any?")
+        val literal = call("each(Bag()) { b -> \"\" }").lambdaArguments.first().getLambdaExpression()!!.functionLiteral
+        assertEquals("Bag", KtoxAnalysis.lambdaParameterTypeFqn(literal, 0), "the T the jar-shaped signature unifies")
+        assertNull(KtoxAnalysis.lambdaParameterTypeFqn(literal, 1), "no second parameter")
+    }
+
     private companion object {
         val SOURCE =
             """

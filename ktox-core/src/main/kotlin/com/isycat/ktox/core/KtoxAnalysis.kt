@@ -10,6 +10,7 @@ import org.jetbrains.kotlin.com.intellij.openapi.vfs.VfsUtilCore
 import org.jetbrains.kotlin.descriptors.CallableDescriptor
 import org.jetbrains.kotlin.descriptors.CallableMemberDescriptor
 import org.jetbrains.kotlin.descriptors.ClassDescriptor
+import org.jetbrains.kotlin.descriptors.findClassAcrossModuleDependencies
 import org.jetbrains.kotlin.descriptors.ClassKind
 import org.jetbrains.kotlin.descriptors.DeclarationDescriptor
 import org.jetbrains.kotlin.descriptors.FunctionDescriptor
@@ -293,6 +294,51 @@ object KtoxAnalysis {
     }
 
     /**
+     * Whether [call] INVOKES a function VALUE — resolves to the `invoke` a function type declares
+     * ([isFunctionTypeInvoke]), spelled `fn(x)`, `x.fn()` or `fn.invoke(x)` alike — as opposed to
+     * a program class's `operator fun invoke` or any other member named `invoke`. The value's
+     * declared type may be a `Function`, a `KFunction` or a `SuspendFunction`: the frontend
+     * resolves every one of them to the function class's own member.
+     */
+    fun invokesFunctionValue(call: KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.invokesFunctionValue") {
+            val context = contextOf(call) ?: return@count false
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count false
+            isFunctionTypeInvoke(descriptor)
+        }
+
+    /**
+     * Whether a TYPE REFERENCE names a `KProperty` or `KMutableProperty` — the reflective handle a
+     * delegate's `getValue`/`setValue` declares its property parameter as, unnumbered or numbered
+     * — by the compiler's own classification of the resolved type. Null without analysis.
+     */
+    fun isKPropertyTypeReference(ref: org.jetbrains.kotlin.psi.KtTypeReference): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.isKPropertyTypeReference") {
+            val context = providers[ref.project]?.get()?.invoke(ref) ?: return@count null
+            val type = context[BindingContext.TYPE, ref] ?: return@count null
+            org.jetbrains.kotlin.builtins.ReflectionTypes.hasKPropertyTypeFqName(type) ||
+                org.jetbrains.kotlin.builtins.ReflectionTypes.hasKMutablePropertyTypeFqName(type) ||
+                org.jetbrains.kotlin.builtins.ReflectionTypes.isNumberedKPropertyOrKMutablePropertyType(type)
+        }
+
+    /**
+     * The type the frontend gave the [index]th parameter of a LAMBDA literal — inferred from the
+     * parameter it is passed to, whatever generic signature that parameter has — as a base FQN with
+     * no nullability marker. Null for a parameter it could not name (a type parameter), or without
+     * analysis.
+     */
+    fun lambdaParameterTypeFqn(
+        literal: org.jetbrains.kotlin.psi.KtFunctionLiteral,
+        index: Int,
+    ): String? =
+        KtoxTiming.count("KtoxAnalysis.lambdaParameterTypeFqn") {
+            val context = providers[literal.project]?.get()?.invoke(literal) ?: return@count null
+            val function = context[BindingContext.FUNCTION, literal] ?: return@count null
+            val parameter = function.valueParameters.getOrNull(index) ?: return@count null
+            fqnOf(parameter.type)?.removeSuffix("?")
+        }
+
+    /**
      * The EXTENSION PROPERTY a `::name` reference binds — bare through a receiver in scope, or
      * `recv::name` — as its SOURCE declaration; null for a member or top-level property, a
      * function, a classpath extension property (no declaration to name a free face from), or no
@@ -413,9 +459,15 @@ object KtoxAnalysis {
      * reflective `KFunction1`). Not a program class's `operator fun invoke`, and not another member
      * a function class inherits from `Any`.
      */
-    private fun isFunctionTypeInvoke(descriptor: CallableDescriptor): Boolean =
-        descriptor.name == org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE &&
-            descriptor.containingDeclaration is FunctionClassDescriptor
+    private fun isFunctionTypeInvoke(descriptor: CallableDescriptor): Boolean {
+        // A `KFunction1` value's `invoke` is the fake override its interface inherits from the
+        // function class: the member it overrides is the one that says what it is.
+        val real =
+            (descriptor as? CallableMemberDescriptor)?.let { org.jetbrains.kotlin.resolve.DescriptorUtils.unwrapFakeOverride(it) }
+                ?: descriptor
+        return real.name == org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE &&
+            real.containingDeclaration is FunctionClassDescriptor
+    }
 
     /**
      * The frontend's callee of a NAMED-INFIX call (`a says b`), by [resolvedCallee]'s rule: the
@@ -578,6 +630,30 @@ object KtoxAnalysis {
         owner: ClassDescriptor,
         project: Project,
     ): Boolean = owner is JavaClassDescriptor || isStandardLibrary(owner, project)
+
+    /**
+     * Whether [descriptor] is a MEMBER of one of the standard library's property-delegate
+     * interfaces — `kotlin.properties.ReadOnlyProperty` and `ReadWriteProperty`, the classes the
+     * `Delegates` factories build — told by the interfaces' own descriptors, resolved in the
+     * declaring module, and the subclass relation. An extension `getValue` (`Lazy`'s) is not one,
+     * whatever archive it comes from.
+     */
+    private fun isStandardPropertyDelegateMember(
+        descriptor: CallableDescriptor,
+        project: Project,
+    ): Boolean {
+        val owner = descriptor.containingDeclaration as? ClassDescriptor ?: return false
+        if (!isStandardLibrary(owner, project)) return false
+        return STANDARD_PROPERTY_DELEGATE_IDS.any { id ->
+            val face = owner.module.findClassAcrossModuleDependencies(id) ?: return@any false
+            org.jetbrains.kotlin.resolve.DescriptorUtils.isSubclass(owner, face)
+        }
+    }
+
+    private val STANDARD_PROPERTY_DELEGATE_IDS =
+        listOf("ReadOnlyProperty", "ReadWriteProperty").map {
+            org.jetbrains.kotlin.name.ClassId(org.jetbrains.kotlin.name.FqName("kotlin.properties"), org.jetbrains.kotlin.name.Name.identifier(it))
+        }
 
     /**
      * The path of the archive [descriptor] was deserialized from — a class's own binary, a
@@ -1516,6 +1592,7 @@ object KtoxAnalysis {
                 getValueIsSourceDeclared =
                     org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(getValue)
                         is org.jetbrains.kotlin.psi.KtNamedFunction,
+                getValueIsStandardPropertyDelegate = isStandardPropertyDelegateMember(getValue, property.project),
                 valueTypeText = renderType(descriptor.type),
                 factoryFqn =
                     factoryCall
@@ -1684,6 +1761,14 @@ data class PropertyDelegateTarget(
     val setValueFqn: String?,
     /** Whether the bound `getValue` is a declaration THIS source set emits — anything else is compiled code no target carries. */
     val getValueIsSourceDeclared: Boolean,
+    /**
+     * Whether the bound `getValue` is a member of one of the standard library's property-delegate
+     * interfaces — `ReadOnlyProperty`, `ReadWriteProperty`, what the `Delegates` factories build
+     * ([KtoxAnalysis.isStandardPropertyDelegateMember]). Only the three direct factories inline;
+     * every other such delegate is refused, loudly, as one whose instance identity no
+     * per-property lowering carries.
+     */
+    val getValueIsStandardPropertyDelegate: Boolean = false,
     /**
      * The property's own type as the SIMPLE-named source text the synthesized members are DECLARED
      * with — the [KtoxAnalysis.renderType] convention the delegation forwarders use, and

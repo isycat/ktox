@@ -405,4 +405,49 @@ class JsRuntimeOwnedMemberTest {
         assertContains(js, "fn(new Ctx(5))", message = "the receiver function value is called with its receiver first:\n$js")
         assertContains(js, "d.invoke(3)", message = "the program's own invoke operator is a member call:\n$js")
     }
+
+    /**
+     * An explicit `.invoke(…)` on a function VALUE — a `(Int) -> String`, a `Function1`, a
+     * `KFunction1` — is the value's call, by the callee's descriptor (the function class's own
+     * `invoke`, whichever face inherits it); the program's `operator fun invoke` stays a member
+     * call. Beside it, a delegate operator's `KProperty<*>` parameter — the compiler's own
+     * classification of the declared type — arrives as the property's name.
+     */
+    @Test
+    fun `an explicit invoke on a function value is the value's call and a delegate's KProperty is its name`() {
+        val js =
+            assertProbe(
+                """
+                import kotlin.reflect.KFunction1
+                import kotlin.reflect.KProperty
+
+                class Doubler {
+                    operator fun invoke(x: Int): String = "twice:" + (x * 2)
+                }
+
+                class Named {
+                    operator fun getValue(thisRef: Any?, property: KProperty<*>): String = "named:" + property.name
+                }
+
+                class Holder {
+                    val label: String by Named()
+                }
+
+                fun greet(n: Int): String = "hi:" + n
+
+                fun probe(): String {
+                    val plain: (Int) -> String = { "arg:" + it }
+                    val typed: Function1<Int, String> = { "fn:" + it }
+                    val ref: KFunction1<Int, String> = ::greet
+                    val d = Doubler()
+                    return plain.invoke(1) + " " + typed.invoke(2) + " " + ref.invoke(3) + " " + d.invoke(4) + " " + Holder().label
+                }
+                """,
+                "arg:1 fn:2 hi:3 twice:8 named:label",
+            )
+        assertContains(js, "plain(1)", message = js)
+        assertContains(js, "typed(2)", message = js)
+        assertContains(js, "ref(3)", message = js)
+        assertContains(js, "d.invoke(4)", message = js)
+    }
 }

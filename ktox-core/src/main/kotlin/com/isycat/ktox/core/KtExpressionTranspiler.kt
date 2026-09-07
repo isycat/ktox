@@ -2767,10 +2767,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         }
 
         // ── 4. A member of the implicit receiver, or nothing anyone can name ──
-        // The old fallback called every unresolved name an instance method and emitted a read of it on
-        // `this`: from a top-level function that is a TypeError, and from a class body it is a method
-        // the object does not have. `::println` is the shape — a stdlib function whose rendering lives
-        // in the CALL path, so the reference form has to be rejected rather than guessed at.
+        // By NAME, for a reference the frontend did not bind (every bound one answered at step 0):
+        // a member the enclosing declaration or a SOURCE supertype declares under the name is the
+        // instance method the reference expands to. Every other unresolved name is refused: from a
+        // top-level function a read of it on `this` is a TypeError, and from a class body it is a
+        // method the object does not have. `::println` is the shape — a stdlib function whose
+        // rendering lives in the CALL path, so the reference form is rejected rather than guessed at.
         if (ownerDeclaresMemberFunction(name) ||
             getOwnerClass()?.let { sourceSupertypeDeclaresFunction(it, name, depth = 0) } == true
         ) {
@@ -2814,7 +2816,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
     /**
      * The reference to [name] on the class or object the `::name` is written inside, or null when
-     * that declaration has no such member.
+     * that declaration has no such member — asked BY NAME, and only for a reference the frontend
+     * did not bind ([frontendCallableReference] answers first, for every bound one): a tree
+     * analysis never saw, a stdlib callable.
      *
      * Kotlin binds an unqualified reference in its own scope before anything else, and the source-set
      * index does not know where the reference was written: it answers with whichever declaration in
