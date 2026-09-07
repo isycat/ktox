@@ -2,6 +2,51 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## Bare calls on every receiver, and a top-level callee's own name (2026-09)
+
+- **A top-level callee is named by its own descriptor.** `ResolvedCallee.topLevelEmission` — the
+  function's `@NativeName`, else its Kotlin name (the file-scoped one for a source declaration) —
+  is what a bare call to a top-level function emits, for a source declaration and a classpath one
+  alike (`KtoxAnalysis.topLevelEmissionOf`). Questkit's `fun signal(hook: String, …)` beside
+  `@NativeName("signal_hook") fun signal(hook: WorldHook, …)` shipped whichever `@NativeName` the
+  facade class's `getMethods()` listed first — `signal_hook` in most JVM launches — for EVERY call
+  of the name from every consumer of the jar, so no item, talk or interact objective advanced in
+  those builds. The by-name resolution (`KtoxResolution.resolveSymbol`'s reflected facade walk
+  included) answers only for a call the frontend did not bind; a call it bound to a top-level or
+  local function (`ResolvedCallee.isFree`) is a free call in every emitter, whatever the enclosing
+  declaration declares under the name. The declaration side writes no overload suffix into a
+  top-level name (two bodied overloads under one name are refused there), so `@NativeName` is the
+  only pair a consumer meets.
+- **Which `this` a bare call binds is the frontend's** (`KtoxAnalysis.implicitReceiverBindingOf`,
+  stamped as `IMPLICIT_RECEIVER_BINDING`): a receiver lambda's or an extension body's own receiver
+  is spelled `this.name(...)` by the lowering; the enclosing class's or object's own is left to the
+  emitters, which spell it `self:` / `Object:` / `Object.` / `this.` under the descriptor's name
+  (`implicitThisMemberName`, by declaration identity — a class, a named object, an anonymous
+  object, and a local function's enclosing class alike); an outer receiver keeps the by-name
+  route. A bare `run { }` in a class body is `this.run { }` (Kotlin's own binding), so its block
+  binds `this` in both targets; a receiver function value called bare in an extension body (`fn()`
+  on a `Ctx.() -> R`) passes the extension's receiver; a receiver lambda passed to a member call
+  binds its leading `self` in JS as one passed to a free function did. A local function declares
+  in the body it sits in, its enclosing class still its owner (`self` an upvalue in lua).
+- **A bound `::p` to an extension property is the getter's free face**
+  (`REFERENCE_EXTENSION_PROPERTY`), through the innermost `this` or an explicit receiver:
+  `function(...) return Base_p(self) end` / `() => Base_p(this)`. A member or top-level property
+  reference keeps its previous rendering.
+- **The stdlib's facts, once more:** `x.invoke(…)` on a function value is the function class's own
+  `invoke` (`KtoxAnalysis.invokesFunctionValue`, a `KFunction` face included); a delegate
+  operator's `KProperty`/`KMutableProperty` parameter is the compiler's own classification of the
+  resolved type; the `kotlin.properties` delegates are the members of the standard library's
+  `ReadOnlyProperty`/`ReadWriteProperty` (`PropertyDelegateTarget.getValueIsStandardPropertyDelegate`);
+  a jar callee's lambda parameter is typed by the frontend before any reflected signature walk,
+  and that walk asks the raw class whether it implements `kotlin.Function`.
+- **Refused loudly:** a local function named with a Lua reserved word (`fun local()` — a
+  `local function` has no bracket form).
+- **Still open:** a bare member call bound through an OUTER receiver — an outer class's `this` from
+  an inner class, an outer block's receiver from an inner block — keeps the by-name qualification
+  (the nested-blocks entry below); a member EXTENSION (`private fun String.ext()` declared inside a
+  class) emits as a method of the class (`function Briefing:ext()`) and its call sites index the
+  receiver (`("s"):ext()`), a nil method — declare extensions at the top level.
+
 ## Bare faces and stdlib facts: what the frontend decides (2026-09)
 
 - **A bare member call's name is its descriptor's.** Inside a class, `objective(...)` bound to an
@@ -65,13 +110,6 @@ before it is asked (2026-09).
 `CLASSPATH_ORIGIN startsWith("kotlin.")` carve-out on the explicit import's jar declaration; with
 the stdlib verdict keyed on the frontend, an unresolvable call has no verdict and the by-name
 claim stands. The tests now spell the call Kotlin resolves, `x.roundToInt()` (2026-09).
-
-## JS: `this` inside a receiver lambda renders as an unbound `self`
-
-A receiver lambda passed to a PROGRAM function (`fun withReceiver(fn: Ctx.() -> String)`, called as
-`{ "recv:" + n }`) emits `() => { return "recv:" + self.n; }` — the lambda declares no `self`
-parameter, a ReferenceError when it runs. The lua twin binds it. Found by the runtime-owned probes
-(2026-09).
 
 ## JS: a comparison-shaped stdlib lowering inside a string concatenation loses its parentheses
 
