@@ -384,6 +384,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.callExtensionOverloadSuffix")
 
         /**
+         * Stamped on an `override` MEMBER function: the overload suffix of the declaration it
+         * overrides (empty when that declaration has none), the frontend's answer recorded while
+         * the declaration is still a node analysis can be asked about. A non-override's suffix is a
+         * fact about its own class body and needs no stamp — see [memberOverloadSuffix].
+         */
+        val DECLARED_MEMBER_OVERLOAD_SUFFIX: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredMemberOverloadSuffix")
+
+        /**
          * CLASSIFICATION tag: this bare call's callee is a LOCAL VARIABLE holding a value (a function
          * value or an `operator invoke` receiver), not a declared function — `val p = Panel(); p("x")`.
          * Languages route it through their invoke emission instead of a plain function call.
@@ -1093,6 +1102,16 @@ class KtoxLoweringPass(
                 "ktox: cannot lower `$supertype by …` on '${klass.name}' (${klass.containingKtFile.name}) — " +
                     "'${member.name}' is declared with a receiver of its own, which forwards as a scoped call, " +
                     "not as a call on the delegate. Override it explicitly (line ${entry.kotlinLine()}).",
+            )
+        }
+        // An OVERLOADED member emits under a parameter-typed name ([memberOverloadSuffix]) and the
+        // forwarders are synthesized under the plain one: the emitted class would carry a
+        // forwarder no call reaches, forwarding to a method the delegate does not have.
+        forwarded.filterNot { it.isProperty }.groupBy { it.name }.values.firstOrNull { it.size > 1 }?.let { overloads ->
+            throw KtoxUnsupportedException(
+                "ktox: cannot lower `$supertype by …` on '${klass.name}' (${klass.containingKtFile.name}) — " +
+                    "'${overloads.first().name}' is overloaded (${overloads.size} declarations), and a `by` " +
+                    "forwarder carries one name. Override each overload explicitly (line ${entry.kotlinLine()}).",
             )
         }
 
@@ -2064,6 +2083,9 @@ class KtoxLoweringPass(
             KtoxTiming.count("lower.stampExtensionReceiver") {
                 stampExtensionReceiver(node as org.jetbrains.kotlin.psi.KtCallableDeclaration)
             }
+        }
+        if (node is KtNamedFunction) {
+            KtoxTiming.count("lower.stampMemberOverloadSuffix") { stampMemberOverloadSuffix(node) }
         }
         if (node is KtNamedDeclaration) {
             KtoxTiming.count("lower.stampDeclaredNatives") { stampDeclaredNatives(node) }
@@ -3325,6 +3347,36 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Stamps an `override` member with the overload suffix of the declaration it overrides
+     * ([KtoxAnalysis.overriddenSourceRoot]) — empty included — so every later reader takes the
+     * frontend's answer off the tree instead of asking analysis about a lowered node.
+     */
+    private fun stampMemberOverloadSuffix(decl: KtNamedFunction) {
+        if (!decl.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) return
+        if (decl.getUserData(DECLARED_MEMBER_OVERLOAD_SUFFIX) != null) return
+        decl.putUserData(DECLARED_MEMBER_OVERLOAD_SUFFIX, decl.memberOverloadSuffix())
+    }
+
+    /**
+     * The emitted name of the SOURCE MEMBER the frontend bound a call to, when that member has
+     * same-named siblings in its class body or carries an overload suffix — the one question the
+     * by-name resolution cannot answer: it took whichever same-named member the index yielded (or
+     * the argument matcher liked) and shipped THAT sibling's `@NativeName` on a call the frontend
+     * had bound to another. Null for every other call, which keeps its name-keyed route.
+     *
+     * Read ahead of [KtoxResolution.resolveCallNativeName] on every call face — dotted, bare and
+     * named infix. The name is [emittedFunctionName]'s, so the declaration cannot emit another.
+     */
+    private fun frontendMemberName(callee: ResolvedCallee?): String? {
+        val decl = callee?.takeIf { !it.isExtension }?.declaration ?: return null
+        if (decl.receiverTypeReference != null) return null
+        val body = decl.parent as? org.jetbrains.kotlin.psi.KtClassBody ?: return null
+        val overloaded = body.declarations.any { it is KtNamedFunction && it !== decl && it.name == decl.name }
+        if (!overloaded && decl.memberOverloadSuffix().isEmpty()) return null
+        return decl.emittedFunctionName(sourceClassResolver)
+    }
+
+    /**
      * Stamps an extension declaration (function OR property) with the prefix its FREE face is named
      * with, so declaration emitters render the stamp instead of resolving. Delegates to the shared
      * [extensionFreeReceiverPrefix] classifier: `@NativeName` renames (classpath and source),
@@ -3397,7 +3449,10 @@ class KtoxLoweringPass(
         val opRef = e.operationReference
         if (opRef.operationSignTokenType != null) return // real operator token, not a named infix
         val source = opRef.getReferencedName()
-        val final = resolution.resolveCallNativeName(source, e.left, null, owner) ?: return
+        val final =
+            frontendMemberName(e.getUserData(RESOLVED_CALLEE))
+                ?: resolution.resolveCallNativeName(source, e.left, null, owner)
+                ?: return
         if (final == source) return
         if (final.any { it == '.' || it == '(' || it == ')' }) return
         if (!isCleanIdentifier(final)) return
@@ -4072,16 +4127,34 @@ class KtoxLoweringPass(
         classifyExternalDataConstruction(call, source)
         // The implicit-`this` face of the #231 lowering — same rewrite the qualified path runs.
         rewriteNativeKClassLiteralArgs(call, source, receiverExpr = null, owner = owner)
+        val frontendFinal = frontendMemberName(call.getUserData(RESOLVED_CALLEE))
         val final =
-            resolution.resolveCallNativeName(
-                source,
-                null,
-                call.valueArguments,
-                owner,
-                // Same rule on the implicit-`this` face: a bare call the frontend bound to an inherited
-                // member is not up for grabs by a same-named extension in scope.
-                frontendResolvedToMember = call.getUserData(RESOLVED_CALLEE)?.isExtension == false,
-            )
+            when (frontendFinal) {
+                null ->
+                    resolution.resolveCallNativeName(
+                        source,
+                        null,
+                        call.valueArguments,
+                        owner,
+                        // Same rule on the implicit-`this` face: a bare call the frontend bound to an inherited
+                        // member is not up for grabs by a same-named extension in scope.
+                        frontendResolvedToMember = call.getUserData(RESOLVED_CALLEE)?.isExtension == false,
+                    )
+                // The bound member keeps its Kotlin name: nothing to rename, and the plain-member
+                // classification below is its route — never the by-name pick, which could still
+                // ship a sibling overload's rename.
+                source -> null
+                else -> frontendFinal
+            }
+        // A renamed COMPANION member is still the companion's: the bare rename alone would ship an
+        // unqualified global (nil in both targets), so the dotted target takes it first.
+        if (frontendFinal != null && final != null) {
+            companionCalleeTarget(call, source, owner)?.let { dotted ->
+                call.putUserData(SOURCE_CALLEE_NAME, source)
+                call.putUserData(DOTTED_NATIVE_CALLEE, dotted)
+                return null
+            }
+        }
         if (final == null) {
             companionCalleeTarget(call, source, owner)?.let { dotted ->
                 call.putUserData(SOURCE_CALLEE_NAME, source)
@@ -4305,14 +4378,19 @@ class KtoxLoweringPass(
             while (cls != null) {
                 // The class's own instance member wins over any companion member.
                 if (cls.declarations.any { it is KtNamedFunction && it.name == source }) return null
-                val companionFn =
+                val companionFns =
                     cls.companionObjects
                         .flatMap { it.declarations }
                         .filterIsInstance<KtNamedFunction>()
-                        .firstOrNull { it.name == source }
+                // The frontend's own declaration where it bound one of these — overloads of a
+                // companion member are told apart by it, not by whichever the body lists first.
+                val bound = call.getUserData(RESOLVED_CALLEE)?.declaration
+                val companionFn =
+                    companionFns.firstOrNull { it === bound }
+                        ?: companionFns.firstOrNull { it.name == source }
                 if (companionFn != null) {
                     val clsName = cls.name ?: return null
-                    return "$clsName.${companionFn.declaredNativeName() ?: source}"
+                    return "$clsName.${companionFn.emittedFunctionName(sourceClassResolver)}"
                 }
                 cls =
                     cls.superTypeListEntries
@@ -5171,20 +5249,29 @@ class KtoxLoweringPass(
         if (e is KtSafeQualifiedExpression) classifyBooleanResult(e, call, source, owner)
         // BEFORE the rename resolution, so the resolved tree is exactly the string-form tree (#231).
         rewriteNativeKClassLiteralArgs(call, source, e.receiverExpression, owner)
+        val frontendFinal = frontendMemberName(call.getUserData(RESOLVED_CALLEE))
         val final =
-            resolution.resolveCallNativeName(
-                source,
-                e.receiverExpression,
-                call.valueArguments,
-                owner,
-                // The FRONTEND already chose between a member and a same-named extension. When it says
-                // MEMBER, an extension candidate must not be allowed to stand in for it: the arg-type
-                // arbitration in the resolver has nothing to discriminate on when the extension takes
-                // the member's exact parameters, so it took the extension, found no @NativeName on it,
-                // and shipped the SOURCE name — neither the extension's free face nor the member's
-                // engine name, and a method the receiver does not have.
-                frontendResolvedToMember = call.getUserData(RESOLVED_CALLEE)?.isExtension == false,
-            )
+            when (frontendFinal) {
+                null ->
+                    resolution.resolveCallNativeName(
+                        source,
+                        e.receiverExpression,
+                        call.valueArguments,
+                        owner,
+                        // The FRONTEND already chose between a member and a same-named extension. When it says
+                        // MEMBER, an extension candidate must not be allowed to stand in for it: the arg-type
+                        // arbitration in the resolver has nothing to discriminate on when the extension takes
+                        // the member's exact parameters, so it took the extension, found no @NativeName on it,
+                        // and shipped the SOURCE name — neither the extension's free face nor the member's
+                        // engine name, and a method the receiver does not have.
+                        frontendResolvedToMember = call.getUserData(RESOLVED_CALLEE)?.isExtension == false,
+                    )
+                // The bound member keeps its Kotlin name: nothing to rename, and the plain-member
+                // classification below is its route — never the by-name pick, which could still
+                // ship a sibling overload's rename.
+                source -> null
+                else -> frontendFinal
+            }
         if (final == null) {
             // A receiver bound to an object EXPRESSION has an anonymous type no index carries, so
             // neither classifier below can see its members: the stdlib pass hijacked `x.add(1)` on

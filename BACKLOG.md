@@ -2,6 +2,20 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## Member overloads: two shapes still refuse instead of suffixing (2026-09)
+
+Member overloads emit and route under parameter-typed names (`chooses_String`,
+`chooses_VarargChoice`; an override takes its root's suffix). Two faces of a class member do not
+take that name yet and are refused loudly rather than emitted wrong:
+
+- `class W(d: I) : I by d` where `I` overloads a member: the forwarders are synthesized under
+  the plain name, so the lowering refuses the `by` clause (override each overload explicitly).
+  The fix is one forwarder per overload, stamped with the root's suffix and the forwarded call's
+  `RESOLVED_CALLEE`.
+- `object : I { override fun f(Int); override fun f(String) }`: an object literal keys its
+  members by `objectExpressionMemberName`, which carries no overload suffix, so the two members
+  collide and the literal is refused. Same fix: key the literal by the root's emitted name.
+
 ## Lua: non-local `return` inside an if-EXPRESSION miscompiles (2026-09)
 
 A `return` (returning from the enclosing function) inside a branch of an

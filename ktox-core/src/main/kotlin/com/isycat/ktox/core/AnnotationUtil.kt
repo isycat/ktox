@@ -1088,7 +1088,11 @@ fun org.jetbrains.kotlin.psi.KtNamedFunction.findEmittedNameCollision(
                 (other.receiverTypeReference?.text == receiverTypeReference?.text) &&
                 (
                     other.declaredExtensionFreeName()
-                        ?: ((other.declaredNativeName() ?: other.name).orEmpty() + other.declaredExtensionOverloadSuffix())
+                        ?: (
+                            (other.declaredNativeName() ?: other.name).orEmpty() +
+                                other.declaredExtensionOverloadSuffix() +
+                                other.memberOverloadSuffix()
+                        )
                 ) == emittedName
         }
 }

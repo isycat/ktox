@@ -8,6 +8,7 @@ import com.isycat.ktox.core.enumEntryArgument
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.memberOverloadSuffix
 import com.isycat.ktox.core.enumCompanionProperties
 import com.isycat.ktox.core.externInterfaceDefaultFreeName
 import com.isycat.ktox.core.externInterfaceDefaultMembers
@@ -685,7 +686,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             for (member in body.declarations) {
                 when (member) {
                     is KtNamedFunction -> {
-                        val funcName = member.name ?: continue
+                        val funcName = (member.name ?: continue) + member.memberOverloadSuffix()
                         val params = member.valueParameters.joinToString(", ") { it.name ?: "_" }
                         writer.line("function $name:$funcName($params) end")
                     }

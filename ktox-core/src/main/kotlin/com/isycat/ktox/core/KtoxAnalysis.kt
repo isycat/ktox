@@ -318,6 +318,55 @@ object KtoxAnalysis {
         }
 
     /**
+     * The ROOT declaration an `override` member overrides — the one with no `override` of its
+     * own, reached through the frontend's overridden-descriptor chain — when that root is a
+     * SOURCE function; null for a non-override, a root on the classpath, or no analysis.
+     *
+     * Which overloads a member has is a fact about the class that DECLARES it, so an override
+     * emits under the root's name: the base's call sites reach the override only there. A
+     * by-name walk of the supertype list cannot pair an override with its root among overloads
+     * (`f(Int)` beside `f(String)`); the frontend already has.
+     */
+    fun overriddenSourceRoot(function: org.jetbrains.kotlin.psi.KtNamedFunction): org.jetbrains.kotlin.psi.KtNamedFunction? =
+        KtoxTiming.count("KtoxAnalysis.overriddenSourceRoot") {
+            if (!function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) return@count null
+            // A declaration the LOWERING wrote (a delegation forwarder) was never analyzed: the
+            // lazy resolver has no descriptor for it and says so by throwing, not by answering null.
+            if (function.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true) return@count null
+            val context = contextOf(function) ?: return@count null
+            val descriptor =
+                try {
+                    context[BindingContext.FUNCTION, function]
+                } catch (e: org.jetbrains.kotlin.resolve.lazy.NoDescriptorForDeclarationException) {
+                    null
+                } ?: return@count null
+            // Level order over every overridden descriptor: the first root that maps back to a
+            // source declaration answers, whichever supertype-list position it sits at.
+            var frontier: List<org.jetbrains.kotlin.descriptors.FunctionDescriptor> = listOf(descriptor)
+            var depth = 0
+            while (frontier.isNotEmpty() && depth < MAX_OVERRIDE_WALK) {
+                val next = mutableListOf<org.jetbrains.kotlin.descriptors.FunctionDescriptor>()
+                for (candidate in frontier) {
+                    val overridden = candidate.overriddenDescriptors
+                    if (overridden.isEmpty()) {
+                        if (candidate === descriptor) continue
+                        val declaration =
+                            org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(candidate.original)
+                                as? org.jetbrains.kotlin.psi.KtNamedFunction
+                        if (declaration != null && declaration !== function) return@count declaration
+                    } else {
+                        next += overridden
+                    }
+                }
+                frontier = next
+                depth++
+            }
+            null
+        }
+
+    private const val MAX_OVERRIDE_WALK = 32
+
+    /**
      * Whether the left side of a `::` reference is a TYPE (`Npc::poke` — UNBOUND, the first call
      * argument IS the receiver) rather than an EXPRESSION (`npc::poke` — the receiver is bound).
      * Null when analysis is unavailable.
@@ -631,7 +680,9 @@ object KtoxAnalysis {
                 .filter { it.visibility.isPublicAPI }
                 .filterNot { it.name.asString() in ANY_MEMBERS }
                 .mapNotNull { descriptorAsDelegatedMember(it) }
-                .distinctBy { it.name + it.parameters.size }
+                // One entry per SIGNATURE: overloads of one arity are distinct members, and the
+                // lowering has to see both to refuse forwarding them under one name.
+                .distinctBy { member -> member.name + member.parameters.joinToString(",") { it.typeText } }
                 .toList()
         }
 

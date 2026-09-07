@@ -1,6 +1,7 @@
 package com.isycat.ktox.core
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import java.lang.reflect.Method
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
@@ -3728,7 +3729,11 @@ fun KtNamedFunction.parameterTypeSuffix(): String =
     valueParameters.joinToString("") { param ->
         var element = param.typeReference?.typeElement
         if (element is org.jetbrains.kotlin.psi.KtNullableType) element = element.innerType
+        // A vararg of T is not a T: `chooses(vararg Choice)` and `chooses(Choice)` are two
+        // overloads, and both read `Choice` from the type.
+        val kind = if (param.isVarArg) "Vararg" else ""
         val simple =
+            kind +
             when (element) {
                 // A function type is not the name of its return type: `says(String)` and
                 // `says(() -> String)` are different overloads, and both read `String` from the
@@ -3747,6 +3752,64 @@ fun KtNamedFunction.parameterTypeSuffix(): String =
             }
         if (simple.isEmpty()) "_" else "_$simple"
     }
+
+/**
+ * The suffix a MEMBER function's emitted name needs to keep its OVERLOADS apart — `_Int`,
+ * `_VarargChoice` — or empty when its class body emits only one function under its base name.
+ *
+ * A class table has one slot per name, the way a file scope does, so two overloads emitting one
+ * name silently overwrite each other; an extension already carries its parameter types in the
+ * free face, and a member's method name takes them the same way. Only members that COLLIDE are
+ * suffixed: an overload that names itself apart with `@NativeName` keeps that native name, and a
+ * lone member keeps its Kotlin one.
+ *
+ * An OVERRIDE takes the suffix of the declaration it overrides (the frontend's answer, through
+ * its root in source — [KtoxAnalysis.overriddenSourceRoot]): the base's call sites reach the
+ * override only under the base's name. Bindings (`external fun`, suppressed definitions) emit no
+ * definition and are never suffixed.
+ */
+fun KtNamedFunction.memberOverloadSuffix(): String {
+    if (receiverTypeReference != null) return ""
+    val body = parent as? org.jetbrains.kotlin.psi.KtClassBody ?: return ""
+    if (!emitsUnderMemberName()) return ""
+    if (hasModifier(KtTokens.OVERRIDE_KEYWORD)) {
+        getUserData(KtoxLoweringPass.DECLARED_MEMBER_OVERLOAD_SUFFIX)?.let { return it }
+        return KtoxAnalysis.overriddenSourceRoot(this)?.memberOverloadSuffix().orEmpty()
+    }
+    val base = memberEmittedBaseName()
+    val collides =
+        body.declarations.any { other ->
+            other is KtNamedFunction &&
+                other !== this &&
+                other.receiverTypeReference == null &&
+                other.emitsUnderMemberName() &&
+                other.memberEmittedBaseName() == base
+        }
+    return if (collides) parameterTypeSuffix() else ""
+}
+
+/**
+ * The name a function is emitted and called under: its `@NativeName`, else the native name an
+ * override inherits from a classpath supertype, else its Kotlin name — plus its member overload
+ * suffix. ONE rule for the declaration emitter and every call site the frontend binds to a member,
+ * so the two cannot name different functions. An extension's receiver prefix is the emitter's to add.
+ */
+fun KtNamedFunction.emittedFunctionName(resolveSource: (String) -> KtClassOrObject?): String =
+    (declaredNativeName() ?: resolveInheritedNativeName(resolveSource) ?: name ?: "unknown") + memberOverloadSuffix()
+
+/** The name a member emits under before any overload suffix: its `@NativeName`, else its Kotlin name. */
+private fun KtNamedFunction.memberEmittedBaseName(): String = declaredNativeName() ?: name.orEmpty()
+
+/**
+ * Whether this member occupies a slot of its own in the class table — anything but a binding to a
+ * native the table already carries (`external fun`, a suppressed `@NativeName` definition, any
+ * member of an EXTERN interface, which emits no table at all) or a literal-replaced function.
+ */
+private fun KtNamedFunction.emitsUnderMemberName(): Boolean =
+    !(isExternalBinding() && !hasExplicitNormalBehavior()) &&
+        replaceReferencesWithLiteral() == null &&
+        !isDefinitionSuppressed() &&
+        containingClassOrObject?.isExternInterface() != true
 
 /** The accessor name a default-getter property materializes under: `moveId` → `getMoveId`. */
 fun externInterfaceDefaultAccessorName(propertyName: String): String =

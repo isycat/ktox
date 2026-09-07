@@ -304,8 +304,11 @@ class PocketIssueMatrixTest {
         } catch (e: Exception) {
             return // loud rejection is an acceptable fix
         }
-        val definitions = Regex("function Timers[.:]createTimer").findAll(lua).count()
-        assertTrue(definitions != 2, "#9: two same-named colliding definitions emitted (second clobbers first):\n$lua")
+        val definitions = Regex("""function Timers[.:](createTimer\w*)\(""").findAll(lua).map { it.groupValues[1] }.toList()
+        assertTrue(
+            definitions.size == 2 && definitions.toSet().size == 2,
+            "#9: each overload owes a definition of its OWN name (second clobbers first otherwise):\n$lua",
+        )
     }
 
     @Test

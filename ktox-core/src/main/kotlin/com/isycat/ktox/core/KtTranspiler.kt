@@ -213,9 +213,14 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
         // real overloading (C++) opt out via supportsOverloadedDefinitions.
         // An EXTENSION carries its receiver in the emitted name, and its overloads carry their
         // parameter types too, so two of them are two different functions and collide with nothing.
+        // A MEMBER's overloads carry their parameter types the same way ([memberOverloadSuffix]).
         val emitted =
             element.declaredExtensionFreeName()
-                ?: ((element.declaredNativeName() ?: element.name ?: "") + element.declaredExtensionOverloadSuffix())
+                ?: (
+                    (element.declaredNativeName() ?: element.name ?: "") +
+                        element.declaredExtensionOverloadSuffix() +
+                        element.memberOverloadSuffix()
+                )
         if (!supportsOverloadedDefinitions() && element.hasBody()) {
             element.findEmittedNameCollision(emitted)?.let { other ->
                 throw KtoxUnsupportedException.forCollidingOverloads(element, emitted, other)
@@ -224,15 +229,13 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
         // An `override` of an engine hook (e.g. `override fun onSpellStart()`) carries no own @NativeName, so
         // consult the overridden supertype declaration (following source-defined intermediate bases) so it
         // still emits the engine name (OnSpellStart).
+        // The STAMP, not a fresh annotation read: it holds the annotation's value where there is
+        // one and core's own naming where there is not — a file-private top-level name is scoped
+        // to its own file (#222). An unlowered tree falls through to the annotation inside
+        // declaredNativeName, so this is the same answer everywhere else. The composition is
+        // [emittedFunctionName]'s — the one rule the member-bound call sites read too.
         val name =
-            // The STAMP, not a fresh annotation read: it holds the annotation's value where there is
-            // one and core's own naming where there is not — a file-private top-level name is scoped
-            // to its own file (#222). An unlowered tree falls through to the annotation inside
-            // declaredNativeName, so this is the same answer everywhere else.
-            element.declaredNativeName()
-                ?: element.resolveInheritedNativeName { context.expressionTranspiler.resolveSourceSymbol(it) as? KtClassOrObject }
-                ?: element.name
-                ?: "unknown"
+            element.emittedFunctionName { context.expressionTranspiler.resolveSourceSymbol(it) as? KtClassOrObject }
         transpileNamedFunction(element, name, context)
     }
 

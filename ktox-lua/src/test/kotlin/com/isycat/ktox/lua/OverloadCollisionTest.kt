@@ -8,6 +8,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 
 /**
  * pocket2 KTOX-ISSUES #9: two bodied Kotlin overloads in one scope emitted two definitions of
@@ -55,8 +56,8 @@ class OverloadCollisionTest {
     }
 
     @Test
-    fun `bodied member overloads are rejected loudly`() {
-        assertFailsWith<KtoxUnsupportedException> {
+    fun `bodied member overloads emit one definition per parameter list`() {
+        val lua =
             transpileSource(
                 """
                 object Timers {
@@ -67,10 +68,19 @@ class OverloadCollisionTest {
                     fun createTimer(delay: Float, repeats: Int): Int {
                         return 2
                     }
+
+                    fun both(): Int = createTimer(1f) + createTimer(1f, 2)
                 }
                 """,
             )
-        }
+        assertContains(lua, "function Timers.createTimer_Float(", message = "the one-parameter overload owes its own slot:\n$lua")
+        assertContains(lua, "function Timers.createTimer_Float_Int(", message = "…and so does the two-parameter one:\n$lua")
+        assertContains(lua, "createTimer_Float(1", message = "the one-argument call reaches its overload:\n$lua")
+        assertContains(lua, "createTimer_Float_Int(1", message = "the two-argument call reaches its overload:\n$lua")
+        assertFalse(
+            lua.contains("function Timers.createTimer("),
+            "no unsuffixed definition may exist beside the overloads — it would answer for whichever loaded last:\n$lua",
+        )
     }
 
     @Test
