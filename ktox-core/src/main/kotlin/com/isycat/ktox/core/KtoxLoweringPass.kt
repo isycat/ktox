@@ -112,6 +112,18 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.callee")
 
         /**
+         * Whether the frontend bound this call — or named-infix operation — to a STANDARD LIBRARY
+         * function ([KtoxAnalysis.resolvesToStandardLibrary]), stamped in the same pre-pass as
+         * [RESOLVED_CALLEE], which carries nothing for such a callee. The lowering IS that function,
+         * so nothing a by-name walk turns up for the site — a same-named extension of the user's on a
+         * receiver the walk could not tell apart, the compiled `kotlin.ranges` or `kotlin.math`
+         * declaration an explicit import reaches, a non-invokable member of the name — is a claim
+         * against it.
+         */
+        val STANDARD_LIBRARY_CALLEE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.standardLibraryCallee")
+
+        /**
          * The EXTENSION RECEIVER TYPE FQN a bound `recv::member` reference RESOLVES to — present
          * only when the frontend bound the reference to an extension, stamped in the same pre-pass
          * and for the same reason as [RESOLVED_CALLEE].
@@ -910,6 +922,7 @@ class KtoxLoweringPass(
         KtoxTiming.count("lower.stampResolvedCallParams") {
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
                 KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
+                if (KtoxAnalysis.resolvesToStandardLibrary(call)) call.putUserData(STANDARD_LIBRARY_CALLEE, true)
                 if (KtoxAnalysis.invokesReceiverFunctionValue(call)) call.putUserData(RECEIVER_FUNCTION_VALUE_CALL, true)
                 packLeadingVararg(call)
                 // Only a SOURCE class's implicit invoke becomes a member call: its transpiled class
@@ -933,6 +946,7 @@ class KtoxLoweringPass(
             file.collectDescendantsOfType<KtBinaryExpression>().forEach { binary ->
                 if (binary.operationReference.operationSignTokenType == null) {
                     KtoxAnalysis.resolvedInfixCallee(binary)?.let { binary.putUserData(RESOLVED_CALLEE, it) }
+                    if (KtoxAnalysis.infixResolvesToStandardLibrary(binary)) binary.putUserData(STANDARD_LIBRARY_CALLEE, true)
                 }
             }
         }
@@ -3081,7 +3095,7 @@ class KtoxLoweringPass(
         // no structural tell, so it fell through to the name-global veto below and any same-named
         // member anywhere in the module claimed it (pocket2 KTOX-ISSUES #200). The oracle types it
         // outright, and no user declaration can add a member to a stdlib type.
-        if (receiverExpr != null && KtoxAnalysis.typeFqnOf(receiverExpr).isStdlibOwnedType()) {
+        if (receiverExpr != null && KtoxAnalysis.isStandardLibraryOwnedReceiver(receiverExpr)) {
             markStdlibEligible(call, source, receiverExpr)
             return
         }
@@ -3300,24 +3314,28 @@ class KtoxLoweringPass(
         if (bin.operationReference.operationSignTokenType != null) return null
         val left = bin.left ?: return null
         val right = bin.right ?: return null
-        if (claimedByUser(KotlinInfix.STEP, resolution.getReceiverFqn(left, owner))) return null
+        if (claimedByUser(bin, KotlinInfix.STEP, resolution.getReceiverFqn(left, owner))) return null
         return left to right
     }
 
     /**
-     * Whether a USER declaration claims [name] for [receiverFqn] — the veto that keeps a user's own
-     * `infix fun Foo.step(n: Int)` out of the range lowerings.
+     * Whether a USER declaration claims [name] for [receiverFqn] at [site] — the veto that keeps a
+     * user's own `infix fun Foo.step(n: Int)` out of the range lowerings.
      *
-     * Kotlin's OWN declaration, reached through the analysis classpath, is NOT a claim: the lowering
-     * IS that function. Counting it would silently withdraw both the lowering and the rejection that
-     * replaces it, leaving the infix keyword to fall through to raw text.
+     * A site the frontend bound to the standard library's own function is never claimed: the
+     * lowering IS that function, and whatever the by-name resolver answers for the site — the
+     * user's extension on some other receiver it could not tell apart, the compiled `kotlin.ranges`
+     * declaration an explicit import reaches — is not the callee. Counting such an answer would
+     * silently withdraw both the lowering and the rejection that replaces it, leaving the infix
+     * keyword to fall through to raw text.
      */
     private fun claimedByUser(
+        site: org.jetbrains.kotlin.psi.KtElement,
         name: String,
         receiverFqn: String?,
     ): Boolean {
+        if (site.getUserData(STANDARD_LIBRARY_CALLEE) == true) return false
         val claim = resolution.resolveSymbolForReceiver(name, receiverFqn) ?: return false
-        if (claim.getUserData(KtoxResolution.CLASSPATH_ORIGIN)?.startsWith("kotlin.") == true) return false
         return claimsQualifiedAccess(claim)
     }
 
@@ -3373,8 +3391,12 @@ class KtoxLoweringPass(
         if (valueArgument.getArgumentName() != null) return null
         val argument = valueArgument.getArgumentExpression() ?: return null
         val receiver = dot.receiverExpression
-        if (claimedByUser(name, resolution.getReceiverFqn(receiver, owner))) return null
+        if (claimedByUser(call, name, resolution.getReceiverFqn(receiver, owner))) return null
         val skeleton = factory.createExpression("__ktox_a $infix __ktox_b") as KtBinaryExpression
+        // The skeleton is the same call in its infix spelling: what the frontend bound the call to
+        // travels with it, so the stepped-range lowering asks the skeleton what it asked the call.
+        call.getUserData(RESOLVED_CALLEE)?.let { skeleton.putUserData(RESOLVED_CALLEE, it) }
+        call.getUserData(STANDARD_LIBRARY_CALLEE)?.let { skeleton.putUserData(STANDARD_LIBRARY_CALLEE, it) }
         val leftSlot = skeleton.left ?: return null
         val rightSlot = skeleton.right ?: return null
         val receiverNode = receiver.node
@@ -3385,17 +3407,6 @@ class KtoxLoweringPass(
         skeleton.node.replaceChild(rightSlot.node, argumentNode)
         dot.parent.node.replaceChild(dot.node, skeleton.node)
         return skeleton
-    }
-
-    /**
-     * Whether a compiler-resolved type FQN is one the STDLIB owns outright — the scalars and
-     * CharSequence, plus the collection and sequence families, which are the receivers the
-     * name-based lowerings exist for.
-     */
-    private fun String?.isStdlibOwnedType(): Boolean {
-        val fqn = this?.trimEnd('?')?.substringBefore('<')?.trim() ?: return false
-        if (fqn.substringAfterLast('.') in STDLIB_OWNED_RECEIVER_TYPES) return true
-        return fqn.startsWith("kotlin.collections.") || fqn.startsWith("kotlin.sequences.")
     }
 
     /**
@@ -3618,16 +3629,13 @@ class KtoxLoweringPass(
         owner: KtClassOrObject?,
     ) {
         if (source !in STDLIB_BARE_NAMES) return
-        val claim = resolution.resolveSymbolForReceiver(source, null)
-        // A kotlin.* classpath MOCK (e.g. `import kotlin.math.truncate` resolving to the compiled
-        // stdlib declaration) is not a disqualifying claim — the stdlib lowering IS that function.
-        val stdlibOwnDeclaration =
-            claim?.getUserData(KtoxResolution.CLASSPATH_ORIGIN)?.startsWith("kotlin.") == true
-        if (claim != null && !stdlibOwnDeclaration &&
-            claimReachableFromBareCall(claim, owner) && claimIsInvokable(claim)
-        ) {
-            return
-        }
+        // A site the frontend bound to the standard library's own function is not claimed by
+        // whatever the by-name resolver turns up for the name — the compiled `kotlin.math`
+        // declaration an explicit import reaches, a member of the name the class declares: the
+        // stdlib lowering IS that function.
+        val stdlibOwnDeclaration = call.getUserData(STANDARD_LIBRARY_CALLEE) == true
+        val claim = if (stdlibOwnDeclaration) null else resolution.resolveSymbolForReceiver(source, null)
+        if (claim != null && claimReachableFromBareCall(claim, owner) && claimIsInvokable(claim)) return
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression
         if (calleeRef != null && localShadowsCall(calleeRef, source)) return
         call.putUserData(STDLIB_ELIGIBLE, true)
@@ -4576,7 +4584,9 @@ class KtoxLoweringPass(
         // A class declared ANYWHERE in the source set IS emitted — ordinary construction wins.
         if (resolution.resolveSymbols(source).any { it is KtClassOrObject }) return
         val fqn = resolveFqn(source, call.containingKtFile) ?: return
-        if (fqn.startsWith("kotlin.") || fqn.startsWith("java.")) return
+        // The runtime's own classes — a stdlib `Pair`, the JDK's `HashMap` behind its alias — are
+        // constructed by the language's own mapping, never spelled as a literal.
+        if (KtoxAnalysis.constructsRuntimeOwnedClass(call) == true) return
         val cls = forName(fqn) ?: return
         externalDataLiteralKeys(cls, call)?.let {
             call.putUserData(EXTERNAL_DATA_LITERAL, ExternalDataLiteral(fqn, it))
@@ -4773,9 +4783,10 @@ class KtoxLoweringPass(
     ) {
         val ref = e.right ?: return
         val fqn = KtoxAnalysis.typeFqnOfTypeReference(ref) ?: return
-        // A dotless FQN is a type parameter — no classifier of its own to warn about.
-        if ('.' !in fqn) return
-        if (fqn.startsWith("kotlin.") || fqn.startsWith("java.")) return
+        // A type parameter has no classifier of its own to warn about, and the runtime's own
+        // classes — a built-in, a stdlib class, the JDK's behind an alias — are not the opaque
+        // classpath shape this warns about.
+        if (KtoxAnalysis.isRuntimeOwnedType(ref) != false) return
         if (hasEmittedSymbol(fqn)) return
         if (isUncheckedCastSuppressed(e)) return
         KtoxDiagnostics.warn(

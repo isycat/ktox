@@ -84,3 +84,8 @@ open class QuestModule {
     }
 }
 
+/** A classpath-only value shape: constructed by a consumer that carries no transpiled artifact for it. */
+data class Row(
+    val id: Int,
+    val label: String,
+)

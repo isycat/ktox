@@ -690,12 +690,13 @@ class TranspilerMathTest {
         assertContains(lua, "return a / b")
     }
 
+    /** `roundToInt` is an EXTENSION on Double: `x.roundToInt()` is the call Kotlin resolves, `roundToInt(x)` is unresolved. */
     @Test
     fun `roundToInt routes to ktox_math dot roundToInt`() {
         val lua = transpileSource(
             """
             import kotlin.math.roundToInt
-            fun test(x: Double): Int = roundToInt(x)
+            fun test(x: Double): Int = x.roundToInt()
             """.trimIndent()
         )
         assertContains(

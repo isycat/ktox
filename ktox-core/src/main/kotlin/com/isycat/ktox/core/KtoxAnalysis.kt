@@ -1,6 +1,7 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.builtins.KotlinBuiltIns
+import org.jetbrains.kotlin.builtins.functions.FunctionClassDescriptor
 import org.jetbrains.kotlin.builtins.getReceiverTypeFromFunctionType
 import org.jetbrains.kotlin.builtins.getValueParameterTypesFromFunctionType
 import org.jetbrains.kotlin.builtins.isBuiltinFunctionalType
@@ -219,6 +220,110 @@ object KtoxAnalysis {
     }
 
     /**
+     * Whether the frontend bound [call] to a STANDARD LIBRARY function ([isStandardLibrary]) — the
+     * callee a language lowering owns, whatever same-named declaration a by-name walk turns up for
+     * the site. A call THROUGH a value (`fn(3)` on a function-typed local or property, resolved to
+     * the function type's `invoke`) is not one: the value is the program's, and a walk's claim on
+     * the name stands for it.
+     */
+    fun resolvesToStandardLibrary(call: KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.resolvesToStandardLibrary") {
+            val context = contextOf(call) ?: return@count false
+            isStandardLibraryCall(call.getResolvedCall(context) ?: return@count false, call.project)
+        }
+
+    /** [resolvesToStandardLibrary] for a NAMED-INFIX call (`a step b`, `a until b`), by [resolvedInfixCallee]'s rule. */
+    fun infixResolvesToStandardLibrary(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.infixResolvesToStandardLibrary") {
+            val context = contextOf(binary) ?: return@count false
+            isStandardLibraryCall(binary.operationReference.getResolvedCall(context) ?: return@count false, binary.project)
+        }
+
+    private fun isStandardLibraryCall(
+        resolved: org.jetbrains.kotlin.resolve.calls.model.ResolvedCall<*>,
+        project: Project,
+    ): Boolean {
+        if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return false
+        return isStandardLibrary(unwrapImportedFromObject(resolved.resultingDescriptor), project)
+    }
+
+    /**
+     * Whether [expr]'s type is one the STANDARD LIBRARY owns outright — so that no user declaration
+     * can put a member on it, and a call on it is the stdlib's whatever else in the module shares
+     * the name: a built-in scalar, `String` or `CharSequence`; or a runtime-owned class
+     * ([isRuntimeOwned]) of the collection family — the built-ins' `Iterable`, `Map`, `Iterator`
+     * and `Map.Entry` and everything under them, the JDK's `ArrayList` and `HashMap` behind their
+     * aliases included — or one the standard library declares in its sequences package. Keyed on
+     * the type's classifier, never on its spelling: a program class named `String`, or one
+     * implementing `Iterable`, is the program's.
+     */
+    fun isStandardLibraryOwnedReceiver(expr: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isStandardLibraryOwnedReceiver") {
+            val type = typeOf(expr) ?: return@count false
+            if (KotlinBuiltIns.isPrimitiveTypeOrNullablePrimitiveType(type) ||
+                KotlinBuiltIns.isStringOrNullableString(type) ||
+                KotlinBuiltIns.isCharSequenceOrNullableCharSequence(type)
+            ) {
+                return@count true
+            }
+            val classifier = type.constructor.declarationDescriptor as? ClassDescriptor ?: return@count false
+            if (!isRuntimeOwned(classifier, expr.project)) return@count false
+            val builtIns = classifier.module.builtIns
+            val collectionRoots = listOf(builtIns.iterable, builtIns.map, builtIns.iterator, builtIns.mapEntry)
+            collectionRoots.any { org.jetbrains.kotlin.resolve.DescriptorUtils.isSubclass(classifier, it) } ||
+                (classifier.containingDeclaration as? PackageFragmentDescriptor)?.fqName ==
+                org.jetbrains.kotlin.name.StandardClassIds.BASE_SEQUENCES_PACKAGE
+        }
+
+    /**
+     * Whether [call] CONSTRUCTS a class the runtime owns ([isRuntimeOwned]) — a stdlib class, or the
+     * JDK's behind a Kotlin alias (`HashMap()`, whose constructor the frontend reaches through the
+     * alias's own) — as opposed to a program or library class. Null when the frontend bound no
+     * constructor, or analysis is unavailable.
+     */
+    fun constructsRuntimeOwnedClass(call: KtCallExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.constructsRuntimeOwnedClass") {
+            val context = contextOf(call) ?: return@count null
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val constructor =
+                (descriptor as? org.jetbrains.kotlin.descriptors.impl.TypeAliasConstructorDescriptor)
+                    ?.underlyingConstructorDescriptor
+                    ?: descriptor as? org.jetbrains.kotlin.descriptors.ConstructorDescriptor
+                    ?: return@count null
+            isRuntimeOwned(constructor.constructedClass, call.project)
+        }
+
+    /**
+     * Whether the classifier a TYPE REFERENCE names is a class the runtime owns ([isRuntimeOwned])
+     * — a built-in, a stdlib class, a JDK class behind its alias. Null when the reference names no
+     * class (a type parameter), or analysis is unavailable.
+     */
+    fun isRuntimeOwnedType(ref: org.jetbrains.kotlin.psi.KtTypeReference): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.isRuntimeOwnedType") {
+            val context = providers[ref.project]?.get()?.invoke(ref) ?: return@count null
+            val type = context[BindingContext.TYPE, ref] ?: return@count null
+            val classifier = type.constructor.declarationDescriptor as? ClassDescriptor ?: return@count null
+            isRuntimeOwned(classifier, ref.project)
+        }
+
+    /** The frontend's type of [expr], the smart-cast one where it narrowed the expression. */
+    private fun typeOf(expr: KtExpression): KotlinType? {
+        val context = contextOf(expr) ?: return null
+        return context[BindingContext.SMARTCAST, expr]?.defaultType ?: context.getType(expr)
+    }
+
+    /**
+     * Whether [descriptor] is the `invoke` of a FUNCTION TYPE — the member the frontend resolves
+     * `fn(x)` and `x.fn()` to on a `(A) -> R` or `A.() -> R` value — declared by the built-ins'
+     * fictitious function classes ([FunctionClassDescriptor]: `Function1`, `SuspendFunction1`, the
+     * reflective `KFunction1`). Not a program class's `operator fun invoke`, and not another member
+     * a function class inherits from `Any`.
+     */
+    private fun isFunctionTypeInvoke(descriptor: CallableDescriptor): Boolean =
+        descriptor.name == org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE &&
+            descriptor.containingDeclaration is FunctionClassDescriptor
+
+    /**
      * The frontend's callee of a NAMED-INFIX call (`a says b`), by [resolvedCallee]'s rule: the
      * operation reference is the call's callee, and it resolves like any other. A stdlib callee
      * (`Boolean.or`, `Int.shl`) answers null — those are the operators the emitters own.
@@ -255,10 +360,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.invokesReceiverFunctionValue") {
             val context = contextOf(call) ?: return@count false
             val resolved = call.getResolvedCall(context) ?: return@count false
-            val descriptor = resolved.resultingDescriptor
-            if (descriptor.name.asString() != "invoke") return@count false
-            val owner = descriptor.containingDeclaration.fqNameSafe.asString()
-            if (!owner.startsWith("kotlin.Function") && !owner.startsWith("kotlin.jvm.functions.")) return@count false
+            if (!isFunctionTypeInvoke(resolved.resultingDescriptor)) return@count false
             resolved.extensionReceiver != null &&
                 (call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)?.selectorExpression === call
         }
@@ -1207,13 +1309,13 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.operatorInvokeOwner") {
             // An explicit `d.invoke(3)` is already a method call and needs no rewriting.
             if ((call.calleeExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression)
-                    ?.getReferencedName() == "invoke"
+                    ?.getReferencedName() == org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE.asString()
             ) {
                 return@count null
             }
             val context = contextOf(call) ?: return@count null
             val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
-            if (descriptor.name.asString() != "invoke") return@count null
+            if (descriptor.name != org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE) return@count null
             if ((descriptor as? org.jetbrains.kotlin.descriptors.FunctionDescriptor)?.isOperator != true) {
                 return@count null
             }
@@ -1222,13 +1324,7 @@ object KtoxAnalysis {
                     ?: return@count null
             // A FUNCTION TYPE carries `invoke` too, and calling one is already a plain call in every
             // target — rewriting it to `.invoke(…)` is a member read on something that has none.
-            val fqn = owner.fqNameSafe.asString()
-            if (fqn.startsWith("kotlin.Function") ||
-                fqn.startsWith("kotlin.jvm.functions.Function") ||
-                fqn.startsWith("kotlin.reflect.KFunction")
-            ) {
-                return@count null
-            }
+            if (owner is FunctionClassDescriptor) return@count null
             owner.name.asString()
         }
 

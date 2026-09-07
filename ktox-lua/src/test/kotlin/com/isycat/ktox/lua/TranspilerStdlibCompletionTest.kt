@@ -35,12 +35,13 @@ class TranspilerStdlibCompletionTest {
     // New kotlin.math functions
     // -------------------------------------------------------------------------
 
+    /** `roundToLong` is an EXTENSION on Double: `x.roundToLong()` is the call Kotlin resolves, `roundToLong(x)` is unresolved. */
     @Test
     fun `roundToLong routes to ktox_math roundToLong`() {
         val lua = transpileSource(
             """
             import kotlin.math.roundToLong
-            fun test(x: Double): Long = roundToLong(x)
+            fun test(x: Double): Long = x.roundToLong()
             """.trimIndent()
         )
         assertContains(
