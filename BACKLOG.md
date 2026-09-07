@@ -2,19 +2,44 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
-## Member overloads: two shapes still refuse instead of suffixing (2026-09)
+## Member overloads: the contract, and the shapes refused loudly (2026-09)
 
-Member overloads emit and route under parameter-typed names (`chooses_String`,
-`chooses_VarargChoice`; an override takes its root's suffix). Two faces of a class member do not
-take that name yet and are refused loudly rather than emitted wrong:
+A class member's emitted name is the frontend's descriptor's (`KtoxAnalysis.memberEmissionOf`):
+its root's `@NativeName` or Kotlin name, plus its parameter types (`chooses_String`,
+`chooses_VarargChoice`, `chooses_Fn0`) when another function of the same base name shares its
+slot space — the declaring class's member scope, inherited members and companion included. An
+override emits under its roots' names, with an alias forwarder per further root; every call face
+(dotted, bare, named infix, callable reference, companion, interface default copy) reads the
+same emission, for a source callee and for one on the classpath alone.
 
-- `class W(d: I) : I by d` where `I` overloads a member: the forwarders are synthesized under
-  the plain name, so the lowering refuses the `by` clause (override each overload explicitly).
-  The fix is one forwarder per overload, stamped with the root's suffix and the forwarded call's
-  `RESOLVED_CALLEE`.
-- `object : I { override fun f(Int); override fun f(String) }`: an object literal keys its
-  members by `objectExpressionMemberName`, which carries no overload suffix, so the two members
-  collide and the literal is refused. Same fix: key the literal by the root's emitted name.
+The contract that follows, deliberate:
+
+- **Engine faces are extern types.** Overloads of a member are told apart by the emitted name,
+  so `interface I { fun f(x: Int); fun f(s: String) }` emits and calls `f_Int`/`f_String` even
+  when `I` only ever types a handle the engine provides (`external fun makeI(): I`). A type the
+  engine implements must be an extern (`@NativeName`) interface or class: its members keep the
+  engine's names, whatever their overloads. Not a heuristic on names — an unannotated interface
+  is a Kotlin interface, and its implementors are Kotlin classes.
+- **Wire format: a vararg parameter marks the suffix as `_VarargT`.** The extension free face
+  shares the spelling (`declaredExtensionOverloadSuffix`), so an extension overload set that
+  takes a vararg emits under a different name than a jar transpiled before 0.4.4. No such
+  overload exists in ktox-dota-lib today; a pre-transpiled library that has one must be
+  re-transpiled with its consumers.
+- **A `@NativeName` member (short of `TranspileBehavior.NORMAL`) is never suffixed.** The
+  annotation names the engine's member; two overloads under one native name
+  (`@NativeName("BLoadLayoutSnippet")` over a String and over a KClass) are one engine
+  function, dispatched by the engine. Two bodied definitions under one native name in a
+  transpiled class are refused loudly by the declaration emitter.
+- A member that would take a suffix is refused loudly when no emitted name can carry it:
+  an `operator` overload (its call sites are tokens, `a + b`, `x[i]`, `f(x)` through `__call`);
+  an unannotated `externalSource()` binding beside a bodied overload — it emits no
+  definition and the engine's member keeps the engine's name, so declare such overloads on
+  an extern type; and two DIFFERENT members of one class emitting one name
+  (`interface Left { fun f(x: Int) }` beside `interface Right { fun f(s: String) }`, each
+  uncontested where it is declared) — every target has one slot per name.
+- `class W(d: I) : I by d` where `I` overloads a member is still refused: the forwarders are
+  synthesized under the plain name. The fix is one forwarder per overload, stamped with the
+  supertype member's emission and the forwarded call's `RESOLVED_CALLEE`.
 
 ## Lua: non-local `return` inside an if-EXPRESSION miscompiles (2026-09)
 
