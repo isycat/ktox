@@ -5513,12 +5513,23 @@ class KtoxLoweringPass(
         // a global no declaration ever emits.
         val receiverFqn = resolution.getReceiverFqn(e.receiverExpression, owner)
         val argTypeFqns = resolution.argumentTypeFqns(call.valueArguments, owner)
+        val callee = call.getUserData(RESOLVED_CALLEE)
         // The frontend's own declaration first; the by-type arbitration where the callee is not
         // source (a jar extension) or the oracle was silent.
         val target =
-            call.getUserData(RESOLVED_CALLEE)?.declaration?.takeIf { it.receiverTypeReference != null && it.parent is KtFile }
+            callee?.declaration?.takeIf { it.receiverTypeReference != null && it.parent is KtFile }
                 ?: resolution.extensionCallTarget(source, receiverFqn, argTypeFqns)
-                ?: return false
+        if (target == null) {
+            // A CLASSPATH extension the frontend bound: its free face is its descriptor's
+            // ([ExtensionEmission]) — the receiver base and the overload suffix its declaration
+            // emitted under. The emitters route the name through their jar-extension maps and
+            // append the stamped suffix, exactly as they do for a source overload; without the
+            // stamp an overload set on one receiver reached the unsuffixed name nobody emits.
+            val emission = callee?.takeIf { it.isExtension }?.extensionEmission ?: return false
+            if (emission.suffix.isNotEmpty()) call.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, emission.suffix)
+            call.putUserData(CALL_EXTENSION_RECEIVER_BASE, emission.receiverBase)
+            return false
+        }
         // The chosen overload's SUFFIX and receiver, whatever the prefix: a language that composes
         // its own free-face names (JS) needs both, and a PRIMITIVE receiver — whose prefix is each
         // language's own — is routed by name and takes the suffix from here.

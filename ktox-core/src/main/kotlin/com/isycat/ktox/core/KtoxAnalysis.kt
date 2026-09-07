@@ -587,7 +587,60 @@ object KtoxAnalysis {
             staticOwner = staticOwnerOf(descriptor),
             owner = ownerOf(descriptor),
             topLevelEmission = topLevelEmissionOf(descriptor),
+            extensionEmission = extensionEmissionOf(descriptor),
         )
+    }
+
+    /**
+     * The free face a TOP-LEVEL EXTENSION function emits under, from its descriptor: the receiver
+     * base its emitted name is prefixed with — the receiver classifier's simple name, a type
+     * parameter through its bound, a typealias as it was written — and the overload suffix it
+     * carries when another extension of the same name and receiver base shares its package. Null
+     * for a member, a constructor, a local function, a literal-replaced function and a
+     * non-extension.
+     *
+     * The suffix is the declaration side's rule ([KtoxResolution.extensionOverloadSuffix]) asked
+     * of the package the descriptor is declared in — the closed world a classpath declaration
+     * has. The declaration side counts its whole source set, so an overload set of one name and
+     * receiver split across the packages of one library is named per package here.
+     */
+    private fun extensionEmissionOf(descriptor: CallableDescriptor): ExtensionEmission? {
+        if (descriptor !is FunctionDescriptor || descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor) return null
+        val fragment = descriptor.containingDeclaration as? PackageFragmentDescriptor ?: return null
+        val receiver = descriptor.extensionReceiverParameter ?: return null
+        if (isLiteralReplaced(descriptor)) return null
+        val base = receiverBaseNameOf(receiver.type) ?: return null
+        val peers =
+            fragment
+                .getMemberScope()
+                .getContributedFunctions(descriptor.name, org.jetbrains.kotlin.incremental.components.NoLookupLocation.FROM_BACKEND)
+                .filter { peer -> peer.extensionReceiverParameter?.type?.let { receiverBaseNameOf(it) } == base }
+                .distinctBy { it.original }
+        return ExtensionEmission(
+            receiverBase = base,
+            suffix = if (peers.size > 1) parameterSuffixOf(descriptor.original) else "",
+        )
+    }
+
+    /**
+     * The simple name an extension's receiver TYPE is prefixed with — what the declaration reads
+     * off its receiver type reference: a typealias as written, a type parameter through its
+     * upper bound, else the classifier's own name. Null for a receiver that names no classifier.
+     */
+    private fun receiverBaseNameOf(type: KotlinType): String? {
+        (type as? org.jetbrains.kotlin.types.AbbreviatedType)
+            ?.abbreviation
+            ?.constructor
+            ?.declarationDescriptor
+            ?.name
+            ?.takeUnless { it.isSpecial }
+            ?.let { return it.asString() }
+        return when (val classifier = type.constructor.declarationDescriptor) {
+            is ClassDescriptor -> classifier.name.takeUnless { it.isSpecial }?.asString()
+            is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor ->
+                classifier.upperBounds.firstOrNull()?.let { receiverBaseNameOf(it) }
+            else -> null
+        }
     }
 
     /** The kind of declaration [descriptor] is declared in — see [CalleeOwner]. */
@@ -1796,6 +1849,18 @@ data class MemberEmission(
     val routesByFrontend: Boolean
         get() = overloaded || name != kotlinName || aliases.isNotEmpty()
 }
+
+/**
+ * The free face a TOP-LEVEL EXTENSION function emits under — see
+ * [KtoxAnalysis.extensionEmissionOf]. Carried by every [ResolvedCallee] the frontend binds to
+ * one, so a call to a classpath extension is routed by the same facts its declaration emitted
+ * under: [receiverBase] is what the emitters prefix the name with, [suffix] the overload suffix
+ * (`_Int`) it carries beside a same-named peer on the same receiver, empty for a lone one.
+ */
+data class ExtensionEmission(
+    val receiverBase: String,
+    val suffix: String,
+)
 
 /**
  * The table a STATIC member is called on — see [KtoxAnalysis.staticOwnerOf]. [name] is the class

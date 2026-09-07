@@ -1039,4 +1039,30 @@ class JsMemberOverloadFacesTest {
         assertRuns(listOf(prelude, libraryJs, consumerJs), "member-max:1/2 member-thing:3 plain registry:top:2:u engine:4")
     }
 
+    /**
+     * A bare call to a classpath EXTENSION overload set through the class's own `this` — the
+     * only face `topLevelEmission` has no answer for — takes the overload the frontend bound, as
+     * the dotted face and a top-level call do.
+     */
+    @Test
+    fun `a bare call to a classpath extension overload set through the class's own this takes the frontend's overload`() {
+        val libraryJs = transpile(libraryText, "OverloadLibrary.kt")
+        val consumerJs =
+            transpile(
+                """
+                import overloadlib.QuestModule
+                import overloadlib.decorate
+
+                class Deco : QuestModule() {
+                    fun bare(): String = decorate(1) + "," + decorate("s")
+
+                    fun dotted(): String = this.decorate(2) + "," + this.decorate("t")
+                }
+
+                fun probe(): String = Deco().bare() + " " + Deco().dotted() + " " + QuestModule().decorate(3) + "," + QuestModule().decorate("u")
+                """,
+                "Consumer.kt",
+            )
+        assertRuns(listOf(libraryJs, consumerJs), "ext-int:1,ext-str:s ext-int:2,ext-str:t ext-int:3,ext-str:u")
+    }
 }

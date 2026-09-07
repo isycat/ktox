@@ -230,6 +230,15 @@ class KtoxAnalysisFactsTest {
     }
 
     @Test
+    fun `an extension callee carries the free face its declaration emits`() {
+        assertEquals(ExtensionEmission("Base", "_Int"), KtoxAnalysis.resolvedCallee(call("deco(1)"))?.extensionEmission)
+        assertEquals(ExtensionEmission("Base", "_String"), KtoxAnalysis.resolvedCallee(call("deco(\"s\")"))?.extensionEmission)
+        assertEquals(ExtensionEmission("Base", ""), KtoxAnalysis.resolvedCallee(call("lone()"))?.extensionEmission, "a lone extension carries no suffix")
+        assertNull(KtoxAnalysis.resolvedCallee(call("objective(\"i\")"))?.extensionEmission, "a member has no free face")
+        assertNull(KtoxAnalysis.resolvedCallee(call("signalTop(\"x\")"))?.extensionEmission, "a top-level function has no receiver base")
+    }
+
+    @Test
     fun `a delegate is a map by its type's supertypes and a Delegates factory by its descriptor`() {
         assertEquals(true, KtoxAnalysis.propertyDelegateOf(property("viaMap"))?.delegateIsMap)
         assertEquals(true, KtoxAnalysis.propertyDelegateOf(property("viaHashMap"))?.delegateIsMap, "the JDK's class behind the alias")

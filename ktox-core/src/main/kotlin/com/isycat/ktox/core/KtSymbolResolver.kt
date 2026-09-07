@@ -76,6 +76,12 @@ data class ResolvedCallee(
      * reflected facade class lists same-named methods in.
      */
     val topLevelEmission: String? = null,
+    /**
+     * The free face a TOP-LEVEL EXTENSION callee emits under, from its own descriptor
+     * ([KtoxAnalysis.extensionEmissionOf]) — the receiver base its name is prefixed with and the
+     * overload suffix it carries; null for every other callee.
+     */
+    val extensionEmission: ExtensionEmission? = null,
 ) {
     /**
      * Whether the callee is reached BARE, with no receiver of any kind: a top-level function or a
