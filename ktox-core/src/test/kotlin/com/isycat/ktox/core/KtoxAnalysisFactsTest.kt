@@ -229,6 +229,19 @@ class KtoxAnalysisFactsTest {
         assertEquals(false, KtoxAnalysis.resolvedCallee(call("signalTop(\"x\")"))?.isBoundMember, "a top-level function is not a member")
     }
 
+    @Test
+    fun `a delegate is a map by its type's supertypes and a Delegates factory by its descriptor`() {
+        assertEquals(true, KtoxAnalysis.propertyDelegateOf(property("viaMap"))?.delegateIsMap)
+        assertEquals(true, KtoxAnalysis.propertyDelegateOf(property("viaHashMap"))?.delegateIsMap, "the JDK's class behind the alias")
+        assertEquals(true, KtoxAnalysis.propertyDelegateOf(property("viaBound"))?.delegateIsMap, "a type parameter bounded by a Map")
+        assertEquals(false, KtoxAnalysis.propertyDelegateOf(property("viaNamed"))?.delegateIsMap, "a program delegate")
+        assertEquals(DelegatesFactory.OBSERVABLE, KtoxAnalysis.propertyDelegateOf(property("viaFactory"))?.factory)
+        assertEquals(DelegatesFactory.VETOABLE, KtoxAnalysis.propertyDelegateOf(property("viaAlias"))?.factory, "an import alias is the same descriptor")
+        assertEquals(DelegatesFactory.NOT_NULL, KtoxAnalysis.propertyDelegateOf(property("viaNotNull"))?.factory)
+        assertNull(KtoxAnalysis.propertyDelegateOf(property("viaOwn"))?.factory, "a program's own factory of the name")
+        assertNull(KtoxAnalysis.propertyDelegateOf(property("viaNamed"))?.factory, "a constructed delegate is no factory call")
+    }
+
     private companion object {
         val SOURCE =
             """

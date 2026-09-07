@@ -746,15 +746,6 @@ class KtoxLoweringPass(
                 "KMutableProperty", "KMutableProperty0", "KMutableProperty1", "KMutableProperty2",
             )
 
-        /** Delegate types [lowerPropertyDelegation] lowers as MAP-backed (`get() = holder.getValue("x")`). */
-        private val MAP_DELEGATE_TYPES =
-            setOf(
-                "kotlin.collections.Map",
-                "kotlin.collections.MutableMap",
-                "java.util.HashMap",
-                "java.util.LinkedHashMap",
-            )
-
         /** Assignment/compound-assignment tokens — a qualified LHS keeps the emission write hooks. */
         private val ASSIGNMENT_TOKENS =
             org.jetbrains.kotlin.com.intellij.psi.tree.TokenSet.create(
@@ -1452,8 +1443,9 @@ class KtoxLoweringPass(
             // arm would store it while the accessor calls getValue on it — a method the provider
             // does not have (lua: nil method at first read; js: TypeError), from a green build.
             target.provideDelegateFqn != null -> lowerProvidedDelegatedProperty(property, target, where)
-            target.delegateTypeFqn?.removeSuffix("?") in MAP_DELEGATE_TYPES ->
-                lowerMapDelegatedProperty(property, target)
+            // A `Map` by the delegate type's own supertypes — the built-in, a class under it, a
+            // type parameter bounded by one — never by its spelling.
+            target.delegateIsMap -> lowerMapDelegatedProperty(property, target)
             // A member of the standard library's property-delegate interfaces — what the `Delegates`
             // factories build: only the three direct factories inline.
             target.getValueIsStandardPropertyDelegate ->
@@ -1625,13 +1617,11 @@ class KtoxLoweringPass(
         target: PropertyDelegateTarget,
         where: String,
     ) {
-        when (target.factoryFqn) {
-            "kotlin.properties.Delegates.observable" ->
-                lowerCallbackDelegatedProperty(property, target, where, vetoes = false)
-            "kotlin.properties.Delegates.vetoable" ->
-                lowerCallbackDelegatedProperty(property, target, where, vetoes = true)
-            "kotlin.properties.Delegates.notNull" -> lowerNotNullDelegatedProperty(property, target)
-            else ->
+        when (target.factory) {
+            DelegatesFactory.OBSERVABLE -> lowerCallbackDelegatedProperty(property, target, where, vetoes = false)
+            DelegatesFactory.VETOABLE -> lowerCallbackDelegatedProperty(property, target, where, vetoes = true)
+            DelegatesFactory.NOT_NULL -> lowerNotNullDelegatedProperty(property, target)
+            null ->
                 throw KtoxUnsupportedException(
                     "ktox: cannot lower `by` on $where — its getValue is '${target.getValueFqn}', " +
                         "and only a DIRECT kotlin.properties.Delegates.observable/vetoable/notNull " +
@@ -1851,7 +1841,7 @@ class KtoxLoweringPass(
      * The direct factory CALL in this property's `by` clause (bare or the selector of a
      * dot-qualified `Delegates.observable(...)`), or null for any other delegate expression —
      * the same unwrap [KtoxAnalysis.propertyDelegateOf] classifies
-     * [PropertyDelegateTarget.factoryFqn] with.
+     * [PropertyDelegateTarget.factory] with.
      */
     private fun KtProperty.delegateFactoryCall(): KtCallExpression? =
         when (val expression = delegate?.expression) {

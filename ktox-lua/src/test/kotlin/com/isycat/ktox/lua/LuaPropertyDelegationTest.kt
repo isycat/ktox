@@ -638,4 +638,65 @@ class LuaPropertyDelegationTest {
             }
         assertContains(failure.message ?: "", "cannot lower `by`")
     }
+
+    /**
+     * A delegate whose type is a Map SUBTYPE the frontend knows only through its bound — a type
+     * parameter `M : Map<String, String>`, `M : MutableMap<…>` — is the map arm: the classifier
+     * is the type's supertypes, not its spelling. The name-keyed set missed it and refused the
+     * property as "compiled code no target emits".
+     */
+    @Test
+    fun `a map-backed property through a Map subtype reads and writes the map`() {
+        assertEquals(
+            "n/w2",
+            probe(
+                """
+                class Holder<M : Map<String, String>>(m: M) {
+                    val name: String by m
+                }
+
+                class Writer<M : MutableMap<String, String>>(m: M) {
+                    var word: String by m
+                }
+
+                fun probe(): String {
+                    val w = Writer(mutableMapOf("word" to "w1"))
+                    w.word = "w2"
+                    return Holder(mapOf("name" to "n")).name + "/" + w.word
+                }
+                """,
+            ),
+        )
+    }
+
+    /**
+     * The `Delegates` factories are told by their descriptors — the standard library's
+     * `kotlin.properties.Delegates` members — so an import-aliased spelling inlines exactly as the
+     * dot-qualified one does.
+     */
+    @Test
+    fun `an import-aliased Delegates factory inlines like the qualified spelling`() {
+        assertEquals(
+            "init>a>b/seen:init->a,a->b",
+            probe(
+                """
+                import kotlin.properties.Delegates.observable as watch
+
+                class Tracked {
+                    val seen = mutableListOf<String>()
+
+                    var value: String by watch("init") { _, old, new -> seen.add(old + "->" + new) }
+                }
+
+                fun probe(): String {
+                    val t = Tracked()
+                    val first = t.value
+                    t.value = "a"
+                    t.value = "b"
+                    return first + ">" + "a" + ">" + t.value + "/seen:" + t.seen.joinToString(",")
+                }
+                """,
+            ),
+        )
+    }
 }

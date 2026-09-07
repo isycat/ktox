@@ -32,6 +32,7 @@ import org.jetbrains.kotlin.resolve.descriptorUtil.fqNameSafe
 import org.jetbrains.kotlin.resolve.descriptorUtil.module
 import org.jetbrains.kotlin.serialization.deserialization.descriptors.DeserializedMemberDescriptor
 import org.jetbrains.kotlin.types.KotlinType
+import org.jetbrains.kotlin.types.typeUtil.builtIns
 import java.util.Collections
 import java.util.Optional
 import java.util.WeakHashMap
@@ -1653,13 +1654,13 @@ object KtoxAnalysis {
                     org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(getValue)
                         is org.jetbrains.kotlin.psi.KtNamedFunction,
                 getValueIsStandardPropertyDelegate = isStandardPropertyDelegateMember(getValue, property.project),
+                delegateIsMap = context.getType(delegate)?.let { isMapType(it) } == true,
                 valueTypeText = renderType(descriptor.type),
-                factoryFqn =
+                factory =
                     factoryCall
                         ?.getResolvedCall(context)
                         ?.resultingDescriptor
-                        ?.fqNameSafe
-                        ?.asString(),
+                        ?.let { delegatesFactoryOf(it, property.project) },
                 provideDelegateFqn = provideDelegate?.fqNameSafe?.asString(),
                 provideDelegateIsSourceDeclared =
                     org.jetbrains.kotlin.resolve.DescriptorToSourceUtils
@@ -1669,6 +1670,49 @@ object KtoxAnalysis {
                 providedTypeFqn = provideDelegate?.returnType?.let { fqnOf(it) },
             )
         }
+
+    /**
+     * Whether [type] is a `kotlin.collections.Map` — the built-in itself, any class under it (a
+     * `MutableMap`, the JDK's `HashMap` behind its alias, a program class implementing it), or a
+     * type parameter bounded by one — by the built-in's own descriptor and the subclass relation,
+     * never by the type's spelling.
+     */
+    private fun isMapType(type: KotlinType): Boolean {
+        val map = type.builtIns.map
+        fun underMap(candidate: KotlinType): Boolean =
+            (candidate.constructor.declarationDescriptor as? ClassDescriptor)
+                ?.let { org.jetbrains.kotlin.resolve.DescriptorUtils.isSubclass(it, map) } == true
+        return underMap(type) || org.jetbrains.kotlin.types.TypeUtils.getAllSupertypes(type).any(::underMap)
+    }
+
+    /**
+     * Which `kotlin.properties.Delegates` factory [descriptor] is — `observable`, `vetoable`,
+     * `notNull` — told by the standard library's own `Delegates` object (resolved in the
+     * declaring module) owning the member; null for any other callable, a program's own
+     * `Delegates.observable` included.
+     */
+    private fun delegatesFactoryOf(
+        descriptor: CallableDescriptor,
+        project: Project,
+    ): DelegatesFactory? {
+        val callee = unwrapImportedFromObject(descriptor).original
+        val owner = callee.containingDeclaration as? ClassDescriptor ?: return null
+        if (!isStandardLibrary(owner, project)) return null
+        val delegates = owner.module.findClassAcrossModuleDependencies(DELEGATES_ID) ?: return null
+        if (!org.jetbrains.kotlin.resolve.DescriptorUtils.isSubclass(owner, delegates)) return null
+        return when (callee.name.asString()) {
+            "observable" -> DelegatesFactory.OBSERVABLE
+            "vetoable" -> DelegatesFactory.VETOABLE
+            "notNull" -> DelegatesFactory.NOT_NULL
+            else -> null
+        }
+    }
+
+    private val DELEGATES_ID =
+        org.jetbrains.kotlin.name.ClassId(
+            org.jetbrains.kotlin.name.FqName("kotlin.properties"),
+            org.jetbrains.kotlin.name.Name.identifier("Delegates"),
+        )
 
     private fun descriptorAsDelegatedMember(
         descriptor: CallableMemberDescriptor,
@@ -1813,6 +1857,13 @@ data class DelegatedMember(
     val typeParameterNames: List<String>,
 )
 
+/** A `kotlin.properties.Delegates` factory, told by its descriptor — see [KtoxAnalysis.propertyDelegateOf]. */
+enum class DelegatesFactory {
+    OBSERVABLE,
+    VETOABLE,
+    NOT_NULL,
+}
+
 /** See [KtoxAnalysis.propertyDelegateOf]. */
 data class PropertyDelegateTarget(
     /** The delegate EXPRESSION's type — the classifier that picks the lowering arm. */
@@ -1830,6 +1881,11 @@ data class PropertyDelegateTarget(
      */
     val getValueIsStandardPropertyDelegate: Boolean = false,
     /**
+     * Whether the delegate EXPRESSION's type is a `Map` — the built-in, any class under it, a type
+     * parameter bounded by one ([KtoxAnalysis.isMapType]) — the classifier of the map-backed arm.
+     */
+    val delegateIsMap: Boolean = false,
+    /**
      * The property's own type as the SIMPLE-named source text the synthesized members are DECLARED
      * with — the [KtoxAnalysis.renderType] convention the delegation forwarders use, and
      * load-bearing twice over: `val x by Const("a")` writes no type down at all (downstream
@@ -1838,13 +1894,14 @@ data class PropertyDelegateTarget(
      */
     val valueTypeText: String,
     /**
-     * The fully-qualified callee of the delegate EXPRESSION when it is a direct call (`by
-     * Delegates.observable(...)`, bare or dot-qualified) — the classifier for the Delegates
-     * factory inlinings, which are only sound on a direct call: the call's instance is anonymous
-     * and unnameable, so no second property can share its state. Null for any other shape
-     * (a stored delegate, a SAM literal, a non-call expression).
+     * The `kotlin.properties.Delegates` factory the delegate EXPRESSION calls DIRECTLY (`by
+     * Delegates.observable(...)`, bare, dot-qualified or import-aliased — the descriptor's own
+     * identity, [KtoxAnalysis.delegatesFactoryOf]) — the classifier for the factory inlinings,
+     * which are only sound on a direct call: the call's instance is anonymous and unnameable, so
+     * no second property can share its state. Null for any other shape (a stored delegate, a SAM
+     * literal, a non-call expression, a program's own factory).
      */
-    val factoryFqn: String?,
+    val factory: DelegatesFactory?,
     /**
      * The `provideDelegate` the frontend bound when the `by` expression is a PROVIDER — null for a
      * plain delegate. When set, [getValueFqn] is already resolved against what the provider
