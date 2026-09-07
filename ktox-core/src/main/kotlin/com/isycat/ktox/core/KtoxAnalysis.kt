@@ -1503,6 +1503,56 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether a call spelled `value(args)` — bare on a property or a local, or `recv.value(args)`
+     * — is a MEMBER call of the program's own `operator fun invoke`: the value's class is one ktox
+     * emits, so its transpiled table carries the method (and lua's `__call`). False for a
+     * function type's invoke (a plain call in every target), for an explicit `.invoke(...)`
+     * (already a method call), and for a value the ENGINE calls — an extern (definition-suppressed)
+     * class or interface such as panorama's `DollarStatic` behind `$`, a class the runtime owns,
+     * an `external` or literal-replaced invoke. Told by the descriptors, for a source class and a
+     * classpath one alike: a library's handle class is as much a member call from its jar as from
+     * its sources.
+     */
+    fun operatorInvokeIsMemberCall(call: KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.operatorInvokeIsMemberCall") {
+            if ((call.calleeExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression)
+                    ?.getReferencedName() == org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE.asString()
+            ) {
+                return@count false
+            }
+            val context = contextOf(call) ?: return@count false
+            val resolved = call.getResolvedCall(context) ?: return@count false
+            val descriptor = resolved.resultingDescriptor as? FunctionDescriptor ?: return@count false
+            if (descriptor.name != org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE || !descriptor.isOperator) {
+                return@count false
+            }
+            val owner = descriptor.containingDeclaration as? ClassDescriptor ?: return@count false
+            if (owner is FunctionClassDescriptor) return@count false
+            if (isRuntimeOwned(owner, call.project) || isDefinitionSuppressedClass(owner)) return@count false
+            if (descriptor.isExternal || isLiteralReplaced(descriptor)) return@count false
+            // A value the ENGINE supplies — an `external` variable, an `externalSource()` binding,
+            // a classpath `@NativeName` val (panorama's `$` typed by an interface's invoke) — is
+            // the engine's callable whatever its declared type's invoke is.
+            val variable =
+                (resolved as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall)
+                    ?.variableCall
+                    ?.resultingDescriptor
+            variable == null || !isEngineBinding(variable)
+        }
+
+    /**
+     * Whether a VARIABLE's value comes from the engine rather than from a Kotlin expression: a
+     * source declaration that is `external` or bound to `externalSource()`, or a classpath
+     * declaration that is `external` or carries `@NativeName` — the binding idiom's marker, all a
+     * compiled property keeps of it.
+     */
+    private fun isEngineBinding(variable: CallableDescriptor): Boolean {
+        sourceOf(variable)?.let { return (it as? org.jetbrains.kotlin.psi.KtProperty)?.isExternalBinding() == true }
+        return (variable as? org.jetbrains.kotlin.descriptors.MemberDescriptor)?.isExternal == true ||
+            nativeNameOf(variable) != null
+    }
+
+    /**
      * Every member a `class W(d: I) : I by d` clause has to FORWARD — the input to the lowering that
      * writes those forwarders into the class body (see [KtoxLoweringPass.lowerSupertypeDelegation]).
      *

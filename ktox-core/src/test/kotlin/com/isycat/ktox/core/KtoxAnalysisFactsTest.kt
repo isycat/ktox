@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.junit.After
@@ -198,11 +199,28 @@ class KtoxAnalysisFactsTest {
         assertNull(KtoxAnalysis.lambdaParameterTypeFqn(literal, 1), "no second parameter")
     }
 
+    private fun property(name: String): KtProperty = file.collectDescendantsOfType<KtProperty>().first { it.name == name }
+
+    @Test
+    fun `a program class's implicit invoke is a member call and an extern face's is the engine's call`() {
+        assertTrue(KtoxAnalysis.operatorInvokeIsMemberCall(call("handle(1)")), "a property of a program class with invoke")
+        assertTrue(KtoxAnalysis.operatorInvokeIsMemberCall(call("d(3)")), "a local of a program class with invoke")
+        assertFalse(KtoxAnalysis.operatorInvokeIsMemberCall(call("dollar(\"#x\")")), "an extern (definition-suppressed) face is the engine's callable")
+        assertFalse(KtoxAnalysis.operatorInvokeIsMemberCall(call("native(\"#y\")")), "a value the engine supplies is its callable, whatever its interface")
+        assertTrue(KtoxAnalysis.operatorInvokeIsMemberCall(call("own(\"#z\")")), "the same interface on a value a Kotlin expression built")
+        assertFalse(KtoxAnalysis.operatorInvokeIsMemberCall(call("fn(3)")), "a function type's invoke is a plain call")
+        assertFalse(KtoxAnalysis.operatorInvokeIsMemberCall(call("invoke(4)")), "an explicit invoke is already a method call")
+    }
+
     private companion object {
         val SOURCE =
             """
+            import Reg.objective
             import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.externalSource
             import kotlin.math.truncate
+            import kotlin.properties.Delegates
+            import kotlin.properties.Delegates.vetoable as veto
             import kotlin.reflect.KProperty
 
             open class Base
@@ -348,6 +366,93 @@ class KtoxAnalysisFactsTest {
                 val e = any as? Bag
                 val g = any as? CharSequence
                 return "" + a + b + c + e + g
+            }
+
+            class Handle {
+                operator fun invoke(x: Int): String = "h:" + x
+            }
+
+            @NativeName("$")
+            interface DollarStatic {
+                operator fun invoke(selector: String): String
+            }
+
+            val dollar: DollarStatic = externalSource()
+
+            interface Finder {
+                operator fun invoke(selector: String): String
+            }
+
+            val native: Finder = externalSource()
+
+            class Owner {
+                val handle = Handle()
+
+                val own: Finder = object : Finder {
+                    override fun invoke(selector: String): String = selector
+                }
+
+                fun useHandle(): String = handle(1)
+
+                fun useDollar(): String = dollar("#x")
+
+                fun useNative(): String = native("#y")
+
+                fun useOwn(): String = own("#z")
+            }
+
+            object Reg {
+                fun objective(id: String): String = "reg:" + id
+            }
+
+            class Imp : Module() {
+                fun viaMember(): String = objective("i")
+            }
+
+            fun viaRegImport(): String = objective("t")
+
+            enum class Kind {
+                A,
+                B,
+                ;
+
+                fun count(): Int = values().size
+            }
+
+            fun Base.deco(x: Int): String = "int"
+
+            fun Base.deco(s: String): String = "str"
+
+            fun Base.lone(): String = "lone"
+
+            class Deco : Base() {
+                fun go(): String = deco(1) + deco("s") + lone()
+            }
+
+            class Mapped(src: Map<String, String>, hm: HashMap<String, String>) {
+                val viaMap: String by src
+
+                val viaHashMap: String by hm
+            }
+
+            class Holder<M : Map<String, String>>(m: M) {
+                val viaBound: String by m
+            }
+
+            object MyDelegates {
+                fun observable(initial: String, fn: (Any?, String, String) -> Unit): Named = Named()
+            }
+
+            class Watched {
+                var viaFactory: String by Delegates.observable("i") { _, _, _ -> }
+
+                var viaAlias: String by veto("i") { _, _, _ -> true }
+
+                var viaNotNull: String by Delegates.notNull()
+
+                val viaNamed: String by Named()
+
+                val viaOwn: String by MyDelegates.observable("x") { _, _, _ -> }
             }
             """
     }

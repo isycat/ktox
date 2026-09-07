@@ -947,17 +947,17 @@ class KtoxLoweringPass(
                 if (KtoxAnalysis.resolvesToStandardLibrary(call)) call.putUserData(STANDARD_LIBRARY_CALLEE, true)
                 if (KtoxAnalysis.invokesReceiverFunctionValue(call)) call.putUserData(RECEIVER_FUNCTION_VALUE_CALL, true)
                 packLeadingVararg(call)
-                // Only a SOURCE class's implicit invoke becomes a member call: its transpiled class
-                // really has the method. A CLASSPATH owner is the typings' shape (DollarStatic
-                // behind panorama's `$`) — the native it names IS callable, and the member form
-                // was `$.invoke is not a function` in game, from a clean transpile.
-                KtoxAnalysis.operatorInvokeOwner(call)?.let { ownerName ->
-                    val ownerInSource =
-                        resolution.resolveSymbols(ownerName).filterIsInstance<KtClassOrObject>().isNotEmpty()
-                    if (ownerInSource) {
-                        call.putUserData(OPERATOR_INVOKE_CALL, true)
-                        if (KtoxAnalysis.implicitInvokeOnProperty(call)) rewriteImplicitInvokeOnProperty(call)
-                    }
+                // A program class's implicit `invoke` is a MEMBER call — its transpiled table
+                // carries the method (and lua's `__call`) — for a source class and a classpath one
+                // alike: a library's handle class is as much a member call from its jar as from
+                // its sources. A value the ENGINE calls (an extern face such as panorama's
+                // `DollarStatic` behind `$`) stays the plain call it is; the descriptors tell the
+                // two apart, where a by-name test for a source declaration handed every classpath
+                // handle to the method form (`self:briefing(...)`, the module as `invoke`'s first
+                // argument).
+                if (KtoxAnalysis.operatorInvokeIsMemberCall(call)) {
+                    call.putUserData(OPERATOR_INVOKE_CALL, true)
+                    if (KtoxAnalysis.implicitInvokeOnProperty(call)) rewriteImplicitInvokeOnProperty(call)
                 }
             }
         }

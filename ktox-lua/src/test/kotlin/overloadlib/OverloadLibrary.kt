@@ -1,6 +1,10 @@
+@file:KtoxLibrarySource(language = Lua::class)
+
 package overloadlib
 
+import com.isycat.ktox.annotations.KtoxLibrarySource
 import com.isycat.ktox.annotations.NativeName
+import com.isycat.ktox.lua.Lua
 
 /**
  * A COMPILED library with overloaded members, consumed by transpiled sources that see it on the
@@ -8,8 +12,10 @@ import com.isycat.ktox.annotations.NativeName
  * shape: the lua module has `compileOnly(project(":questkit"))`). The consumer's emitted names
  * must be the names this library emits under, from the descriptor alone.
  *
- * The library's own lua is produced from this same file by the test, so the two sides of the
- * contract come from one declaration.
+ * The library's own emitted source is produced from this same file by the test, so the two
+ * sides of the contract come from one declaration. `@KtoxLibrarySource` is the marker a
+ * published ktox library carries — the jar bundles its transpiled output — and what admits
+ * the file's top-level extensions into the consumer's call-site routing.
  */
 class Choice(
     val text: String,
@@ -82,6 +88,12 @@ open class QuestModule {
         log.add("plain:" + id + ":" + kind + ":" + textToken + ":" + target + ":" + hook)
         return "plain"
     }
+
+    /** The questkit handle factory: a typed handle, defined later by invoking it. */
+    fun questHandle(
+        name: String,
+        title: String = name,
+    ): QuestDef = QuestDef(name, title)
 }
 
 /** A classpath-only value shape: constructed by a consumer that carries no transpiled artifact for it. */
@@ -117,3 +129,40 @@ fun <T> pick(
     value: T,
     fn: (T) -> String,
 ): String = fn(value)
+
+/**
+ * The questkit handle shape: a class whose `operator fun invoke` DEFINES it, invoked bare on a
+ * member property of a [QuestModule] subclass (`briefing(hidden = true) { ... }`) — a property
+ * READ followed by the class's own `invoke`, riding the emitted `__call`.
+ */
+class QuestDef(
+    val name: String,
+    val title: String,
+) {
+    var defined: String = ""
+
+    operator fun invoke(
+        optional: Boolean = false,
+        failable: Boolean = false,
+        hidden: Boolean = false,
+        content: (() -> Unit)? = null,
+    ): QuestDef {
+        defined = name + ":" + optional + ":" + failable + ":" + hidden
+        if (content != null) content()
+        return this
+    }
+}
+
+/** A classpath OBJECT whose member shares an inherited member's name — reached only by a member import. */
+object Registry {
+    fun objective(
+        id: String,
+        kind: Int,
+        textToken: String,
+    ): String = "registry:" + id + ":" + kind + ":" + textToken
+}
+
+/** A classpath EXTENSION overload set on the module type, reached bare through a subclass's own `this`. */
+fun QuestModule.decorate(x: Int): String = "ext-int:" + x
+
+fun QuestModule.decorate(s: String): String = "ext-str:" + s

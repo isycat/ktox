@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -801,4 +802,71 @@ class JsMemberOverloadFacesTest {
             )
         assertRuns(listOf(libraryJs, consumerJs), "picked:a n:4")
     }
+
+    /**
+     * The RESOLUTION shape of a classpath library: its sources are parsed into the consumer's
+     * analysis session but never emitted — what the ktox-dota plugin does with a shared
+     * subproject's sources — so the frontend hands back SOURCE declarations for the classes the
+     * jar shape sees as compiled descriptors alone.
+     */
+    private fun transpileWithResolutionSources(
+        source: String,
+        fileName: String,
+        resolutionSources: Map<String, String>,
+    ): String {
+        val transpiler = KotlinToJsTranspiler(useV8 = true)
+        return try {
+            val file = File(tempDir, fileName).apply { writeText(source.trimIndent()) }
+            val context = resolutionSources.map { (name, text) -> File(tempDir, name).apply { writeText(text) } }
+            transpiler.transpile(file, allSourceFiles = listOf(file) + context)
+        } finally {
+            transpiler.close()
+        }
+    }
+
+    private val libraryText: String
+        get() = File("src/test/kotlin/overloadlib/OverloadLibrary.kt").readText()
+
+    private val handleConsumer =
+        """
+        import overloadlib.QuestModule
+
+        class FirstDate : QuestModule() {
+            private val briefing = questHandle("QUEST_BRIEFING", "Briefing")
+            private val ice = questHandle("QUEST_ICE")
+
+            init {
+                briefing(hidden = true) {
+                    objective("brief", 1, "t")
+                }
+                ice {
+                    objective("ice", 2, "u")
+                }
+            }
+
+            fun report(): String = briefing.defined + " " + ice.defined + " " + log.joinToString(";")
+        }
+
+        fun probe(): String = FirstDate().report()
+        """
+
+    /**
+     * A bare call that INVOKES A PROPERTY through the implicit `this` — questkit's
+     * `wingmanBriefing(hidden = true) { ... }` on a `questHandle(...)` val — is the property READ
+     * followed by the handle class's own `invoke`, in the jar shape exactly as in the resolution
+     * shape. Bare, it was a ReferenceError; as a method of the module, a TypeError.
+     */
+    @Test
+    fun `a bare invoke of a classpath handle property is the property read and its invoke in both shapes`() {
+        val libraryJs = transpile(libraryText, "OverloadLibrary.kt")
+        val jar = transpile(handleConsumer, "Consumer.kt")
+        val resolution = transpileWithResolutionSources(handleConsumer, "Consumer.kt", mapOf("OverloadLibrary.kt" to libraryText))
+        val expected = "QUEST_BRIEFING:false:false:true QUEST_ICE:false:false:false plain:brief:1:t::;plain:ice:2:u::"
+        for ((shape, consumerJs) in listOf("jar" to jar, "resolution" to resolution)) {
+            assertContains(consumerJs, "this.briefing", message = "the property is read off the instance ($shape shape):\n$consumerJs")
+            assertRuns(listOf(libraryJs, consumerJs), expected)
+        }
+        assertEquals(resolution, jar, "the jar shape emits what the resolution shape emits:\njar:\n$jar\nresolution:\n$resolution")
+    }
+
 }
