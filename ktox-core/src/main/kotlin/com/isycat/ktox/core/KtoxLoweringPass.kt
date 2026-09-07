@@ -776,6 +776,7 @@ class KtoxLoweringPass(
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
         // the synthesized lambda's arity and receiver type, and it can only be asked about the
         // pristine reference node.
+        bindBareExtensionReferences(file)
         rewriteUnboundMemberReferences(file)
         // A PRE-pass because what it writes are ordinary members: every rewrite below, the `self`
         // rename included, has to see the forwarders as the hand-written overrides they stand in for.
@@ -962,6 +963,36 @@ class KtoxLoweringPass(
                         .referenceStaticOwnerName(ref)
                         ?.let { ref.putUserData(REFERENCE_STATIC_OWNER, it) }
                 }
+        }
+    }
+
+    /**
+     * Spells a bare `::name` the frontend bound to an EXTENSION through the innermost `this` as the
+     * BOUND reference it is — `this::name`, carrying the frontend's stamps — so it expands the way
+     * a written `recv::name` does: the extension's free face, receiver first (#213's machinery).
+     *
+     * A PRE-pass, asked of the pristine node. The by-name walk has no answer for the bare form: it
+     * would hand the reference to the enclosing class's same-named member (`self:f(...)`) or emit
+     * a bare free name (nil) — valid code calling the wrong function. A binding through an OUTER
+     * receiver is left as written and refused at emission
+     * ([KtExpressionTranspiler.CallableReferenceKind.Extension]).
+     */
+    private fun bindBareExtensionReferences(file: KtFile) {
+        KtoxTiming.count("lower.bindBareExtensionReferences") {
+            for (ref in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableReferenceExpression>()) {
+                if (ref.receiverExpression != null) continue
+                if (ref.getUserData(RESOLVED_CALLEE)?.isExtension != true) continue
+                if (KtoxAnalysis.bareExtensionReferenceBindsInnermostThis(ref) != true) continue
+                val callee = ref.getUserData(RESOLVED_CALLEE) ?: continue
+                val extensionReceiver = ref.getUserData(REFERENCE_EXTENSION_RECEIVER)
+                val bound =
+                    factory.createExpression("this::${ref.callableReference.text}")
+                        as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression ?: continue
+                // The stamps go on the element the tree holds: a replacement inserts a copy.
+                val inserted = ref.replace(bound) as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression ?: continue
+                inserted.putUserData(RESOLVED_CALLEE, callee)
+                extensionReceiver?.let { inserted.putUserData(REFERENCE_EXTENSION_RECEIVER, it) }
+            }
         }
     }
 

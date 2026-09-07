@@ -1697,6 +1697,18 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String = "function(...) return self:$name(...) end"
 
+    /**
+     * An INSTANCE-LIKE object defines its members colon (#152), so a detached `Owner.name` hands
+     * the first argument to `self` and shifts the rest; the forwarder dispatches on the object.
+     */
+    override fun transpileObjectMemberCallableReference(
+        e: KtCallableReferenceExpression,
+        ownerName: String,
+        name: String,
+        instanceLike: Boolean,
+        context: TranspilerContext,
+    ): String = if (instanceLike) "function(...) return $ownerName:$name(...) end" else "$ownerName.$name"
+
     override fun transpileExplicitReceiverCallableReference(
         e: KtCallableReferenceExpression,
         receiver: String,

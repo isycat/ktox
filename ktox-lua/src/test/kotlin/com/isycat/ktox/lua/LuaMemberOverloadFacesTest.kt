@@ -608,4 +608,104 @@ class LuaMemberOverloadFacesTest {
         assertContains(lua, "self:objective(\"b\", 1, \"t\", nil, \"X\")", message = "the plain overload keeps its own name:\n$lua")
     }
 
+    /**
+     * A bare `::f` the frontend binds to an EXTENSION through the implicit `this` — the enclosing
+     * class is of the receiver type, or the reference sits in an extension body — beside a
+     * same-named member and a same-named top-level function. Kotlin binds the receiver: the value
+     * is the extension's free face applied to `this`, never the member the class declares under
+     * the name, and never a bare free name.
+     */
+    @Test
+    fun `a bare reference to an extension through the implicit this takes the extension`() {
+        val (lua, got) =
+            probe(
+                """
+                open class Base
+
+                fun Base.f(): String = "ext"
+
+                fun f(x: Int): String = "top:" + x
+
+                fun Base.g(x: Int): String = "gext:" + x
+
+                class V : Base() {
+                    fun f(s: String): String = "mem:" + s
+
+                    fun own(): () -> String = ::f
+
+                    fun ownMember(): (String) -> String = ::f
+
+                    fun ownG(): (Int) -> String = ::g
+
+                    fun ownTop(): (Int) -> String = ::f
+                }
+
+                class W : Base() {
+                    fun own(): () -> String = ::f
+
+                    fun ownTop(): (Int) -> String = ::f
+                }
+
+                fun Base.viaExt(): () -> String = ::f
+
+                fun Base.viaExtG(): (Int) -> String = ::g
+
+                fun probe(): String =
+                    V().own()() + " " + V().ownMember()("a") + " " + V().ownG()(3) + " " + V().ownTop()(4) + " " +
+                        W().own()() + " " + W().ownTop()(5) + " " + V().viaExt()() + " " + V().viaExtG()(6)
+                """,
+            )
+        assertEquals("ext mem:a gext:3 top:4 ext top:5 ext gext:6", got, lua)
+        assertContains(lua, "function V:own()\n    return function(...) return Base_f(self, ...) end", message = "the bound free face:\n$lua")
+        assertContains(lua, "function V:ownTop()\n    return f", message = "the top-level function stays bare:\n$lua")
+    }
+
+    /**
+     * A bare `::go` inside an INSTANCE-LIKE object (one with a supertype): its members define
+     * colon, so the reference forwards with the object as receiver — a detached `Inst.go` handed
+     * the object to `x` and shifted every argument by one.
+     */
+    @Test
+    fun `a bare reference inside an instance-like object forwards with the object as receiver`() {
+        val (lua, got) =
+            probe(
+                """
+                open class Base
+
+                object Inst : Base() {
+                    fun go(x: Int): String = "ig" + x
+
+                    fun ref(): (Int) -> String = ::go
+                }
+
+                fun probe(): String = Inst.ref()(1) + " " + Inst.go(2)
+                """,
+            )
+        assertEquals("ig1 ig2", got, lua)
+        assertContains(lua, "function Inst:ref()\n    return function(...) return Inst:go(...) end", message = "the reference forwards colon:\n$lua")
+    }
+
+    /** The other two faces of the same member: a member-imported bare `::go` and the explicit `Inst::go`. */
+    @Test
+    fun `an imported and an explicit reference to an instance-like object's member forward through the object`() {
+        val (lua, got) =
+            probe(
+                """
+                import Inst.go
+
+                open class Base
+
+                object Inst : Base() {
+                    fun go(x: Int): String = "ig" + x
+                }
+
+                fun imported(): (Int) -> String = ::go
+
+                fun explicit(): (Int) -> String = Inst::go
+
+                fun probe(): String = imported()(3) + " " + explicit()(4)
+                """,
+            )
+        assertEquals("ig3 ig4", got, lua)
+    }
 }

@@ -578,4 +578,103 @@ class JsMemberOverloadFacesTest {
         }
     }
 
+    /**
+     * A bare `::f` the frontend binds to an EXTENSION through the implicit `this` — the enclosing
+     * class is of the receiver type, or the reference sits in an extension body — beside a
+     * same-named member and a same-named top-level function. Kotlin binds the receiver: the value
+     * is the extension's free face applied to `this`, never the member the class declares under
+     * the name, and never a bare free name.
+     */
+    @Test
+    fun `a bare reference to an extension through the implicit this takes the extension`() {
+        assertProbe(
+            """
+            open class Base
+
+            fun Base.f(): String = "ext"
+
+            fun f(x: Int): String = "top:" + x
+
+            fun Base.g(x: Int): String = "gext:" + x
+
+            class V : Base() {
+                fun f(s: String): String = "mem:" + s
+
+                fun own(): () -> String = ::f
+
+                fun ownMember(): (String) -> String = ::f
+
+                fun ownG(): (Int) -> String = ::g
+
+                fun ownTop(): (Int) -> String = ::f
+            }
+
+            class W : Base() {
+                fun own(): () -> String = ::f
+
+                fun ownTop(): (Int) -> String = ::f
+            }
+
+            fun Base.viaExt(): () -> String = ::f
+
+            fun Base.viaExtG(): (Int) -> String = ::g
+
+            fun probe(): String =
+                V().own()() + " " + V().ownMember()("a") + " " + V().ownG()(3) + " " + V().ownTop()(4) + " " +
+                    W().own()() + " " + W().ownTop()(5) + " " + V().viaExt()() + " " + V().viaExtG()(6)
+            """,
+            "ext mem:a gext:3 top:4 ext top:5 ext gext:6",
+        ).also { js ->
+            assertContains(js, "own() {\n        return (..._args) => Base_N_ext_f(this, ..._args);", message = "the bound free face:\n$js")
+            assertContains(js, "ownTop() {\n        return f;", message = "the top-level function stays bare:\n$js")
+        }
+    }
+
+    /**
+     * A bare `::go` inside an INSTANCE-LIKE object (one with a supertype) forwards through the
+     * object — the guard that lua's colon dispatch needs, kept identical here so the two targets
+     * emit one shape.
+     */
+    @Test
+    fun `a bare reference inside an instance-like object forwards with the object as receiver`() {
+        val js =
+            assertProbe(
+                """
+                open class Base
+
+                object Inst : Base() {
+                    fun go(x: Int): String = "ig" + x
+
+                    fun ref(): (Int) -> String = ::go
+                }
+
+                fun probe(): String = Inst.ref()(1) + " " + Inst.go(2)
+                """,
+                "ig1 ig2",
+            )
+        assertContains(js, "Inst.go(", message = "the reference forwards through the object:\n$js")
+    }
+
+    /** The other two faces of the same member: a member-imported bare `::go` and the explicit `Inst::go`. */
+    @Test
+    fun `an imported and an explicit reference to an instance-like object's member forward through the object`() {
+        assertProbe(
+            """
+            import Inst.go
+
+            open class Base
+
+            object Inst : Base() {
+                fun go(x: Int): String = "ig" + x
+            }
+
+            fun imported(): (Int) -> String = ::go
+
+            fun explicit(): (Int) -> String = Inst::go
+
+            fun probe(): String = imported()(3) + " " + explicit()(4)
+            """,
+            "ig3 ig4",
+        )
+    }
 }

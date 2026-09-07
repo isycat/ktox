@@ -2631,6 +2631,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             /** Companion members emit as STATICS (no instance `this`) — detached refs are safe;
              *  plain `object` members read `this` and need receiver-preserving wrapping. */
             val isCompanion: Boolean,
+            /**
+             * An object WITH supertypes is INSTANCE-LIKE (#152): its members dispatch on the object
+             * the way a class's dispatch on an instance, so a detached `Owner.member` shifts every
+             * argument by one in a colon-dispatching target — the reference has to forward with
+             * the object as receiver.
+             */
+            val instanceLike: Boolean = false,
         ) : CallableReferenceKind()
 
         /**
@@ -2641,6 +2648,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         data class InstanceMethod(
             val name: String,
         ) : CallableReferenceKind()
+
+        /**
+         * `::extensionFun` — a bare reference the frontend bound to an EXTENSION through a receiver
+         * in scope, still bare at emission: the lowering spells the binding through the innermost
+         * `this` as `this::extensionFun` ([KtoxLoweringPass.bindBareExtensionReferences]), so what
+         * reaches here is bound through an OUTER receiver, which no `this` names — refused, never
+         * handed to a same-named member.
+         */
+        data class Extension(
+            val name: String,
+        ) : CallableReferenceKind()
     }
 
     /**
@@ -2648,8 +2666,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      *
      * Resolution order:
      * 0. **The frontend's binding** ([frontendCallableReference]): [callee] is the declaration the
-     *    reference resolves to, and where it is declared is the whole question. Everything below
-     *    is the answer for a reference the frontend did not bind.
+     *    reference resolves to, and where it is declared is the whole question — a package, an
+     *    object (instance-like or not), a class, an extension's free face. This answers for EVERY
+     *    bound callee; everything below is the by-name answer for a reference the frontend did not
+     *    bind (a stdlib callable, or a tree analysis never saw), and never runs after it.
      * 1. **The enclosing declaration's own member** ([ownerCallableReference]): an unqualified
      *    `::name` binds where it is WRITTEN, and only a scope search answers that.
      * 2. **PSI (source files)**: [resolveSourceSymbol] finds the declaration.
@@ -2738,25 +2758,28 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
     /**
      * The kind the FRONTEND bound a bare `::name` to, from where the callee is DECLARED: a package
-     * (a top-level function, the bare name), an object or companion (a static of that table), a
-     * class (a member of the implicit receiver), another function (a local, reached bare like a
-     * top-level one). Null for a reference the frontend did not bind, or one bound to an
-     * extension — those keep the source-set walk.
+     * (a top-level function, the bare name), an object or companion (a static of that table — a
+     * forwarder through the object when it is instance-like), a class (a member of the implicit
+     * receiver), another function (a local, reached bare like a top-level one), or an EXTENSION
+     * (its free face, whatever member of the enclosing class shares the name). Null only for a
+     * reference the frontend did not bind — those keep the source-set walk.
      *
      * The walk cannot answer this. A bare `::f` beside a same-named member of the enclosing class
      * binds to whichever declaration the expected type selects, and asking whether the class HAS
      * an `f` handed every one of them to the member: a top-level `f` was expanded to `self:f(...)`
-     * in both targets, valid code calling the wrong function.
+     * in both targets, and so is a bare `::f` bound to an extension through `this` — valid code
+     * calling the wrong function.
      */
     private fun frontendCallableReference(
         name: String,
         callee: ResolvedCallee?,
     ): CallableReferenceKind? {
-        if (callee == null || callee.isExtension) return null
+        if (callee == null) return null
+        if (callee.isExtension) return CallableReferenceKind.Extension(name)
         return when (callee.owner) {
             CalleeOwner.PACKAGE, CalleeOwner.LOCAL -> CallableReferenceKind.TopLevel(name)
             CalleeOwner.OBJECT ->
-                callee.staticOwner?.let { CallableReferenceKind.ObjectMember(it.name, name, it.isCompanion) }
+                callee.staticOwner?.let { CallableReferenceKind.ObjectMember(it.name, name, it.isCompanion, it.instanceLike) }
                     ?: CallableReferenceKind.InstanceMethod(name)
             CalleeOwner.CLASS -> CallableReferenceKind.InstanceMethod(name)
             null -> null
@@ -2837,24 +2860,30 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 recvName
                     ?.takeUnless { receiver.isShadowedByLocalBinding(it) }
                     ?.let { rn -> resolveSourceSymbols(rn).filterIsInstance<KtClassOrObject>().firstOrNull() }
+            // The named OBJECT whose member the frontend bound `Object::member` to — the companion
+            // form is the stamp read first below.
+            val frontendObject =
+                e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.staticOwner?.takeUnless { it.isCompanion }
             when {
                 // A COMPANION member, however it was spelled. Core resolved the owner, so all three
                 // forms — `X.Companion::m`, `X::m`, `Companion::m` — emit the one static the bare
                 // `::m` form already emitted, and none of them reads the receiver's text or claims a
                 // receiver the call site never passes.
                 e.referenceStaticOwner() != null -> "${e.referenceStaticOwner()}.$name"
-                // `Object::member` — a detached static reference, same routing as bare
-                // `::objectFun`. Instance-like objects (#152 colon dispatch) reject loudly.
+                // `Object::member` — the frontend's callee is a named object's member: the same
+                // routing as the bare `::objectFun`, forwarding through the object when it is
+                // INSTANCE-LIKE (#152 colon dispatch). The PSI target below is the route for a
+                // tree the frontend did not bind.
+                frontendObject != null ->
+                    transpileObjectMemberCallableReference(e, frontendObject.name, name, frontendObject.instanceLike, context)
                 typeTarget is KtObjectDeclaration ->
-                    if (typeTarget.isCompanion() || typeTarget.superTypeListEntries.isEmpty()) {
-                        transpileObjectMemberCallableReference(e, recvName, name, context)
-                    } else {
-                        throw KtoxUnsupportedException(
-                            "ktox: '$recvName::$name' references a member of an INSTANCE-LIKE " +
-                                "object — colon dispatch cannot ride a detached reference; " +
-                                "wrap it in a lambda instead.",
-                        )
-                    }
+                    transpileObjectMemberCallableReference(
+                        e,
+                        recvName.orEmpty(),
+                        name,
+                        !typeTarget.isCompanion() && typeTarget.superTypeListEntries.isNotEmpty(),
+                        context,
+                    )
                 // `Type::member` — an UNBOUND instance-member reference: the first call
                 // argument IS the receiver (#165: rendering the TYPE as the receiver was a
                 // nil global / argument shift at runtime). The FRONTEND decides, because the
@@ -2874,10 +2903,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                         // Companion members are statics — the detached qualified form is safe.
                         "${kind.ownerName}.$name"
                     } else {
-                        transpileObjectMemberCallableReference(e, kind.ownerName, name, context)
+                        transpileObjectMemberCallableReference(e, kind.ownerName, name, kind.instanceLike, context)
                     }
                 is CallableReferenceKind.InstanceMethod ->
                     transpileBoundCallableReference(e, name, context)
+                is CallableReferenceKind.Extension ->
+                    transpileExtensionCallableReference(e, name, context)
             }
         }
     }
@@ -2911,13 +2942,44 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * (`OwnerName.memberName`); languages whose detached method references lose the
      * receiver binding (JS: `this` is undefined when the callback fires) MUST override
      * with a wrapper that calls through the owner.
+     *
+     * An INSTANCE-LIKE owner ([CallableReferenceKind.ObjectMember.instanceLike]) dispatches its
+     * members on the object, so a detached name is an argument shift in a colon-dispatching
+     * target; a language renders a forwarder through the owner or refuses. The default refuses,
+     * loudly — a shifted call runs, and answers wrong.
      */
     fun transpileObjectMemberCallableReference(
         e: KtCallableReferenceExpression,
         ownerName: String,
         name: String,
+        instanceLike: Boolean,
         context: TranspilerContext,
-    ): String = "$ownerName.$name"
+    ): String {
+        if (instanceLike) {
+            throw KtoxUnsupportedException(
+                "ktox: '$ownerName::$name' references a member of an INSTANCE-LIKE object — this " +
+                    "target renders no forwarder through the object; wrap it in a lambda instead " +
+                    "(${e.containingKtFile.name}).",
+            )
+        }
+        return "$ownerName.$name"
+    }
+
+    /**
+     * Transpiles a bare `::extensionFun` the lowering left bare — a reference the frontend bound to
+     * an EXTENSION through an OUTER receiver ([CallableReferenceKind.Extension]). No `this` names
+     * that receiver, so no target renders it; refused loudly, because the member expansion the
+     * by-name walk would produce for it is valid code calling the wrong function.
+     */
+    fun transpileExtensionCallableReference(
+        e: KtCallableReferenceExpression,
+        name: String,
+        context: TranspilerContext,
+    ): String =
+        throw KtoxUnsupportedException(
+            "ktox: '::$name' binds an extension through an outer receiver no `this` names here — " +
+                "write the lambda (`{ outer.$name(it) }`) instead (${e.containingKtFile.name}).",
+        )
 
     /**
      * Lowers a class literal `Foo::class` to a reference to the class itself. ktox targets have no

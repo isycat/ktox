@@ -1018,6 +1018,7 @@ class JsExpressionTranspiler(
         e: KtCallableReferenceExpression,
         ownerName: String,
         name: String,
+        instanceLike: Boolean,
         context: TranspilerContext,
     ): String = "(..._args) => $ownerName.$name(..._args)"
 

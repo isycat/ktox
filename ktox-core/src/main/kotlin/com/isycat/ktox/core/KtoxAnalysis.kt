@@ -479,6 +479,55 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether a bare `::name` the frontend bound to an EXTENSION takes, as that extension's
+     * receiver, the `this` innermost at the reference — the enclosing class's own instance when it
+     * is of the receiver type, or the receiver of the enclosing extension body or receiver lambda —
+     * so that `this::name` spells the binding Kotlin made. Kotlin binds such a reference only
+     * through a receiver in scope (`::f` to `Int.f` with no `Int` receiver is unresolved), and
+     * the value is the BOUND function: the receiver is fixed, not a parameter.
+     *
+     * False for a binding through an OUTER receiver — an outer class's `this`, an enclosing
+     * receiver block's — which `this` would not name. Null for a reference that is not a bare one
+     * bound to an extension, or without analysis.
+     */
+    fun bareExtensionReferenceBindsInnermostThis(e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.bareExtensionReferenceBindsInnermostThis") {
+            if (e.receiverExpression != null) return@count null
+            val context = contextOf(e) ?: return@count null
+            val resolved = e.callableReference.getResolvedCall(context) ?: return@count null
+            if (resolved.resultingDescriptor.extensionReceiverParameter == null) return@count null
+            val receiver =
+                resolved.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
+                    ?: return@count null
+            val bound =
+                org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(receiver.declarationDescriptor)
+                    ?: return@count false
+            bound === innermostThisOwnerOf(e, context)
+        }
+
+    /**
+     * The declaration whose receiver a `this` written at [e] names: the nearest enclosing lambda,
+     * function or property WITH a receiver of its own, else the nearest enclosing class or object.
+     */
+    private fun innermostThisOwnerOf(
+        e: KtElement,
+        context: BindingContext,
+    ): org.jetbrains.kotlin.com.intellij.psi.PsiElement? {
+        var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = e.parent
+        while (current != null) {
+            when (current) {
+                is org.jetbrains.kotlin.psi.KtFunctionLiteral ->
+                    if (context[BindingContext.FUNCTION, current]?.extensionReceiverParameter != null) return current
+                is org.jetbrains.kotlin.psi.KtNamedFunction -> if (current.receiverTypeReference != null) return current
+                is org.jetbrains.kotlin.psi.KtProperty -> if (current.receiverTypeReference != null) return current
+                is KtClassOrObject -> return current
+            }
+            current = current.parent
+        }
+        return null
+    }
+
+    /**
      * The EXTENSION RECEIVER TYPE of a bound `recv::member` callable reference, as a base FQN with
      * no nullability marker — or null when the frontend bound the reference to a MEMBER, when the
      * target is stdlib, or when analysis is unavailable.
