@@ -2361,6 +2361,12 @@ class JsExpressionTranspiler(
         if (call.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
             return if (args.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $args)"
         }
+        // An implicit `operator fun invoke` on a PROPERTY's value (`h.handle(5)`), classified by
+        // core as on the bare face: the value is an object, so the method form is "not a
+        // function" — the class's own `invoke` is the call. lua rides the emitted `__call`.
+        if (call.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
+            return if (args.isEmpty()) "$receiver.$funcName.invoke()" else "$receiver.$funcName.invoke($args)"
+        }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
         // Core resolved the OVERLOAD and found no rendering for it. This has to fire BEFORE the
