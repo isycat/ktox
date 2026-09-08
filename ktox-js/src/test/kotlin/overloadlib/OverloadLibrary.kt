@@ -166,3 +166,50 @@ object Registry {
 fun QuestModule.decorate(x: Int): String = "ext-int:" + x
 
 fun QuestModule.decorate(s: String): String = "ext-str:" + s
+
+/**
+ * A classpath class whose UNCONTESTED members carry the standard library's names — the scope
+ * functions', the collection surface's, the string surface's. Each is the program's own member,
+ * called by its own name: the language lowering of the name applies only where the frontend bound
+ * the call to the standard library's function.
+ */
+open class Scoped {
+    fun let(n: Int): String = "let:" + n
+
+    fun apply(tag: String): String = "apply:" + tag
+
+    fun also(tag: String): String = "also:" + tag
+
+    fun run(tag: String): String = "run:" + tag
+
+    fun with(tag: String): String = "with:" + tag
+
+    fun map(x: Int): String = "map:" + x
+
+    fun first(): String = "first"
+
+    fun remove(x: Int): String = "remove:" + x
+
+    fun chain(): Scoped = this
+}
+
+/** The questkit voice: its `chooses` overloads are a classpath EXTENSION set, infix and dotted alike. */
+class PlayerVoice {
+    val log = mutableListOf<String>()
+}
+
+infix fun PlayerVoice.chooses(text: String): String {
+    log.add("text:" + text)
+    return "text"
+}
+
+infix fun PlayerVoice.chooses(text: () -> String): String {
+    val t = text()
+    log.add("fn:" + t)
+    return "fn"
+}
+
+infix fun PlayerVoice.chooses(choice: Choice): String {
+    log.add("row:" + choice.text)
+    return "row"
+}
