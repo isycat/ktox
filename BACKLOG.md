@@ -2,6 +2,94 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## The rule in the emitters and on the jar: the descriptor's face, no marker (2026-09)
+
+- **A classpath extension is routed by its descriptor, marker or no marker.** `ExtensionEmission`
+  carries the whole free face the declaration emitted under — the Kotlin name; the receiver as
+  written (`receiverBase`, lua's prefix and the built-in test); the classifier it expands to
+  (`receiverClassifier`, JS's prefix); the class prefix the declaration side composed
+  (`receiverPrefix`: the receiver class's `@NativeName`, else the base; null for a built-in
+  receiver, whose prefix is each language's own); the overload suffix — read off
+  `descriptor.original`, since a call's descriptor is substituted (`T := Leaf`). Each emitter
+  composes it for a call the frontend bound to a classpath extension
+  (`KtElement.boundClasspathExtension`: an extension with no source declaration and no
+  `@NativeName`) on the dotted face, the named infix and the bare call through a local: lua
+  `SpeakerRef_says_String(wisp, "hello")`, `string_goesTo(...)`; JS
+  `SpeakerRef_N_ext_says_String(...)`. The emitters' by-name maps admitted a jar's extensions only
+  under `@file:KtoxLibrarySource`, so questkit — built by the shared plugin with
+  `treatAllAsLibrarySource = true` and no marker — emitted the bare `says(self.speaker, "...")`
+  in lua and the infix verbatim in JS. The by-name map (`classpathExtensionFunctions`) stays as
+  the fallback for a call the frontend did not bind, gated by the archive a facade loads from
+  (the standard library's facades route nowhere) instead of the marker: to a consumer,
+  `treatAllAsLibrarySource` and the marker are one fact.
+- **A classpath property reads through the accessor its descriptor declares.**
+  `KtoxAnalysis.boundPropertyOf`: a member of a program class (not runtime-owned, not an extern
+  face, no `@NativeName` on the property or an accessor, not `external`) with a non-default
+  getter or a delegate reads `getX()` and writes `setX(v)` for a non-default setter. The answer
+  rides `RESOLVED_PROPERTY` onto the `this.x` a bare read is respelled to (a synthesized node the
+  binding cannot be asked of), and `resolveMemberPropertyAccess` reads the binding or the stamp
+  ahead of every by-name route: `h.groveQuest:getIsResolved()`, `scope:getSpeaker()`,
+  `QuestKit2.getQuests()`, `self:getSpeaker()` inside a receiver lambda. A plain field keeps the
+  by-name route, which answers the same. A bare read of an inherited classpath getter-backed
+  property is spelled on the innermost `this` when the frontend binds it there
+  (`bareReadBindsInnermostThis`).
+- **An ABSTRACT classpath property is the implementor rule's, not the descriptor's.** The by-name
+  route reads it as a FIELD — the source-side rule for an interface nobody in the program
+  implements (a typed shape over foreign data, `CScriptHeroList.potato3`). Open: a library
+  interface's abstract property whose LIBRARY implementor computes it (`override val id get() =
+  …`) answers nil to a consumer's interface-typed read in the jar shape, while the library's own
+  reads called `getId()`; whether the library emitted accessor reads is the implementor rule's
+  answer over the LIBRARY's program, a fact of no descriptor. The jar would have to carry it (a
+  class-file annotation the library emitter writes on the interface, or a manifest resource
+  beside the transpiled output) for a consumer's frontend to read. The same shape from the other
+  side: a consumer class backing a CLASSPATH interface's abstract property with a plain field
+  emits no `getX` accessor (`fieldBackedAbstractProperties` walks source supertypes only).
+  Questkit has no abstract property among its read faces — `Sequence.id`, `QuestDef.isResolved`,
+  `SpeakerScope.greetPrompt`, `QuestKit.quests` are getter-backed.
+- **A class's interface list is the frontend's supertype closure**
+  (`KtoxAnalysis.implementedInterfaceNames`): every interface that is not the runtime's, source
+  or classpath, under its emitted name, through superclasses and the interfaces' own supertypes,
+  so `Consumer.__ktox_interfaces = {"Hook"}` is written for a library interface and the library's
+  `x is Hook` answers true. The source-only walk dropped a classpath interface, and a class
+  written to satisfy a library's interface never satisfied its `is`. A classpath extern interface
+  is listed under its native name, as a source extern always was.
+- **The emitters' own name-keyed lines, closed.** Lua's Pair lowering (`a.to(b)` → `{a, b}`, the
+  safe form, the pair argument inside `listOf`/`mapOf`) applies only to a call bound to the
+  standard library (`KtElement.boundToStandardLibrary`, the `STANDARD_LIBRARY_CALLEE` stamp) — a
+  program member named `to` is `e:to(3)`, where the plain-dot chain built `{e, 3}` from the name.
+  JS's `kotlin.math` lowerings (`Math.pow`, `Math.round`) apply only to a call bound to the
+  stdlib; the file-level import flag (`usesKotlinMath`) is gone — a program member named `pow`
+  beside any math import emitted `Math.pow(v, 2)`. JS's extension claim
+  (`renderExtensionSelectorCall`) refuses a call bound to the stdlib — `s.let { }` beside
+  `fun Sub.let(String)` emitted `Sub_N_ext_let(s, (it) => …)`. Lua renders a `LOCAL_INVOKE` call
+  as the extension's free face (`Voice2_invoke(v, 4)`, source and jar shapes) where it emitted
+  `v:invoke(4)` and the plain `v(4)`. Lua's operator metamethods read `KtoxAnalysis.isOperator`
+  — the descriptor, through the overridden chain — so an override of an interface's
+  `operator fun invoke` written without the keyword gets its `__call`. A top-level function named
+  with a lua reserved word (`fun repeat(x)`) is refused with its name, as a local one is.
+- **Pinned at runtime:** `Lua/JsClasspathLibraryFacesTest` — the marker-free `overloadlib2`
+  fixture in the jar shape and the resolution shape: the questkit extension faces with suffixes,
+  the getter-backed properties, the interface membership, the invoke faces, the receiver-lambda
+  dialog shape — and `Lua/JsEmitterCalleeRuleTest`; `KtoxAnalysisFactsTest` pins the emission
+  facts, the operator-ness and the interface closure.
+- **Name-keyed lines that stay, each behind a guard:** `classpathExtensionFunctions` (the by-name
+  fallback for a call the frontend did not bind, stdlib facades excluded by archive); lua's
+  `resolveUnaryOverload`/`collectOperatorOverloadClasses` (the PSI keyword names the classes
+  whose locals take `x:invoke()`; an override without the keyword rides `__call` instead — both
+  run); JS's `resolveLocalVariableType` for a local's extension invoke (the type is read off the
+  PSI); the collection factory a pair argument sits in is the stdlib classification's, the pair
+  itself the binding's.
+- **Found beside, open:** a program MEMBER FUNCTION named as a stdlib PROPERTY
+  (`class Sub { fun size(): Int }` anywhere in the file) claims the name for every qualified
+  access (`claimsQualifiedAccess`), so `items.size` on a `List<Int>` field loses the stdlib
+  lowering — `this.items.size`, undefined in JS; `self.items.size`, nil in lua. The claim should
+  be the frontend's binding of the READ, not a same-named member of any class. A callable
+  reference to a classpath extension (`v::says`) was not probed.
+- **Still refused, as recorded below:** by-delegation of an overloaded member, two different
+  members under one emitted name, operator overloads, a stdlib supplied as a class directory, a
+  bare extension reference bound through an OUTER receiver, a bare member call bound through an
+  outer BLOCK's receiver, a local or top-level function named with a Lua keyword.
+
 ## The rule, structural: a bound program callee never enters a by-name pass (2026-09)
 
 - **One early return per call face.** A call whose `RESOLVED_CALLEE` is a PROGRAM declaration
