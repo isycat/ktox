@@ -2150,6 +2150,10 @@ fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
     val result = mutableListOf<Pair<String, String>>()
     val seen = mutableSetOf<Pair<String, String>>()
 
+    // The archive the standard library's own classes load from — the fact the frontend keys its
+    // stdlib verdict on (KtoxAnalysis.isStandardLibrary), read here off the loader.
+    val standardLibraryArchive = standardLibraryArchiveOf(cl)
+
     fun facadeExtensions(
         pkg: String,
         nameFilter: String?,
@@ -2157,19 +2161,13 @@ fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
         for (className in scanClassesForPackage(cl, pkg)) {
             if (!className.endsWith("Kt")) continue
             val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
-            // ONLY @KtoxLibrarySource facades route: they are the jars that bundle transpiled
-            // output defining the emitted names. Without this gate, stdlib extensions
-            // (kotlin.math `Double.roundToInt` + `Float.roundToInt`) entered the map, shadowed
-            // the language's own stdlib mappings, and made every un-inferable receiver a
-            // false ambiguity rejection.
-            val isLibrarySource =
-                runCatching {
-                    candidate.annotations.any {
-                        it.annotationClass.java.name
-                            .startsWith("com.isycat.ktox.annotations.$KTOX_LIBRARY_SOURCE")
-                    }
-                }.getOrDefault(false)
-            if (!isLibrarySource) continue
+            // A facade of the RUNTIME's own library routes nowhere: its extensions are the
+            // language lowerings' (`Double.roundToInt` is `ktox_math.roundToInt`) and it bundles
+            // no transpiled output; admitted, they shadow the stdlib mappings and make every
+            // un-inferable receiver a false ambiguity. Every other compiled Kotlin library's
+            // facade routes — a marker on the library's source file is not a fact a classpath
+            // consumer can see, and a module built with `treatAllAsLibrarySource` carries none.
+            if (standardLibraryArchive != null && archiveOf(candidate) == standardLibraryArchive) continue
             val metadata = candidate.getAnnotation(Metadata::class.java) ?: continue
             if (metadata.kind != 2 && metadata.kind != 5) continue
             runCatching {
@@ -2208,6 +2206,13 @@ fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
 /** Cache for [classpathExtensionFunctions], keyed by classloader + the file's import signature. */
 private val classpathExtensionFunctionsCache: ConcurrentHashMap<String, List<Pair<String, String>>> =
     ConcurrentHashMap()
+
+/** The archive [cl] loads the standard library's own classes from — `kotlin.Unit`'s — or null. */
+private fun standardLibraryArchiveOf(cl: ClassLoader): java.net.URL? =
+    archiveOf(runCatching { Class.forName("kotlin.Unit", false, cl) }.getOrNull() ?: return null)
+
+/** The archive [cls] was loaded from, or null when the loader reports none. */
+private fun archiveOf(cls: Class<*>): java.net.URL? = runCatching { cls.protectionDomain?.codeSource?.location }.getOrNull()
 
 fun resolveTopLevelFunctionReturnType(
     file: org.jetbrains.kotlin.psi.KtFile,

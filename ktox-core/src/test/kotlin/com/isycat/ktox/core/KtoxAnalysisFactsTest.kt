@@ -231,11 +231,49 @@ class KtoxAnalysisFactsTest {
 
     @Test
     fun `an extension callee carries the free face its declaration emits`() {
-        assertEquals(ExtensionEmission("Base", "_Int"), KtoxAnalysis.resolvedCallee(call("deco(1)"))?.extensionEmission)
-        assertEquals(ExtensionEmission("Base", "_String"), KtoxAnalysis.resolvedCallee(call("deco(\"s\")"))?.extensionEmission)
-        assertEquals(ExtensionEmission("Base", ""), KtoxAnalysis.resolvedCallee(call("lone()"))?.extensionEmission, "a lone extension carries no suffix")
+        assertEquals(ExtensionEmission("deco", "Base", "Base", "Base", "_Int"), KtoxAnalysis.resolvedCallee(call("deco(1)"))?.extensionEmission)
+        assertEquals(ExtensionEmission("deco", "Base", "Base", "Base", "_String"), KtoxAnalysis.resolvedCallee(call("deco(\"s\")"))?.extensionEmission)
+        assertEquals(
+            ExtensionEmission("lone", "Base", "Base", "Base", ""),
+            KtoxAnalysis.resolvedCallee(call("lone()"))?.extensionEmission,
+            "a lone extension carries no suffix",
+        )
+        assertEquals(
+            ExtensionEmission("total", "List", "List", null, ""),
+            KtoxAnalysis.resolvedCallee(call("total()"))?.extensionEmission,
+            "a built-in receiver names no class prefix: each language composes its own",
+        )
+        assertEquals(
+            ExtensionEmission("bound", "Wide", "Wide", "Wide", ""),
+            KtoxAnalysis.resolvedCallee(call("bound()"))?.extensionEmission,
+            "a type parameter receiver reads through its bound",
+        )
+        assertEquals(
+            ExtensionEmission("engine", "Engine", "Engine", "CEngine", ""),
+            KtoxAnalysis.resolvedCallee(call("engine()"))?.extensionEmission,
+            "an extern receiver's prefix is its native name",
+        )
         assertNull(KtoxAnalysis.resolvedCallee(call("objective(\"i\")"))?.extensionEmission, "a member has no free face")
         assertNull(KtoxAnalysis.resolvedCallee(call("signalTop(\"x\")"))?.extensionEmission, "a top-level function has no receiver base")
+    }
+
+    @Test
+    fun `an override is an operator by its descriptor and a class's interfaces are its supertype closure`() {
+        val override =
+            file
+                .collectDescendantsOfType<KtNamedFunction>()
+                .first { it.name == "invoke" && it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) }
+        assertEquals(true, KtoxAnalysis.isOperator(override), "an override of `operator fun invoke` without the keyword")
+        assertEquals(false, KtoxAnalysis.isOperator(file.collectDescendantsOfType<KtNamedFunction>().first { it.name == "max" }))
+        assertEquals(
+            listOf("Wide", "Marker"),
+            KtoxAnalysis.implementedInterfaceNames(classNamed("Leaf")),
+            "through the superclass, transitively; the stdlib's Comparable contributes nothing",
+        )
+        assertEquals(emptyList(), KtoxAnalysis.implementedInterfaceNames(classNamed("Ring")), "the stdlib's Iterable is the runtime's")
+        assertEquals(listOf("CEngine"), KtoxAnalysis.implementedInterfaceNames(classNamed("Motor")), "an extern interface under its native name")
+        assertNull(KtoxAnalysis.boundPropertyOf(expression("tag")), "a source property is its own declaration's")
+        assertNull(KtoxAnalysis.boundPropertyOf(expression("size")), "the runtime's property is the lowering's")
     }
 
     @Test
@@ -467,6 +505,27 @@ class KtoxAnalysisFactsTest {
             class Deco : Base() {
                 fun go(): String = deco(1) + deco("s") + lone()
             }
+
+            interface Marker
+
+            interface Wide : Marker
+
+            open class Mid : Wide
+
+            class Leaf : Mid(), Comparable<Leaf> {
+                override fun compareTo(other: Leaf): Int = 0
+            }
+
+            fun <T : Wide> T.bound(): String = "bound"
+
+            @NativeName("CEngine")
+            interface Engine
+
+            fun Engine.engine(): String = "engine"
+
+            class Motor : Engine
+
+            fun faces(leaf: Leaf, motor: Motor): String = leaf.bound() + motor.engine()
 
             class Mapped(src: Map<String, String>, hm: HashMap<String, String>) {
                 val viaMap: String by src

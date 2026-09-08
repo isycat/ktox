@@ -1897,6 +1897,13 @@ class KtoxResolution(
         isSetter: Boolean,
         ownerClass: KtClassOrObject?,
     ): PropertyAccessInfo {
+        // A CLASSPATH program property the frontend bound the selector to reads and writes through
+        // the accessor its descriptor declares ([KtoxAnalysis.boundPropertyOf]) — the face the
+        // library's own emitter wrote for it — ahead of every by-name route below: the classpath
+        // rename walk finds no `@NativeName` on such a property and reads every getter-backed one
+        // as a field, nil. A property the descriptor reads as a FIELD takes the by-name route; a
+        // plain field is a plain field on both.
+        boundPropertyAccessor(receiverExpr, propName, isSetter)?.let { return PropertyAccessInfo(it, isFunctionCall = true) }
         val rawFqn = getReceiverFqn(receiverExpr, ownerClass)
         // getReceiverFqn's LAST resort GUESSES the receiver's bare name as a class/object name
         // (correct for `Timers.method` statics). When that guess grounds to NOTHING — neither a
@@ -2034,6 +2041,25 @@ class KtoxResolution(
             externInterfaceDefaultAccess(receiverFqn, resolved, propName)?.let { return it }
         }
         return resolvePropertyAccess(resolved, propName, effectiveFqn, isSetter, file)
+    }
+
+    /**
+     * The accessor a qualified access `receiver.propName` calls when the frontend bound its
+     * selector to a CLASSPATH program property that reads or writes through one — the stamp a
+     * respelled bare access carries ([KtoxLoweringPass.RESOLVED_PROPERTY]), else the binding of a
+     * selector the source spelled — or null: a field, a source declaration, an unbound selector.
+     */
+    private fun boundPropertyAccessor(
+        receiverExpr: KtExpression?,
+        propName: String,
+        isSetter: Boolean,
+    ): String? {
+        val qualified = receiverExpr?.parent as? KtQualifiedExpression ?: return null
+        if (qualified.receiverExpression !== receiverExpr) return null
+        val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
+        if (selector.getReferencedName() != propName) return null
+        val bound = selector.getUserData(KtoxLoweringPass.RESOLVED_PROPERTY) ?: KtoxAnalysis.boundPropertyOf(selector) ?: return null
+        return if (isSetter) bound.setter else bound.getter
     }
 
     /**

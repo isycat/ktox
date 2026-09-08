@@ -620,7 +620,9 @@ object KtoxAnalysis {
     private fun extensionEmissionOf(descriptor: CallableDescriptor): ExtensionEmission? {
         if (descriptor !is FunctionDescriptor || descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor) return null
         val fragment = descriptor.containingDeclaration as? PackageFragmentDescriptor ?: return null
-        val receiver = descriptor.extensionReceiverParameter ?: return null
+        // The DECLARATION's receiver: a call's descriptor is substituted (`T := Leaf` on a
+        // `fun <T : Wide> T.bound()`), and the face was named from the type as declared.
+        val receiver = descriptor.original.extensionReceiverParameter ?: return null
         if (isLiteralReplaced(descriptor)) return null
         val base = receiverBaseNameOf(receiver.type) ?: return null
         val peers =
@@ -630,9 +632,48 @@ object KtoxAnalysis {
                 .filter { peer -> peer.extensionReceiverParameter?.type?.let { receiverBaseNameOf(it) } == base }
                 .distinctBy { it.original }
         return ExtensionEmission(
+            name = descriptor.name.asString(),
             receiverBase = base,
+            receiverClassifier = receiverClassifierNameOf(receiver.type) ?: base,
+            receiverPrefix = receiverPrefixOf(receiver.type, base),
             suffix = if (peers.size > 1) parameterSuffixOf(descriptor.original) else "",
         )
+    }
+
+    /**
+     * The simple name of the CLASSIFIER an extension's receiver type expands to — a typealias
+     * through its expansion, a type parameter through its upper bound — the base a language that
+     * names its free faces after the resolved type (JS) prefixes with. Null for a receiver that
+     * names no classifier.
+     */
+    private fun receiverClassifierNameOf(type: KotlinType): String? =
+        when (val classifier = type.constructor.declarationDescriptor) {
+            is ClassDescriptor -> classifier.name.takeUnless { it.isSpecial }?.asString()
+            is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor ->
+                classifier.upperBounds.firstOrNull()?.let { receiverClassifierNameOf(it) }
+            else -> null
+        }
+
+    /**
+     * The prefix the declaration side names a CLASS receiver's free face with
+     * ([KtCallableDeclaration.extensionFreeReceiverPrefix]): the receiver class's own `@NativeName`
+     * — a source class's or a compiled one's — else [base], the receiver as it was written. Null
+     * for a receiver the LANGUAGE names itself, a built-in scalar or collection type, whose prefix
+     * each emitter composes from [base] (lua's `string_`, JS's `String_N_ext_`).
+     */
+    private fun receiverPrefixOf(
+        type: KotlinType,
+        base: String,
+    ): String? {
+        if (base in KotlinMetadata.KOTLIN_BUILTIN_TYPES) return null
+        val classifier =
+            when (val declared = type.constructor.declarationDescriptor) {
+                is ClassDescriptor -> declared
+                is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor ->
+                    declared.upperBounds.firstOrNull()?.constructor?.declarationDescriptor as? ClassDescriptor
+                else -> null
+            }
+        return classifier?.let { nativeNameOf(it) } ?: base
     }
 
     /**
@@ -989,6 +1030,110 @@ object KtoxAnalysis {
     fun overridesAnyMember(function: org.jetbrains.kotlin.psi.KtNamedFunction): Boolean =
         KtoxTiming.count("KtoxAnalysis.overridesAnyMember") {
             overridesAnyMember(functionDescriptorOf(function) ?: return@count false)
+        }
+
+    /**
+     * Whether [function] is an OPERATOR by its descriptor — the keyword on its own declaration or
+     * on one it overrides (an override of `operator fun invoke` need not repeat the modifier). The
+     * class emitters write an operator's metamethod (lua's `__call`, `__add`) from this; the PSI
+     * keyword alone misses the inherited case. Null for a declaration the lowering synthesized or
+     * when analysis is unavailable.
+     */
+    fun isOperator(function: org.jetbrains.kotlin.psi.KtNamedFunction): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.isOperator") {
+            functionDescriptorOf(function)?.isOperator
+        }
+
+    /**
+     * The emitted names of every INTERFACE [cls] implements, transitively — through the interfaces'
+     * own supertypes and the superclass chain, source and classpath alike — for the membership
+     * list a runtime `is` check consults. A class's supertype closure is the frontend's; a
+     * source-only walk over the supertype list drops every classpath interface, and a class
+     * written to satisfy a library's `interface Hook` never satisfies the library's `x is Hook`.
+     * The runtime's own interfaces (`Comparable`, a JDK interface) contribute nothing: no
+     * transpiled `is` check names them. Null for a class the lowering synthesized or when analysis
+     * is unavailable.
+     */
+    fun implementedInterfaceNames(cls: KtClassOrObject): List<String>? =
+        KtoxTiming.count("KtoxAnalysis.implementedInterfaceNames") {
+            if (cls.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true) return@count null
+            val context = contextOf(cls) ?: return@count null
+            val descriptor =
+                try {
+                    context[BindingContext.CLASS, cls]
+                } catch (e: org.jetbrains.kotlin.resolve.lazy.NoDescriptorForDeclarationException) {
+                    null
+                } ?: return@count null
+            val names = LinkedHashSet<String>()
+            val seen = HashSet<ClassDescriptor>()
+            fun visit(owner: ClassDescriptor) {
+                for (supertype in owner.typeConstructor.supertypes) {
+                    val superClass = supertype.constructor.declarationDescriptor as? ClassDescriptor ?: continue
+                    if (!seen.add(superClass)) continue
+                    if (isRuntimeOwned(superClass, cls.project)) continue
+                    if (superClass.kind == ClassKind.INTERFACE) {
+                        names.add(nativeNameOf(superClass) ?: superClass.name.asString())
+                    }
+                    visit(superClass)
+                }
+            }
+            visit(descriptor)
+            names.toList()
+        }
+
+    /**
+     * Whether a BARE property read [ref] dispatches on the innermost `this` in scope at it — the
+     * receiver a `this.` respelling names — rather than an outer class's or an enclosing block's.
+     * Null when the frontend did not bind the read, or bound it to no implicit receiver.
+     */
+    fun bareReadBindsInnermostThis(ref: org.jetbrains.kotlin.psi.KtNameReferenceExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.bareReadBindsInnermostThis") {
+            val context = contextOf(ref) ?: return@count null
+            val resolved = ref.getResolvedCall(context) ?: return@count null
+            val receiver =
+                (resolved.dispatchReceiver ?: resolved.extensionReceiver)
+                    as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver ?: return@count null
+            val owner = thisOwnerDeclarationOf(receiver) ?: return@count null
+            owner === innermostThisOwnerOf(ref, context)
+        }
+
+    /**
+     * The accessor faces of the CLASSPATH program property [ref] reads or writes — see
+     * [BoundProperty] — or null when the reference is not one: a SOURCE declaration's (its own
+     * declaration is on the tree, the by-declaration route's), a top-level or extension property
+     * (each has a free face of its own), a member of a class the runtime owns or of an extern
+     * (definition-suppressed) face, an engine binding (`external`, or `@NativeName` on the
+     * property or an accessor — the classpath rename route reads those), or a reference the
+     * frontend did not bind.
+     *
+     * What the library's own emitter wrote for the property is a fact of its descriptor: an
+     * ACCESSOR for a getter with a body (a non-default getter) and for a delegated one (`by lazy`
+     * included); a FIELD for the rest. A write reads the setter the same way. An ABSTRACT
+     * property is neither here: whether its reads are accessor calls is the implementor rule's
+     * ([KtProperty.isAbstractMember] — an interface nobody in the program implements is a typed
+     * shape over foreign data, read as fields), a fact of the program and not of the descriptor,
+     * so it keeps the by-name route.
+     */
+    fun boundPropertyOf(ref: org.jetbrains.kotlin.psi.KtNameReferenceExpression): BoundProperty? =
+        KtoxTiming.count("KtoxAnalysis.boundPropertyOf") {
+            val context = contextOf(ref) ?: return@count null
+            val target =
+                context[BindingContext.REFERENCE_TARGET, ref] as? org.jetbrains.kotlin.descriptors.PropertyDescriptor
+                    ?: return@count null
+            if (sourceOf(target) != null) return@count null
+            if (target.extensionReceiverParameter != null) return@count null
+            val owner = target.containingDeclaration as? ClassDescriptor ?: return@count null
+            if (isRuntimeOwned(owner, ref.project) || isDefinitionSuppressedClass(owner)) return@count null
+            if (target.isExternal || nativeNameOf(target) != null) return@count null
+            val getter = target.getter
+            val setter = target.setter
+            if (getter?.let { nativeNameOf(it) } != null || setter?.let { nativeNameOf(it) } != null) return@count null
+            if (target.modality == org.jetbrains.kotlin.descriptors.Modality.ABSTRACT) return@count null
+            val capitalized = target.name.asString().replaceFirstChar { it.uppercaseChar() }
+            BoundProperty(
+                getter = if (target.isDelegated || getter?.isDefault == false) "get$capitalized" else null,
+                setter = if (target.isVar && (target.isDelegated || setter?.isDefault == false)) "set$capitalized" else null,
+            )
         }
 
     private fun overridesAnyMember(descriptor: CallableMemberDescriptor): Boolean =
@@ -1867,12 +2012,34 @@ data class MemberEmission(
  * The free face a TOP-LEVEL EXTENSION function emits under — see
  * [KtoxAnalysis.extensionEmissionOf]. Carried by every [ResolvedCallee] the frontend binds to
  * one, so a call to a classpath extension is routed by the same facts its declaration emitted
- * under: [receiverBase] is what the emitters prefix the name with, [suffix] the overload suffix
- * (`_Int`) it carries beside a same-named peer on the same receiver, empty for a lone one.
+ * under, with no dependence on a marker the library's source file carried: [name] is the Kotlin
+ * name the face is built on, [receiverBase] the receiver as it was written (a typealias as
+ * written — what lua prefixes with, and what tells a built-in receiver, whose prefix is each
+ * language's own), [receiverClassifier] the classifier it expands to (what JS prefixes with),
+ * [receiverPrefix] the class prefix the declaration side composed for a class receiver (the
+ * receiver class's `@NativeName`, else [receiverBase]; null for a built-in receiver), and
+ * [suffix] the overload suffix (`_Int`) it carries beside a same-named peer on the same
+ * receiver, empty for a lone one.
  */
 data class ExtensionEmission(
+    val name: String,
     val receiverBase: String,
+    val receiverClassifier: String,
+    val receiverPrefix: String?,
     val suffix: String,
+)
+
+/**
+ * The ACCESSOR faces of a CLASSPATH program property, from its descriptor — see
+ * [KtoxAnalysis.boundPropertyOf]: [getter] is the name a READ calls (`getLabel`) when the
+ * library emitted an accessor for it — a non-default getter or a delegate — and null when the
+ * read is the field; [setter] the same for a WRITE. Stamped on the selector a
+ * bare read is respelled onto ([KtoxLoweringPass.RESOLVED_PROPERTY]), since that node is
+ * synthesized and the binding cannot be asked of it.
+ */
+data class BoundProperty(
+    val getter: String?,
+    val setter: String?,
 )
 
 /**

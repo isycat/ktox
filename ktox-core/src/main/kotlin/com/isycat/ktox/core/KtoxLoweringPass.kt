@@ -124,6 +124,16 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.standardLibraryCallee")
 
         /**
+         * The accessor faces of the CLASSPATH program property a bare read or write was bound to
+         * ([KtoxAnalysis.boundPropertyOf]), carried onto the selector the lowering respells it on
+         * (`this.name`): that node is synthesized, so the binding cannot be asked of it, and the
+         * qualified-access resolution ([KtoxResolution.resolveMemberPropertyAccess]) reads the
+         * stamp where it reads the binding for a selector the source spelled.
+         */
+        val RESOLVED_PROPERTY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<BoundProperty> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.property")
+
+        /**
          * How this call reaches its IMPLICIT receiver ([KtoxAnalysis.implicitReceiverBindingOf]),
          * stamped in the same pre-pass as [RESOLVED_CALLEE] and for the same reason. The lowering
          * spells the receiver Kotlin chose — `this.` for a receiver lambda's or an extension's own,
@@ -2647,7 +2657,7 @@ class KtoxLoweringPass(
         // Scope-receiver leg first — Kotlin's innermost-receiver rule (#104).
         resolution.scopeFunctionReceiverFqnAt(ref, owner)?.let { receiverFqn ->
             if (resolution.receiverTypeDeclaresProperty(receiverFqn, name)) {
-                return ref.replace(factory.createExpression("this.$name")) as KtQualifiedExpression
+                return spellBareOnThis(ref, name) as KtQualifiedExpression
             }
         }
         // Extension-receiver leg — the WRITE twin of rewriteBareAccessorRead's extension leg
@@ -2656,7 +2666,7 @@ class KtoxLoweringPass(
         // GLOBAL write — silently in every dynamic VM, an undeclared identifier in C++.
         extensionReceiverFqnAt(ref)?.let { extFqn ->
             if (resolution.bareReadBindsExtensionReceiver(extFqn, name)) {
-                return ref.replace(factory.createExpression("this.$name")) as KtQualifiedExpression
+                return spellBareOnThis(ref, name) as KtQualifiedExpression
             }
         }
         // Classpath-inherited leg (#230), the write twin of rewriteBareAccessorRead's
@@ -2665,7 +2675,7 @@ class KtoxLoweringPass(
         if (owner != null && !sourceChainDeclaresProperty(owner, name)) {
             owner.fqName?.asString()?.let { ownerFqn ->
                 if (resolution.classpathInheritedSetter(ownerFqn, name)) {
-                    return ref.replace(factory.createExpression("this.$name")) as KtQualifiedExpression
+                    return spellBareOnThis(ref, name) as KtQualifiedExpression
                 }
             }
         }
@@ -3946,7 +3956,7 @@ class KtoxLoweringPass(
         // accessors (#104's read half).
         resolution.scopeFunctionReceiverFqnAt(ref, owner)?.let { receiverFqn ->
             if (resolution.receiverTypeDeclaresProperty(receiverFqn, name)) {
-                return ref.replace(factory.createExpression("this.$name"))
+                return spellBareOnThis(ref, name)
             }
         }
         // Kotlin's implicit `this` inside an EXTENSION body reaching a property of the extension
@@ -3957,7 +3967,7 @@ class KtoxLoweringPass(
         // below never saw the case at all.
         extensionReceiverFqnAt(ref)?.let { extFqn ->
             if (resolution.bareReadBindsExtensionReceiver(extFqn, name)) {
-                return ref.replace(factory.createExpression("this.$name"))
+                return spellBareOnThis(ref, name)
             }
         }
         if (owner == null) return null
@@ -3979,7 +3989,7 @@ class KtoxLoweringPass(
                         .firstOrNull()
                 }
         }
-        if (found) return ref.replace(factory.createExpression("this.$name"))
+        if (found) return spellBareOnThis(ref, name)
         // The source walk above sees only SOURCE supertypes; a GETTER accessor INHERITED from a
         // COMPILED supertype (e.g. dota-lua-types' `Buff.name` → `@NativeName("GetName")`) is
         // invisible to it, so a bare read leaked out as a nil Lua GLOBAL — the reason call sites
@@ -3989,7 +3999,7 @@ class KtoxLoweringPass(
         // would collide with the `return currentId++` increment path).
         owner.fqName?.asString()?.let { ownerFqn ->
             if (resolution.classpathInheritedGetter(ownerFqn, name)) {
-                return ref.replace(factory.createExpression("this.$name"))
+                return spellBareOnThis(ref, name)
             }
         }
         // Kotlin's implicit `this` reaching an EXTENSION PROPERTY declared on the owner's own type
@@ -3998,10 +4008,33 @@ class KtoxLoweringPass(
         // read uses, which emits the free getter; the bare form emitted a nil GLOBAL — silently,
         // and for ten pocket2 sites at once (#185).
         if (resolution.bareBindsOwnerExtension(owner, name, isCall = false, argCount = 0)) {
-            return ref.replace(factory.createExpression("this.$name"))
+            return spellBareOnThis(ref, name)
+        }
+        // A CLASSPATH program property the frontend bound the bare name to, read through the
+        // accessor its descriptor declares — a getter-backed member inherited from a compiled base
+        // — is spelled on the innermost `this` so the qualified read takes the accessor; the walks
+        // above see source supertypes and `@NativeName` accessors only, and leave it a nil global.
+        if (KtoxAnalysis.boundPropertyOf(ref)?.getter != null && KtoxAnalysis.bareReadBindsInnermostThis(ref) == true) {
+            return spellBareOnThis(ref, name)
         }
         enforceBareExtensionRead(ref, name, owner)
         return null
+    }
+
+    /**
+     * Spells a bare member read or write [ref] as `this.name`, carrying the frontend's binding of
+     * the ORIGINAL reference onto the selector the replacement holds ([RESOLVED_PROPERTY]): the
+     * new node is synthesized, outside the analyzed tree, and the qualified-access resolution
+     * reads the stamp where the binding is gone.
+     */
+    private fun spellBareOnThis(
+        ref: KtNameReferenceExpression,
+        name: String,
+    ): PsiElement {
+        val bound = KtoxAnalysis.boundPropertyOf(ref)
+        val replaced = ref.replace(factory.createExpression("this.$name"))
+        if (bound != null) (replaced as? KtQualifiedExpression)?.selectorExpression?.putUserData(RESOLVED_PROPERTY, bound)
+        return replaced
     }
 
     /**

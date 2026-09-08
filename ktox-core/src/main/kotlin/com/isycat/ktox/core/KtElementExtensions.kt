@@ -2980,6 +2980,30 @@ fun KtCallExpression.isStdlibEligibleCall(): Boolean {
 }
 
 /**
+ * True when the frontend bound this call — or named-infix operation — to the STANDARD LIBRARY's
+ * own function ([KtoxLoweringPass.STANDARD_LIBRARY_CALLEE]). A lowering that IS a stdlib function
+ * (`a.to(b)` as the Pair, `x.pow(y)` as `Math.pow`) applies to such a call and to nothing that
+ * merely shares the name: a program member called `to` or `pow` is the member. A positive fact
+ * only — an unanalyzed tree has no such binding, and no lowering stands in for the program's own
+ * declaration on a guess.
+ */
+fun KtElement.boundToStandardLibrary(): Boolean = getUserData(KtoxLoweringPass.STANDARD_LIBRARY_CALLEE) == true
+
+/**
+ * The free-face facts of a CLASSPATH extension the frontend bound this call — dotted, named
+ * infix, or bare through a local — to ([ExtensionEmission]), or null when it is not one: a call
+ * the frontend did not bind, one bound to a member, to a SOURCE extension (its free face is
+ * already on the tree, [KtoxLoweringPass.FREE_FUNCTION_CALL]) or to a `@NativeName` extension
+ * (the engine's member, its own route). Each emitter composes the name its declaration emitter
+ * composes from these — no marker on the library's source file admits or denies the route.
+ */
+fun KtElement.boundClasspathExtension(): ExtensionEmission? {
+    val callee = getUserData(KtoxLoweringPass.RESOLVED_CALLEE) ?: return null
+    if (!callee.isExtension || callee.declaration != null || callee.nativeName != null) return null
+    return callee.extensionEmission
+}
+
+/**
  * The SOURCE name of a NAMED-INFIX call's operation (`a heals b`), stamped by the lowering when it
  * renames the operation reference to the final native name. Null when unlowered or un-renamed —
  * the tree name IS the source name then.
