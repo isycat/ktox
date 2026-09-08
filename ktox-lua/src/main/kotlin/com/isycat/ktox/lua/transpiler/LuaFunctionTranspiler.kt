@@ -235,7 +235,17 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 }
             }
         } else {
-            // Standard top-level function
+            // Standard top-level function. Its name is the statement's own identifier, and lua's
+            // grammar spells `function <name>` only for a non-keyword — `function repeat(x)` is the
+            // load-time syntax error the whole file dies of — so a reserved-word name is refused
+            // here, as the local function's is.
+            if (kotlinName in LUA_KEYWORDS) {
+                throw KtoxUnsupportedException(
+                    "ktox: top-level function '$kotlinName' (${element.containingKtFile.name} line " +
+                        "${element.kotlinLine()}) is named with a Lua reserved word, which a " +
+                        "`function` statement cannot carry — rename it.",
+                )
+            }
             when (val body = element.bodyExpression) {
                 is KtBlockExpression -> {
                     writer.beginBlock("function $kotlinName($params)")

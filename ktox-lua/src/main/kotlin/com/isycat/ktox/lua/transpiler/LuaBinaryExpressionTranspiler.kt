@@ -705,6 +705,10 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val opText = e.operationReference.text
         if (!callee.isExtension) return luaMethodCall(left, opText, right)
         if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) return "$opText($left, $right)"
+        // A CLASSPATH extension's face is its descriptor's, whatever the maps below hold for the
+        // name: left to them, a marker-free library's infix is the bare source name
+        // (`says(wisp, "hello")`), a nil global.
+        luaTranspiler?.classpathExtensionFace(e)?.let { return "$it($left, $right)" }
         val sourceOp = e.sourceCalleeName() ?: opText
         val suffix = e.getUserData(KtoxLoweringPass.CALL_EXTENSION_OVERLOAD_SUFFIX).orEmpty()
         luaTranspiler?.primitiveExtensionFunctions?.get(sourceOp)?.let { return "$it$suffix($left, $right)" }

@@ -14,8 +14,9 @@ import com.isycat.ktox.lua.Lua
  *
  * The library's own emitted source is produced from this same file by the test, so the two
  * sides of the contract come from one declaration. `@KtoxLibrarySource` is the marker a
- * published ktox library carries — the jar bundles its transpiled output — and what admits
- * the file's top-level extensions into the consumer's call-site routing.
+ * published ktox library carries — the jar bundles its transpiled output; a consumer routes
+ * the file's extensions by their descriptors, marker or no marker (`overloadlib2` is the
+ * marker-free twin).
  */
 class Choice(
     val text: String,

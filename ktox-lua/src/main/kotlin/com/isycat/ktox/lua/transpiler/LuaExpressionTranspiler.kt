@@ -16,7 +16,10 @@ import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtSymbolResolver
 import com.isycat.ktox.core.KtoxResolution
+import com.isycat.ktox.core.boundClasspathExtension
+import com.isycat.ktox.core.boundToStandardLibrary
 import com.isycat.ktox.core.isBooleanResultCall
+import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
@@ -724,7 +727,11 @@ class LuaExpressionTranspiler(
             if (arg.getSpreadElement() != null) {
                 flush()
                 parts += transpileExpression(argExpression, context)
-            } else if (argExpression is KtBinaryExpression && argExpression.operationReference.text == "to") {
+            } else if (argExpression is KtBinaryExpression && argExpression.operationReference.text == "to" &&
+                argExpression.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isProgramDeclaration != true
+            ) {
+                // The standard library's `to` builds the pair in place; a program's own infix
+                // `to` is that call, rendered as the expression it is.
                 plain += "{${transpileExpression(argExpression.left, context)}, " +
                     "${transpileExpression(argExpression.right, context)}}"
             } else {
@@ -2568,7 +2575,10 @@ class LuaExpressionTranspiler(
     ): String {
         val declaration = e.objectDeclaration
         val base = LuaClassTranspiler.superConstructorCall(declaration, luaContext)
-        val interfaces = declaration.implementedSourceInterfaceNames { resolveSourceSymbols(it) }
+        // The frontend's supertype closure — a classpath interface as much as a source one.
+        val interfaces =
+            KtoxAnalysis.implementedInterfaceNames(declaration)
+                ?: declaration.implementedSourceInterfaceNames { resolveSourceSymbols(it) }
         val inner = writer.createInnerWriter().also { it.indent() }
         // The object's OWN declaration is the scope its members resolve in — see
         // [objectMemberFunction].
@@ -3016,8 +3026,10 @@ class LuaExpressionTranspiler(
                     return "($op$receiver)"
                 }
 
-                // Kotlin Pair constructor: a.to(b) → {a, b}
-                if (nativeName == "to") {
+                // Kotlin Pair constructor: a.to(b) → {a, b}. The standard library's own `to`, by the
+                // frontend's binding — a program member named `to` is the member (`e:to(3)`), which
+                // keyed on the name alone this would build a table of.
+                if (nativeName == "to" && selector.boundToStandardLibrary()) {
                     val args = transpileArgs(selector, context)
                     return "{$receiver, $args}"
                 }
@@ -3340,6 +3352,12 @@ class LuaExpressionTranspiler(
         // The frontend already picked (#210's lua half): a MEMBER call never routes to a same-named
         // extension's free face, whatever the receiver's spelling can or cannot say about its type.
         if (selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension == false) return null
+        // A CLASSPATH extension the frontend bound is its descriptor's free face — the receiver
+        // prefix the library emitted under, the name, the overload suffix — whatever the by-name
+        // maps below hold for the name. Those maps admit what the loader's scan lists, not what
+        // the frontend bound; a marker-free library's call left to them dispatches a method the
+        // receiver never carried (`wisp:says(...)`), a nil method.
+        classpathExtensionFace(selector)?.let { return it }
         primitiveExtensionFunctions[funcName]?.let { extLuaName ->
             if (!receiverMemberShadowsExtension(qualified.receiverExpression, funcName) &&
                 classLiteralGatePasses(funcName, selector)
@@ -3364,6 +3382,38 @@ class LuaExpressionTranspiler(
         receiver: String,
         args: String,
     ): String = if (args.isEmpty()) "$name($receiver)" else "$name($receiver, $args)"
+
+    /**
+     * The lua free face of a CLASSPATH extension the frontend bound [site] to
+     * ([boundClasspathExtension]), composed as the library's declaration emitter composed it:
+     * this language's own prefix for a built-in receiver (`string_`), the receiver class's prefix
+     * else, then the Kotlin name and the overload suffix. Null when the call is not one, or when
+     * the receiver names no prefix.
+     */
+    internal fun classpathExtensionFace(site: KtElement): String? {
+        val emission = site.boundClasspathExtension() ?: return null
+        val prefix = LuaFileTranspiler.luaExtensionPrefix(emission.receiverBase) ?: emission.receiverPrefix ?: return null
+        return prefix + "_" + emission.name + emission.suffix
+    }
+
+    /**
+     * The lua free face of an EXTENSION the frontend bound [site] to, source or classpath: a
+     * SOURCE declaration's is composed as its declaration emitter composes it
+     * ([KtoxResolution.extensionFreeNameOf], this language's own prefix for a built-in receiver);
+     * a CLASSPATH declaration's is [classpathExtensionFace]. Null for a call that is not an
+     * extension's, or a `@NativeName` extension, which is the engine's member.
+     */
+    internal fun boundExtensionFreeFace(site: KtElement): String? {
+        val callee = site.getUserData(KtoxLoweringPass.RESOLVED_CALLEE) ?: return null
+        if (!callee.isExtension || callee.nativeName != null) return null
+        val declaration = callee.declaration ?: return classpathExtensionFace(site)
+        val resolution = fileTranspiler?.resolution ?: return null
+        resolution
+            .extensionFreeNameOf(declaration) { simple -> resolveSourceSymbol(simple) as? org.jetbrains.kotlin.psi.KtClassOrObject }
+            ?.let { return it }
+        val prefix = LuaFileTranspiler.luaExtensionPrefix(declaration.receiverTypeReference?.text ?: return null) ?: return null
+        return prefix + "_" + declaration.name + resolution.extensionOverloadSuffix(declaration)
+    }
 
     /**
      * Language-specific fallback for safe dot-qualified expressions.
@@ -3422,8 +3472,9 @@ class LuaExpressionTranspiler(
                     val call = "ktox_math.$mathOp($receiver, ${transpileArgs(selector, context)})"
                     return "$receiver ~= nil and $call or nil"
                 }
-                // Kotlin Pair constructor: a?.to(b) → a ~= nil and {a, b} or nil
-                if (funcName == "to" && selector.isStdlibEligibleCall()) {
+                // Kotlin Pair constructor: a?.to(b) → a ~= nil and {a, b} or nil — the standard
+                // library's own `to`, by the frontend's binding, as on the plain-dot path.
+                if (funcName == "to" && selector.boundToStandardLibrary()) {
                     val args = transpileArgs(selector, context)
                     return "$receiver ~= nil and {$receiver, $args} or nil"
                 }
@@ -3891,7 +3942,8 @@ class LuaExpressionTranspiler(
                     e.valueArguments.joinToString(", ") { arg ->
                         val argExpression = arg.getArgumentExpression()
                         if (argExpression is KtBinaryExpression &&
-                            argExpression.operationReference.text == "to"
+                            argExpression.operationReference.text == "to" &&
+                            argExpression.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isProgramDeclaration != true
                         ) {
                             "{${transpileExpression(argExpression.left, context)}, " +
                                 "${transpileExpression(argExpression.right, context)}}"
@@ -3920,6 +3972,14 @@ class LuaExpressionTranspiler(
             return "ktox_require_that($args)"
         }
 
+        // A call THROUGH A LOCAL the frontend bound to an EXTENSION `operator fun invoke`
+        // ([KtoxLoweringPass.LOCAL_INVOKE]) is the extension's free face, receiver first —
+        // `Voice2_invoke(v, 4)`, the name its declaration emitted under. The by-type overload
+        // lookup below answers `v:invoke(4)`, a method no receiver carries, and a jar-declared
+        // invoke would reach the plain `v(4)`: a call on a table with no `__call`.
+        if (calleeRef != null && e.isLocalInvokeCall()) {
+            boundExtensionFreeFace(e)?.let { return freeExtensionCall(it, resolvedCallee, args) }
+        }
         val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, resolvedCallee, e.calleeExpression)
         if (invokeOverload != null) return "$resolvedCallee:invoke($args)"
 

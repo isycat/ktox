@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.fieldBackedAbstractProperties
 import com.isycat.ktox.core.implementedSourceInterfaceNames
@@ -7,8 +8,9 @@ import com.isycat.ktox.core.unprovidedInterfaceDefaults
 import org.jetbrains.kotlin.psi.*
 
 /**
- * Records the SOURCE interfaces [cls] implements on its emitted table, so `x is SomeInterface`
- * has something to match at runtime.
+ * Records the interfaces [cls] implements on its emitted table, so `x is SomeInterface` has
+ * something to match at runtime — the frontend's supertype closure, a classpath library's
+ * interface as much as a source one; the source-only walk answers for a class it did not analyze.
  *
  * A lua class table carries one base link; an interface contributes nothing to it, so before this
  * every marker-interface `is` check was unconditionally false (#175). Names, not table references:
@@ -20,7 +22,9 @@ fun emitInterfaceMembership(
     name: String,
     context: TranspilerContext,
 ) {
-    val interfaces = cls.implementedSourceInterfaceNames { context.expressionTranspiler.resolveSourceSymbols(it) }
+    val interfaces =
+        KtoxAnalysis.implementedInterfaceNames(cls)
+            ?: cls.implementedSourceInterfaceNames { context.expressionTranspiler.resolveSourceSymbols(it) }
     if (interfaces.isEmpty()) return
     context.writer.line("$name.__ktox_interfaces = {${interfaces.joinToString(", ") { "\"$it\"" }}}")
 }

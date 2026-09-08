@@ -3,6 +3,7 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KtArgumentReorderer
+import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.enumEntryArgument
 import com.isycat.ktox.core.PropertyAccessInfo
@@ -400,9 +401,13 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
+        // Operator-ness is the descriptor's — the keyword on the declaration or on one it
+        // overrides: an override of an interface's `operator fun invoke` need not repeat the
+        // modifier, and keyed on the keyword alone it gets no `__call`. The keyword answers only
+        // for a declaration the frontend did not analyze.
         val funcs =
             cls.body?.declarations?.filterIsInstance<KtNamedFunction>()?.filter { func ->
-                func.hasModifier(KtTokens.OPERATOR_KEYWORD) ||
+                (KtoxAnalysis.isOperator(func) ?: func.hasModifier(KtTokens.OPERATOR_KEYWORD)) ||
                     (
                         func.hasModifier(KtTokens.OVERRIDE_KEYWORD) &&
                             (
