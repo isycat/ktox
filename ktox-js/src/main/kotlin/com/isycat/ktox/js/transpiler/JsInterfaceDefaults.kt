@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.fieldBackedAbstractProperties
 import com.isycat.ktox.core.implementedSourceInterfaceNames
@@ -111,8 +112,11 @@ fun emitInterfaceMembership(
     context: TranspilerContext,
 ) {
     val writer = context.writer as? JsWriter ?: return
+    // The frontend's supertype closure — a classpath library's interface as much as a source one;
+    // the source-only walk answers for a class it did not analyze.
     val interfaces =
-        cls.implementedSourceInterfaceNames { context.expressionTranspiler.resolveSourceSymbols(it) }
+        KtoxAnalysis.implementedInterfaceNames(cls)
+            ?: cls.implementedSourceInterfaceNames { context.expressionTranspiler.resolveSourceSymbols(it) }
     if (interfaces.isEmpty()) return
     writer.line("$name.__ktox_interfaces = [${interfaces.joinToString(", ") { "\"$it\"" }}];")
 }

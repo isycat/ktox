@@ -38,6 +38,8 @@ import com.isycat.ktox.core.suppliesStdlibParameter
 import com.isycat.ktox.core.implementedSourceInterfaceNames
 import com.isycat.ktox.core.inheritsAnything
 import com.isycat.ktox.core.isDefinitionSuppressed
+import com.isycat.ktox.core.boundClasspathExtension
+import com.isycat.ktox.core.boundToStandardLibrary
 import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
@@ -1252,8 +1254,11 @@ class JsExpressionTranspiler(
             defaultsWriter.toString().trim().removeSuffix(",").takeIf { it.isNotEmpty() }?.let { members.add(it) }
             // Its own list, not a static beside it: an object literal's constructor is the plain
             // Object every other literal shares, so a static there would answer for all of them
-            // (#176). The list is the full closure, so carrying it here shadows nothing.
-            val interfaces = declaration.implementedSourceInterfaceNames { resolveSourceSymbols(it) }
+            // (#176). The list is the full closure — the frontend's, a classpath interface as
+            // much as a source one — so carrying it here shadows nothing.
+            val interfaces =
+                KtoxAnalysis.implementedInterfaceNames(declaration)
+                    ?: declaration.implementedSourceInterfaceNames { resolveSourceSymbols(it) }
             if (interfaces.isNotEmpty()) {
                 members.add("__ktox_interfaces: [${interfaces.joinToString(", ") { "\"$it\"" }}]")
             }
@@ -1820,6 +1825,17 @@ class JsExpressionTranspiler(
     }
 
     /**
+     * The scoped free face of a CLASSPATH extension the frontend bound [site] to
+     * ([boundClasspathExtension]), composed as the library's declaration emitter composed it: the
+     * receiver's resolved classifier, the Kotlin name, the overload suffix. Null when the call is
+     * not one.
+     */
+    internal fun classpathExtensionFace(site: KtElement): String? {
+        val emission = site.boundClasspathExtension() ?: return null
+        return JsFileTranspiler.scopedExtensionFunctionName(emission.receiverClassifier, emission.name) + emission.suffix
+    }
+
+    /**
      * A named infix the frontend bound to a user function ([KtoxLoweringPass.RESOLVED_CALLEE]),
      * rendered as that call: a MEMBER as the method call, an EXTENSION as the scoped free
      * function its declaration emitted ([extensionCallName]). Null when nothing is stamped (a
@@ -1833,6 +1849,10 @@ class JsExpressionTranspiler(
         val callee = e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE) ?: return null
         val opText = e.operationReference.text
         if (!callee.isExtension) return "$left.$opText($right)"
+        // A CLASSPATH extension's face is its descriptor's, whatever the maps hold for the name:
+        // left to them, a marker-free library's infix is emitted verbatim (`wisp says "hello"`), a
+        // syntax error.
+        classpathExtensionFace(e)?.let { return "$it($left, $right)" }
         val source = e.sourceCalleeName() ?: opText
         val base = e.getUserData(KtoxLoweringPass.CALL_EXTENSION_RECEIVER_BASE) ?: callee.receiverFqn?.substringAfterLast('.')
         val suffix = e.getUserData(KtoxLoweringPass.CALL_EXTENSION_OVERLOAD_SUFFIX).orEmpty()
@@ -1868,9 +1888,14 @@ class JsExpressionTranspiler(
         }
         // The maps below are keyed by NAME, so ANY extension of that name in the module claims the
         // call — including one the compiler never resolved to. A class member sitting beside a
-        // same-named extension was routed into the extension's free face, receiver and all (#210).
-        // The frontend already picked; when it says MEMBER, this rendering does not apply.
+        // same-named extension was routed into the extension's free face, receiver and all (#210),
+        // and a call bound to the STANDARD LIBRARY's own `let { }`/`also { }` — no program callee,
+        // a stamp — is a claim for a same-named program extension on the receiver's type. The
+        // frontend already picked; when it says MEMBER or the stdlib's, this rendering does not
+        // apply, and a CLASSPATH extension is its descriptor's face.
+        if (selector.boundToStandardLibrary()) return null
         if (selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension == false) return null
+        classpathExtensionFace(selector)?.let { return freeCall(it) }
         // The overload core chose among same-receiver declarations rides as a suffix, exactly as
         // the declaration emitted it (a primitive receiver's prefix is this emitter's own).
         fileTranspiler.extensionFunctions[funcName]?.let { return freeCall(it + overloadSuffix(selector)) }
@@ -2145,9 +2170,11 @@ class JsExpressionTranspiler(
         receiverExpr: KtExpression? = null,
         charSequenceExploded: Boolean = false,
     ): String {
-        // kotlin.math receiver EXTENSIONS (import-gated, parity with ktox-lua's
-        // extFnMappings): x.pow(y) -> Math.pow(x, y), x.roundToInt() -> Math.round(x).
-        if (fileTranspiler.usesKotlinMath) {
+        // kotlin.math receiver EXTENSIONS: x.pow(y) -> Math.pow(x, y), x.roundToInt() -> Math.round(x)
+        // — for a call the frontend bound to the standard library's function. Keyed on the file's
+        // `kotlin.math` import and the callee's name, a program member named `pow` becomes
+        // `Math.pow(v, 2)` the moment the file imports any math function.
+        if (call.boundToStandardLibrary()) {
             when (funcName) {
                 "pow" ->
                     call.valueArguments.firstOrNull()?.getArgumentExpression()?.let { exp ->
