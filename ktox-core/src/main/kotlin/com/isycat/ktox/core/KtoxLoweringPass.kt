@@ -2326,13 +2326,21 @@ class KtoxLoweringPass(
         // key their extension routing on the KOTLIN name anyway (#213).
         if (e.getUserData(REFERENCE_EXTENSION_RECEIVER) != null) return
         val source = e.callableReference.getReferencedName()
-        // The frontend's member first, on every spelling: a reference expands to a call of the
-        // member's emitted name (`function(...) return v:f_Int(...) end`), and a bare `::f` binds
-        // the implicit receiver the same way `v::f` binds its explicit one.
+        // The frontend's callee first, on every spelling: a reference to a bound MEMBER expands to
+        // a call of the member's emitted name (`function(...) return v:f_Int(...) end`), and a
+        // bare `::f` binds the implicit receiver the same way `v::f` binds its explicit one; a
+        // bound top-level or local function keeps its own name. The receiver-scoped by-name
+        // lookup serves a reference the frontend did not bind, or bound to the runtime's own.
+        val callee = e.getUserData(RESOLVED_CALLEE)
         val final =
-            frontendMemberName(e.getUserData(RESOLVED_CALLEE))
-                ?: e.receiverExpression?.let { receiver -> resolution.resolveCallNativeName(source, receiver, null, owner) }
-                ?: return
+            when {
+                callee?.isBoundMember == true -> callee.memberEmission?.name
+                callee?.isProgramDeclaration == true -> null
+                else ->
+                    e.receiverExpression?.let { receiver ->
+                        resolution.resolveCallNativeName(source, receiver, null, owner)
+                    }
+            } ?: return
         if (final == source) return
         // Accessor/call-form results (`GetX()`) can't be a reference's identifier leaf.
         if (final.any { it == '.' || it == '(' || it == ')' }) return
@@ -2967,8 +2975,17 @@ class KtoxLoweringPass(
         owner: KtClassOrObject?,
     ) {
         if (source !in SCOPE_FUNCTIONS) return
-        val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
-        if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
+        // A program declaration of the name the frontend bound — a member `let`, an extension
+        // `apply` of the program's own — is that declaration; the standard library's scope
+        // function is claimed only where the frontend bound the call there, or bound nothing.
+        if (boundToProgramDeclaration(call)) return
+        // A site the frontend bound to the standard library's own function IS the scope function,
+        // whatever same-named member the receiver's type declares (`Plain().also { }` beside a
+        // `fun also(x: Int)`); the by-name claim decides for a call it did not bind.
+        if (call.getUserData(STANDARD_LIBRARY_CALLEE) != true) {
+            val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
+            if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
+        }
         rejectNonLocalReturn(call, source)
         call.putUserData(SCOPE_FUNCTION, source)
     }
@@ -3074,7 +3091,11 @@ class KtoxLoweringPass(
         source: String,
         owner: KtClassOrObject?,
     ) {
-        val fixed = KotlinMetadata.STDLIB_FIXED_RETURN_TYPES[source]
+        // The fixed-return table is keyed on the NAME and answers only for a call the frontend did
+        // not bind to a program declaration: a program member of the stdlib's name
+        // (`isEmpty(): String`) has the type its own descriptor gives it.
+        val fixed =
+            KotlinMetadata.STDLIB_FIXED_RETURN_TYPES[source]?.takeUnless { boundToProgramDeclaration(call) }
         val resultType =
             if (fixed != null && resolution.resolveSymbolForReceiver(source, null) == null) {
                 fixed
@@ -3097,6 +3118,10 @@ class KtoxLoweringPass(
         owner: KtClassOrObject?,
     ) {
         if (source !in STDLIB_CALL_NAMES) return
+        // A call the frontend bound to a program declaration is that declaration's, whatever
+        // stdlib name it carries; the classification by name serves a call it did not bind, or
+        // bound to the standard library's own function.
+        if (boundToProgramDeclaration(call)) return
         // `componentN()` written OUT — what an author reaches for mid-chain, where destructuring is
         // unavailable — is the same fork [rewriteComponentNDestructuredLambda] decides: a tuple/entry
         // receiver reads POSITIONALLY, and a class the program declares carries the method. Only the
@@ -3143,7 +3168,14 @@ class KtoxLoweringPass(
             markStdlibEligible(call, source, receiverExpr)
             return
         }
-        if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
+        // A site the frontend bound to the standard library's own function is the lowering's,
+        // whatever same-named member or extension the program declares elsewhere; the by-name
+        // claim decides for a call it did not bind.
+        if (call.getUserData(STANDARD_LIBRARY_CALLEE) != true &&
+            claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))
+        ) {
+            return
+        }
         markStdlibEligible(call, source, receiverExpr)
     }
 
@@ -3518,20 +3550,13 @@ class KtoxLoweringPass(
     }
 
     /**
-     * The emitted name of the MEMBER the frontend bound a call to, when the by-name route cannot
-     * be trusted with it: the member's Kotlin name is shared in its slot space (a by-name pick
-     * took whichever same-named member the index yielded, or the argument matcher liked, and
-     * shipped THAT sibling's `@NativeName`), or the member emits under another name than its
-     * Kotlin one. Null for every other call, which keeps its name-keyed route.
-     *
-     * Read ahead of [KtoxResolution.resolveCallNativeName] on every call face — dotted, bare,
-     * named infix and callable reference. The name is the descriptor's ([MemberEmission]), the
-     * same the declaration emits under, for a source callee and a classpath one alike.
+     * Whether the frontend bound [call] to a declaration the program emits or binds — see
+     * [ResolvedCallee.isProgramDeclaration]. The guard every by-name pass stands behind: such a
+     * call is named and routed by its descriptor, and the pass serves only a call the frontend
+     * did not bind, or bound to the runtime's own.
      */
-    private fun frontendMemberName(callee: ResolvedCallee?): String? {
-        val emission = callee?.takeIf { !it.isExtension }?.memberEmission ?: return null
-        return emission.name.takeIf { emission.routesByFrontend }
-    }
+    private fun boundToProgramDeclaration(call: KtCallExpression): Boolean =
+        call.getUserData(RESOLVED_CALLEE)?.isProgramDeclaration == true
 
     /**
      * Stamps an extension declaration (function OR property) with the prefix its FREE face is named
@@ -3606,10 +3631,17 @@ class KtoxLoweringPass(
         val opRef = e.operationReference
         if (opRef.operationSignTokenType != null) return // real operator token, not a named infix
         val source = opRef.getReferencedName()
+        val callee = e.getUserData(RESOLVED_CALLEE)
+        // A bound PROGRAM callee is named by its descriptor: a member's emission, an extension's
+        // own `@NativeName` (its free face is [rewriteAmbiguousInfixCall]'s). The by-name
+        // resolution serves a call the frontend did not bind, or bound to the runtime's own
+        // (`a shl b`, whose operator the emitters render).
         val final =
-            frontendMemberName(e.getUserData(RESOLVED_CALLEE))
-                ?: resolution.resolveCallNativeName(source, e.left, null, owner)
-                ?: return
+            when {
+                callee?.isBoundMember == true -> callee.memberEmission?.name
+                callee?.isProgramDeclaration == true -> callee.nativeName
+                else -> resolution.resolveCallNativeName(source, e.left, null, owner)
+            } ?: return
         if (final == source) return
         if (final.any { it == '.' || it == '(' || it == ')' }) return
         if (!isCleanIdentifier(final)) return
@@ -3633,19 +3665,21 @@ class KtoxLoweringPass(
         if (opRef.operationSignTokenType != null) return
         val callee = e.getUserData(RESOLVED_CALLEE) ?: return
         if (!callee.isExtension) return
-        val left = e.left ?: return
         val source = e.getUserData(SOURCE_CALLEE_NAME) ?: opRef.getReferencedName()
-        if (resolution.extensionCandidates(source).size < 2) return
-        // The frontend's own declaration first; the by-type arbitration only where the callee is
-        // not source (a jar extension), whose shape the frontend still described.
-        val target =
-            callee.declaration?.takeIf { it.receiverTypeReference != null && it.parent is KtFile }
-                ?: resolution.extensionCallTarget(
-                    source,
-                    resolution.getReceiverFqn(left, owner) ?: callee.receiverFqn,
-                    listOf(e.right?.let { resolution.expressionTypeFqn(it, owner) }),
-                )
-                ?: return
+        // The frontend's own declaration, when it is a top-level SOURCE extension; a classpath
+        // extension's free face is its descriptor's ([ExtensionEmission]), stamped for the
+        // emitters to compose — the receiver base they prefix and the overload suffix they append.
+        // The by-type arbitration over the declarations of the name answered for a bound classpath
+        // callee before, and only where the SOURCE set held two of the name: `v chooses "Okay"`
+        // on a jar overload set reached `PlayerVoice_chooses(v, ...)`, the unsuffixed name nobody
+        // emits. An unbound infix (no callee) has nothing to arbitrate here.
+        val target = callee.declaration?.takeIf { it.receiverTypeReference != null && it.parent is KtFile }
+        if (target == null) {
+            val emission = callee.extensionEmission ?: return
+            if (emission.suffix.isNotEmpty()) e.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, emission.suffix)
+            e.putUserData(CALL_EXTENSION_RECEIVER_BASE, emission.receiverBase)
+            return
+        }
         val suffix = resolution.extensionOverloadSuffix(target)
         if (suffix.isNotEmpty()) e.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, suffix)
         target.extensionReceiverBaseName()?.let { e.putUserData(CALL_EXTENSION_RECEIVER_BASE, it) }
@@ -3673,6 +3707,11 @@ class KtoxLoweringPass(
         owner: KtClassOrObject?,
     ) {
         if (source !in STDLIB_BARE_NAMES) return
+        // A call the frontend bound to a program declaration — a top-level `max`, a local's
+        // `invoke` reached through a value named `run` — is that declaration's; the
+        // classification by name serves a call it did not bind, or bound to the standard
+        // library's own function.
+        if (boundToProgramDeclaration(call)) return
         // A site the frontend bound to the standard library's own function is not claimed by
         // whatever the by-name resolver turns up for the name — the compiled `kotlin.math`
         // declaration an explicit import reaches, a member of the name the class declares: the
@@ -4027,6 +4066,10 @@ class KtoxLoweringPass(
         source: String,
     ) {
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
+        // A call through a local the frontend bound to a program declaration's `invoke` is
+        // stamped from the binding itself ([rewriteBareCallee]); the by-name test serves a call
+        // it did not bind, or bound to a function type's own `invoke`.
+        if (boundToProgramDeclaration(call)) return
         if (resolution.resolveSymbolForReceiver(source, null) != null) return
         // Only an INVOKABLE local is a local invoke — a non-function-typed local doesn't
         // claim a call (Kotlin resolves past it to the imported/stdlib function).
@@ -4288,6 +4331,25 @@ class KtoxLoweringPass(
                 if (binding?.owner != null && callee != null) refuseUnspelledReceiver(call, source, binding)
                 qualifyBareCallByName(call, source, owner)?.let { return it }
             }
+        }
+        // A call THROUGH A VALUE the frontend bound to a program declaration's `invoke` — a
+        // local's or a parameter's class with `operator fun invoke`, an extension `invoke` on its
+        // type, an engine-bound property typed by an extern face — is the value's call and
+        // nothing else: the value's own name (a property's read is spelled out in the pre-pass
+        // when the invoke is a member call; an engine binding's is its `@NativeName`, the global
+        // the value IS) and the invoke's route ([OPERATOR_INVOKE_CALL], the extension's free
+        // face, the engine's plain call). None of the by-name passes below serve it — each
+        // decides by what else in scope shares the VALUE's name: a member import took `d(3)`
+        // (`Reg.d(3)` ran the import's body), an extern binding renamed it (`EngineThing(4)`),
+        // the stdlib classification claimed a local named `run`. An EXTENSION `invoke` through a
+        // local is stamped [LOCAL_INVOKE]: the emitters render it as the extension's face on the
+        // local's type; a member `invoke` rides [OPERATOR_INVOKE_CALL], and the engine's callable
+        // is the plain call.
+        if (throughValue && callee?.isProgramDeclaration == true) {
+            val valueBinding = checkNotNull(binding)
+            if (valueBinding.valueIsLocal && callee.isExtension) call.putUserData(LOCAL_INVOKE, true)
+            valueBinding.valueNativeName?.let { renameBoundCallee(call, calleeRef, source, it) }
+            return null
         }
         classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
         classifyExternalDataConstruction(call, source)
@@ -4680,6 +4742,10 @@ class KtoxLoweringPass(
         source: String,
         owner: KtClassOrObject?,
     ): String? {
+        // A call the frontend bound to a program declaration — an inherited member, a value's
+        // `invoke` — is never the import's; the walk over the file's imports serves a call it
+        // did not bind.
+        if (boundToProgramDeclaration(call)) return null
         if (owner
                 ?.body
                 ?.declarations
@@ -5296,6 +5362,9 @@ class KtoxLoweringPass(
         source: String,
         owner: KtClassOrObject?,
     ) {
+        // A call the frontend bound to a program declaration is named by its descriptor and has
+        // no rename to lose; the reflected surface walks serve a call it did not bind.
+        if (boundToProgramDeclaration(call)) return
         if (localCallableShadows(call, source)) return
         enforceBareSourceExternCall(call, source)
         if (owner == null) return
@@ -5346,6 +5415,9 @@ class KtoxLoweringPass(
         e: KtQualifiedExpression,
         owner: KtClassOrObject?,
     ) {
+        // A call the frontend bound to a program declaration is named by its descriptor and has
+        // no rename to lose; the reflected surface walk serves a call it did not bind.
+        if (boundToProgramDeclaration(call)) return
         val receiverFqn =
             resolution.getReceiverFqn(e.receiverExpression, owner)
                 ?: return enforceUntypedReceiverCall(source, e)
@@ -5507,25 +5579,40 @@ class KtoxLoweringPass(
         source: String,
         owner: KtClassOrObject?,
     ): Boolean {
-        // NOT `?: return false`: overloads that share ONE receiver type are chosen by their
-        // ARGUMENTS, and an unattributable receiver (a safe-call temp, a lambda parameter) takes
-        // nothing away from that. Bailing here left the call renamed to the UNSUFFIXED free name —
-        // a global no declaration ever emits.
-        val receiverFqn = resolution.getReceiverFqn(e.receiverExpression, owner)
-        val argTypeFqns = resolution.argumentTypeFqns(call.valueArguments, owner)
         val callee = call.getUserData(RESOLVED_CALLEE)
-        // The frontend's own declaration first; the by-type arbitration where the callee is not
-        // source (a jar extension) or the oracle was silent.
+        // A callee the frontend bound to anything but an extension — a member beside a same-named
+        // extension, a runtime-owned member — takes no extension face, whatever the by-type
+        // arbitration would pick among the declarations of the name.
+        if (callee != null && !callee.isExtension) return false
         val target =
-            callee?.declaration?.takeIf { it.receiverTypeReference != null && it.parent is KtFile }
-                ?: resolution.extensionCallTarget(source, receiverFqn, argTypeFqns)
+            if (callee != null) {
+                // The frontend's own declaration, when it is a top-level SOURCE extension; a
+                // classpath one has no declaration here and takes its descriptor's emission
+                // below. The by-type arbitration over every declaration of the name answered for
+                // a bound classpath callee before — and picked among the SOURCE set, an unrelated
+                // same-named extension included, with no suffix: `QuestModule_decorate(m, 1)`, a
+                // name nobody emits.
+                callee.declaration?.takeIf { it.receiverTypeReference != null && it.parent is KtFile }
+            } else {
+                // No binding (an un-analyzed tree): the by-type arbitration among the program's
+                // top-level extensions of the name. NOT `?: return false` on the receiver:
+                // overloads that share ONE receiver type are chosen by their ARGUMENTS, and an
+                // unattributable receiver (a safe-call temp, a lambda parameter) takes nothing away
+                // from that. Bailing here left the call renamed to the UNSUFFIXED free name — a
+                // global no declaration ever emits.
+                resolution.extensionCallTarget(
+                    source,
+                    resolution.getReceiverFqn(e.receiverExpression, owner),
+                    resolution.argumentTypeFqns(call.valueArguments, owner),
+                )
+            }
         if (target == null) {
             // A CLASSPATH extension the frontend bound: its free face is its descriptor's
             // ([ExtensionEmission]) — the receiver base and the overload suffix its declaration
             // emitted under. The emitters route the name through their jar-extension maps and
             // append the stamped suffix, exactly as they do for a source overload; without the
             // stamp an overload set on one receiver reached the unsuffixed name nobody emits.
-            val emission = callee?.takeIf { it.isExtension }?.extensionEmission ?: return false
+            val emission = callee?.extensionEmission ?: return false
             if (emission.suffix.isNotEmpty()) call.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, emission.suffix)
             call.putUserData(CALL_EXTENSION_RECEIVER_BASE, emission.receiverBase)
             return false
@@ -5628,35 +5715,54 @@ class KtoxLoweringPass(
         if (rewriteExternSubInterfaceBoundCall(e, call, calleeRef, source, owner)) return
         if (rewriteAmbiguousExtensionCall(e, call, calleeRef, source, owner)) return
         if (rewriteExternInterfaceDefaultCall(e, call, calleeRef, source, owner)) return
-        classifyScopeFunction(call, source, e.receiverExpression, owner)
-        classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)
-        classifyExplicitInvoke(call, source, e.receiverExpression)
         if (e is KtSafeQualifiedExpression) classifyBooleanResult(e, call, source, owner)
         // BEFORE the rename resolution, so the resolved tree is exactly the string-form tree (#231).
         rewriteNativeKClassLiteralArgs(call, source, e.receiverExpression, owner)
-        val frontendFinal = frontendMemberName(call.getUserData(RESOLVED_CALLEE))
+        // A call the frontend bound to a PROGRAM declaration takes that descriptor's route and
+        // enters none of the by-name passes below: a member's emitted name (`s:let(2)` on a
+        // class whose uncontested member carries the stdlib's name — the stdlib classification
+        // claimed it, `ktox_let(s, 2)`, because no SOURCE symbol answered for a compiled
+        // receiver), an extension's own `@NativeName` (its free face is already on the tree or
+        // stamped, by [rewriteAmbiguousExtensionCall]), a package-qualified top-level function's
+        // own name. The scope-function, function-property, invoke, stdlib and extern-surface
+        // classifications each decide by what else shares the name; they serve a call the
+        // frontend did not bind, or bound to the runtime's own.
+        val callee = call.getUserData(RESOLVED_CALLEE)
+        if (callee != null && callee.isProgramDeclaration) {
+            // The callee identifier of a call THROUGH A VALUE (`h.handle(5)`, the property's class
+            // declaring `operator fun invoke`) names the VALUE, and the invoke's route is
+            // [OPERATOR_INVOKE_CALL]: nothing to rename.
+            val throughValue = call.getUserData(IMPLICIT_RECEIVER_BINDING)?.throughValue == true
+            val emitted =
+                when {
+                    throughValue -> null
+                    callee.isBoundMember -> callee.memberEmission?.name
+                    callee.isExtension -> callee.nativeName
+                    else -> callee.topLevelEmission
+                }
+            if (emitted != null) renameBoundCallee(call, calleeRef, source, emitted)
+            return
+        }
+        classifyScopeFunction(call, source, e.receiverExpression, owner)
+        classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)
+        classifyExplicitInvoke(call, source, e.receiverExpression)
+        // The by-name resolution, for a call the frontend did not bind or bound to a member of
+        // the runtime's own: a JDK member's `@NativeName`-less name stands, an extern surface's
+        // rename is looked up on the compiled class.
         val final =
-            when (frontendFinal) {
-                null ->
-                    resolution.resolveCallNativeName(
-                        source,
-                        e.receiverExpression,
-                        call.valueArguments,
-                        owner,
-                        // The FRONTEND already chose between a member and a same-named extension. When it says
-                        // MEMBER, an extension candidate must not be allowed to stand in for it: the arg-type
-                        // arbitration in the resolver has nothing to discriminate on when the extension takes
-                        // the member's exact parameters, so it took the extension, found no @NativeName on it,
-                        // and shipped the SOURCE name — neither the extension's free face nor the member's
-                        // engine name, and a method the receiver does not have.
-                        frontendResolvedToMember = call.getUserData(RESOLVED_CALLEE)?.isExtension == false,
-                    )
-                // The bound member keeps its Kotlin name: nothing to rename, and the plain-member
-                // classification below is its route — never the by-name pick, which could still
-                // ship a sibling overload's rename.
-                source -> null
-                else -> frontendFinal
-            }
+            resolution.resolveCallNativeName(
+                source,
+                e.receiverExpression,
+                call.valueArguments,
+                owner,
+                // The FRONTEND already chose between a member and a same-named extension. When it says
+                // MEMBER, an extension candidate must not be allowed to stand in for it: the arg-type
+                // arbitration in the resolver has nothing to discriminate on when the extension takes
+                // the member's exact parameters, so it took the extension, found no @NativeName on it,
+                // and shipped the SOURCE name — neither the extension's free face nor the member's
+                // engine name, and a method the receiver does not have.
+                frontendResolvedToMember = callee?.isExtension == false,
+            )
         if (final == null) {
             // A receiver bound to an object EXPRESSION has an anonymous type no index carries, so
             // neither classifier below can see its members: the stdlib pass hijacked `x.add(1)` on

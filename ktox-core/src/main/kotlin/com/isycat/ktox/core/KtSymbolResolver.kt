@@ -82,6 +82,21 @@ data class ResolvedCallee(
      * overload suffix it carries; null for every other callee.
      */
     val extensionEmission: ExtensionEmission? = null,
+    /**
+     * The `@NativeName` the callee's own declaration carries — read off the source tree for a
+     * source declaration, off the annotation for a classpath one — or null for an unannotated
+     * callee. It is the route of an EXTENSION bound to the engine (the binding idiom names the
+     * engine's member, and a call to one renames onto it); a member's and a top-level function's
+     * own annotation is already inside [memberEmission] and [topLevelEmission].
+     */
+    val nativeName: String? = null,
+    /**
+     * Whether the callee overrides one of `Any`'s members — `toString`, `equals`, `hashCode` in
+     * `Any`'s own signatures, by the overridden chain (a data class's synthesized `toString`
+     * included). Their CALLS are the runtime's protocol in every target (`tostring(x)`, the
+     * structural comparer), whatever class overrides them: the language lowering renders them.
+     */
+    val overridesAnyMember: Boolean = false,
 ) {
     /**
      * Whether the callee is reached BARE, with no receiver of any kind: a top-level function or a
@@ -99,6 +114,18 @@ data class ResolvedCallee(
      */
     val isBoundMember: Boolean
         get() = !isExtension && memberEmission != null
+
+    /**
+     * Whether the frontend bound the call to a declaration the PROGRAM emits or binds — a member
+     * ktox emits ([isBoundMember]), a top-level or local function ([isFree]), an extension — in
+     * source or on the classpath, as opposed to a member of a class the runtime owns (a Java
+     * class's, whose calls the language lowering renders), an override of one of `Any`'s members
+     * ([overridesAnyMember], called through the runtime's protocol) or a constructor. Such a
+     * call is named and routed by this descriptor alone and enters no by-name pass; those serve
+     * only a call the frontend did not bind, or bound to the runtime's own.
+     */
+    val isProgramDeclaration: Boolean
+        get() = (isBoundMember && !overridesAnyMember) || isFree || isExtension
 }
 
 /**
@@ -124,6 +151,19 @@ data class ImplicitReceiverBinding(
      * property — rather than to a member of the receiver's class.
      */
     val throughValue: Boolean,
+    /**
+     * Whether the value a [throughValue] call goes through is a LOCAL variable's or a parameter's
+     * — `d(3)` on `val d = Doubler()` — as opposed to a property's. The emitters render a call
+     * through a local by the local's own name and type ([KtoxLoweringPass.LOCAL_INVOKE]).
+     */
+    val valueIsLocal: Boolean = false,
+    /**
+     * The `@NativeName` the value's own declaration carries, when a [throughValue] call goes
+     * through a property that names the engine's global — panorama's `DollarStatic` behind
+     * `@NativeName("$") val panorama` — or null. The call is spelled on that name: the value IS
+     * the engine's callable.
+     */
+    val valueNativeName: String? = null,
 ) {
     /** The class or object whose `this` the receiver is, when it is one. */
     val ownerClass: KtClassOrObject?

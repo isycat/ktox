@@ -244,6 +244,13 @@ object KtoxAnalysis {
             val receiverCall = variableAsFunction?.variableCall ?: resolved
             val extension = valueReceiver != null || receiverCall.resultingDescriptor.extensionReceiverParameter != null
             val receiver = valueReceiver ?: if (extension) receiverCall.extensionReceiver else receiverCall.dispatchReceiver
+            // A local's or a parameter's value, as opposed to a property's: the variable the call
+            // goes through is a variable descriptor that is not a property.
+            val variable = variableAsFunction?.variableCall?.resultingDescriptor
+            val valueIsLocal =
+                variable is org.jetbrains.kotlin.descriptors.VariableDescriptor &&
+                    variable !is org.jetbrains.kotlin.descriptors.PropertyDescriptor
+            val valueNativeName = variable?.let { nativeNameOf(it) }
             val implicit =
                 receiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
                     ?: return@count ImplicitReceiverBinding(
@@ -251,6 +258,8 @@ object KtoxAnalysis {
                         innermost = false,
                         extension = extension,
                         throughValue = variableAsFunction != null,
+                        valueIsLocal = valueIsLocal,
+                        valueNativeName = valueNativeName,
                     )
             val owner = thisOwnerDeclarationOf(implicit)
             ImplicitReceiverBinding(
@@ -258,6 +267,8 @@ object KtoxAnalysis {
                 innermost = owner != null && owner === innermostThisOwnerOf(call, context),
                 extension = extension,
                 throughValue = variableAsFunction != null,
+                valueIsLocal = valueIsLocal,
+                valueNativeName = valueNativeName,
             )
         }
 
@@ -588,6 +599,8 @@ object KtoxAnalysis {
             owner = ownerOf(descriptor),
             topLevelEmission = topLevelEmissionOf(descriptor),
             extensionEmission = extensionEmissionOf(descriptor),
+            nativeName = nativeNameOf(descriptor),
+            overridesAnyMember = (descriptor as? CallableMemberDescriptor)?.let { overridesAnyMember(it) } == true,
         )
     }
 
