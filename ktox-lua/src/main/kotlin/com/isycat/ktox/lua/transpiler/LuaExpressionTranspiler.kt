@@ -3350,8 +3350,12 @@ class LuaExpressionTranspiler(
             }
         }
         val candidates = fileTranspiler?.ambiguousExtensionFunctions?.get(funcName) ?: return null
+        // The receiver's candidate names the set; WHICH overload of it the arguments chose is
+        // core's stamp, appended here as on the unambiguous path above — a classpath overload
+        // set beside an unrelated same-named extension reached the unsuffixed name without it.
+        val suffix = selector.getUserData(KtoxLoweringPass.CALL_EXTENSION_OVERLOAD_SUFFIX).orEmpty()
         return resolveAmbiguousExtension(funcName, candidates, qualified.receiverExpression, selector)
-            ?.emittedName
+            ?.let { it.emittedName + suffix }
     }
 
     /** The emitted call shape of an extension's free face: the receiver is its FIRST ARGUMENT. */
