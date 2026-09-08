@@ -2,6 +2,52 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## Round-8 review: the classpath face needs a fact the jar does not carry yet (2026-09-08, HEAD unpublished)
+
+be76f71b is NOT published; mavenLocal 0.4.4-SNAPSHOT is 758db15f. The adversarial review of
+be76f71b (the addon transpiled in the ktox-dota plugin's resolution shape, two fresh JVMs per
+commit) found:
+
+- **REGRESSION, silent, in the addon's real build.** `boundPropertyOf` reads a classpath
+  property with a non-default getter as `getX()`. `com.isycat.ktox.panorama.dsl.Panel`
+  (panorama-layout-kts, a jar in every shape) declares `open val actualuiscale_x: Float? get() =
+  null` as a typed shape over the NATIVE Panorama panel, so `anchor.actualuiscale_x` and
+  `this.plate.actuallayoutheight` now emit `anchor.getActualuiscale_x()` /
+  `this.plate.getActuallayoutheight()` in ItemContextMenu.js and DialogPanel.js - the native object
+  has fields, not accessors. 14 more files gain `__ktox_interfaces` lines naming JVM layout-DSL
+  interfaces (`PanoramaElement`, `PanoramaEventSource`) and dota extern types (`CDOTA_Modifier_Lua`,
+  `CDOTA_Buff`) that no emitter ever wrote a table for. The recorded contract ("an engine face is
+  an extern/@NativeName type") is not one ktox's own DSL library follows, and a consumer's
+  frontend cannot tell a jar class ktox EMITTED (questkit's `QuestDef`, whose `getIsResolved()`
+  exists) from a jar class that only TYPES a native object (`Panel`). The fact has to ride the
+  jar: the library emitter (the ktox-dota shared/library plugins) writes an emission record next
+  to its transpiled output - which classes, properties (accessor or field) and interfaces it
+  emitted, under which names - and `KtoxAnalysis` reads it through the class's archive (the same
+  archive identity `isStandardLibrary` keys on). Until then `boundPropertyOf` and
+  `implementedInterfaceNames` must answer only for classes with such a record, else the
+  round-7 by-name route; this is the fix to make before be76f71b can be published.
+- **Jar shape, still open**: a classpath extension PROPERTY (`val String.continues: Choice`,
+  Sequence.kt) reads as a field (`("x").continues` = nil) - `ExtensionEmission` covers functions
+  only; a callable reference to a classpath extension drops its overload suffix (`r::says` ->
+  `Ref_says` beside the library's `Ref_says_String`); an extension `operator fun invoke` through a
+  DOTTED property takes the holder as receiver (`h.v(3)` -> `Voice_invoke(h, 3)`); a JS generic
+  receiver names differ between declaration (`T_N_ext_twice`) and consumer (`Line_N_ext_twice`);
+  a consumer class implementing a classpath interface with a DEFAULT getter-backed property gets
+  no accessor copy in the jar shape.
+- **Operators by the PSI keyword, both emitters**: an override of an interface's operator without
+  the `operator` keyword (legal Kotlin) routes `5 in a` to the runtime's `ktox_contains` (lua,
+  `collectOperatorOverloadClasses`) and `a[3]` / `a + 4` / `a < b` to raw JS; JS `1 in a` on a
+  program `contains` emits `a.includes(1)` regardless. `KtoxAnalysis.isOperator` exists (round 8)
+  and is read only by the class emitter's metamethods.
+- **Pair and math lowerings, the other emitter each**: JS `mapOf(e to 3)` on a program member `to`
+  emits `new Map([[e, 3]])` (the member call vanishes); lua `2.0.pow("s")` bound to a program
+  extension `Double.pow(String)` emits `ktox_math.pow(2.0, "s")`.
+- **Resolution shape, questkit's own shape**: a stdlib-bound Pair read `l[0].first` is claimed by a
+  program extension named `first` declared in another resolution source (`fun Ref.first()`):
+  emits `l[1].first` (nil) where the jar shape emits `l[1][1]`.
+- **Reserved words, still partial**: only a top-level FUNCTION named with a lua keyword is refused;
+  a top-level `val end`, a parameter `local`, a class property `end` still emit the raw word.
+
 ## The rule in the emitters and on the jar: the descriptor's face, no marker (2026-09)
 
 - **A classpath extension is routed by its descriptor, marker or no marker.** `ExtensionEmission`
