@@ -2,6 +2,82 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## The rule, structural: a bound program callee never enters a by-name pass (2026-09)
+
+- **One early return per call face.** A call whose `RESOLVED_CALLEE` is a PROGRAM declaration
+  (`ResolvedCallee.isProgramDeclaration`: a member ktox emits, a top-level or local function, an
+  extension — source or classpath) is named and routed by that descriptor before any by-name pass
+  runs: the bare face returns for a call THROUGH A VALUE (`rewriteBareCallee`, beside the bound
+  member and free routes it already had), the dotted face returns for a member (its emission's
+  name), an extension (its own `@NativeName`, the free face being `rewriteAmbiguousExtensionCall`'s)
+  and a package-qualified free function (`rewriteSelectorCallee`), the named infix
+  (`rewriteInfixCallee`) and the callable reference (`rewriteCallableReference`) take the same
+  three answers. Each by-name helper also refuses a bound program callee itself
+  (`boundToProgramDeclaration`): `classifyScopeFunction`, `classifyStdlibSelectorCall`,
+  `classifyStdlibBareCall`, `classifyLocalInvoke`, `enforceBareExternCall`,
+  `enforceExternCallResolution`, `memberImportCalleeTarget`, and `classifyBooleanResult`'s
+  fixed-return table; `resolveCallNativeName`, `companionCalleeTarget` and
+  `extensionCallTarget`/`selectExtensionOverload` are reached only from the unbound branches.
+  Not a program declaration on the call face: an override of one of `Any`'s members
+  (`ResolvedCallee.overridesAnyMember` — a data class's synthesized `toString`, an explicit
+  `equals`), whose call is the runtime's protocol (`ktox_tostring(x)`, the comparer) whatever
+  class overrides it, so the language lowering keeps rendering it.
+- **A bare call through a value is the value's call.** `val d = Doubler(); d(3)` beside
+  `import p.Reg.d` emitted `Reg.d(3)` (the import's body ran); beside
+  `@NativeName("EngineThing") external fun thing(x: Int)` a local `thing` emitted
+  `EngineThing(4)`; a local named `run` was classified as the scope function. The
+  `VariableAsFunctionResolvedCall`'s `invoke` is the callee and the value's name is its own: a
+  local's, or an engine-bound property's `@NativeName` (`ImplicitReceiverBinding.valueNativeName`
+  — panorama's `DollarStatic` behind `@NativeName("$")`, whose call is the engine's plain call).
+  An EXTENSION `invoke` through a local is stamped `LOCAL_INVOKE` (`valueIsLocal`) for the
+  emitters' face-on-the-local's-type rendering; a member `invoke` rides `OPERATOR_INVOKE_CALL`.
+  In JS a dotted property invoke (`h.handle(5)`) now renders `h.handle.invoke(5)` — the method
+  form was "not a function"; lua rides `__call`.
+- **A dotted call to an UNCONTESTED member is that member, on the classpath too.** A jar class
+  `Scoped { fun let(n: Int); fun map(x: Int); fun first(); fun also(tag: String) }` called
+  dotted, safe (`?.`) and chained emitted `ktox_let(s, 2)`, `ktox_map(s, 4)`, `ktox_first(s)`,
+  `ktox_also(s, "b")` in lua and `(2)(s)`, `("a")(self)`, the array `remove`/`first` lowerings in
+  JS: no SOURCE symbol answered for the compiled receiver, so the by-name classification claimed
+  the stdlib's name. The member's emission routes it, `s:let(2)` / `s.let(2)`, contested or not.
+- **A classpath extension overload set routes by its descriptor beside an unrelated same-named
+  source extension.** `fun QuestModule.decorate(Int)`/`(String)` and questkit's
+  `PlayerVoice.chooses(String)`/`(() -> String)`/`(Choice)` from a jar, with a source
+  `fun String.decorate`/`String.chooses` in scope, emitted `QuestModule_decorate(m, 1)` and
+  `PlayerVoice_chooses(v, "Okay")` — the by-name arbitration over every declaration of the name
+  picked among the source set and stamped no suffix. A bound extension takes its SOURCE
+  declaration or its `ExtensionEmission` (receiver base + suffix); the by-type arbitration serves
+  an unbound call only; lua's ambiguous-candidate selector path now appends the stamped suffix as
+  its other two paths did.
+- **The standard library's own function is the lowering's, whatever member shares its name.**
+  `Plain().also { }` beside `fun Plain.also(x: Int)` — the frontend bound the block to `kotlin.also`
+  (`STANDARD_LIBRARY_CALLEE`), and the by-name claim of the receiver's member vetoed the scope
+  function (`classifyScopeFunction`, `classifyStdlibSelectorCall`); the stamp now outranks the
+  claim, as it already did on the bare face.
+- **Pinned at runtime** (Lua/JsFrontendCalleeRuleTest): under one name every claimant at once — a
+  member import, the stdlib scope function, an extern binding, a top-level function, an unrelated
+  extension, an extension on the class, a companion overload, a classpath member — on every face:
+  bare member, bare top-level, bare through a value, property invoke bare and dotted, bare
+  extern, bare and dotted companion, dotted member uncontested and contested, dotted classpath
+  member, safe call, infix and dotted extension, unrelated extension, callable reference, member
+  import, extern, the stdlib's own `also { }`.
+- **Name-keyed lines that stay, each behind a guard:** `rewriteNativeKClassLiteralArgs` (an
+  ARGUMENT lowering: a `::class` literal passed to a `@NativeName` member declaring `KClass` at
+  that position, matched by reflection over the receiver's compiled type — runs for bound
+  members too, touches nothing else); `rewriteExternSubInterfaceBoundCall` and
+  `rewriteExternInterfaceDefaultCall` (the extern-interface binding idiom, keyed on the
+  receiver's extern type, ahead of the descriptor route); a CONSTRUCTOR call (not a program
+  callee here: `resolveCallNativeName` names a `@NativeName` class, `classifyExternalDataConstruction`
+  reads the compiled data class); the emitters' extension maps (keyed by Kotlin name, arbitrated
+  by the stamped receiver base and suffix) and JS's `resolveLocalVariableType` for an extension
+  `invoke` through a local (the "through a local" fact is the binding's, the type is read off the
+  PSI); `classifyFunctionPropertyCall` and `classifyExplicitInvoke`'s PSI fallback (a function
+  type's `invoke` is the stdlib's, so no program callee is bound — a CLASSPATH function-typed
+  property called `recv.cb(5)` is still a method call: open).
+- **Still refused, as recorded below:** by-delegation of an overloaded member, two different
+  members under one emitted name, operator overloads, a stdlib supplied as a class directory, a
+  bare extension reference bound through an OUTER receiver, a bare member call bound through an
+  outer BLOCK's receiver, a local function named with a Lua keyword.
+
 ## A bound member's route is its descriptor's; the outer this is captured (2026-09)
 
 - **A bound MEMBER call never enters a by-name pass.** In `rewriteBareCallee` a call the frontend
