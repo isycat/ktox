@@ -77,6 +77,106 @@ object KtoxLibrarySources {
     }
 
     /**
+     * The resource path of a symbol index for ANY target language — the shape
+     * [symbolIndexResourcePath] writes. Used where a listing is free (a classpath DIRECTORY); a
+     * jar is asked by name instead, see [RECORDED_LANGUAGE_IDS].
+     */
+    private val SYMBOL_INDEX_PATH = Regex("""META-INF/ktox-[A-Za-z0-9_]+-symbol-index\.properties""")
+
+    /**
+     * Every declaration FQN a ktox LIBRARY on [classpath] emitted, read off the symbol indices its
+     * archives carry beside their transpiled output — the record the library plugins write, in
+     * every language a library was built for.
+     *
+     * This is the fact that tells a jar class ktox EMITTED (questkit's `QuestDef`, whose emitted
+     * table really does answer `getIsResolved()`) from a jar class that only TYPES a foreign
+     * object (the panorama layout DSL's `Panel` over the engine's own panel, a dota extern face).
+     * A consumer's frontend cannot tell them apart from descriptors alone — both are compiled
+     * Kotlin with getters and supertypes — and reading the second as if ktox had emitted it calls
+     * accessors the engine object does not have. A jar with no record contributes nothing here:
+     * nothing in it was emitted, so nothing in it is named or shaped by ktox's own rules.
+     */
+    fun readEmittedDeclarations(classpath: Iterable<File>): Set<String> {
+        val fqns = mutableSetOf<String>()
+        val visitedDirs = mutableSetOf<File>()
+        for (entry in classpath) {
+            when {
+                entry.isFile && entry.extension == "jar" -> readEmittedFromJar(entry, fqns)
+                entry.isDirectory -> {
+                    if (visitedDirs.add(entry)) readEmittedFromDirectory(entry, fqns)
+                    val sibling = siblingResourcesDir(entry)
+                    if (sibling != null && sibling.isDirectory && visitedDirs.add(sibling)) {
+                        readEmittedFromDirectory(sibling, fqns)
+                    }
+                    for (generated in generatedLibResourcesDirs(entry)) {
+                        if (visitedDirs.add(generated)) readEmittedFromDirectory(generated, fqns)
+                    }
+                }
+            }
+        }
+        return fqns
+    }
+
+    /**
+     * The language ids a JAR's records are looked up under. A jar is asked for each by name rather
+     * than walked entry by entry: every classpath jar would otherwise be enumerated in full, and
+     * almost none of them carry a record at all. A new target language adds its id here; a
+     * classpath directory needs no list, its META-INF is listed against [SYMBOL_INDEX_PATH].
+     */
+    private val RECORDED_LANGUAGE_IDS = listOf("lua", "js", "cpp")
+
+    private fun readEmittedFromJar(
+        jar: File,
+        into: MutableSet<String>,
+    ) {
+        try {
+            JarFile(jar).use { zipFile ->
+                for (id in RECORDED_LANGUAGE_IDS) {
+                    val entry = zipFile.getEntry(symbolIndexResourcePath(LanguageType(id))) ?: continue
+                    val props = java.util.Properties()
+                    zipFile.getInputStream(entry).use { props.load(it) }
+                    for (key in props.stringPropertyNames()) into.add(key)
+                }
+            }
+        } catch (_: java.util.zip.ZipException) {
+        } catch (_: java.io.IOException) {
+        }
+    }
+
+    private fun readEmittedFromDirectory(
+        dir: File,
+        into: MutableSet<String>,
+    ) {
+        val metaInf = File(dir, "META-INF")
+        if (!metaInf.isDirectory) return
+        val files = metaInf.listFiles() ?: return
+        for (file in files) {
+            if (!SYMBOL_INDEX_PATH.matches("META-INF/" + file.name)) continue
+            try {
+                val props = java.util.Properties()
+                file.inputStream().use { props.load(it) }
+                for (key in props.stringPropertyNames()) into.add(key)
+            } catch (_: java.io.IOException) {
+            }
+        }
+    }
+
+    /**
+     * Every `<build>/generated/<language>-library-resources` beside a Gradle classes output
+     * directory — the raw transpile output of a composite-build dependency, whose language is not
+     * known here (see [siblingGeneratedLibResourcesDir], which asks for one).
+     */
+    private fun generatedLibResourcesDirs(dir: File): List<File> {
+        val langDir = dir.parentFile ?: return emptyList()
+        val classesDir = langDir.parentFile ?: return emptyList()
+        if (classesDir.name != "classes") return emptyList()
+        val buildDir = classesDir.parentFile ?: return emptyList()
+        val generated = File(buildDir, "generated")
+        val children = generated.listFiles() ?: return emptyList()
+        return children.filter { it.isDirectory && it.name.endsWith("-library-resources") }
+    }
+
+    /**
      * Scans all [classpath] entries for the descriptor named
      * [descriptorResourcePath] and copies listed sources to [outputDir],
      * preserving the output-relative paths recorded in the descriptor.

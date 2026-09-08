@@ -41,6 +41,20 @@ open class KotlinParser(
 ) : AutoCloseable {
     private val disposable = Disposer.newDisposable("KotlinParser")
 
+    /**
+     * The roots the frontend resolves classpath declarations against — the given [classpath], or
+     * the process's own when none was given (tests, ad-hoc parsing), matching the JVM roots the
+     * environment below is configured with.
+     */
+    private val resolutionRoots: List<File> =
+        classpath.toList().filter { it.exists() }.ifEmpty {
+            System
+                .getProperty("java.class.path")
+                .split(File.pathSeparator)
+                .map(::File)
+                .filter { it.exists() }
+        }
+
     val project get() = env.project
 
     /**
@@ -83,15 +97,7 @@ open class KotlinParser(
                 // ad-hoc parsing) the process classpath stands in — same scope the reflective
                 // classloader fallback above already uses.
                 put(JVMConfigurationKeys.JDK_HOME, File(System.getProperty("java.home")))
-                addJvmClasspathRoots(
-                    classpath.toList().filter { it.exists() }.ifEmpty {
-                        System
-                            .getProperty("java.class.path")
-                            .split(File.pathSeparator)
-                            .map(::File)
-                            .filter { it.exists() }
-                    },
-                )
+                addJvmClasspathRoots(resolutionRoots)
             },
             EnvironmentConfigFiles.JVM_CONFIG_FILES,
         ).also {
@@ -357,6 +363,13 @@ open class KotlinParser(
     init {
         KtoxAnalysis.registerProvider(env.project, analysisProvider)
         KtoxAnalysis.registerBatchPrimer(env.project, batchPrimer)
+        // What the libraries on this classpath EMITTED, from the records their archives carry —
+        // the one fact that tells a jar class ktox transpiled from one that only types a foreign
+        // object. See [KtoxAnalysis.registerEmittedDeclarations].
+        KtoxAnalysis.registerEmittedDeclarations(
+            env.project,
+            KtoxLibrarySources.readEmittedDeclarations(resolutionRoots),
+        )
     }
 
     /**

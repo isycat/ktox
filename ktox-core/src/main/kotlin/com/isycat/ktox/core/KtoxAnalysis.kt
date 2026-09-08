@@ -100,6 +100,58 @@ object KtoxAnalysis {
         batchPrimers[project] = java.lang.ref.WeakReference(primer)
     }
 
+    private val emittedClasspathDeclarations: MutableMap<Project, Set<String>> =
+        Collections.synchronizedMap(WeakHashMap())
+
+    /**
+     * Registered by [KotlinParser] for the project it owns: every declaration FQN a ktox LIBRARY
+     * on its classpath emitted, read off the symbol indices the libraries' archives carry
+     * ([KtoxLibrarySources.readEmittedDeclarations]).
+     *
+     * This is what a consumer's frontend cannot derive from a descriptor. A compiled Kotlin class
+     * with a getter-backed property and a supertype list is the same shape whether ktox EMITTED it
+     * (its emitted table answers `getX()` and carries an interface list) or it merely TYPES a
+     * foreign object (`com.isycat.ktox.panorama.dsl.Panel` over the engine's own panel, whose
+     * fields answer to no accessor at all). The library's own build wrote the answer next to its
+     * transpiled output; the faces below read it, and a declaration with no record keeps the
+     * by-name route, which reads a property as a field and names no foreign interface.
+     */
+    fun registerEmittedDeclarations(
+        project: Project,
+        fqns: Set<String>,
+    ) {
+        emittedClasspathDeclarations[project] = fqns
+    }
+
+    /**
+     * Whether the library that compiled [descriptor] EMITTED it — its archive's record names the
+     * top-level declaration it belongs to ([registerEmittedDeclarations]). False for every
+     * declaration of a jar that emitted nothing, and false when no record was registered at all.
+     */
+    private fun isEmittedByKtox(
+        descriptor: DeclarationDescriptor,
+        project: Project,
+    ): Boolean {
+        val emitted = emittedClasspathDeclarations[project] ?: return false
+        if (emitted.isEmpty()) return false
+        val topLevel = topLevelDeclarationOf(descriptor) ?: return false
+        return topLevel.fqNameSafe.asString() in emitted
+    }
+
+    /**
+     * The TOP-LEVEL declaration [descriptor] belongs to — the outermost class of a nested one, a
+     * top-level callable itself — the granularity a symbol index records. Null when the walk
+     * reaches no package fragment (a local declaration).
+     */
+    private fun topLevelDeclarationOf(descriptor: DeclarationDescriptor): DeclarationDescriptor? {
+        var current: DeclarationDescriptor = descriptor
+        while (true) {
+            val parent = current.containingDeclaration ?: return null
+            if (parent is PackageFragmentDescriptor) return current
+            current = parent
+        }
+    }
+
     /**
      * Force the analysis of EVERY top-level declaration of [files] in one batched analyzer
      * pass on the parser that owns them (files parse under one [KotlinParser]'s project; a
@@ -598,7 +650,7 @@ object KtoxAnalysis {
             staticOwner = staticOwnerOf(descriptor),
             owner = ownerOf(descriptor),
             topLevelEmission = topLevelEmissionOf(descriptor),
-            extensionEmission = extensionEmissionOf(descriptor),
+            extensionEmission = extensionEmissionOf(descriptor, project),
             nativeName = nativeNameOf(descriptor),
             overridesAnyMember = (descriptor as? CallableMemberDescriptor)?.let { overridesAnyMember(it) } == true,
         )
@@ -617,9 +669,16 @@ object KtoxAnalysis {
      * has. The declaration side counts its whole source set, so an overload set of one name and
      * receiver split across the packages of one library is named per package here.
      */
-    private fun extensionEmissionOf(descriptor: CallableDescriptor): ExtensionEmission? {
+    private fun extensionEmissionOf(
+        descriptor: CallableDescriptor,
+        project: Project,
+    ): ExtensionEmission? {
         if (descriptor !is FunctionDescriptor || descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor) return null
         val fragment = descriptor.containingDeclaration as? PackageFragmentDescriptor ?: return null
+        // A CLASSPATH extension carries a ktox face only if a ktox library emitted one for it;
+        // an extension a jar declares over a foreign object is the runtime's own function under
+        // its own name, and the by-name maps route it.
+        if (sourceOf(descriptor) == null && !isEmittedByKtox(descriptor, project)) return null
         // The DECLARATION's receiver: a call's descriptor is substituted (`T := Leaf` on a
         // `fun <T : Wide> T.bound()`), and the face was named from the type as declared.
         val receiver = descriptor.original.extensionReceiverParameter ?: return null
@@ -1071,7 +1130,12 @@ object KtoxAnalysis {
                     val superClass = supertype.constructor.declarationDescriptor as? ClassDescriptor ?: continue
                     if (!seen.add(superClass)) continue
                     if (isRuntimeOwned(superClass, cls.project)) continue
-                    if (superClass.kind == ClassKind.INTERFACE) {
+                    // A supertype the program does not declare counts only when the library that
+                    // compiled it EMITTED it: an interface that merely types a foreign object
+                    // (a layout DSL's element face, a dota extern) has no emitted table for any
+                    // `is` check to consult, and naming it here writes a membership for nothing.
+                    val emitted = sourceOf(superClass) != null || isEmittedByKtox(superClass, cls.project)
+                    if (emitted && superClass.kind == ClassKind.INTERFACE) {
                         names.add(nativeNameOf(superClass) ?: superClass.name.asString())
                     }
                     visit(superClass)
@@ -1124,6 +1188,7 @@ object KtoxAnalysis {
             if (target.extensionReceiverParameter != null) return@count null
             val owner = target.containingDeclaration as? ClassDescriptor ?: return@count null
             if (isRuntimeOwned(owner, ref.project) || isDefinitionSuppressedClass(owner)) return@count null
+            if (!isEmittedByKtox(owner, ref.project)) return@count null
             if (target.isExternal || nativeNameOf(target) != null) return@count null
             val getter = target.getter
             val setter = target.setter

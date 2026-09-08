@@ -2,7 +2,33 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
-## Round-8 review: the classpath face needs a fact the jar does not carry yet (2026-09-08, HEAD unpublished)
+## The emission record: what a jar says ktox emitted (2026-09-08)
+
+The round-8 blocker below is CLOSED. The fact a consumer's frontend could not derive — whether a
+jar class is one ktox EMITTED or one that only TYPES a foreign object — already rides every
+emitting jar: `META-INF/ktox-<lang>-symbol-index.properties`, written beside the transpiled output
+by the library plugins, names every top-level declaration a library emitted. A jar that emits
+nothing (`ktox-panorama`'s layout DSL, the dota type shapes) carries none.
+
+- `KtoxLibrarySources.readEmittedDeclarations(classpath)` reads every such index on the classpath;
+  `KotlinParser` registers the union for the project it owns
+  (`KtoxAnalysis.registerEmittedDeclarations`), keyed the way the standard-library archive is.
+- The three faces that assume a ktox emission now ask it: `boundPropertyOf` (a classpath property
+  reads `getX()` only for a recorded class), `implementedInterfaceNames` (a classpath interface is
+  named only when recorded — a source one always is) and `extensionEmissionOf` (a classpath
+  extension carries a ktox free face only when recorded). Everything unrecorded keeps the by-name
+  route, which reads a property as a field and names no foreign interface: exactly round 7.
+- The test libraries `overloadlib` and `overloadlib2` carry a record in each language module's
+  test resources, as a real library's jar does; `nativeshapelib` deliberately carries none, and
+  `a classpath shape over a foreign object is read as fields, never as ktox emitted it` runs a
+  consumer against a hand-written native object (fields, no accessors) in both languages.
+
+Still open, unchanged by this: a top-level FUNCTION's face (`topLevelEmission`) is not asked of the
+record — round 7 shipped it and the addon's build is verified on it — and the jar-shape gaps listed
+below (a classpath extension PROPERTY, a callable reference's suffix, the dotted `invoke`, the JS
+generic receiver name, the interface default's accessor copy).
+
+## Round-8 review: the classpath face needs a fact the jar does not carry yet (2026-09-08, CLOSED by the record above)
 
 be76f71b is NOT published; mavenLocal 0.4.4-SNAPSHOT is 758db15f. The adversarial review of
 be76f71b (the addon transpiled in the ktox-dota plugin's resolution shape, two fresh JVMs per

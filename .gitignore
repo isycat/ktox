@@ -55,4 +55,7 @@ META-INF/
 # Allow ktox source library descriptors bundled in src/main/resources/META-INF/
 !**/src/main/resources/META-INF/
 !**/src/main/resources/META-INF/**
+# And the emission records the test libraries carry, as a real library's jar does
+!**/src/test/resources/META-INF/
+!**/src/test/resources/META-INF/**
 *.hprof

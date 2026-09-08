@@ -285,4 +285,42 @@ class JsClasspathLibraryFacesTest {
             emitted = listOf("SpeakerRef_N_ext_says_String(", ".getSpeaker()", "Step_N_ext_sound_String("),
         )
     }
+
+    /**
+     * A classpath library ktox emitted NOTHING for - its archive carries no symbol index - TYPES a
+     * foreign object, and every face of it is read as one: its getter-backed property is a FIELD,
+     * its var is assigned as a field, and the interface it declares is nobody's recorded
+     * membership. This is the panorama layout DSL's `Panel` over the engine's own panel: reading
+     * it the way an EMITTED class is read calls `getActualuiscale_x()` on an object that has only
+     * fields, and answers undefined. The object here is written by hand, as the engine's is.
+     */
+    @Test
+    fun `a classpath shape over a foreign object is read as fields, never as ktox emitted it`() {
+        val consumer =
+            transpile(
+                """
+                import nativeshapelib.NativeFace
+                import nativeshapelib.NativeShape
+
+                external val nativePanel: NativeShape
+
+                class Marked : NativeFace
+
+                fun probe(): String {
+                    nativePanel.slot = 3
+                    return nativePanel.computed + ":" + nativePanel.slot + ":" + (Marked() != null)
+                }
+                """,
+                "NativeConsumer.kt",
+            )
+        assertFalse(consumer.contains("getComputed"), "the engine's object answers no accessor:\n" + consumer)
+        assertFalse(consumer.contains("setSlot"), "nor a setter:\n" + consumer)
+        assertFalse(consumer.contains("__ktox_interfaces"), "and no membership is recorded for its face:\n" + consumer)
+        assertRuns(
+            listOf("var nativePanel = { computed: \"reads\", slot: 0 };", consumer),
+            "reads:3:true",
+            consumer,
+        )
+    }
+
 }
