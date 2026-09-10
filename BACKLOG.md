@@ -2,6 +2,28 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## The dev watch sessions emit what the full build emits (2026-09-10)
+
+pocket2's `gradlew dev` differed from `syncAddon` in 70 files on its very first transpile and refused
+three more. Two gaps, both in the watch sessions rather than the transpiler:
+
+- **The lua companion-lib scan pre-lowered every tree.** `KotlinToLuaWatchSession.initialBuild` ran
+  the instance `detectStdlibLibs(files)`, which built a throwaway `LuaFileTranspiler` per file UNDER
+  the transpiler classloader — and construction under it lowers. Each tree was lowered alone, with no
+  other file in view, and marked `LOWERED`; `parseFile`'s content memo handed that same tree to the
+  real transpile, which never lowers twice. Every extension over a receiver declared in another file
+  came out as a colon method (`function PocketUnit:heal(amount)`) while its callers called the free
+  face. The session now runs the static scan the full build and the JS session use (no classloader,
+  no lowering), and the instance method delegates to it.
+- **Neither session took resolution sources.** The full build parses a local project dependency's
+  sources as resolution context (`KtoxTranspileTask.resolutionSources`, wired by the dota plugin for
+  every shared module). Both sessions now accept `resolutionSourceDirs`: parsed into the cache, the
+  symbol index and the analysis module, never transpiled, never kept by the orphan sweep, re-parsed
+  without emitting on a change. Without them a shared value class was unresolvable in dev and
+  panorama constructed `new ItemSlot()` where the full build writes the erased value.
+
+Pinned by `LuaWatchSessionParityTest` (both shapes, run under LuaJ) and `JsWatchSessionParityTest`.
+
 ## An extension binding is the engine's method, and a renamed safe call keeps its false (2026-09-10)
 
 dba7d9b7 sent every BOUND top-level source extension through `rewriteAmbiguousExtensionCall`, which

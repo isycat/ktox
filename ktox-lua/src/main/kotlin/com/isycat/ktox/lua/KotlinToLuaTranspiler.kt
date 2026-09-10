@@ -223,24 +223,11 @@ class KotlinToLuaTranspiler(
      * to copy into the output directory when a [File]-based source list is available.
      * For callers that have already parsed files, prefer [detectStdlibLibs(Collection<KtFile>)].
      */
-    fun detectStdlibLibs(sourceFiles: Iterable<File>): Set<String> {
-        val libs = mutableSetOf<String>()
-        for (file in sourceFiles) {
-            try {
-                val ktFile = parseFile(file)
-                libs.addAll(
-                    // Constructing a file transpiler runs the PSI lowering, which resolves against the
-                    // compile classpath — the thread-local loader must be set here like everywhere else.
-                    withTranspilerClassLoader(classpathClassLoader) {
-                        LuaFileTranspiler(ktFile).requiredStdlibLibs()
-                    },
-                )
-            } catch (_: Exception) {
-                // Ignore parse failures; they'll be reported during transpilation.
-            }
-        }
-        return libs
-    }
+    fun detectStdlibLibs(sourceFiles: Iterable<File>): Set<String> =
+        // NOT under the transpiler classloader: construction under it LOWERS the tree, alone and with
+        // nothing else in view, and [parseFile] hands that same lowered tree to the real transpile,
+        // which never lowers a tree twice.
+        detectStdlibLibs(sourceFiles.mapNotNull { file -> runCatching { parseFile(file) }.getOrNull() })
 
     companion object {
         private val ORIGINAL_FILE_KEY =

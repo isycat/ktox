@@ -41,6 +41,12 @@ class KotlinToJsWatchSession(
     private val preserveOutputs: Set<String> = emptySet(),
     private val logger: Logger? = null,
     private val detailedPerformanceLogging: Boolean = true,
+    /**
+     * Kotlin sources of local project dependencies — RESOLUTION context only, parsed beside the
+     * sources and never transpiled, exactly the full build's `resolutionSources`. See
+     * [com.isycat.ktox.lua.KotlinToLuaWatchSession]'s parameter of the same name.
+     */
+    private val resolutionSourceDirs: Collection<File> = emptyList(),
 ) : AutoCloseable {
     private val transpiler = KotlinToJsTranspiler(classpath, useV8 = useV8)
 
@@ -62,6 +68,9 @@ class KotlinToJsWatchSession(
      */
     private val fileCache = linkedMapOf<String, Pair<File, KtFile>>()
 
+    /** Absolute paths of the [fileCache] entries that are resolution context, never output. */
+    private val resolutionPaths = mutableSetOf<String>()
+
     /** Most recent symbol index, rebuilt from [fileCache] after every mutation. */
     private var symbolIndex: Map<String, String> = emptyMap()
 
@@ -77,9 +86,17 @@ class KotlinToJsWatchSession(
     fun initialBuild() {
         outDir.mkdirs()
         val allFiles = collectKtFiles()
+        val sourcePaths = allFiles.map { it.absolutePath }.toSet()
+        val resolutionFiles = collectResolutionFiles().filter { it.absolutePath !in sourcePaths }
 
+        // Resolution context joins the cache, as the runner's parse set does.
         fileCache.clear()
+        resolutionPaths.clear()
         for (f in allFiles) fileCache[f.absolutePath] = f to transpiler.parseFile(f)
+        for (f in resolutionFiles) {
+            fileCache[f.absolutePath] = f to transpiler.parseFile(f)
+            resolutionPaths += f.absolutePath
+        }
 
         symbolIndex = buildIndexFromCache()
 
@@ -121,10 +138,12 @@ class KotlinToJsWatchSession(
      * Re-transpile [file] after it was modified or created.
      *
      * Only [file] is re-parsed; every other cached [KtFile] is reused verbatim.
+     * A resolution source is re-parsed and re-indexed, and emits nothing.
      */
     fun onFileChanged(file: File) {
         fileCache[file.absolutePath] = file to transpiler.parseFile(file)
         symbolIndex = buildIndexFromCache()
+        if (file.absolutePath in resolutionPaths) return
         transpileFile(file)
     }
 
@@ -134,11 +153,15 @@ class KotlinToJsWatchSession(
     fun onFileDeleted(file: File) {
         fileCache.remove(file.absolutePath)
         symbolIndex = buildIndexFromCache()
+        if (resolutionPaths.remove(file.absolutePath)) return
         val outFile = outputFileFor(file)
         if (outFile.exists() && !outFile.delete()) {
             logger?.warn("[ktox dev] JS: could not delete stale output ${outFile.absolutePath}")
         }
     }
+
+    /** Whether [file] lies under one of this session's resolution-only source directories. */
+    fun isResolutionSource(file: File): Boolean = resolutionSourceDirs.any { file.startsWith(it) }
 
     /**
      * Returns the output [File] that [onFileChanged] / [onFileDeleted] would write/delete for
@@ -210,6 +233,11 @@ class KotlinToJsWatchSession(
 
     private fun collectKtFiles(): List<File> =
         sourceDirs
+            .filter { it.isDirectory }
+            .flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "kt" } }
+
+    private fun collectResolutionFiles(): List<File> =
+        resolutionSourceDirs
             .filter { it.isDirectory }
             .flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "kt" } }
 

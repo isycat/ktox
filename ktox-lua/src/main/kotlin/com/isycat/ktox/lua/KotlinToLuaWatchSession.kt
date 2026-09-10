@@ -42,6 +42,14 @@ class KotlinToLuaWatchSession(
     private val preserveOutputs: Set<String> = emptySet(),
     private val logger: Logger? = null,
     private val detailedPerformanceLogging: Boolean = true,
+    /**
+     * Kotlin sources of local project dependencies — RESOLUTION context only, parsed beside the
+     * sources and never transpiled, exactly the full build's `resolutionSources`. Without them a
+     * shared module's declarations reach this session only through its jar, and every decision
+     * the full build takes from their source (a value class's erasure, a wire field's shape) came
+     * out differently in dev.
+     */
+    private val resolutionSourceDirs: Collection<File> = emptyList(),
 ) : AutoCloseable {
     private val transpiler = KotlinToLuaTranspiler(classpath)
 
@@ -65,6 +73,9 @@ class KotlinToLuaWatchSession(
      */
     private val fileCache = linkedMapOf<String, Pair<File, KtFile>>()
 
+    /** Absolute paths of the [fileCache] entries that are resolution context, never output. */
+    private val resolutionPaths = mutableSetOf<String>()
+
     /** Most recent symbol index, rebuilt from [fileCache] after every mutation. */
     private var symbolIndex: Map<String, String> = emptyMap()
 
@@ -84,17 +95,26 @@ class KotlinToLuaWatchSession(
     fun initialBuild() {
         outDir.mkdirs()
         val allFiles = collectKtFiles()
+        val sourcePaths = allFiles.map { it.absolutePath }.toSet()
+        val resolutionFiles = collectResolutionFiles().filter { it.absolutePath !in sourcePaths }
 
-        // Parse all files and populate the cache.
+        // Parse all files and populate the cache — resolution context included, as the runner does.
         fileCache.clear()
+        resolutionPaths.clear()
         for (f in allFiles) fileCache[f.absolutePath] = f to transpiler.parseFile(f)
+        for (f in resolutionFiles) {
+            fileCache[f.absolutePath] = f to transpiler.parseFile(f)
+            resolutionPaths += f.absolutePath
+        }
 
         symbolIndex = buildIndexFromCache()
 
         val runtimeLibNames = mutableSetOf<String>()
         if (copyKtoxLib) {
             copyResource("ktox-lib.lua")
-            for (lib in transpiler.detectStdlibLibs(allFiles)) {
+            // The full build's scan (TranspileLuaWorkAction): it constructs no lowering, so the
+            // cached trees reach the transpile below still pristine.
+            for (lib in KotlinToLuaTranspiler.detectStdlibLibs(fileCache.values.map { it.second })) {
                 runtimeLibNames += lib
                 copyResource("$lib.lua")
             }
@@ -139,6 +159,7 @@ class KotlinToLuaWatchSession(
      *
      * Only [file] is re-parsed; every other cached [KtFile] is reused verbatim.
      * The symbol index is rebuilt from the cache (no disk reads for other files).
+     * A resolution source is re-parsed and re-indexed, and emits nothing.
      */
     fun onFileChanged(file: File) {
         if (detailedPerformanceLogging) {
@@ -162,6 +183,7 @@ class KotlinToLuaWatchSession(
                 "[ktox dev] Lua:   buildSymbolIndex = ${System.currentTimeMillis() - tIndex}ms  (${symbolIndex.size} symbols)",
             )
         }
+        if (file.absolutePath in resolutionPaths) return
 
         val tTranspile = System.currentTimeMillis()
         transpileFile(file)
@@ -178,11 +200,15 @@ class KotlinToLuaWatchSession(
     fun onFileDeleted(file: File) {
         fileCache.remove(file.absolutePath)
         symbolIndex = buildIndexFromCache()
+        if (resolutionPaths.remove(file.absolutePath)) return
         val outFile = outputFileFor(file)
         if (outFile.exists() && !outFile.delete()) {
             logger?.warn("[ktox dev] Lua: could not delete stale output ${outFile.absolutePath}")
         }
     }
+
+    /** Whether [file] lies under one of this session's resolution-only source directories. */
+    fun isResolutionSource(file: File): Boolean = resolutionSourceDirs.any { file.startsWith(it) }
 
     /**
      * Returns the output [File] that [onFileChanged] / [onFileDeleted] would write/delete for
@@ -264,6 +290,11 @@ class KotlinToLuaWatchSession(
 
     private fun collectKtFiles(): List<File> =
         sourceDirs
+            .filter { it.isDirectory }
+            .flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "kt" } }
+
+    private fun collectResolutionFiles(): List<File> =
+        resolutionSourceDirs
             .filter { it.isDirectory }
             .flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "kt" } }
 
