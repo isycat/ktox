@@ -2,6 +2,24 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## An extension binding is the engine's method, and a renamed safe call keeps its false (2026-09-10)
+
+dba7d9b7 sent every BOUND top-level source extension through `rewriteAmbiguousExtensionCall`, which
+until then only saw a name declared several times. Two shapes pocket2 leans on broke at once (207
+of its 294 sims failed on the published snapshot):
+
+- **An extension binding** — `@NativeName("GetHealth") private fun DotaPocketUnit.engineHealth(): Int
+  = externalSource()` — emits no definition, yet was renamed onto the free face it would have had:
+  `DotaPocketUnit_GetHealth(unit)`, a nil global on every engine read. Both the call and the infix
+  site now leave a binding to the rename resolution, which writes `unit:GetHealth()`.
+- **A safe call renamed onto a free face** skipped `classifyBooleanResult`, which ran after the
+  renames: `holder?.hasEffect(X)` lost `ktox_safe_result`, so a `false` result became nil under the
+  `and/or` guard and `holder?.hasEffect(X) == false` answered false. Classification now runs first,
+  for every rename.
+
+Pinned by lua `ExternViewMemberCallTest` (run under LuaJ against a hand-written handle) and its JS
+twin `JsExtensionBindingCallTest`.
+
 ## The emission record: what a jar says ktox emitted (2026-09-08)
 
 The round-8 blocker below is CLOSED. The fact a consumer's frontend could not derive — whether a

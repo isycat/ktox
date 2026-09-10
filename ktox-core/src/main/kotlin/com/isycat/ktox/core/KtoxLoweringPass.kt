@@ -3684,6 +3684,8 @@ class KtoxLoweringPass(
         // on a jar overload set reached `PlayerVoice_chooses(v, ...)`, the unsuffixed name nobody
         // emits. An unbound infix (no callee) has nothing to arbitrate here.
         val target = callee.declaration?.takeIf { it.receiverTypeReference != null && it.parent is KtFile }
+        // A binding emits no free function — see [rewriteAmbiguousExtensionCall].
+        if (target?.isExternalBinding() == true) return
         if (target == null) {
             val emission = callee.extensionEmission ?: return
             if (emission.suffix.isNotEmpty()) e.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, emission.suffix)
@@ -5639,6 +5641,10 @@ class KtoxLoweringPass(
                     resolution.argumentTypeFqns(call.valueArguments, owner),
                 )
             }
+        // A BINDING (`@NativeName("GetHealth") fun Npc.health(): Int = externalSource()`) emits no
+        // free function: its call is the engine's own method on the receiver, which the rename
+        // resolution writes. Renamed onto the free face it would have had, it called a nil global.
+        if (target?.isExternalBinding() == true) return false
         if (target == null) {
             // A CLASSPATH extension the frontend bound: its free face is its descriptor's
             // ([ExtensionEmission]) — the receiver base and the overload suffix its declaration
@@ -5745,10 +5751,12 @@ class KtoxLoweringPass(
         // the receiver is synthesized, so the stdlib pass would claim the name and the extern-call
         // enforcement would call the (compiler-SYNTHESIZED, hence unresolvable) member a hole.
         if (call.getUserData(DECLARED_MEMBER_CALL) == true) return
+        // Ahead of the renames that settle a call: a safe call renamed onto a free face
+        // (`u?.isWounded()`) still returns a Boolean its nil guard must not turn from false into nil.
+        if (e is KtSafeQualifiedExpression) classifyBooleanResult(e, call, source, owner)
         if (rewriteExternSubInterfaceBoundCall(e, call, calleeRef, source, owner)) return
         if (rewriteAmbiguousExtensionCall(e, call, calleeRef, source, owner)) return
         if (rewriteExternInterfaceDefaultCall(e, call, calleeRef, source, owner)) return
-        if (e is KtSafeQualifiedExpression) classifyBooleanResult(e, call, source, owner)
         // BEFORE the rename resolution, so the resolved tree is exactly the string-form tree (#231).
         rewriteNativeKClassLiteralArgs(call, source, e.receiverExpression, owner)
         // A call the frontend bound to a PROGRAM declaration takes that descriptor's route and
