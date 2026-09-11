@@ -137,7 +137,7 @@ class OrphanSweepTest {
                 rootNamespace = "",
                 skipRequirePackages = emptySet(),
                 outDir = outDir,
-                preserveOutputs = setOf("kept_by_plugin.lua"),
+                preserveOutputs = { setOf("kept_by_plugin.lua") },
             ).use { session ->
                 session.initialBuild()
             }

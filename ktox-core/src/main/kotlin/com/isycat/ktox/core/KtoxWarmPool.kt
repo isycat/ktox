@@ -185,8 +185,12 @@ object KtoxWarmPool {
      * through untouched (they are opened per read, never pinned). No-op when pooling is
      * disabled — the parser then closes with the task, releasing the originals.
      */
-    fun stableClasspath(classpath: Iterable<File>): List<File> {
-        if (!enabled) return classpath.toList()
+    fun stableClasspath(
+        classpath: Iterable<File>,
+        /** Copy even with pooling off — for any other long-lived parser (a `dev` watch session). */
+        always: Boolean = false,
+    ): List<File> {
+        if (!enabled && !always) return classpath.toList()
         return classpath.map { entry ->
             if (!entry.isFile || !entry.name.endsWith(".jar")) return@map entry
             val key = "${entry.absolutePath}:${entry.length()}:${entry.lastModified()}"

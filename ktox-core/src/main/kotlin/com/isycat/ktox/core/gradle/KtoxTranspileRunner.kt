@@ -171,6 +171,22 @@ object KtoxTranspileRunner {
     fun run(
         params: Params,
         doTranspile: (parsedFiles: Map<File, KtFile>, filesToProcess: Set<File>) -> Unit,
+    ) = run(params, parser = null, doTranspile)
+
+    /**
+     * [run] over a CALLER-OWNED [parser] — the `dev` watch sessions' face. The session keeps one
+     * parser (its environment and classpath caches warm) for its whole life and hands it in for
+     * every batch; the runner then parses through it and never closes it. The caller is
+     * responsible for the parser holding only PRISTINE trees when it arrives
+     * ([KotlinParser.restorePristine]) and for forgetting deleted sources
+     * ([KotlinParser.forgetFile]) — with those two, a batch here is the very run the build's
+     * incremental task performs: every unchanged file pristine, the K1 module over pristine
+     * declarations, only the changed files (or all, when their shapes moved) lowered and emitted.
+     */
+    fun run(
+        params: Params,
+        parser: KotlinParser?,
+        doTranspile: (parsedFiles: Map<File, KtFile>, filesToProcess: Set<File>) -> Unit,
     ) {
         val outDir = params.outDir
         outDir.mkdirs()
@@ -210,12 +226,14 @@ object KtoxTranspileRunner {
         // language rides the first one's session. Any source drift builds a fresh parser
         // (all-or-nothing — see KtoxWarmPool's correctness notes).
         val parserKey = "runner|${com.isycat.ktox.core.KtoxWarmPool.classpathSignature(params.classpath)}"
+        val ownedParser = parser
         val parser =
-            com.isycat.ktox.core.KtoxWarmPool.acquire(parserKey, snapshotFiles) {
-                // Stable jar copies: a pooled parser must never pin a dependency project's
-                // build/libs jar (its clean would fail on Windows).
-                KotlinParser(com.isycat.ktox.core.KtoxWarmPool.stableClasspath(params.classpath))
-            }
+            ownedParser
+                ?: com.isycat.ktox.core.KtoxWarmPool.acquire(parserKey, snapshotFiles) {
+                    // Stable jar copies: a pooled parser must never pin a dependency project's
+                    // build/libs jar (its clean would fail on Windows).
+                    KotlinParser(com.isycat.ktox.core.KtoxWarmPool.stableClasspath(params.classpath))
+                }
         try {
             // Parse every source file up-front so later steps can reuse the same
             // KtFile instances without redundant disk I/O or repeated parsing.
@@ -420,7 +438,7 @@ object KtoxTranspileRunner {
             }
             sweepStaleOutputs(outDir, ext, keep)
         } finally {
-            com.isycat.ktox.core.KtoxWarmPool.release(parser)
+            if (ownedParser == null) com.isycat.ktox.core.KtoxWarmPool.release(parser)
         }
     }
 

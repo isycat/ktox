@@ -645,6 +645,50 @@ open class KotlinParser(
     /** (absolute path → normalized-content hash) of every file this parser has parsed. */
     fun parsedSnapshot(): Map<String, Long> = parseMemo.mapValues { it.value.contentHash }
 
+    /** (absolute path → latest parse) of every file this parser has parsed. */
+    fun parsedFiles(): Map<String, KtFile> = parseMemo.mapValues { it.value.ktFile }
+
+    /**
+     * Re-parses every memoized file whose tree the lowering has MUTATED (it carries the
+     * `LOWERED` mark) from its current on-disk content, so the parser holds only PRISTINE
+     * trees again — the one state the K1 analysis session may be built over (see the
+     * class-level note: a mixed world of lowered and pristine trees can never be re-analyzed
+     * safely). A file that no longer exists on disk is forgotten instead.
+     *
+     * A long-lived parser (a `dev` watch session) calls this before every batch: the previous
+     * batch lowered the trees it emitted in place, exactly as a build does, and the next batch
+     * must see the same world a fresh parser would — every unchanged file pristine, the K1
+     * module over pristine declarations. Returns the number of files re-parsed.
+     */
+    fun restorePristine(): Int {
+        var restored = 0
+        for ((path, entry) in parseMemo.entries.toList()) {
+            if (entry.ktFile.getUserData(KtoxLoweringPass.LOWERED) != true) continue
+            val file = File(path)
+            if (!file.isFile) {
+                forgetFile(file)
+                continue
+            }
+            val text = normalizeSource(file.readText())
+            parseMemo[path] = ParsedSource(sourceTextHash(text), createAndRegister(path, text))
+            restored++
+        }
+        return restored
+    }
+
+    /**
+     * Drops [sourceFile] from the parse memo AND the K1 module: a deleted source must stop
+     * contributing declarations, as it would in a fresh parser that never saw it.
+     */
+    fun forgetFile(sourceFile: File) {
+        val path = sourceFile.absolutePath
+        parseMemo.remove(path)
+        synchronized(analysisFiles) {
+            if (analysisFiles.remove(path) != null) analysisDirty = true
+            bodyExcludedFiles.remove(path)
+        }
+    }
+
     /**
      * Return the Kotlin package name declared at the top of [sourceFile],
      * or an empty string if there is none.

@@ -2,6 +2,36 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## A dev watch session IS the build's pipeline, batch after batch (2026-09-11)
+
+The 2026-09-10 fix below made the sessions' FIRST transpile match the build. Every batch after it
+still ran a private pipeline — one file re-parsed, every other cached tree left LOWERED from the
+previous batch, the K1 module rebuilt over that mixed world — and configured from the DSL
+extension, not the task (no `com.isycat.ktox.` skip prefix, no `$.Msg` for panorama's println, no
+`preserveOutputs`, a hardcoded exclusion the JS task never applies). It also never re-emitted the
+untouched files a declaration-shape change invalidates (`KtoxApiSignature`), never refreshed a
+companion lib a save started needing, and never wrote a source map.
+
+Replaced rather than patched. `KtoxWatchSession` (core) runs `KtoxTranspileRunner.run` — the work
+actions' own pipeline — over one persistent parser, handed in through the runner's new caller-owned
+parser face. Two parser primitives make a persistent parser equal to a fresh one: `restorePristine`
+re-parses every tree the previous batch lowered in place (a K1 module may only be built over
+pristine trees, and the memo would otherwise serve the mutated one), `forgetFile` drops a deleted
+source from the module. The language emission steps (`LuaTranspileStep`, `JsTranspileStep`) are
+extracted from the work actions and shared. `initialBuild` is the same incremental run with nothing
+changed: given the build task's own temporary dir as scratch, a session started after that task
+finds the shape signature current and re-emits nothing — the staged tree IS the task's; a missing
+signature or a missing expected output re-emits everything. `KtoxSourceClosure` answers which
+sources a set of seeds can reach (same package, star imports, explicit imports, transitively) — for
+a consumer's pipelines computed from COMPILED classes (a dota addon's KV specs and layout renders),
+which must re-run on a save inside that closure and must not run a kotlinc pass on every other save.
+
+Pinned by the parity tests: a body edit, a shape change, a resolution-source change and a deletion
+after the initial build each produce byte-for-byte what a fresh session's full build produces, and
+a second session over a current tree re-emits nothing. On pocket2 every edit kind (lua, shared,
+panorama, layouts, styles, images, resources, KV bases, addoninfo, tools content, raw lua) was
+applied against a running `dev`, and a full `syncAddon` afterwards changed nothing in the live addon.
+
 ## The dev watch sessions emit what the full build emits (2026-09-10)
 
 pocket2's `gradlew dev` differed from `syncAddon` in 70 files on its very first transpile and refused

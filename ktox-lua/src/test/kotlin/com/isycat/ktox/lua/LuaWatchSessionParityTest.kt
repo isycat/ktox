@@ -9,13 +9,14 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
- * The `dev` watch session's initial build must emit what the full build emits. Its companion-lib
- * scan constructed a throwaway transpiler per file UNDER the transpiler classloader, which lowers the
- * tree — alone, with no other file in view — and marks it lowered. The parser hands back the same
- * memoized tree to the real transpile, which then skips lowering: every extension declared over a
- * receiver from another file came out as a colon method nobody calls, and its callers refused.
+ * The `dev` watch session must emit what the full build emits — on its initial build AND on every
+ * batch after it. The session runs the build's own pipeline over one persistent parser whose
+ * trees are returned to pristine before each batch, so a batch is the build's incremental run;
+ * these tests pin that by comparing every output of a long-lived session, after edits, against
+ * a fresh session's full build over the same sources.
  */
 class LuaWatchSessionParityTest {
     private lateinit var tempDir: File
@@ -28,6 +29,38 @@ class LuaWatchSessionParityTest {
     @After
     fun tearDown() {
         tempDir.deleteRecursively()
+    }
+
+    private fun session(
+        src: File,
+        out: File,
+        shared: File? = null,
+        scratch: File = File(tempDir, "scratch-${out.name}"),
+    ) = KotlinToLuaWatchSession(
+        sourceDirs = listOf(src),
+        rootNamespace = "",
+        skipRequirePackages = emptySet(),
+        outDir = out,
+        copyKtoxLib = true,
+        resolutionSourceDirs = listOfNotNull(shared),
+        scratchDir = scratch,
+    )
+
+    /** Every `.lua` under [dir], by relative path. */
+    private fun outputs(dir: File): Map<String, String> =
+        dir
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "lua" }
+            .associate { it.relativeTo(dir).invariantSeparatorsPath to it.readText() }
+
+    /** A FRESH session's full build over the same sources — what the build task emits. */
+    private fun freshBuild(
+        src: File,
+        shared: File? = null,
+    ): Map<String, String> {
+        val out = File(tempDir, "fresh-" + System.nanoTime())
+        session(src, out, shared, scratch = File(tempDir, "fresh-scratch-" + System.nanoTime())).use { it.initialBuild() }
+        return outputs(out)
     }
 
     @Test
@@ -47,14 +80,7 @@ class LuaWatchSessionParityTest {
             """.trimIndent(),
         )
         val out = File(tempDir, "out")
-        KotlinToLuaWatchSession(
-            sourceDirs = listOf(src),
-            rootNamespace = "",
-            skipRequirePackages = emptySet(),
-            outDir = out,
-            copyKtoxLib = true,
-            detailedPerformanceLogging = false,
-        ).use { it.initialBuild() }
+        session(src, out).use { it.initialBuild() }
 
         val mend = File(out, "Mend.lua").readText()
         val use = File(out, "Use.lua").readText()
@@ -97,15 +123,7 @@ class LuaWatchSessionParityTest {
             """.trimIndent(),
         )
         val out = File(tempDir, "out")
-        KotlinToLuaWatchSession(
-            sourceDirs = listOf(src),
-            rootNamespace = "",
-            skipRequirePackages = emptySet(),
-            outDir = out,
-            copyKtoxLib = true,
-            detailedPerformanceLogging = false,
-            resolutionSourceDirs = listOf(shared),
-        ).use { it.initialBuild() }
+        session(src, out, shared).use { it.initialBuild() }
 
         val use = File(out, "Use.lua").readText()
         assertFalse(File(out, "Slots.lua").exists(), "a resolution source emits nothing:\n$use")
@@ -116,5 +134,139 @@ class LuaWatchSessionParityTest {
         globals.load("require = function() end; ktox_require = function() end", "stub.lua").call()
         globals.load(use, "@Use.lua").call()
         assertEquals(5, globals.get("probe").call().toint(), use)
+    }
+
+    /**
+     * After the initial build every tree the session emitted is LOWERED in place. A later batch
+     * over a caller of a cross-file extension must see the callee's file as a fresh parser would —
+     * pristine — or the call binds against a rewritten declaration and emits something the build
+     * never would.
+     */
+    @Test
+    fun `a body edit after the initial build emits what a fresh build emits`() {
+        val src = File(tempDir, "src").apply { mkdirs() }
+        File(src, "Pure.kt").writeText("interface PureUnit\n")
+        File(src, "Mend.kt").writeText(
+            """
+            fun PureUnit.mend(amount: Int): Int = amount + 1
+
+            val PureUnit.tag: String get() = "unit"
+            """.trimIndent(),
+        )
+        val use = File(src, "Use.kt")
+        use.writeText("fun probe(unit: PureUnit): String = unit.tag + \":\" + unit.mend(3)\n")
+        val out = File(tempDir, "out")
+        session(src, out).use { session ->
+            session.initialBuild()
+            use.writeText("fun probe(unit: PureUnit): String = unit.mend(5).toString() + \"/\" + unit.tag\n")
+            val batch = session.onBatch(changed = setOf(use), deleted = emptySet())
+            assertEquals(setOf(use), batch.processed, "a body edit re-emits only its file")
+            assertFalse(batch.reemittedAll)
+            assertEquals(freshBuild(src), outputs(out))
+        }
+    }
+
+    /**
+     * A declaration SHAPE change in one file changes the correct output of files nobody touched
+     * (a property that gains a getter turns every read of it into a call). The build re-emits the
+     * whole module then; so must the session.
+     */
+    @Test
+    fun `a shape change re-emits every file, matching a fresh build`() {
+        val src = File(tempDir, "src").apply { mkdirs() }
+        val model = File(src, "Model.kt")
+        model.writeText(
+            """
+            class Counter {
+                val actives: Int = 3
+            }
+            """.trimIndent(),
+        )
+        val reader = File(src, "Reader.kt")
+        reader.writeText("fun read(c: Counter): Int = c.actives * 2\n")
+        val out = File(tempDir, "out")
+        session(src, out).use { session ->
+            session.initialBuild()
+            val before = File(out, "Reader.lua").readText()
+            model.writeText(
+                """
+                class Counter {
+                    val actives: Int
+                        get() = 3
+                }
+                """.trimIndent(),
+            )
+            val batch = session.onBatch(changed = setOf(model), deleted = emptySet())
+            assertTrue(batch.reemittedAll, "shapes moved: the whole module re-emits")
+            assertEquals(setOf(model, reader), batch.processed)
+            val after = File(out, "Reader.lua").readText()
+            assertTrue(before != after, "the untouched reader's output follows the getter:\n$after")
+            assertEquals(freshBuild(src), outputs(out))
+        }
+    }
+
+    /** The resolution sources' shapes count too: a shared module's edit re-emits its consumers. */
+    @Test
+    fun `a resolution source change re-emits the consumers, matching a fresh build`() {
+        val src = File(tempDir, "src").apply { mkdirs() }
+        val shared = File(tempDir, "shared").apply { mkdirs() }
+        val slots = File(shared, "Slots.kt")
+        slots.writeText("@JvmInline\nvalue class MoveSlot(val index: Int)\n")
+        File(src, "Use.kt").writeText("fun bump(slot: MoveSlot): Int = slot.index + 1\n\nfun probe(): Int = bump(MoveSlot(4))\n")
+        val out = File(tempDir, "out")
+        session(src, out, shared).use { session ->
+            session.initialBuild()
+            assertContains(File(out, "Use.lua").readText(), "bump(4)")
+            slots.writeText("class MoveSlot(val index: Int)\n")
+            val batch = session.onBatch(changed = setOf(slots), deleted = emptySet())
+            assertTrue(batch.reemittedAll)
+            assertFalse(File(out, "Slots.lua").exists(), "a resolution source still emits nothing")
+            val use = File(out, "Use.lua").readText()
+            assertFalse(use.contains("bump(4)"), "a plain class is constructed, not erased:\n$use")
+            assertEquals(freshBuild(src, shared), outputs(out))
+        }
+    }
+
+    @Test
+    fun `a deleted source loses its output and leaves the module`() {
+        val src = File(tempDir, "src").apply { mkdirs() }
+        File(src, "Keep.kt").writeText("fun keep(): Int = 1\n")
+        val gone = File(src, "Gone.kt")
+        gone.writeText("fun gone(): Int = 2\n")
+        val out = File(tempDir, "out")
+        session(src, out).use { session ->
+            session.initialBuild()
+            assertTrue(File(out, "Gone.lua").isFile)
+            gone.delete()
+            val batch = session.onBatch(changed = emptySet(), deleted = setOf(gone))
+            assertFalse(File(out, "Gone.lua").exists(), "the deleted source's output is removed")
+            assertContains(batch.deleted, File(out, "Gone.lua"))
+            assertFalse(session.parsedFiles().containsKey(gone), "the parser forgot the file")
+            assertEquals(freshBuild(src), outputs(out))
+        }
+    }
+
+    /**
+     * A session started over a tree the build task just emitted (its shape signature current in
+     * the scratch dir the two share) re-emits nothing: the staged tree IS the task's.
+     */
+    @Test
+    fun `a second session over a current tree re-emits nothing`() {
+        val src = File(tempDir, "src").apply { mkdirs() }
+        File(src, "A.kt").writeText("fun a(): Int = 1\n")
+        val out = File(tempDir, "out")
+        val scratch = File(tempDir, "scratch")
+        session(src, out, scratch = scratch).use { it.initialBuild() }
+        val stamp = File(out, "A.lua").lastModified()
+        Thread.sleep(20)
+        val second = session(src, out, scratch = scratch).use { it.initialBuild() }
+        assertTrue(second.processed.isEmpty(), "nothing to re-emit: ${second.processed}")
+        assertEquals(stamp, File(out, "A.lua").lastModified(), "the current output is left untouched")
+
+        // …unless an expected output is missing: then the tree cannot be trusted.
+        File(out, "A.lua").delete()
+        val third = session(src, out, scratch = scratch).use { it.initialBuild() }
+        assertEquals(setOf(File(src, "A.kt")), third.processed)
+        assertTrue(File(out, "A.lua").isFile)
     }
 }
