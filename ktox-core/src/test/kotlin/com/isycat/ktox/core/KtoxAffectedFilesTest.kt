@@ -45,7 +45,7 @@ class KtoxAffectedFilesTest {
             val afterShapes = KtoxDeclarationShapes.of(afterFiles) { f, _ -> f.name }
             val result =
                 KtoxAffectedFiles.compute(
-                    changedNames = KtoxDeclarationShapes.changedNames(beforeShapes, afterShapes),
+                    changes = KtoxDeclarationShapes.changes(beforeShapes, afterShapes),
                     files = afterFiles,
                     shapes = afterFiles.keys.associateWith { afterShapes.files.getValue(it.name) },
                 )
@@ -131,13 +131,85 @@ class KtoxAffectedFilesTest {
     }
 
     @Test
-    fun `a changed default value reaches its callers`() {
+    fun `a changed default value reaches a construction that omits it`() {
         val module =
             mapOf(
                 "Item.kt" to "@JvmInline\nvalue class Item(val value: String = \"a\")\n",
                 "Use.kt" to "fun fresh() = Item()\n",
             )
         assertEquals(setOf("Use.kt"), affected(module, "Item.kt" to "@JvmInline\nvalue class Item(val value: String = \"b\")\n"))
+    }
+
+    /** Only a use that leaves the argument out can emit the default's text. */
+    @Test
+    fun `a changed default value does not reach uses that pass the argument or only name the type`() {
+        val module =
+            mapOf(
+                "Card.kt" to "class Card(val cost: Int = 3, val name: String = \"a\")\n",
+                "Positional.kt" to "fun positional() = Card(5, \"b\")\n",
+                "Named.kt" to "fun named() = Card(name = \"b\", cost = 1)\n",
+                "Typed.kt" to "fun typed(card: Card): Int = card.cost\n",
+                "Omits.kt" to "fun omits() = Card(name = \"b\")\n",
+            )
+        assertEquals(
+            setOf("Omits.kt"),
+            affected(module, "Card.kt" to "class Card(val cost: Int = 4, val name: String = \"a\")\n"),
+        )
+    }
+
+    @Test
+    fun `a changed default value reaches a subclass whose supertype call omits it`() {
+        val module =
+            mapOf(
+                "Base.kt" to "open class Base(val hp: Int = 10)\n",
+                "Sub.kt" to "class Sub : Base()\n",
+                "Passing.kt" to "class Passing : Base(3)\n",
+            )
+        assertEquals(setOf("Sub.kt"), affected(module, "Base.kt" to "open class Base(val hp: Int = 20)\n"))
+    }
+
+    /** A reference and an aliased import both call the function where no argument list is visible. */
+    @Test
+    fun `a changed default value reaches callable references and aliased imports`() {
+        val module =
+            mapOf(
+                "Make.kt" to "package p\n\nfun make(size: Int = 1): Int = size\n",
+                "Ref.kt" to "package p\n\nval maker = ::make\n",
+                "Alias.kt" to "import p.make as build\n\nfun built() = build()\n",
+                "Passing.kt" to "package p\n\nfun passing() = make(2)\n",
+            )
+        assertEquals(
+            setOf("Ref.kt", "Alias.kt"),
+            affected(module, "Make.kt" to "package p\n\nfun make(size: Int = 2): Int = size\n"),
+        )
+    }
+
+    /** A trailing lambda fills the LAST parameter, never a positional slot before it. */
+    @Test
+    fun `a trailing lambda supplies only the last parameter`() {
+        val module =
+            mapOf(
+                "Loop.kt" to "fun loop(times: Int = 1, block: () -> Unit = {}) {\n    repeat(times) { block() }\n}\n",
+                "Passes.kt" to "fun passes() = loop(2) { }\n",
+                "Omits.kt" to "fun omits() = loop { }\n",
+            )
+        assertEquals(
+            setOf("Omits.kt"),
+            affected(module, "Loop.kt" to "fun loop(times: Int = 3, block: () -> Unit = {}) {\n    repeat(times) { block() }\n}\n"),
+        )
+    }
+
+    /** `Deck()` omits Card's argument under a name no use of Card spells. */
+    @Test
+    fun `a typealiased declaration's default change counts in full`() {
+        val module =
+            mapOf(
+                "Card.kt" to "class Card(val cost: Int = 3)\n",
+                "Alias.kt" to "typealias Deck = Card\n",
+                "Use.kt" to "fun use() = Deck()\n",
+                "Stranger.kt" to "fun stranger(): Int = 1\n",
+            )
+        assertEquals(setOf("Alias.kt", "Use.kt"), affected(module, "Card.kt" to "class Card(val cost: Int = 4)\n"))
     }
 
     @Test

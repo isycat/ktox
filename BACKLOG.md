@@ -13,6 +13,22 @@ const initializers, class kind, type parameters and constraints, plus each file'
 signatures and inferred types to a fixpoint (operator conventions count as mentions). Shapes live in
 the transpile task's temporary dir, so a session started after the build inherits them.
 
+A declaration reshaped only in its default values' text reaches less. Shapes record each parameter
+default apart (a digest per parameter, beside a shape hash with the defaults masked), and such a
+change re-emits a file only when it USES the declaration leaving a changed argument out: a call, a
+supertype call, an annotation, a callable reference, a constructor delegation. That is every way a
+default's text crosses files — a zero-argument value-class construction, a Dota2Class subclass's
+supertype call, a panorama view's child construction — told by syntax, without core knowing any of
+those emitters. A typealias of the declaration counts in full; an aliased import affects its file.
+On pocket2 the default edit that re-emitted 107 files (14 s) now re-emits 1 (0.9 s), and every
+harness edit still matches a fresh full emission.
+
+ktox-dota's dev compiles its compiled-class pipelines (KV specs, layout renders) incrementally through
+the Kotlin Build Tools API, warmed at low priority after startup. A KV spec edit on pocket2 went from
+16–22 s to 0.7 s, a view change's full render from 11–13 s to about 4 s. Compiling only what the
+specs or views reach was measured first and buys nothing: pocket2's KV specs reach 129 of its 148
+lua files, its views 45 of 47.
+
 Shapes include the library symbol index, read off the classpath with any live overlay layered on top
 — the same in the build and in dev. Recording only the overlays made every dev session start by
 re-emitting whatever mentions a library symbol (136 lua and 35 panorama files on pocket2). A module's
@@ -37,15 +53,9 @@ edit.
 
 Known costs, not fixed:
 
-- A default-value change reaches every file that mentions the declaring class. Two ktox-dota emitters
-  write a constructor parameter's default text outside its own file (a Dota2Class subclass, a
-  panorama view's child construction), so core cannot drop it from the shape without their
-  knowledge. On pocket2 a default in a data class used by 107 files re-emitted all of them (14 s;
-  the full transpile takes 15 s).
-- An edit the KV specs can reach recompiles the whole lua module in dev (15–21 s on pocket2).
-  Compiling only the KV closure against the build's classes would avoid it.
 - Emission runs in parallel for large batches since #132 (2026-07-24). It is not the cause of any dev
   difference: serial and parallel emission gave identical harness results.
+
 ## A dev watch session IS the build's pipeline, batch after batch (2026-09-11)
 
 The 2026-09-10 fix below made the sessions' FIRST transpile match the build. Every batch after it

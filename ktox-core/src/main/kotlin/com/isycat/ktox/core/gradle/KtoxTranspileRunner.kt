@@ -363,7 +363,7 @@ object KtoxTranspileRunner {
                     ReemitPolicy.AFFECTED -> {
                         val result =
                             com.isycat.ktox.core.KtoxAffectedFiles.compute(
-                                changedNames = com.isycat.ktox.core.KtoxDeclarationShapes.changedNames(recorded, shapes),
+                                changes = com.isycat.ktox.core.KtoxDeclarationShapes.changes(recorded, shapes),
                                 files = parsedFiles,
                                 shapes = shapeIds.mapValues { (_, id) -> shapes.files.getValue(id) },
                             )

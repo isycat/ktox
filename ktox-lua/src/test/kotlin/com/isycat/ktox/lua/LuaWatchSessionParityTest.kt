@@ -167,6 +167,39 @@ class LuaWatchSessionParityTest {
     }
 
     /**
+     * A default value's text crosses files only where a use leaves the argument out: `Item()` on a
+     * value class IS its default. A changed default re-emits those uses, and nothing that passes the
+     * argument, and the tree still matches a fresh build.
+     */
+    @Test
+    fun `a changed default re-emits only the uses that omit it, matching a fresh build`() {
+        val src = File(tempDir, "src").apply { mkdirs() }
+        val item = File(src, "Item.kt")
+        item.writeText(
+            """
+            @JvmInline
+            value class Item(val value: String = "a")
+            """.trimIndent(),
+        )
+        val omits = File(src, "Omits.kt").apply { writeText("""fun fresh(): Item = Item()""") }
+        val passes = File(src, "Passes.kt").apply { writeText("""fun named(): Item = Item("x")""") }
+        val out = File(tempDir, "out")
+        session(src, out).use { session ->
+            session.initialBuild()
+            item.writeText(
+                """
+                @JvmInline
+                value class Item(val value: String = "b")
+                """.trimIndent(),
+            )
+            val batch = session.onBatch(changed = setOf(item), deleted = emptySet())
+            assertTrue(omits in batch.processed, "the use that omits the argument emits its default: ${batch.processed}")
+            assertFalse(passes in batch.processed, "a use passing the argument emits nothing of it: ${batch.processed}")
+            assertEquals(freshBuild(src), outputs(out))
+        }
+    }
+
+    /**
      * A declaration SHAPE change in one file changes the correct output of files nobody touched
      * (a property that gains a getter turns every read of it into a call). The build re-emits the
      * whole module then; so must the session.

@@ -32,6 +32,18 @@ object KtoxDeclarationShapes {
         val signatureNames: Set<String>,
         /** For a class: the simple names of its supertypes (their subtype set changes with it). */
         val supertypeNames: Set<String>,
+        /**
+         * The shape with every parameter default's TEXT replaced by a marker: unchanged while [hash]
+         * moved means only default values moved — see [Changes.defaultsOnly].
+         */
+        val baseHash: String = hash,
+        /**
+         * The parameter names in order, a vararg prefixed `*` — a function's, or a class's primary
+         * constructor's. Empty for anything whose uses cannot be told apart by name (an operator).
+         */
+        val parameters: List<String> = emptyList(),
+        /** Parameter name → digest of its default value's text, for the parameters in [parameters]. */
+        val defaults: Map<String, String> = emptyMap(),
     )
 
     /** One file's shapes. [header] covers package, file annotations and imports. */
@@ -111,6 +123,8 @@ object KtoxDeclarationShapes {
         val shape = StringBuilder()
         val signature = ArrayList<org.jetbrains.kotlin.com.intellij.psi.PsiElement?>()
         val supertypes = HashSet<String>()
+        val defaultTexts = ArrayList<String>()
+        var parameters: List<KtParameter> = emptyList()
         shape.append(kind).append('|').append(declaration.modifierList?.text ?: "").append('|').append(name).append('|')
         signature += declaration.modifierList
         when (declaration) {
@@ -118,9 +132,11 @@ object KtoxDeclarationShapes {
                 shape.append(declaration.typeParameterList?.text ?: "").append('|')
                 shape.append(declaration.typeConstraintList?.text ?: "").append('|')
                 shape.append(declaration.receiverTypeReference?.text ?: "").append('|')
-                shape.append(declaration.valueParameters.joinToString(",") { parameterShape(it) }).append('|')
+                shape.append(declaration.valueParameters.joinToString(",") { parameterShape(it, defaultTexts) }).append('|')
                 shape.append(declaration.typeReference?.text ?: "").append('|')
                 signature += listOf(declaration.typeParameterList, declaration.typeConstraintList, declaration.receiverTypeReference, declaration.valueParameterList, declaration.typeReference)
+                // An operator's uses spell no name to find their arguments by: any change to it is whole.
+                if (!declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD)) parameters = declaration.valueParameters
                 if (declaration.hasBlockBody()) {
                     shape.append("block")
                 } else {
@@ -171,8 +187,9 @@ object KtoxDeclarationShapes {
                 shape.append(declaration.typeParameterList?.text ?: "").append('|')
                 shape.append(declaration.typeConstraintList?.text ?: "").append('|')
                 shape.append(declaration.superTypeListEntries.joinToString(",") { it.text }).append('|')
-                shape.append(declaration.primaryConstructor?.valueParameters?.joinToString(",") { parameterShape(it) } ?: "")
+                shape.append(declaration.primaryConstructor?.valueParameters?.joinToString(",") { parameterShape(it, defaultTexts) } ?: "")
                 signature += listOf(declaration.typeParameterList, declaration.typeConstraintList, declaration.getSuperTypeList(), declaration.primaryConstructor)
+                parameters = declaration.primaryConstructor?.valueParameters ?: emptyList()
                 declaration.superTypeListEntries.forEach { entry ->
                     entry.typeReference?.let { ref -> KtoxMentions.identifiersIn(ref).lastOrNull()?.let { supertypes += it } }
                     entry.typeAsUserType?.referencedName?.let { supertypes += it }
@@ -192,36 +209,73 @@ object KtoxDeclarationShapes {
                 signature += declaration
             }
         }
+        val pieces = shape.toString().split(DEFAULT_MARK)
+        val full =
+            buildString {
+                append(pieces[0])
+                for (i in 1 until pieces.size) append(defaultTexts[i - 1]).append(pieces[i])
+            }
         into[key] =
             Decl(
                 simpleName = name,
-                hash = digest(shape.toString()),
+                hash = digest(full),
                 signatureNames = signature.flatMapTo(HashSet()) { KtoxMentions.identifiersIn(it) },
                 supertypeNames = supertypes,
+                baseHash = digest(pieces.joinToString("?")),
+                parameters = parameters.map { (if (it.isVarArg) "*" else "") + (it.name ?: "_") },
+                defaults = parameters.filter { it.defaultValue != null }.associate { (it.name ?: "_") to digest(it.defaultValue!!.text) },
             )
     }
 
+    /** Stands in for a default value's text in the shape until [collect] knows which hash it builds. */
+    private val DEFAULT_MARK = Char(0).toString()
+
     /**
-     * A default value's TEXT, not just its presence: call sites in other files emit it (a
-     * zero-argument value-class construction IS its default; a supertype constructor argument left
-     * to its default is emitted in the subclass's file).
+     * A parameter's shape. Its default value's TEXT is recorded in [defaultTexts] and marked in place:
+     * call sites in other files can emit it (a zero-argument value-class construction IS its default;
+     * a supertype constructor argument left to its default is emitted in the subclass's file), but
+     * only the uses that OMIT the argument — which is why a change to that text alone is told apart.
      */
-    private fun parameterShape(parameter: KtParameter): String =
+    private fun parameterShape(
+        parameter: KtParameter,
+        defaultTexts: MutableList<String>,
+    ): String =
         (parameter.modifierList?.text ?: "") + " " +
             (parameter.valOrVarKeyword?.text?.let { "$it " } ?: "") +
             parameter.name + ":" + (parameter.typeReference?.text ?: "") +
-            (parameter.defaultValue?.let { "=" + it.text } ?: "")
+            (
+                parameter.defaultValue?.let {
+                    defaultTexts += it.text
+                    "=" + DEFAULT_MARK
+                } ?: ""
+            )
+
+    /** A declaration reshaped only in its default values' text. */
+    class DefaultChange(
+        /** Its parameter names in order, a vararg prefixed `*`. */
+        val parameters: List<String>,
+        /** The parameters whose default text moved. */
+        val changed: Set<String>,
+    )
 
     /**
-     * The simple names whose declarations differ between [before] and [after]: added, removed or
-     * reshaped declarations (with the supertypes a reshaped class names — their subtype set moved),
-     * and every name of a file whose header changed or that appeared or disappeared.
+     * What moved between two recordings. A declaration whose shape moved ONLY in its default values'
+     * text is kept apart: no signature or inferred type depends on that text, only a use that OMITS
+     * the argument does — see [KtoxAffectedFiles].
      */
-    fun changedNames(
+    class Changes(
+        /** Names reshaped in full — see [changedNames]. */
+        val names: Set<String>,
+        /** Simple name → its declarations reshaped only in default text. Never a name in [names]. */
+        val defaultsOnly: Map<String, List<DefaultChange>>,
+    )
+
+    fun changes(
         before: ModuleShapes,
         after: ModuleShapes,
-    ): Set<String> {
+    ): Changes {
         val names = HashSet<String>()
+        val defaultsOnly = HashMap<String, MutableList<DefaultChange>>()
         for (id in before.files.keys + after.files.keys) {
             val old = before.files[id]
             val new = after.files[id]
@@ -238,21 +292,39 @@ object KtoxDeclarationShapes {
                 val o = old.declarations[key]
                 val n = new.declarations[key]
                 if (o?.hash == n?.hash) continue
+                if (o != null && n != null && o.baseHash == n.baseHash && o.parameters == n.parameters) {
+                    val moved = (o.defaults.keys + n.defaults.keys).filterTo(HashSet()) { o.defaults[it] != n.defaults[it] }
+                    if (moved.isNotEmpty()) {
+                        defaultsOnly.getOrPut(n.simpleName) { ArrayList() } += DefaultChange(n.parameters, moved)
+                        continue
+                    }
+                }
                 listOfNotNull(o, n).forEach { d ->
                     names += d.simpleName
                     names += d.supertypeNames
                 }
             }
         }
-        return names
+        return Changes(names, defaultsOnly.filterKeys { it !in names })
     }
+
+    /**
+     * The simple names whose declarations differ between [before] and [after]: added, removed or
+     * reshaped declarations (with the supertypes a reshaped class names — their subtype set moved),
+     * and every name of a file whose header changed or that appeared or disappeared. Default-only
+     * changes count here; [changes] tells them apart.
+     */
+    fun changedNames(
+        before: ModuleShapes,
+        after: ModuleShapes,
+    ): Set<String> = changes(before, after).let { it.names + it.defaultsOnly.keys }
 
     // ── Persistence ────────────────────────────────────────────────────────
 
     private const val LIBRARY_INDEX_ID = "::library-index"
 
     private const val FILE_NAME = "ktox-declaration-shapes.txt"
-    private const val FORMAT = "ktox-declaration-shapes v1"
+    private const val FORMAT = "ktox-declaration-shapes v2"
 
     fun fileIn(scratchDir: File): File = File(scratchDir, FILE_NAME)
 
@@ -269,7 +341,9 @@ object KtoxDeclarationShapes {
                     for ((key, d) in f.declarations) {
                         appendLine(
                             "D\t$key\t${d.simpleName}\t${d.hash}\t" +
-                                d.signatureNames.sorted().joinToString(",") + "\t" + d.supertypeNames.sorted().joinToString(","),
+                                d.signatureNames.sorted().joinToString(",") + "\t" + d.supertypeNames.sorted().joinToString(",") + "\t" +
+                                d.baseHash + "\t" + d.parameters.joinToString(",") + "\t" +
+                                d.defaults.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value}" },
                         )
                     }
                 }
@@ -307,13 +381,16 @@ object KtoxDeclarationShapes {
                 }
 
                 "D" -> {
-                    if (parts.size < 6) return null
+                    if (parts.size < 9) return null
                     decls[parts[1]] =
                         Decl(
                             simpleName = parts[2],
                             hash = parts[3],
                             signatureNames = parts[4].split(',').filter { it.isNotEmpty() }.toSet(),
                             supertypeNames = parts[5].split(',').filter { it.isNotEmpty() }.toSet(),
+                            baseHash = parts[6],
+                            parameters = parts[7].split(',').filter { it.isNotEmpty() },
+                            defaults = parts[8].split(',').filter { it.isNotEmpty() }.associate { it.substringBefore('=') to it.substringAfter('=') },
                         )
                 }
             }
