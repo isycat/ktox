@@ -1,14 +1,7 @@
 package com.isycat.ktox.core
 
-import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtFile
-import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtParameter
-import org.jetbrains.kotlin.psi.KtProperty
-import org.jetbrains.kotlin.psi.KtTypeAlias
 import java.io.File
-import java.security.MessageDigest
 
 /**
  * A hash of every DECLARATION SHAPE in a module — the thing an incremental run has to watch
@@ -45,17 +38,8 @@ object KtoxApiSignature {
      * moves with the checkout and the build directory, and would force a full re-emission on
      * every machine that is not the one that last built.
      */
-    fun of(files: Map<File, KtFile>): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        files.entries
-            .map { (file, ktFile) -> "${ktFile.packageFqName.asString()}/${file.name}" to ktFile }
-            .sortedBy { it.first }
-            .forEach { (id, ktFile) ->
-                digest.update(id.toByteArray())
-                digest.update(shapeOf(ktFile).toByteArray())
-            }
-        return digest.digest().joinToString("") { byte -> "%02x".format(byte) }
-    }
+    fun of(files: Map<File, KtFile>): String =
+        KtoxDeclarationShapes.of(files) { file, ktFile -> "${ktFile.packageFqName.asString()}/${file.name}" }.moduleHash
 
     /** True when [signature] differs from what [scratchDir] last recorded (or nothing has). */
     fun changedSince(
@@ -74,62 +58,4 @@ object KtoxApiSignature {
         scratchDir.mkdirs()
         fileIn(scratchDir).writeText(signature)
     }
-
-    private fun shapeOf(ktFile: KtFile): String =
-        buildString {
-            append(ktFile.packageFqName.asString()).append('\n')
-            // Imports steer resolution, so a changed import list is a changed shape.
-            ktFile.importDirectives.map { it.text }.sorted().forEach { append(it).append('\n') }
-            ktFile.declarations.forEach { appendDeclaration(it) }
-        }
-
-    private fun StringBuilder.appendDeclaration(declaration: KtDeclaration) {
-        append(declaration.javaClass.simpleName).append('|')
-        append(declaration.modifierList?.text ?: "").append('|')
-        append(declaration.name ?: "").append('|')
-        when (declaration) {
-            is KtNamedFunction -> {
-                append(declaration.receiverTypeReference?.text ?: "").append('|')
-                append(declaration.valueParameters.joinToString(",") { parameterShape(it) }).append('|')
-                append(declaration.typeReference?.text ?: "").append('|')
-                // An expression body IS the declared type when none is written, so its presence
-                // (not its content) belongs to the shape.
-                append(if (declaration.hasBlockBody()) "block" else "expr")
-            }
-
-            is KtProperty -> {
-                append(declaration.receiverTypeReference?.text ?: "").append('|')
-                append(declaration.typeReference?.text ?: "").append('|')
-                append(if (declaration.isVar) "var" else "val").append('|')
-                append(if (declaration.hasDelegate()) "delegated" else "plain").append('|')
-                // THE case that started this: a custom accessor turns a field read into a call.
-                append(declaration.accessors.joinToString(",") { accessor ->
-                    (if (accessor.isGetter) "get" else "set") + (if (accessor.hasBody()) "+body" else "")
-                })
-            }
-
-            is KtClassOrObject -> {
-                append(declaration.superTypeListEntries.joinToString(",") { it.text }).append('|')
-                append(
-                    declaration.primaryConstructor
-                        ?.valueParameters
-                        ?.joinToString(",") { parameterShape(it) } ?: "",
-                )
-                declaration.declarations.forEach { member ->
-                    append('\n').append("  ")
-                    appendDeclaration(member)
-                }
-            }
-
-            is KtTypeAlias -> append(declaration.getTypeReference()?.text ?: "")
-
-            else -> append(declaration.text.substringBefore('{').trim())
-        }
-        append('\n')
-    }
-
-    private fun parameterShape(parameter: KtParameter): String =
-        (parameter.modifierList?.text ?: "") + " " +
-            parameter.name + ":" + (parameter.typeReference?.text ?: "") +
-            (if (parameter.hasDefaultValue()) "=" else "")
 }

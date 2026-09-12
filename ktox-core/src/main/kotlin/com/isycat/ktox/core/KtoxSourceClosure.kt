@@ -1,12 +1,9 @@
 package com.isycat.ktox.core
 
-import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtFile
-import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
-import org.jetbrains.kotlin.psi.KtUserType
 import java.io.File
 
 /**
@@ -151,16 +148,7 @@ object KtoxSourceClosure {
             return result
         }
 
-        /** Every simple name [ktFile] spells as a reference or a type. */
-        private fun referencedNames(ktFile: KtFile): Set<String> {
-            val names = HashSet<String>()
-            PsiTreeUtil.findChildrenOfType(ktFile, KtNameReferenceExpression::class.java).forEach {
-                names += it.getReferencedName()
-            }
-            PsiTreeUtil.findChildrenOfType(ktFile, KtUserType::class.java).forEach { type ->
-                type.referencedName?.let { names += it }
-            }
-            return names
-        }
+        /** Every name [ktFile] can depend on — identifiers and operator conventions ([KtoxMentions]). */
+        private fun referencedNames(ktFile: KtFile): Set<String> = KtoxMentions.of(ktFile)
     }
 }

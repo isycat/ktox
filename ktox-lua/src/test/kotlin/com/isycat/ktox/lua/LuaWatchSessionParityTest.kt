@@ -172,7 +172,7 @@ class LuaWatchSessionParityTest {
      * whole module then; so must the session.
      */
     @Test
-    fun `a shape change re-emits every file, matching a fresh build`() {
+    fun `a shape change re-emits the files it reaches, matching a fresh build`() {
         val src = File(tempDir, "src").apply { mkdirs() }
         val model = File(src, "Model.kt")
         model.writeText(
@@ -197,7 +197,8 @@ class LuaWatchSessionParityTest {
                 """.trimIndent(),
             )
             val batch = session.onBatch(changed = setOf(model), deleted = emptySet())
-            assertTrue(batch.reemittedAll, "shapes moved: the whole module re-emits")
+            assertFalse(batch.reemittedAll, "shapes moved: only what the change reaches re-emits")
+            assertEquals(setOf(reader), batch.affected, "the reader mentions the reshaped property")
             assertEquals(setOf(model, reader), batch.processed)
             val after = File(out, "Reader.lua").readText()
             assertTrue(before != after, "the untouched reader's output follows the getter:\n$after")
@@ -219,7 +220,7 @@ class LuaWatchSessionParityTest {
             assertContains(File(out, "Use.lua").readText(), "bump(4)")
             slots.writeText("class MoveSlot(val index: Int)\n")
             val batch = session.onBatch(changed = setOf(slots), deleted = emptySet())
-            assertTrue(batch.reemittedAll)
+            assertEquals(setOf(File(src, "Use.kt")), batch.affected, "the consumer mentions the reshaped class")
             assertFalse(File(out, "Slots.lua").exists(), "a resolution source still emits nothing")
             val use = File(out, "Use.lua").readText()
             assertFalse(use.contains("bump(4)"), "a plain class is constructed, not erased:\n$use")

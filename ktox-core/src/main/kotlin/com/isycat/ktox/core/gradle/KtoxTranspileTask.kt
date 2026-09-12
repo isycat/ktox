@@ -212,30 +212,11 @@ abstract class KtoxTranspileTask : DefaultTask() {
     // ── Shared utilities ──────────────────────────────────────────────────────
 
     companion object {
-        /**
-         * Resolve the path of [file] relative to one of the given [sourceDirs],
-         * then strip the [rootNamespace] directory prefix from the front.
-         *
-         * Uses [File.invariantSeparatorsPath] so the result always uses `/` as the
-         * separator regardless of the host OS.  Falls back to [File.name] when
-         * [file] is not contained in any [sourceDirs].
-         */
+        /** See [com.isycat.ktox.core.KtoxOutputPaths.resolveRelativePath]. */
         fun resolveRelativePath(
             file: File,
             sourceDirs: Iterable<File>,
             rootNamespace: String = "",
-        ): String {
-            for (srcDir in sourceDirs) {
-                if (file.startsWith(srcDir)) {
-                    val relative = file.relativeTo(srcDir).invariantSeparatorsPath
-                    if (rootNamespace.isNotEmpty()) {
-                        val prefix = rootNamespace.replace('.', '/') + "/"
-                        if (relative.startsWith(prefix)) return relative.removePrefix(prefix)
-                    }
-                    return relative
-                }
-            }
-            return file.name
-        }
+        ): String = com.isycat.ktox.core.KtoxOutputPaths.resolveRelativePath(file, sourceDirs, rootNamespace)
     }
 }

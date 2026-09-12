@@ -2,10 +2,8 @@ package com.isycat.ktox.core.gradle
 
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.KotlinParser
-import com.isycat.ktox.core.KtoxApiSignature
 import com.isycat.ktox.core.KtoxLibrarySources
 import com.isycat.ktox.core.ktoxLibrarySources
-import org.gradle.api.logging.Logging
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import java.io.File
@@ -45,7 +43,7 @@ import java.io.File
  * transitive classpath resolution — no per-language duplication needed.
  */
 object KtoxTranspileRunner {
-    private val logger = Logging.getLogger(KtoxTranspileRunner::class.java)
+    private val logger = com.isycat.ktox.core.KtoxLog
 
     /**
      * Plain-Java parameters struct that mirrors [KtoxTranspileWorkParameters].
@@ -149,6 +147,33 @@ object KtoxTranspileRunner {
          * Defaults to returning an empty set.
          */
         val detectDeployedLibs: (File) -> Set<String> = { emptySet() },
+        /**
+         * Dependencies whose transpiled output is produced live beside this run (a `dev` session
+         * over their sources) — see [com.isycat.ktox.core.KtoxLibraryOverlay]. Their classpath
+         * artifacts are skipped by extraction; their current output trees are deployed instead.
+         */
+        val libraryOverlays: List<com.isycat.ktox.core.KtoxLibraryOverlay> = emptyList(),
+        /** What an incremental run re-emits when declaration shapes moved — see [ReemitPolicy]. */
+        val reemitPolicy: ReemitPolicy = ReemitPolicy.ALL_ON_SHAPE_CHANGE,
+    )
+
+    /** What an incremental run re-emits beyond the changed files when declaration shapes moved. */
+    enum class ReemitPolicy {
+        /** The whole module — the conservative build default. */
+        ALL_ON_SHAPE_CHANGE,
+
+        /** Only the files the changed names can reach ([com.isycat.ktox.core.KtoxAffectedFiles]). */
+        AFFECTED,
+    }
+
+    /** What a run decided. */
+    class RunReport(
+        /** False when the run re-emitted the whole module (no recorded shapes, a full build, ALL policy). */
+        val incremental: Boolean,
+        /** Unchanged sources re-emitted because a changed name reaches them. */
+        val affected: Set<File>,
+        /** The changed declaration names, after propagation. */
+        val changedNames: Set<String>,
     )
 
     /**
@@ -171,7 +196,7 @@ object KtoxTranspileRunner {
     fun run(
         params: Params,
         doTranspile: (parsedFiles: Map<File, KtFile>, filesToProcess: Set<File>) -> Unit,
-    ) = run(params, parser = null, doTranspile)
+    ): RunReport = run(params, parser = null, doTranspile)
 
     /**
      * [run] over a CALLER-OWNED [parser] — the `dev` watch sessions' face. The session keeps one
@@ -187,7 +212,7 @@ object KtoxTranspileRunner {
         params: Params,
         parser: KotlinParser?,
         doTranspile: (parsedFiles: Map<File, KtFile>, filesToProcess: Set<File>) -> Unit,
-    ) {
+    ): RunReport {
         val outDir = params.outDir
         outDir.mkdirs()
 
@@ -265,13 +290,15 @@ object KtoxTranspileRunner {
             // every build; on incremental runs, existing files are preserved so only
             // files that are absent (e.g. a newly added dependency or partially cleaned
             // output) are extracted.
+            // A dependency with a live overlay is NOT read from its (stale) artifact: its current
+            // output tree is deployed in the artifact's place, content-compared.
             val extractedLibraryPaths =
                 KtoxLibrarySources.copyFromJars(
                     languageType,
-                    params.classpath,
+                    com.isycat.ktox.core.KtoxLibraryOverlay.classpathWithout(params.classpath, params.libraryOverlays),
                     outDir,
                     overwrite = !params.incremental,
-                )
+                ) + params.libraryOverlays.flatMap { it.deployInto(outDir, params.outputFileExtension) }
 
             // Step 2 — @KtoxLibrarySource annotation handling.
             // Scans every parsed KtFile for @KtoxLibrarySource annotations:
@@ -287,15 +314,70 @@ object KtoxTranspileRunner {
             // exists, silently. Shapes are hashed; when they move, everything is re-emitted.
             // Editing a function BODY leaves the hash alone, which is the case the incremental
             // path is for. See KtoxApiSignature.
-            val apiSignature = KtoxApiSignature.of(parsedFiles)
-            val shapesChanged =
-                params.incremental && KtoxApiSignature.changedSince(params.temporaryDir, apiSignature)
-            if (shapesChanged) {
-                logger.lifecycle(
-                    "[ktox] declaration shapes changed — re-emitting all ${allKtFiles.size} files",
+            val ownDeclarations: Set<String> =
+                allKtFiles.flatMapTo(HashSet()) { file ->
+                    val ktFile = parsedFiles.getValue(file)
+                    val pkg = ktFile.packageFqName.asString()
+                    ktFile.declarations.mapNotNull { decl ->
+                        (decl as? KtNamedDeclaration)?.name?.let { if (pkg.isEmpty()) it else "$pkg.$it" }
+                    }
+                }
+            val shapes =
+                com.isycat.ktox.core.KtoxDeclarationShapes.of(parsedFiles) { file, ktFile ->
+                    if (file in resolutionKtFiles) {
+                        "resolution:" + ktFile.packageFqName.asString() + "/" + file.name
+                    } else {
+                        relativeOutputPath(file, params)
+                    }
+                }.withLibraryIndex(
+                    // The SAME library index in the build and in dev: read off the classpath artifacts, with a
+                    // live overlay's index layered over its artifact's. Recording only the overlays made every
+                    // dev session start by "changing" every library symbol — and re-emit whatever mentions one.
+                    // The module's own declarations are its sources' (see the language steps): a library
+                    // module reads its own previous build's index off its classes dir.
+                    com.isycat.ktox.core.KtoxLibraryOverlay
+                        .symbolIndex(languageType, params.classpath, params.libraryOverlays)
+                        .filterKeys { it !in ownDeclarations },
                 )
+            val shapeIds = parsedFiles.keys.associateWith { file ->
+                if (file in resolutionKtFiles) {
+                    "resolution:" + parsedFiles.getValue(file).packageFqName.asString() + "/" + file.name
+                } else {
+                    relativeOutputPath(file, params)
+                }
             }
-            val effectiveParams = if (shapesChanged) params.copy(incremental = false) else params
+            val recorded = if (params.incremental) com.isycat.ktox.core.KtoxDeclarationShapes.read(params.temporaryDir) else null
+            var runIncremental = params.incremental
+            var affected: Set<File> = emptySet()
+            var changedNames: Set<String> = emptySet()
+            if (params.incremental && recorded == null) {
+                runIncremental = false
+                logger.lifecycle("[ktox] no recorded declaration shapes — re-emitting all ${allKtFiles.size} files")
+            } else if (recorded != null && recorded.moduleHash != shapes.moduleHash) {
+                when (params.reemitPolicy) {
+                    ReemitPolicy.ALL_ON_SHAPE_CHANGE -> {
+                        runIncremental = false
+                        logger.lifecycle("[ktox] declaration shapes changed — re-emitting all ${allKtFiles.size} files")
+                    }
+
+                    ReemitPolicy.AFFECTED -> {
+                        val result =
+                            com.isycat.ktox.core.KtoxAffectedFiles.compute(
+                                changedNames = com.isycat.ktox.core.KtoxDeclarationShapes.changedNames(recorded, shapes),
+                                files = parsedFiles,
+                                shapes = shapeIds.mapValues { (_, id) -> shapes.files.getValue(id) },
+                            )
+                        changedNames = result.names
+                        affected = result.affected.filterTo(LinkedHashSet()) { it in allKtFiles } - params.changedFiles
+                    }
+                }
+            }
+            val effectiveParams =
+                when {
+                    !runIncremental -> params.copy(incremental = false)
+                    affected.isNotEmpty() -> params.copy(changedFiles = params.changedFiles + affected)
+                    else -> params
+                }
 
             val (rawFilesToProcess, filesToRemove, explicitLibraryPaths) =
                 prepareFileSets(effectiveParams, parsedFiles, outDir, languageType)
@@ -308,7 +390,7 @@ object KtoxTranspileRunner {
             // for every language, so it lives here rather than in each WorkAction.
             for (removed in filesToRemove) {
                 val relativePath =
-                    KtoxTranspileTask.resolveRelativePath(
+                    com.isycat.ktox.core.KtoxOutputPaths.resolveRelativePath(
                         removed,
                         params.sourceDirs,
                         params.rootNamespace,
@@ -357,7 +439,7 @@ object KtoxTranspileRunner {
 
             // Recorded only after a successful emission: a run that threw must not convince the
             // next one that the tree on disk matches these shapes.
-            KtoxApiSignature.write(params.temporaryDir, apiSignature)
+            com.isycat.ktox.core.KtoxDeclarationShapes.write(params.temporaryDir, shapes)
 
             // Step 3.5 — Runtime libs required by the deployed output.
             // Companion-lib detection (step 0.5) only sees the current module's `.kt`
@@ -437,6 +519,7 @@ object KtoxTranspileRunner {
                 keep += relativeOutputPath(file, params)
             }
             sweepStaleOutputs(outDir, ext, keep)
+            return RunReport(incremental = runIncremental, affected = affected, changedNames = changedNames)
         } finally {
             if (ownedParser == null) com.isycat.ktox.core.KtoxWarmPool.release(parser)
         }

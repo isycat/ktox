@@ -102,12 +102,16 @@ class KtoxPanoramaPlugin : Plugin<Project> {
             project.dependencies.add("compileOnly", "com.isycat.ktox:panorama-layout-kts:$dslVersion")
         }
 
+        // Which staged layouts the renderer owns (see CompileDotaXmlKtsTask.producedLayoutsManifest).
+        val producedLayoutsManifest = project.layout.buildDirectory.file("ktox-panorama/produced-layouts.txt")
+
         // compileDotaXmlKts: Evaluate *.dota.xml.kts DSL scripts and write the resulting
         // Panorama XML into layoutOutputDir alongside the plain .xml layout files.
         val compileDotaXmlKts =
             project.tasks.register("compileDotaXmlKts", CompileDotaXmlKtsTask::class.java) { task ->
                 task.sourceDir.convention(ext.layoutSourceDir)
                 task.outputDir.convention(ext.layoutOutputDir)
+                task.producedLayoutsManifest.convention(producedLayoutsManifest)
                 task.dslClasspath.from(dslClasspathConfig)
                 task.onlyIf {
                     ext.layoutSourceDir
@@ -177,9 +181,9 @@ class KtoxPanoramaPlugin : Plugin<Project> {
         // copyPanoramaLayout: Sync layout source → layoutOutputDir.
         // Sync so that deleted source files are also removed from the destination.
         // .dota.xml.kts and .kt files are excluded — they are handled by compileDotaXmlKts.
-        // Compiled XML files (produced by compileDotaXmlKts) are preserved so the Sync
-        // task does not delete them.  compileDotaXmlKts is ordered to run after this task
-        // via mustRunAfter, ensuring compiled XMLs are always (re)generated after the Sync.
+        // Compiled XML files (produced by compileDotaXmlKts, recorded in its manifest) survive the
+        // Sync; copies of deleted plain layouts do not. compileDotaXmlKts is ordered to run after
+        // this task via mustRunAfter, ensuring compiled XMLs are always (re)generated after the Sync.
         val copyLayout =
             project.tasks.register("copyPanoramaLayout", Sync::class.java) { task ->
                 task.from(ext.layoutSourceDir) { spec ->
@@ -190,6 +194,23 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 task.into(ext.layoutOutputDir)
                 task.includeEmptyDirs = false
                 task.preserve { p -> p.include("**/*.xml") }
+                // Sync honours only string patterns in `preserve` (a Spec there is silently dropped), and
+                // `**/*.xml` also kept a DELETED plain layout's copy forever. So the copies are pruned
+                // against the record compileDotaXmlKts keeps: an xml that is neither copied from the
+                // source nor one of its layouts goes. No record yet (a first build): nothing is removed.
+                val manifestFile = producedLayoutsManifest.map { it.asFile }
+                val layoutSource = ext.layoutSourceDir
+                task.doLast("prune copies of deleted layouts") { t ->
+                    val manifest = manifestFile.get()
+                    if (!manifest.isFile) return@doLast
+                    val owned = PanoramaLayoutRenderer.readProducedLayouts(manifest)
+                    val copied = PanoramaLayoutRenderer.layoutAssetPaths(layoutSource.get().asFile)
+                    val out = (t as Sync).destinationDir
+                    out.walkTopDown().filter { it.isFile && it.extension == "xml" }.toList().forEach { file ->
+                        val rel = file.relativeTo(out).invariantSeparatorsPath
+                        if (rel !in copied && rel !in owned && file.delete()) t.logger.lifecycle("[ktox panorama] removed stale layout $rel")
+                    }
+                }
                 task.onlyIf {
                     ext.layoutSourceDir
                         .get()

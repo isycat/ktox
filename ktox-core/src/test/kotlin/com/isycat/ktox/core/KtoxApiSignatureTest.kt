@@ -142,4 +142,44 @@ class KtoxApiSignatureTest {
             "a different shape against the same record must re-emit",
         )
     }
+
+    /** No declared type: other files see the INFERRED one, so the text it is inferred from is shape. */
+    @Test
+    fun `an inferred type's source is a shape change, a declared type's body is not`() {
+        fun one(body: String) = signature("Config.kt" to body)
+        assertNotEquals(one("val limit = 3\n"), one("val limit = \"three\"\n"), "inferred from the initializer")
+        assertNotEquals(one("fun limit() = 3\n"), one("fun limit() = \"three\"\n"), "inferred from the expression body")
+        assertNotEquals(one("val limit by lazy { 3 }\n"), one("val limit by lazy { \"three\" }\n"), "inferred from the delegate")
+        assertNotEquals(
+            one("val limit get() = 3\n"),
+            one("val limit get() = \"three\"\n"),
+            "inferred from the getter's expression body",
+        )
+        assertEquals(one("val limit: Int = 3\n"), one("val limit: Int = 4\n"), "a declared type hides its initializer")
+        assertEquals(one("fun limit(): Int = 3\n"), one("fun limit(): Int = 4\n"), "a declared type hides its body")
+    }
+
+    /** Call sites in OTHER files emit a default's expression (`Item()` on a value class IS its default). */
+    @Test
+    fun `a changed default value is a shape change`() {
+        assertNotEquals(
+            signature("Item.kt" to "@JvmInline\nvalue class Item(val value: String = \"a\")\n"),
+            signature("Item.kt" to "@JvmInline\nvalue class Item(val value: String = \"b\")\n"),
+        )
+        assertNotEquals(
+            signature("Spawn.kt" to "fun spawn(count: Int = 1) {}\n"),
+            signature("Spawn.kt" to "fun spawn(count: Int = 2) {}\n"),
+        )
+    }
+
+    @Test
+    fun `class kind, type parameters and bounds are shape`() {
+        assertNotEquals(signature("Unit.kt" to "class Unit\n"), signature("Unit.kt" to "interface Unit\n"))
+        assertNotEquals(signature("Unit.kt" to "class Unit\n"), signature("Unit.kt" to "object Unit\n"))
+        assertNotEquals(
+            signature("Pick.kt" to "fun <T> pick(a: T): T = a\n"),
+            signature("Pick.kt" to "fun <T : CharSequence> pick(a: T): T = a\n"),
+        )
+        assertNotEquals(signature("Box.kt" to "class Box<T>(val v: T)\n"), signature("Box.kt" to "class Box<out T>(val v: T)\n"))
+    }
 }

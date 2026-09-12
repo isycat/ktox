@@ -1,7 +1,6 @@
 package com.isycat.ktox.core
 
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
-import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
 
@@ -58,6 +57,12 @@ abstract class KtoxWatchSession(
         val excludeFileAnnotations: Set<String> = emptySet(),
         /** Output-relative paths the orphan sweep must keep — evaluated per batch. */
         val preserveOutputs: () -> Set<String> = { emptySet() },
+        /**
+         * Dependencies transpiled live by sibling sessions ([KtoxLibraryOverlay]) — evaluated per
+         * batch, so a dependency's current tree and index are what this session extracts and
+         * resolves against, never its stale classpath artifact.
+         */
+        val libraryOverlays: () -> List<KtoxLibraryOverlay> = { emptyList() },
         val log: (String) -> Unit = {},
     )
 
@@ -69,8 +74,10 @@ abstract class KtoxWatchSession(
         val written: Set<File>,
         /** Output files the batch deleted (a source removed, or one that now emits nothing). */
         val deleted: Set<File>,
-        /** Whether the batch re-emitted the whole module. */
+        /** Whether the batch re-emitted the whole module (nothing recorded to be incremental against). */
         val reemittedAll: Boolean,
+        /** Unchanged sources re-emitted because a changed declaration name reaches them. */
+        val affected: Set<File> = emptySet(),
     )
 
     /** Output files (written, deleted) of one language emission step. */
@@ -90,6 +97,7 @@ abstract class KtoxWatchSession(
         parsedFiles: Map<File, KtFile>,
         filesToProcess: Set<File>,
         incremental: Boolean,
+        libraryOverlays: List<KtoxLibraryOverlay>,
     ): StepResult
 
     // ── Public API ─────────────────────────────────────────────────────────
@@ -100,7 +108,7 @@ abstract class KtoxWatchSession(
      */
     fun initialBuild(): BatchResult {
         parser.restorePristine()
-        if (!expectedOutputsPresent()) KtoxApiSignature.fileIn(config.scratchDir).delete()
+        if (!expectedOutputsPresent()) KtoxDeclarationShapes.fileIn(config.scratchDir).delete()
         return runBatch(changed = emptySet(), removed = emptySet())
     }
 
@@ -112,13 +120,48 @@ abstract class KtoxWatchSession(
         changed: Set<File>,
         deleted: Set<File>,
     ): BatchResult {
-        for (file in deleted) parser.forgetFile(file)
+        // A source that vanished without its own event — its whole directory was deleted, or the
+        // watcher overflowed — is a deletion all the same.
+        val vanished =
+            parser.parsedFiles().keys.map(::File).filter { !it.isFile && (isSource(it) || isResolutionSource(it)) }
+        // A batch that FAILED keeps its changes: the next batch must still emit them, or a fixed
+        // typo re-emits only itself and everything the failed batch touched stays stale.
+        val allDeleted = (pendingDeleted + deleted + vanished).filterTo(LinkedHashSet()) { !it.isFile }
+        val allChanged = (pendingChanged + changed).filterTo(LinkedHashSet()) { it.isFile && it !in allDeleted }
+        pendingDeleted.clear()
+        pendingDeleted += allDeleted
+        pendingChanged.clear()
+        pendingChanged += allChanged
+        for (file in allDeleted) parser.forgetFile(file)
         parser.restorePristine()
-        return runBatch(
-            changed = changed.filter { it.extension == "kt" && (isSource(it) || isResolutionSource(it)) }.toSet(),
-            removed = deleted.filter { it.extension == "kt" && isSource(it) }.toSet(),
-        )
+        val result =
+            runBatch(
+                changed = allChanged.filter { it.extension == "kt" && (isSource(it) || isResolutionSource(it)) }.toSet(),
+                removed = allDeleted.filter { it.extension == "kt" && isSource(it) }.toSet(),
+            )
+        pendingChanged.clear()
+        pendingDeleted.clear()
+        return result
     }
+
+    /**
+     * Brings the output up to date with the disk without knowing what changed — for a watcher that
+     * lost events (an overflow, a branch switch): every source whose content differs from its last
+     * parse, every new source, every vanished one.
+     */
+    fun rescan(): BatchResult {
+        val snapshot = parser.parsedSnapshot()
+        val onDisk = collectKtFiles(config.sourceDirs + config.resolutionSourceDirs)
+        val changed =
+            onDisk.filterTo(LinkedHashSet()) { file ->
+                val recorded = snapshot[file.absolutePath] ?: return@filterTo true
+                runCatching { KotlinParser.sourceFileHash(file) }.getOrNull() != recorded
+            }
+        return onBatch(changed, emptySet())
+    }
+
+    private val pendingChanged = LinkedHashSet<File>()
+    private val pendingDeleted = LinkedHashSet<File>()
 
     /** This session's output tree. */
     val outDir: File get() = config.outDir
@@ -138,11 +181,36 @@ abstract class KtoxWatchSession(
 
     /** Output-relative path (forward slashes) of [sourceFile]'s output. */
     fun outputRelativePath(sourceFile: File): String =
-        KtoxTranspileTask.resolveRelativePath(sourceFile, config.sourceDirs, config.rootNamespace)
+        com.isycat.ktox.core.KtoxOutputPaths.resolveRelativePath(sourceFile, config.sourceDirs, config.rootNamespace)
             .removeSuffix(".kt") + ".$outputFileExtension"
 
     /** (source file → latest parse) of every source and resolution file the session has parsed. */
     fun parsedFiles(): Map<File, KtFile> = parser.parsedFiles().mapKeys { File(it.key) }
+
+    /**
+     * Declaration FQN → output-relative path (no extension) for every source this session emits
+     * — what the build writes into a library's symbol-index descriptor. With [asLibraryOverlay],
+     * a consumer session resolves this module's declarations against the session's CURRENT
+     * state instead of the descriptor its stale jar carries.
+     */
+    fun librarySymbolIndex(): Map<String, String> {
+        val index = HashMap<String, String>()
+        for ((file, ktFile) in parsedFiles()) {
+            if (!isSource(file) || isResolutionSource(file)) continue
+            if (KtoxTranspileRunner.isExcludedByFileAnnotation(ktFile, config.excludeFileAnnotations)) continue
+            val requirePath = outputRelativePath(file).substringBeforeLast('.')
+            val pkg = ktFile.packageFqName.asString()
+            for (decl in ktFile.declarations) {
+                val name = (decl as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name ?: continue
+                index[if (pkg.isEmpty()) name else "$pkg.$name"] = requirePath
+            }
+        }
+        return index
+    }
+
+    /** This session as a live overlay of the dependency artifact [classpathEntries] a consumer sees. */
+    fun asLibraryOverlay(classpathEntries: Set<File>): KtoxLibraryOverlay =
+        KtoxLibraryOverlay(classpathEntries, config.outDir, librarySymbolIndex())
 
     /** See [KtoxSourceClosure.dependencies] — over this session's parsed files. */
     fun dependencyClosure(
@@ -160,10 +228,11 @@ abstract class KtoxWatchSession(
         removed: Set<File>,
     ): BatchResult {
         val sources = collectKtFiles(config.sourceDirs)
+        val overlays = config.libraryOverlays()
         var step: StepResult? = null
         var processed: Set<File> = emptySet()
         var reemittedAll = false
-        KtoxTranspileRunner.run(
+        val report = KtoxTranspileRunner.run(
             KtoxTranspileRunner.Params(
                 allSourceFiles = sources,
                 changedFiles = changed.filter { it.isFile }.toSet(),
@@ -186,23 +255,26 @@ abstract class KtoxWatchSession(
                 preserveOutputs = config.preserveOutputs(),
                 detectCompanionLibs = ::detectCompanionLibs,
                 detectDeployedLibs = ::detectDeployedLibs,
+                libraryOverlays = overlays,
+                reemitPolicy = KtoxTranspileRunner.ReemitPolicy.AFFECTED,
             ),
             parser,
         ) { parsedFiles, filesToProcess ->
             processed = filesToProcess
-            // The runner widened the set beyond the changed sources: the shapes moved.
-            reemittedAll = (filesToProcess - changed).isNotEmpty()
             if (filesToProcess.isNotEmpty()) {
-                // Re-emitting all is a full run to the step (a consolidated source map etc.).
-                step = transpile(parsedFiles, filesToProcess, incremental = !reemittedAll)
+                // A whole-module run is a full run to the step (a consolidated source map etc.).
+                val wholeModule = filesToProcess.size >= parsedFiles.keys.count { isSource(it) && !isResolutionSource(it) }
+                step = transpile(parsedFiles, filesToProcess, incremental = !wholeModule, libraryOverlays = overlays)
             }
         }
+        reemittedAll = !report.incremental
         val result = step
         return BatchResult(
             processed = processed,
             written = result?.written?.toSet() ?: emptySet(),
             deleted = (result?.deleted.orEmpty() + removed.map(::outputFileFor)).toSet(),
             reemittedAll = reemittedAll,
+            affected = report.affected,
         )
     }
 

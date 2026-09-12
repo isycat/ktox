@@ -4,7 +4,6 @@ import com.isycat.ktox.core.KtoxWarmPool
 import com.isycat.ktox.core.KtoxWatchSession
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.js.gradle.JsTranspileStep
-import org.gradle.api.logging.Logger
 import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
 
@@ -27,7 +26,7 @@ class KotlinToJsWatchSession(
     classpath: Iterable<File> = emptyList(),
     sourceDirs: Collection<File>,
     rootNamespace: String,
-    skipImportPackages: Set<String>,
+    private val skipImportPackages: Set<String>,
     outDir: File,
     useV8: Boolean = true,
     copyKtoxLib: Boolean = true,
@@ -37,7 +36,8 @@ class KotlinToJsWatchSession(
     excludeFileAnnotations: Set<String> = emptySet(),
     /** Output-relative paths the ORPHAN SWEEP must never delete (other tooling's generated files). */
     preserveOutputs: () -> Set<String> = { emptySet() },
-    private val logger: Logger? = null,
+    /** Progress lines (the dev runtime's console). */
+    log: (String) -> Unit = {},
     /**
      * Kotlin sources of local project dependencies — RESOLUTION context only, parsed beside the
      * sources and never transpiled. See [com.isycat.ktox.lua.KotlinToLuaWatchSession].
@@ -49,6 +49,8 @@ class KotlinToJsWatchSession(
     treatAllAsLibrarySource: Boolean = false,
     failOnUnsupported: Boolean = true,
     envConfig: JsEnvConfig = JsEnvConfig(),
+    /** Dependencies transpiled live by sibling sessions — see [KtoxWatchSession.Config.libraryOverlays]. */
+    libraryOverlays: () -> List<com.isycat.ktox.core.KtoxLibraryOverlay> = { emptyList() },
 ) : KtoxWatchSession(
         // Stable jar copies: a session pins its classpath for its whole life — over the originals
         // that pins a dependency project's build/libs jar and fails its clean on Windows.
@@ -73,18 +75,20 @@ class KotlinToJsWatchSession(
             failOnUnsupported = failOnUnsupported,
             excludeFileAnnotations = excludeFileAnnotations,
             preserveOutputs = preserveOutputs,
-            log = { msg -> logger?.lifecycle(msg) },
+            libraryOverlays = libraryOverlays,
+            log = log,
         ),
     ) {
     private val transpiler get() = parser as KotlinToJsTranspiler
 
-    private val stepOptions =
+    private fun stepOptions(overlays: List<com.isycat.ktox.core.KtoxLibraryOverlay>) =
         JsTranspileStep.Options(
             sourceDirs = config.sourceDirs.toSet(),
             outDir = config.outDir,
             rootNamespace = config.rootNamespace,
             skipImportPackages = skipImportPackages,
             classpath = config.classpath,
+            libraryOverlays = overlays,
         )
 
     override fun detectCompanionLibs(parsedFiles: Collection<KtFile>): Set<String> =
@@ -94,5 +98,6 @@ class KotlinToJsWatchSession(
         parsedFiles: Map<File, KtFile>,
         filesToProcess: Set<File>,
         incremental: Boolean,
-    ): StepResult = JsTranspileStep.run(transpiler, parsedFiles, filesToProcess, stepOptions)
+        libraryOverlays: List<com.isycat.ktox.core.KtoxLibraryOverlay>,
+    ): StepResult = JsTranspileStep.run(transpiler, parsedFiles, filesToProcess, stepOptions(libraryOverlays))
 }

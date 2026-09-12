@@ -144,7 +144,7 @@ class JsWatchSessionParityTest {
             assertFalse(File(out, "Use.js").readText().contains("new MoveSlot"))
             slots.writeText("class MoveSlot(val index: Int)\n")
             val batch = session.onBatch(changed = setOf(slots), deleted = emptySet())
-            assertTrue(batch.reemittedAll)
+            assertEquals(setOf(File(src, "Use.kt")), batch.affected, "the consumer mentions the reshaped class")
             val use = File(out, "Use.js").readText()
             assertContains(use, "new MoveSlot", message = "a plain class is constructed, not erased:\n$use")
             assertEquals(freshBuild(src, shared), outputs(out))

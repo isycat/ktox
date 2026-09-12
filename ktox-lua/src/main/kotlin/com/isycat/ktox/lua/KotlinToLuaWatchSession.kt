@@ -5,7 +5,6 @@ import com.isycat.ktox.core.KtoxWatchSession
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.lua.gradle.LuaTranspileStep
 import com.isycat.ktox.lua.transpiler.LuaVersion
-import org.gradle.api.logging.Logger
 import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
 
@@ -24,13 +23,14 @@ class KotlinToLuaWatchSession(
     classpath: Iterable<File> = emptyList(),
     sourceDirs: Collection<File>,
     rootNamespace: String,
-    skipRequirePackages: Set<String>,
+    private val skipRequirePackages: Set<String>,
     outDir: File,
     copyKtoxLib: Boolean = true,
     excludeFileAnnotations: Set<String> = emptySet(),
     /** Output-relative paths the ORPHAN SWEEP must never delete (other tooling's generated files). */
     preserveOutputs: () -> Set<String> = { emptySet() },
-    private val logger: Logger? = null,
+    /** Progress lines (the dev runtime's console). */
+    log: (String) -> Unit = {},
     /**
      * Kotlin sources of local project dependencies — RESOLUTION context only, parsed beside the
      * sources and never transpiled, exactly the full build's `resolutionSources`.
@@ -44,6 +44,8 @@ class KotlinToLuaWatchSession(
     luaVersion: LuaVersion = LuaVersion.LUA_5_1,
     private val emitLuaLsAnnotations: Boolean = true,
     private val writeMappingsYaml: Boolean = false,
+    /** Dependencies transpiled live by sibling sessions — see [KtoxWatchSession.Config.libraryOverlays]. */
+    libraryOverlays: () -> List<com.isycat.ktox.core.KtoxLibraryOverlay> = { emptyList() },
 ) : KtoxWatchSession(
         // Stable jar copies: a session pins its classpath for its whole life — over the originals
         // that pins a dependency project's build/libs jar and fails its clean on Windows.
@@ -67,12 +69,13 @@ class KotlinToLuaWatchSession(
             failOnUnsupported = failOnUnsupported,
             excludeFileAnnotations = excludeFileAnnotations,
             preserveOutputs = preserveOutputs,
-            log = { msg -> logger?.lifecycle(msg) },
+            libraryOverlays = libraryOverlays,
+            log = log,
         ),
     ) {
     private val transpiler get() = parser as KotlinToLuaTranspiler
 
-    private val stepOptions =
+    private fun stepOptions(overlays: List<com.isycat.ktox.core.KtoxLibraryOverlay>) =
         LuaTranspileStep.Options(
             sourceDirs = config.sourceDirs.toSet(),
             outDir = config.outDir,
@@ -81,6 +84,7 @@ class KotlinToLuaWatchSession(
             classpath = config.classpath,
             emitLuaLsAnnotations = emitLuaLsAnnotations,
             writeMappingsYaml = writeMappingsYaml,
+            libraryOverlays = overlays,
         )
 
     override fun detectCompanionLibs(parsedFiles: Collection<KtFile>): Set<String> =
@@ -92,5 +96,6 @@ class KotlinToLuaWatchSession(
         parsedFiles: Map<File, KtFile>,
         filesToProcess: Set<File>,
         incremental: Boolean,
-    ): StepResult = LuaTranspileStep.run(transpiler, parsedFiles, filesToProcess, incremental, stepOptions)
+        libraryOverlays: List<com.isycat.ktox.core.KtoxLibraryOverlay>,
+    ): StepResult = LuaTranspileStep.run(transpiler, parsedFiles, filesToProcess, incremental, stepOptions(libraryOverlays))
 }

@@ -2,6 +2,50 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## dev re-emits what a change reaches, and a started session re-emits nothing (2026-09-12)
+
+The 2026-09-11 session re-emitted the whole module on any declaration-shape change, exactly like the
+build. `dev` now re-emits only what a change reaches (`ReemitPolicy.AFFECTED`; the build keeps
+re-emitting everything). `KtoxDeclarationShapes` records one shape per declaration: its signature
+text, the inferred type of a declaration with no declared type, default-value text, inline bodies,
+const initializers, class kind, type parameters and constraints, plus each file's header.
+`KtoxAffectedFiles` re-emits the changed files and every file mentioning a changed name, through
+signatures and inferred types to a fixpoint (operator conventions count as mentions). Shapes live in
+the transpile task's temporary dir, so a session started after the build inherits them.
+
+Shapes include the library symbol index, read off the classpath with any live overlay layered on top
+— the same in the build and in dev. Recording only the overlays made every dev session start by
+re-emitting whatever mentions a library symbol (136 lua and 35 panorama files on pocket2). A module's
+own declarations now resolve from its sources: a library module's classpath carries its own classes
+dir, whose generated resources hold its PREVIOUS build's symbol index, and that index outranked the
+sources — a moved declaration resolved to its old file in the build, and to its new one in dev.
+
+A consumer session reads a live dependency session's output tree and symbol index
+(`KtoxLibraryOverlay`) instead of the dependency's stale artifact. In ktox-panorama,
+compileDotaXmlKts records the layouts it produced and copyPanoramaLayout prunes copies of deleted
+plain layouts against that record (Gradle's `Sync.preserve` honours only string patterns; a Spec
+there is silently dropped). A facade class whose method signatures name a class missing from the
+classpath no longer crashes `@NativeName` extension resolution.
+
+Verified by ktox-dota's opt-in `parityHarness`: real edits (getter, data/undata, default value, moved
+declaration, unused declaration) applied to a copy of a consumer's sources, each incremental batch
+compared with a fresh full emission, then reverted. It found a panorama view bug in ktox-dota: an
+object view's `init {}` is its static initializer, so a second transpile in one classloader (every dev
+re-emission, a warm build) silently emitted the class-sweep selector fallback. With that fixed, every
+module of pocket2 and the example addon — lua, panorama and shared — was byte-identical after every
+edit.
+
+Known costs, not fixed:
+
+- A default-value change reaches every file that mentions the declaring class. Two ktox-dota emitters
+  write a constructor parameter's default text outside its own file (a Dota2Class subclass, a
+  panorama view's child construction), so core cannot drop it from the shape without their
+  knowledge. On pocket2 a default in a data class used by 107 files re-emitted all of them (14 s;
+  the full transpile takes 15 s).
+- An edit the KV specs can reach recompiles the whole lua module in dev (15–21 s on pocket2).
+  Compiling only the KV closure against the build's classes would avoid it.
+- Emission runs in parallel for large batches since #132 (2026-07-24). It is not the cause of any dev
+  difference: serial and parallel emission gave identical harness results.
 ## A dev watch session IS the build's pipeline, batch after batch (2026-09-11)
 
 The 2026-09-10 fix below made the sessions' FIRST transpile match the build. Every batch after it

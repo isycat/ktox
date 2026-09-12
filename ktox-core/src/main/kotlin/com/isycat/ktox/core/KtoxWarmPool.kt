@@ -194,12 +194,21 @@ object KtoxWarmPool {
         return classpath.map { entry ->
             if (!entry.isFile || !entry.name.endsWith(".jar")) return@map entry
             val key = "${entry.absolutePath}:${entry.length()}:${entry.lastModified()}"
-            jarCopies.computeIfAbsent(key) {
+            jarCopies[key]?.takeIf { it.isFile && it.length() == entry.length() }?.let { return@map it }
+            synchronized(jarCopies) {
+                jarCopies[key]?.takeIf { it.isFile && it.length() == entry.length() }?.let { return@map it }
                 val dir = File(System.getProperty("java.io.tmpdir"), "ktox-warm-jars").apply { mkdirs() }
-                val copy = File(dir, "${Integer.toHexString(key.hashCode())}-${entry.name}")
-                if (!copy.isFile || copy.length() != entry.length()) {
-                    entry.copyTo(copy, overwrite = true)
+                // <source path>-<version>-<name>: a rebuilt jar gets a new copy, and only earlier
+                // copies of the SAME source jar are pruned — two projects' `shared.jar` never meet.
+                val pathTag = Integer.toHexString(entry.absolutePath.hashCode())
+                val versionTag = Integer.toHexString("${entry.length()}:${entry.lastModified()}".hashCode())
+                val copy = File(dir, "$pathTag-$versionTag-${entry.name}")
+                if (!copy.isFile || copy.length() != entry.length()) entry.copyTo(copy, overwrite = true)
+                // A copy still open elsewhere refuses to delete and simply stays.
+                dir.listFiles()?.forEach { old ->
+                    if (old != copy && old.name.startsWith("$pathTag-") && old.name.endsWith("-${entry.name}")) runCatching { old.delete() }
                 }
+                jarCopies[key] = copy
                 copy
             }
         }

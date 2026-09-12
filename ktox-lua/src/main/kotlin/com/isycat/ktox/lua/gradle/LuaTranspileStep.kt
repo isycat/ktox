@@ -3,7 +3,6 @@ package com.isycat.ktox.lua.gradle
 import com.isycat.ktox.core.KtoxLibrarySources
 import com.isycat.ktox.core.KtoxWatchSession
 import com.isycat.ktox.core.LanguageType
-import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import com.isycat.ktox.lua.LUA
 import org.jetbrains.kotlin.psi.KtFile
@@ -28,6 +27,8 @@ object LuaTranspileStep {
         val classpath: Set<File>,
         val emitLuaLsAnnotations: Boolean,
         val writeMappingsYaml: Boolean,
+        /** See [com.isycat.ktox.core.KtoxLibraryOverlay] — their symbol indexes layer over the classpath's. */
+        val libraryOverlays: List<com.isycat.ktox.core.KtoxLibraryOverlay> = emptyList(),
     )
 
     /** The effective LuaLS-annotation switch: the system property overrides the configured value. */
@@ -64,8 +65,21 @@ object LuaTranspileStep {
         // Merge the library symbol index so that imports of library sources (e.g. a top-level
         // function in OnGameEvent.kt) resolve to the correct require path even when the file
         // name differs from the FQN default.
-        val librarySymbolIndex = KtoxLibrarySources.readLibrarySymbolIndex(LanguageType.LUA, options.classpath)
-        val symbolIndex = projectSymbolIndex + librarySymbolIndex
+        val librarySymbolIndex =
+            com.isycat.ktox.core.KtoxLibraryOverlay.symbolIndex(LanguageType.LUA, options.classpath, options.libraryOverlays)
+        // A module's OWN declarations resolve from its sources. A library module's classpath carries its
+        // own classes dir, whose generated resources hold the symbol index of its PREVIOUS build: letting
+        // that win routed a moved declaration to its old file — and differently in dev, which reads the
+        // index the build just wrote. Resolution sources keep the library's paths (they are not under
+        // this module's source dirs, so the project index only knows their file name).
+        val ownDeclarations =
+            transpiler
+                .buildSymbolIndexFromParsed(
+                    parsedFiles.entries.filter { (file, _) -> options.sourceDirs.any { file.startsWith(it) } }.map { (file, ktFile) -> file to ktFile },
+                    options.sourceDirs,
+                    options.rootNamespace,
+                ).keys
+        val symbolIndex = projectSymbolIndex + librarySymbolIndex.filterKeys { it !in ownDeclarations }
 
         // filesToProcess is already filtered by includePackages and excludeFileAnnotations (the
         // runner's steps 2.6/2.7). Two-phase batch: serial K1 prime + lowering, PARALLEL emission —
@@ -73,7 +87,7 @@ object LuaTranspileStep {
         val batchInputs =
             filesToProcess.mapNotNull { sourceFile ->
                 val ktFile = parsedFiles[sourceFile] ?: return@mapNotNull null
-                ktFile to KtoxTranspileTask.resolveRelativePath(sourceFile, options.sourceDirs, options.rootNamespace)
+                ktFile to com.isycat.ktox.core.KtoxOutputPaths.resolveRelativePath(sourceFile, options.sourceDirs, options.rootNamespace)
             }
         val results =
             transpiler.transpileBatchWithMapping(
@@ -106,7 +120,7 @@ object LuaTranspileStep {
         // produce a partial map for deleted/renamed files until the next full build, so we leave
         // the existing file untouched).
         if (options.writeMappingsYaml && !incremental) {
-            TranspileKotlinToLuaTask.writeMappingsYaml(File(options.outDir, "mappings.yaml"), allMappings)
+            com.isycat.ktox.lua.LuaSourceMaps.writeMappingsYaml(File(options.outDir, "mappings.yaml"), allMappings)
         }
         return KtoxWatchSession.StepResult(written, deleted)
     }

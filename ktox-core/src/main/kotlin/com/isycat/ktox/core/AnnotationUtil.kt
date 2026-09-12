@@ -1530,7 +1530,10 @@ private fun resolveExtensionNativeNameInKtClass(
 ): String? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
     val clazz = runCatching { Class.forName(ktClassName, false, cl) }.getOrNull() ?: return null
-    for (method in clazz.declaredMethods) {
+    // A facade whose signatures name a class the classpath lacks (a jar's compileOnly dependency)
+    // cannot list its methods at all: it declares nothing this lookup can use.
+    val methods = runCatching { clazz.declaredMethods }.getOrNull() ?: return null
+    for (method in methods) {
         if (method.name != methodName && !method.name.startsWith("$methodName-")) continue
         if (!java.lang.reflect.Modifier
                 .isStatic(method.modifiers)

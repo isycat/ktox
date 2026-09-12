@@ -3,7 +3,6 @@ package com.isycat.ktox.js.gradle
 import com.isycat.ktox.core.KtoxLibrarySources
 import com.isycat.ktox.core.KtoxWatchSession
 import com.isycat.ktox.core.LanguageType
-import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.js.JS
 import com.isycat.ktox.js.KotlinToJsTranspiler
 import org.jetbrains.kotlin.psi.KtFile
@@ -26,6 +25,8 @@ object JsTranspileStep {
         val rootNamespace: String,
         val skipImportPackages: Set<String>,
         val classpath: Set<File>,
+        /** See [com.isycat.ktox.core.KtoxLibraryOverlay] — their symbol indexes layer over the classpath's. */
+        val libraryOverlays: List<com.isycat.ktox.core.KtoxLibraryOverlay> = emptyList(),
     )
 
     fun run(
@@ -50,15 +51,28 @@ object JsTranspileStep {
                 options.sourceDirs,
                 options.rootNamespace,
             )
-        val librarySymbolIndex = KtoxLibrarySources.readLibrarySymbolIndex(LanguageType.JS, options.classpath)
-        val symbolIndex = projectSymbolIndex + librarySymbolIndex
+        val librarySymbolIndex =
+            com.isycat.ktox.core.KtoxLibraryOverlay.symbolIndex(LanguageType.JS, options.classpath, options.libraryOverlays)
+        // A module's OWN declarations resolve from its sources. A library module's classpath carries its
+        // own classes dir, whose generated resources hold the symbol index of its PREVIOUS build: letting
+        // that win routed a moved declaration to its old file — and differently in dev, which reads the
+        // index the build just wrote. Resolution sources keep the library's paths (they are not under
+        // this module's source dirs, so the project index only knows their file name).
+        val ownDeclarations =
+            transpiler
+                .buildSymbolIndexFromParsed(
+                    parsedFiles.entries.filter { (file, _) -> options.sourceDirs.any { file.startsWith(it) } }.map { (file, ktFile) -> file to ktFile },
+                    options.sourceDirs,
+                    options.rootNamespace,
+                ).keys
+        val symbolIndex = projectSymbolIndex + librarySymbolIndex.filterKeys { it !in ownDeclarations }
         // Two-phase batch: serial K1 prime + lowering, PARALLEL emission — see
         // [KotlinToJsTranspiler.transpileBatchWithMapping]. (Failure handling lives in the
         // batch: a failing file fails the build with the file named.)
         val batchInputs =
             filesToProcess.mapNotNull { ktFile ->
                 val parsedKtFile = parsedFiles[ktFile] ?: return@mapNotNull null
-                parsedKtFile to KtoxTranspileTask.resolveRelativePath(ktFile, options.sourceDirs, options.rootNamespace)
+                parsedKtFile to com.isycat.ktox.core.KtoxOutputPaths.resolveRelativePath(ktFile, options.sourceDirs, options.rootNamespace)
             }
         val results =
             transpiler.transpileBatchWithMapping(
