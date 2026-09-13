@@ -46,11 +46,16 @@ object KtoxDeclarationShapes {
         val defaults: Map<String, String> = emptyMap(),
     )
 
-    /** One file's shapes. [header] covers package, file annotations and imports. */
+    /**
+     * One file's shapes. [header] covers the package and the file annotations; [imports] maps each
+     * import's text digest to the one name it brings into scope — its alias or last segment, `*` for
+     * a star import (see [changes]).
+     */
     class FileShape(
         val id: String,
         val header: String,
         val declarations: Map<String, Decl>,
+        val imports: Map<String, String> = emptyMap(),
     )
 
     class ModuleShapes(
@@ -74,7 +79,8 @@ object KtoxDeclarationShapes {
         val moduleHash: String by lazy {
             digest(
                 files.entries.sortedBy { it.key }.joinToString("\n") { (id, f) ->
-                    id + "|" + f.header + "|" + f.declarations.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value.hash}" }
+                    id + "|" + f.header + "|" + f.imports.keys.sorted().joinToString(",") + "|" +
+                        f.declarations.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value.hash}" }
                 },
             )
         }
@@ -101,13 +107,17 @@ object KtoxDeclarationShapes {
                     // A file-level marker (@file:KvSource, @file:KtoxLibrarySource, @file:JvmName)
                     // decides whether and where the file's declarations exist at all.
                     append(ktFile.fileAnnotationList?.text ?: "").append('\n')
-                    // Imports steer resolution, so a changed import list is a changed shape.
-                    ktFile.importDirectives.map { it.text }.sorted().forEach { append(it).append('\n') }
                 },
             )
+        // Imports steer resolution, each through the one name it brings into scope — see [changes].
+        val imports =
+            ktFile.importDirectives.associate { directive ->
+                val name = if (directive.isAllUnder) null else directive.aliasName ?: directive.importedFqName?.shortName()?.asString()
+                digest(directive.text) to (name ?: STAR)
+            }
         val declarations = LinkedHashMap<String, Decl>()
         for (declaration in ktFile.declarations) collect(declaration, "", declarations)
-        return FileShape(id, header, declarations)
+        return FileShape(id, header, declarations, imports)
     }
 
     private fun collect(
@@ -288,6 +298,19 @@ object KtoxDeclarationShapes {
                 }
                 continue
             }
+            if (old.imports != new.imports) {
+                // The file itself re-emits anyway. Another file sees an import move only through an outward
+                // shape spelling the name it brings in (a star import can bring in any), and a supertype
+                // resolved through it may be another class now, whose subtype set moved.
+                val moved = ((old.imports - new.imports.keys).values + (new.imports - old.imports.keys).values).toSet()
+                val any = STAR in moved
+                for (f in listOf(old, new)) {
+                    for (d in f.declarations.values) {
+                        if (any || d.signatureNames.any { it in moved }) names += d.simpleName
+                        d.supertypeNames.filterTo(names) { any || it in moved }
+                    }
+                }
+            }
             for (key in old.declarations.keys + new.declarations.keys) {
                 val o = old.declarations[key]
                 val n = new.declarations[key]
@@ -299,9 +322,11 @@ object KtoxDeclarationShapes {
                         continue
                     }
                 }
-                listOfNotNull(o, n).forEach { d ->
-                    names += d.simpleName
-                    names += d.supertypeNames
+                listOfNotNull(o, n).forEach { d -> names += d.simpleName }
+                // Its supertypes' subtype sets move only when it appears, disappears or changes supertypes: a
+                // reshaped header (a KV spec's annotation arguments) is no business of its siblings.
+                if (o == null || n == null || o.supertypeNames != n.supertypeNames) {
+                    listOfNotNull(o, n).forEach { d -> names += d.supertypeNames }
                 }
             }
         }
@@ -310,9 +335,10 @@ object KtoxDeclarationShapes {
 
     /**
      * The simple names whose declarations differ between [before] and [after]: added, removed or
-     * reshaped declarations (with the supertypes a reshaped class names — their subtype set moved),
-     * and every name of a file whose header changed or that appeared or disappeared. Default-only
-     * changes count here; [changes] tells them apart.
+     * reshaped declarations (with the supertypes of one that appeared, disappeared or changed its
+     * supertypes — their subtype sets moved), every name of a file whose package or file annotations
+     * changed or that appeared or disappeared, and the declarations an import move reaches.
+     * Default-only changes count here; [changes] tells them apart.
      */
     fun changedNames(
         before: ModuleShapes,
@@ -323,8 +349,14 @@ object KtoxDeclarationShapes {
 
     private const val LIBRARY_INDEX_ID = "::library-index"
 
+    /** The name a star import brings into scope: any. */
+    private const val STAR = "*"
+
+    /** Between a file's import entries: no identifier spells it. */
+    private const val IMPORT_SEPARATOR = "\u001f"
+
     private const val FILE_NAME = "ktox-declaration-shapes.txt"
-    private const val FORMAT = "ktox-declaration-shapes v2"
+    private const val FORMAT = "ktox-declaration-shapes v3"
 
     fun fileIn(scratchDir: File): File = File(scratchDir, FILE_NAME)
 
@@ -337,7 +369,7 @@ object KtoxDeclarationShapes {
             buildString {
                 appendLine(FORMAT)
                 for ((id, f) in shapes.files.entries.sortedBy { it.key }) {
-                    appendLine("F\t$id\t${f.header}")
+                    appendLine("F\t$id\t${f.header}\t" + f.imports.entries.sortedBy { it.key }.joinToString(IMPORT_SEPARATOR) { "${it.key}=${it.value}" })
                     for ((key, d) in f.declarations) {
                         appendLine(
                             "D\t$key\t${d.simpleName}\t${d.hash}\t" +
@@ -366,9 +398,10 @@ object KtoxDeclarationShapes {
         val files = LinkedHashMap<String, FileShape>()
         var id: String? = null
         var header = ""
+        var imports: Map<String, String> = emptyMap()
         var decls = LinkedHashMap<String, Decl>()
         fun flush() {
-            id?.let { files[it] = FileShape(it, header, decls) }
+            id?.let { files[it] = FileShape(it, header, decls, imports) }
         }
         for (line in lines.drop(1)) {
             val parts = line.split('\t')
@@ -377,6 +410,11 @@ object KtoxDeclarationShapes {
                     flush()
                     id = parts.getOrNull(1) ?: return null
                     header = parts.getOrNull(2) ?: return null
+                    imports =
+                        (parts.getOrNull(3) ?: return null)
+                            .split(IMPORT_SEPARATOR)
+                            .filter { it.isNotEmpty() }
+                            .associate { it.substringBefore('=') to it.substringAfter('=') }
                     decls = LinkedHashMap()
                 }
 

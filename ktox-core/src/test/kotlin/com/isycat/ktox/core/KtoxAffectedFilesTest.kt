@@ -236,4 +236,84 @@ class KtoxAffectedFilesTest {
             affected(module, "Shape.kt" to "sealed interface Shape\n\nclass Round : Shape\n\nclass Square : Shape\n"),
         )
     }
+
+    /** A KV spec's annotation arguments: its supertype's subtype set is the same, so its siblings are untouched. */
+    @Test
+    fun `an annotation argument change on a subtype reaches only the files naming it`() {
+        val module =
+            mapOf(
+                "Base.kt" to "interface Ability\n",
+                "Refresh.kt" to "@Spec(cooldown = 1)\nclass Refresh : Ability\n",
+                "Other.kt" to "class Other : Ability\n",
+                "Registry.kt" to "fun all(): List<Any> = listOf(Refresh())\n",
+            )
+        assertEquals(setOf("Registry.kt"), affected(module, "Refresh.kt" to "@Spec(cooldown = 2)\nclass Refresh : Ability\n"))
+    }
+
+    @Test
+    fun `a changed supertype list reaches files mentioning either supertype`() {
+        val module =
+            mapOf(
+                "Shape.kt" to "sealed interface Shape\n\nsealed interface Body\n",
+                "Round.kt" to "class Round : Shape\n",
+                "DrawShape.kt" to "fun draw(s: Shape): Int = 1\n",
+                "DrawBody.kt" to "fun weigh(b: Body): Int = 1\n",
+                "Stranger.kt" to "fun stranger(): Int = 1\n",
+            )
+        assertEquals(setOf("Shape.kt", "DrawShape.kt", "DrawBody.kt"), affected(module, "Round.kt" to "class Round : Body\n"))
+    }
+
+    /** `make`'s declared type now names another Token; `count` spells nothing the import brings in. */
+    @Test
+    fun `a swapped import reaches the users of declarations whose signatures spell it`() {
+        val module =
+            mapOf(
+                "A.kt" to "package a\n\nclass Token\n",
+                "B.kt" to "package b\n\nclass Token\n",
+                "Make.kt" to "package m\n\nimport a.Token\n\nfun make(): Token = Token()\n\nfun count(): Int = 1\n",
+                "UseMake.kt" to "package u\n\nimport m.make\n\nfun useMake() = make()\n",
+                "UseCount.kt" to "package u\n\nimport m.count\n\nfun useCount(): Int = count()\n",
+            )
+        assertEquals(
+            setOf("UseMake.kt"),
+            affected(module, "Make.kt" to "package m\n\nimport b.Token\n\nfun make(): Token = Token()\n\nfun count(): Int = 1\n"),
+        )
+    }
+
+    @Test
+    fun `an added import no signature spells reaches nothing`() {
+        val module =
+            mapOf(
+                "A.kt" to "package a\n\nclass Token\n",
+                "Make.kt" to "package m\n\nfun count(): Int = 1\n",
+                "UseCount.kt" to "package u\n\nimport m.count\n\nfun useCount(): Int = count()\n",
+            )
+        assertEquals(emptySet(), affected(module, "Make.kt" to "package m\n\nimport a.Token\n\nfun count(): Int = 1\n"))
+    }
+
+    /** A star import can bring any name into scope. */
+    @Test
+    fun `a changed star import reaches every name of its file`() {
+        val module =
+            mapOf(
+                "A.kt" to "package a\n\nclass Token\n",
+                "Make.kt" to "package m\n\nfun count(): Int = 1\n",
+                "UseCount.kt" to "package u\n\nimport m.count\n\nfun useCount(): Int = count()\n",
+            )
+        assertEquals(setOf("UseCount.kt"), affected(module, "Make.kt" to "package m\n\nimport a.*\n\nfun count(): Int = 1\n"))
+    }
+
+    /** Round now extends b's Shape: both Shapes' subtype sets moved. */
+    @Test
+    fun `a swapped import of a supertype reaches files mentioning that supertype`() {
+        val module =
+            mapOf(
+                "A.kt" to "package a\n\nsealed interface Shape\n",
+                "B.kt" to "package b\n\nsealed interface Shape\n",
+                "Round.kt" to "package r\n\nimport a.Shape\n\nclass Round : Shape\n",
+                "Draw.kt" to "package d\n\nimport a.Shape\nimport r.Round\n\nfun draw(s: Shape): Int = when (s) {\n    is Round -> 1\n}\n",
+                "Stranger.kt" to "package s\n\nfun stranger(): Int = 1\n",
+            )
+        assertEquals(setOf("A.kt", "B.kt", "Draw.kt"), affected(module, "Round.kt" to "package r\n\nimport b.Shape\n\nclass Round : Shape\n"))
+    }
 }
