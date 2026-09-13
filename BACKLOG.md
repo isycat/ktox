@@ -36,6 +36,12 @@ the KV and render compiles diffed against the old shared classes, saw nothing ch
 classes compiled against them: a changed shared constant, signature or inline body never reached
 the KV files or the layouts. Each state of a classpath entry now gets a snapshot file of its own.
 
+Each dev session also loaded the Build Tools implementation into a class loader of its own, and
+those loaders were never collected: six dev start/stop cycles in one pocket2 daemon kept five of
+them, 2,129 classes and 12 MB of metaspace a restart. The implementation now loads once per JVM and
+every session shares it: +0.66 MB a restart, well inside the consumers' 2 GB metaspace, and a warm
+restart's warm-up drops to about 0.2 s because nothing reloads.
+
 A KV spec edit that changed a VALUE still re-emitted most of pocket2's lua module (`+119 affected`,
 19–28 s; the comment-only probe the earlier timings used never reshapes anything). A reshaped class
 added its supertypes' names to the changed set, so one ability's `@AbilityKv(cooldown = …)` reached
