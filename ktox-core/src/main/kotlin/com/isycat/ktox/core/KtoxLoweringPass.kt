@@ -823,6 +823,9 @@ class KtoxLoweringPass(
         for (declaration in file.declarations) {
             KtoxAnalysis.prime(declaration)
         }
+        // Before anything stamps: every rewrite below sees the imported spelling, and the nodes this
+        // moves keep the frontend's bindings.
+        flattenPackageQualifiers(file)
         rejectNonLocalReturns(file)
         stampResolvedTargets(file)
         stampMemberEmissions(file)
@@ -2227,6 +2230,120 @@ class KtoxLoweringPass(
                 ?.let { effective = it }
         }
         return effective
+    }
+
+    /**
+     * Rewrites a reference spelled with its PACKAGE — `com.acme.shared.LIMIT`, `com.acme.shared.twice(1)`,
+     * `is com.acme.shared.Probe` — to its bare name, importing it.
+     *
+     * That spelling is legal Kotlin with no import at all, and both targets took it as written: the
+     * package's first segment is a nil global in lua and a ReferenceError in a panorama script. The
+     * emitters find the modules a file needs from its imports and bare names, so nothing required the
+     * declaring module either. After this the reference IS the imported spelling, and emits as one.
+     *
+     * The selector NODE moves out of the qualified expression rather than being copied: the frontend's
+     * bindings are keyed by node identity, and every stamp after this pre-pass reads them. A bare name
+     * that would reach something else where it stands (a local, a member, this file's own declaration,
+     * another import of that name) cannot keep its meaning in either target, so it is rejected.
+     */
+    private fun flattenPackageQualifiers(file: KtFile) {
+        fun inHeader(element: PsiElement): Boolean =
+            generateSequence(element.parent) { it.parent }.any {
+                it is org.jetbrains.kotlin.psi.KtImportDirective || it is org.jetbrains.kotlin.psi.KtPackageDirective
+            }
+        // Everything is asked before anything moves.
+        val expressions =
+            file.collectDescendantsOfType<KtDotQualifiedExpression>().mapNotNull { dot ->
+                val reference =
+                    when (val selector = dot.selectorExpression) {
+                        is KtNameReferenceExpression -> selector
+                        is KtCallExpression -> selector.calleeExpression as? KtNameReferenceExpression
+                        else -> null
+                    } ?: return@mapNotNull null
+                if (inHeader(dot) || KtoxAnalysis.packageNamedBy(reference) != null) return@mapNotNull null
+                val pkg = KtoxAnalysis.packageNamedBy(dot.receiverExpression) ?: return@mapNotNull null
+                if (!isProgramDeclaration("$pkg.${reference.getReferencedName()}", reference)) return@mapNotNull null
+                Triple(dot, pkg, reference.getReferencedName())
+            }
+        val types =
+            file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUserType>().mapNotNull { type ->
+                val reference = type.referenceExpression ?: return@mapNotNull null
+                val qualifier = type.qualifier?.referenceExpression ?: return@mapNotNull null
+                if (inHeader(type) || KtoxAnalysis.packageNamedBy(reference) != null) return@mapNotNull null
+                val pkg = KtoxAnalysis.packageNamedBy(qualifier) ?: return@mapNotNull null
+                if (!isProgramDeclaration("$pkg.${reference.getReferencedName()}", reference)) return@mapNotNull null
+                Triple(type, pkg, reference.getReferencedName())
+            }
+        for ((dot, pkg, name) in expressions) {
+            requireBareNameReaches(file, dot, pkg, name, type = false)
+            importIfMissing(file, "$pkg.$name")
+            val selector = dot.selectorExpression!!.node
+            val parent = dot.parent.node
+            dot.node.removeChild(selector)
+            parent.replaceChild(dot.node, selector)
+        }
+        for ((type, pkg, name) in types) {
+            requireBareNameReaches(file, type, pkg, name, type = true)
+            importIfMissing(file, "$pkg.$name")
+            type.deleteQualifier()
+        }
+    }
+
+    /**
+     * A declaration the PROGRAM emits — in its sources, or in a jar bundling transpiled output — the
+     * only kind [flattenPackageQualifiers] rewrites. A qualified classpath name (`kotlin.collections.List`
+     * beside a source class `List`) is routed by what the frontend bound, and a declared type never emits.
+     */
+    private fun isProgramDeclaration(
+        fqn: String,
+        reference: org.jetbrains.kotlin.psi.KtSimpleNameExpression,
+    ): Boolean = hasEmittedSymbol(fqn) || KtoxAnalysis.resolvesToSourceDeclaration(reference)
+
+    /** Rejects [pkg].[name] where its bare name, at [at], would reach something else — see [flattenPackageQualifiers]. */
+    private fun requireBareNameReaches(
+        file: KtFile,
+        at: KtElement,
+        pkg: String,
+        name: String,
+        type: Boolean,
+    ) {
+        val fqn = "$pkg.$name"
+        fun org.jetbrains.kotlin.psi.KtDeclaration.counts(): Boolean = (this as? KtNamedDeclaration)?.name == name && (!type || this is KtClassOrObject)
+        val clash =
+            when {
+                !type && at is KtExpression && at.isLocalVariableName(name) -> "a local or parameter"
+                file.importDirectives.any { !it.isAllUnder && (it.aliasName ?: it.importedFqName?.shortName()?.asString()) == name && it.importedFqName?.asString() != fqn } ->
+                    "another import of that name"
+                file.packageFqName.asString() != pkg && file.declarations.any { it.counts() } -> "a declaration of ${file.name}"
+                generateSequence(at.parent) { it.parent }.filterIsInstance<KtClassOrObject>().any { owner ->
+                    owner.declarations.any { it.counts() } || (!type && owner.primaryConstructorParameters.any { it.hasValOrVar() && it.name == name })
+                } -> "a member in scope"
+                else -> null
+            } ?: return
+        throw KtoxUnsupportedException(
+            "ktox: `${at.text}` (${file.name}) spells $fqn with its package, but the bare name `$name` would reach $clash there — " +
+                "neither target can tell the two apart. Import $fqn, or rename one of them.",
+        )
+    }
+
+    /** Adds `import [fqn]` to [file] unless it already imports it under its own name. */
+    private fun importIfMissing(
+        file: KtFile,
+        fqn: String,
+    ) {
+        if (file.importDirectives.any { !it.isAllUnder && it.aliasName == null && it.importedFqName?.asString() == fqn }) return
+        val importList = file.importList ?: return
+        val directive = factory.createImportDirective(org.jetbrains.kotlin.resolve.ImportPath(org.jetbrains.kotlin.name.FqName(fqn), false))
+        // In sorted place, where an IDE puts it: the emitters require in import order, so the rewritten
+        // file emits what its hand-imported twin does.
+        val next = file.importDirectives.firstOrNull { (it.importedFqName?.asString() ?: "") > fqn }
+        if (next == null) {
+            importList.add(factory.createNewLine())
+            importList.add(directive)
+        } else {
+            importList.addBefore(directive, next)
+            importList.addBefore(factory.createNewLine(), next)
+        }
     }
 
     /**

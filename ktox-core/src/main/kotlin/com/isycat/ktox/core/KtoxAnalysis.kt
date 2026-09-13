@@ -174,6 +174,36 @@ object KtoxAnalysis {
     fun contextOf(expr: KtExpression): BindingContext? = providers[expr.project]?.get()?.invoke(expr)
 
     /**
+     * The package [expr] NAMES — `com.acme.shared` in `com.acme.shared.LIMIT`, as a whole chain or as
+     * its last segment — or null when it names anything else, is not part of the analyzed tree, or
+     * analysis is unavailable.
+     */
+    fun packageNamedBy(expr: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.packageNamedBy") {
+            val context = contextOf(expr) ?: return@count null
+            val reference =
+                when (expr) {
+                    is org.jetbrains.kotlin.psi.KtSimpleNameExpression -> expr
+                    is org.jetbrains.kotlin.psi.KtDotQualifiedExpression -> expr.selectorExpression as? org.jetbrains.kotlin.psi.KtSimpleNameExpression
+                    else -> null
+                } ?: return@count null
+            (context[BindingContext.REFERENCE_TARGET, reference] as? org.jetbrains.kotlin.descriptors.PackageViewDescriptor)?.fqName?.asString()
+                ?: (context[BindingContext.QUALIFIER, expr] as? org.jetbrains.kotlin.resolve.scopes.receivers.PackageQualifier)?.descriptor?.fqName?.asString()
+        }
+
+    /**
+     * Whether [reference] resolves to a declaration of the program's SOURCES — this module's or a
+     * resolution-only dependency's — rather than one read from a classpath binary (the standard
+     * library, the JDK, an engine binding). False when unanalyzed.
+     */
+    fun resolvesToSourceDeclaration(reference: org.jetbrains.kotlin.psi.KtSimpleNameExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.resolvesToSourceDeclaration") {
+            val context = contextOf(reference) ?: return@count false
+            val target = context[BindingContext.REFERENCE_TARGET, reference] ?: return@count false
+            (target as? org.jetbrains.kotlin.descriptors.DeclarationDescriptorWithSource)?.source is org.jetbrains.kotlin.resolve.source.KotlinSourceElement
+        }
+
+    /**
      * The PROVEN type of [expr] as a Kotlin FQN string with `?` for nullable
      * (`com.isycat.pocket.shared.PlayerScore?`) and no type arguments — the SMART-CAST
      * (narrowed) type when the frontend recorded one, else the expression type. Null when

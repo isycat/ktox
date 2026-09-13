@@ -29,6 +29,31 @@ the Kotlin Build Tools API, warmed at low priority after startup. A KV spec edit
 specs or views reach was measured first and buys nothing: pocket2's KV specs reach 129 of its 148
 lua files, its views 45 of 47.
 
+Those compiles sit on the shared modules' classes, which dev recompiles in place — and the Build
+Tools implementation caches the classpath snapshots it loads in memory, by file, for as long as its
+loader lives. A snapshot rewritten under the same name was never read again, so after a shared edit
+the KV and render compiles diffed against the old shared classes, saw nothing change, and kept
+classes compiled against them: a changed shared constant, signature or inline body never reached
+the KV files or the layouts. Each state of a classpath entry now gets a snapshot file of its own.
+
+A KV spec edit that changed a VALUE still re-emitted most of pocket2's lua module (`+119 affected`,
+19–28 s; the comment-only probe the earlier timings used never reshapes anything). A reshaped class
+added its supertypes' names to the changed set, so one ability's `@AbilityKv(cooldown = …)` reached
+every file mentioning `AbilityLua`; and any import change named every declaration of its file,
+members included. A supertype's subtype set moves only when a declaration appears, disappears or
+changes its supertypes, and an import reaches another file only through an outward shape spelling
+the name it brings in — a star import still counts in full. Shapes record each import by that name
+(format v3).
+
+A reference spelled with its package (`com.acme.shared.LIMIT`) reached both targets as written — a
+nil global in lua, `com is not defined` in a panorama script — and required nothing. The lowering
+rewrites it to the imported bare name before anything stamps, moving the node so the frontend's
+bindings stay attached, and rejects it where the bare name would reach something else. Only a
+declaration the program emits is rewritten; a qualified classpath name (`kotlin.collections.List`
+beside a source class `List`) stays with the descriptor routing that already served it. dev's KV and
+layout closures follow such references too, in sources and in layout scripts: a spec reading
+`b.LIMIT` with no import regenerates when the file declaring it changes.
+
 Shapes include the library symbol index, read off the classpath with any live overlay layered on top
 — the same in the build and in dev. Recording only the overlays made every dev session start by
 re-emitting whatever mentions a library symbol (136 lua and 35 panorama files on pocket2). A module's
@@ -55,6 +80,10 @@ Known costs, not fixed:
 
 - Emission runs in parallel for large batches since #132 (2026-07-24). It is not the cause of any dev
   difference: serial and parallel emission gave identical harness results.
+- A changed STAR import still counts every declaration of its file: the names it brings in are the
+  package's content, which shapes do not know for a classpath package. On pocket2, widening one
+  import to `*` re-emitted 111 lua files (16.7 s). Neither consumer has a star import in its
+  sources (pocket2 runs ktlint's no-wildcard-imports).
 
 ## A dev watch session IS the build's pipeline, batch after batch (2026-09-11)
 

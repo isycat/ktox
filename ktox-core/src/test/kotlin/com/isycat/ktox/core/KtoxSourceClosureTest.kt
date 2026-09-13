@@ -51,6 +51,31 @@ class KtoxSourceClosureTest {
         }
     }
 
+    /** A KV spec reading `b.LIMIT` with no import still runs Limits.kt's code: its edits must reach the spec. */
+    @Test
+    fun `a name spelled with its package reaches its file with no import`() {
+        val root = Files.createTempDirectory("ktox-closure-qualified").toFile()
+        try {
+            fun source(
+                path: String,
+                text: String,
+            ): File = File(root, path).apply { parentFile.mkdirs(); writeText(text) }
+            val spec = source("a/Spec.kt", "package a\nval spec: c.Probe = c.Probe(b.LIMIT + b.twice(1))\n")
+            val limits = source("b/Limits.kt", "package b\nconst val LIMIT = 1\nfun twice(x: Int) = x * 2\n")
+            val probe = source("c/Probe.kt", "package c\nclass Probe(val v: Int)\n")
+            val unrelated = source("e/Unrelated.kt", "package e\nval nope = 0\n")
+            val parser = KotlinParser()
+            try {
+                val files = listOf(spec, limits, probe, unrelated).associateWith { parser.parseFile(it) }
+                assertEquals(setOf(spec, limits, probe), KtoxSourceClosure.dependencies(files, seeds = listOf(spec)))
+            } finally {
+                parser.close()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun `import lines and names parse from script text`() {
         assertEquals(
@@ -58,5 +83,9 @@ class KtoxSourceClosureTest {
             KtoxSourceClosure.importsOf("@file:Suppress(\"x\")\nimport a.b.C\n  import d.*\nimport e.F as G;\nval x = 1\n"),
         )
         assertEquals(setOf("val", "x", "Foo", "bar_1"), KtoxSourceClosure.namesOf("val x = Foo.bar_1(2)"))
+        assertEquals(
+            listOf("com.acme.hud.Icon", "panel.style"),
+            KtoxSourceClosure.qualifiedNamesOf("package p\nimport a.b.C\nval v = com.acme.hud.Icon(panel.style)\n"),
+        )
     }
 }

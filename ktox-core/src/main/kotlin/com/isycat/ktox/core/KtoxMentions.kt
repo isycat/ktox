@@ -7,12 +7,17 @@ import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
+import org.jetbrains.kotlin.psi.KtImportDirective
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtOperationReferenceExpression
+import org.jetbrains.kotlin.psi.KtPackageDirective
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtPropertyDelegate
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import org.jetbrains.kotlin.psi.KtUserType
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -34,6 +39,8 @@ object KtoxMentions {
 
     private val cache = Collections.synchronizedMap(WeakHashMap<KtFile, Cached>())
 
+    private val chainCache = Collections.synchronizedMap(WeakHashMap<KtFile, Cached>())
+
     fun of(file: KtFile): Set<String> {
         val stamp = file.modificationStamp
         cache[file]?.let { if (it.stamp == stamp) return it.names }
@@ -49,6 +56,65 @@ object KtoxMentions {
         cache[file] = Cached(stamp, names)
         return names
     }
+
+    /**
+     * Every dotted name [file] spells outside its package and import lines — `com.acme.shared.LIMIT`,
+     * the `com.acme.shared.twice` of a call, a qualified type's `com.acme.shared.Probe`: what it can
+     * reach with no import at all. Read off syntax, so a chain through a local (`unit.stats.hp`) is
+     * here too.
+     */
+    fun qualifiedChainsOf(file: KtFile): Set<String> {
+        val stamp = file.modificationStamp
+        chainCache[file]?.let { if (it.stamp == stamp) return it.names }
+        val chains = HashSet<String>()
+        file.accept(
+            object : PsiRecursiveElementWalkingVisitor() {
+                override fun visitElement(element: PsiElement) {
+                    if (element is KtImportDirective || element is KtPackageDirective) return
+                    when (element) {
+                        is KtDotQualifiedExpression -> {
+                            val selector =
+                                when (val s = element.selectorExpression) {
+                                    is KtNameReferenceExpression -> s.getReferencedName()
+                                    is KtCallExpression -> (s.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                                    else -> null
+                                }
+                            val receiver = chainOf(element.receiverExpression)
+                            if (selector != null && receiver != null) chains += "$receiver.$selector"
+                        }
+
+                        is KtUserType -> if (element.qualifier != null) chainOf(element)?.let { chains += it }
+                    }
+                    super.visitElement(element)
+                }
+            },
+        )
+        chainCache[file] = Cached(stamp, chains)
+        return chains
+    }
+
+    /** `a.b.c` for a chain of plain names — an expression or a type — and null for anything else in it. */
+    private fun chainOf(element: PsiElement?): String? =
+        when (element) {
+            is KtNameReferenceExpression -> element.getReferencedName()
+            is KtDotQualifiedExpression -> {
+                val receiver = chainOf(element.receiverExpression)
+                val selector = (element.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+                if (receiver != null && selector != null) "$receiver.$selector" else null
+            }
+
+            is KtUserType -> {
+                val name = element.referencedName
+                val qualifier = element.qualifier
+                when {
+                    name == null -> null
+                    qualifier == null -> name
+                    else -> chainOf(qualifier)?.let { "$it.$name" }
+                }
+            }
+
+            else -> null
+        }
 
     /** Identifier tokens of an arbitrary text fragment (a declaration's signature, a script). */
     fun identifiersIn(element: PsiElement?): Set<String> {

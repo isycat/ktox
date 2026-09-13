@@ -11,7 +11,8 @@ import java.io.File
  * Kotlin's resolution rules without resolving anything:
  *
  * - an explicitly imported name reaches the file declaring its outermost named ancestor (a member
- *   or nested import resolves to the class's file);
+ *   or nested import resolves to the class's file), and so does a name spelled with its package
+ *   (`com.acme.shared.LIMIT`), which needs no import at all;
  * - a name a file MENTIONS (any simple reference or type name in it) reaches every same-package
  *   file, and every file of a star-imported package, that declares that name at top level — a
  *   same-package or star-imported declaration can only be used by spelling its simple name, so a
@@ -74,7 +75,23 @@ object KtoxSourceClosure {
     /** Every identifier-shaped token of a script text — the names it could be mentioning. */
     fun namesOf(text: String): Set<String> = IDENTIFIER.findAll(text).mapTo(HashSet()) { it.value }
 
+    /**
+     * The dotted names a script text spells outside its import and package lines
+     * (`com.acme.hud.AbilityIcon`), which reach their declarations with no import: seed them like
+     * [importsOf]'s. Read off text, so a member chain (`panel.style.width`) is here too, and reaches
+     * only what it names.
+     */
+    fun qualifiedNamesOf(text: String): List<String> =
+        text
+            .lineSequence()
+            .filterNot { line -> line.trim().let { it.startsWith("import ") || it.startsWith("package ") } }
+            .flatMap { line -> QUALIFIED.findAll(line).map { it.value } }
+            .distinct()
+            .toList()
+
     private val IDENTIFIER = Regex("[A-Za-z_][A-Za-z0-9_]*")
+
+    private val QUALIFIED = Regex("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)+")
 
     private class Index(
         private val files: Map<File, KtFile>,
@@ -145,7 +162,22 @@ object KtoxSourceClosure {
                 val fqn = import.importedFqName?.asString() ?: continue
                 result += if (import.isAllUnder) filesOfPackage(fqn, mentioned) else resolveImport(fqn)
             }
+            // A name spelled with its package (`com.acme.shared.LIMIT`) needs no import to reach its file.
+            for (chain in KtoxMentions.qualifiedChainsOf(ktFile)) resolveQualified(chain)?.let { if (it != own) result += it }
             return result
+        }
+
+        /**
+         * The file declaring the longest prefix of [chain] of two or more segments (`pkg.Name.member` →
+         * `pkg.Name`'s) — never a single name, which only a same-package file can use bare.
+         */
+        private fun resolveQualified(chain: String): File? {
+            var candidate = chain
+            while ('.' in candidate) {
+                declaring[candidate]?.let { return it }
+                candidate = candidate.substringBeforeLast('.')
+            }
+            return null
         }
 
         /** Every name [ktFile] can depend on — identifiers and operator conventions ([KtoxMentions]). */
