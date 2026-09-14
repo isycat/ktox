@@ -2,6 +2,26 @@
 
 Known transpiler gaps, found in production use. Newest first.
 
+## Library sources read beside a dependency's classes are not transpile inputs (2026-09-14)
+
+In a composite build (`includeBuild`) a project dependency reaches the transpile classpath as its classes
+directory, and `KtoxLibrarySources` reads the library it ships from beside that directory:
+`build/resources/main` and `build/generated/<lang>-library-resources`. Neither is an input of the
+consuming transpile task, so a dependency whose transpiled output changed while its classes did not leaves
+the consumer up to date with a stale copy. A published jar does not have the problem, since the jar is the
+input, and pocket2's own multi-project build transpiles its shared module first and changes its classes
+with any source change. ktox-dota-lib hit the same gap on its `classpath:ktox_dota.lua` source and now
+declares that file itself. Declaring the sibling directories in core needs care: within one build they are
+another task's outputs, and reading them without a dependency fails Gradle's validation.
+
+## A non-local `return` inside an inlined lambda is refused, not lowered (2026-09-14)
+
+`events?.let { return listOfNotNull(aimed?.asPocketUnit) }` is valid Kotlin: the lambda is inlined and the
+`return` leaves the enclosing function. Every target lowers the lambda to a closure, so ktox refuses it
+(`rejectNonLocalReturn`, `rejectNonLocalReturns`) rather than emit a return from the closure alone.
+Lowering a statement-position scope function, or a `forEach`, to an inline block would accept it. The
+refusal is a recorded decision, so changing it is the owner's call.
+
 ## dev re-emits what a change reaches, and a started session re-emits nothing (2026-09-12)
 
 The 2026-09-11 session re-emitted the whole module on any declaration-shape change, exactly like the
@@ -11,7 +31,8 @@ text, the inferred type of a declaration with no declared type, default-value te
 const initializers, class kind, type parameters and constraints, plus each file's header.
 `KtoxAffectedFiles` re-emits the changed files and every file mentioning a changed name, through
 signatures and inferred types to a fixpoint (operator conventions count as mentions). Shapes live in
-the transpile task's temporary dir, so a session started after the build inherits them.
+the transpile task's incremental state directory (`build/ktox/<task name>`), an output of the task, so a
+session started after the build, or after a build-cache restore of it, inherits them.
 
 A declaration reshaped only in its default values' text reaches less. Shapes record each parameter
 default apart (a digest per parameter, beside a shape hash with the defaults masked), and such a
@@ -41,6 +62,39 @@ those loaders were never collected: six dev start/stop cycles in one pocket2 dae
 them, 2,129 classes and 12 MB of metaspace a restart. The implementation now loads once per JVM and
 every session shares it: +0.66 MB a restart, well inside the consumers' 2 GB metaspace, and a warm
 restart's warm-up drops to about 0.2 s because nothing reloads.
+
+A cold dev (the first after `clean`) compiled the shared, lua and panorama modules whole again, 32 s
+on pocket2, right after `gradlew dev` had compiled them. Each output now starts from the build's own
+compile: it is laid out as a module build directory is, KGP's caches and classes are copied in, and a
+record the plugin writes around each `compileKotlin` (the sources it saw, by content, beside a digest of
+its `last-build.bin`) hands the compiler exactly what changed since. pocket2's warm-up after `clean` is
+2.8 s, the example's 3.8 s. The record lives in a directory the compile declares as an output, so a
+build-cache restore brings it back with the caches it describes. It must be a directory: KGP's
+incremental compiler creates every output of the compile task as a directory, and the first published
+record, a file output, failed every consumer compile when the build cache tried to pack it.
+
+Every full layout render also recompiled every `.dota.xml.kts` script, 2-4 s on pocket2. The renderer
+keeps each script's compile while the script's text and the ABI of the classes it compiles against are
+unchanged — a classes directory's classpath snapshot, which an ordinary body edit, a lambda or an
+inlined builder body leaves alone — and a view save evaluates the kept compiles: pocket2's scripts cost
+about 0.5 s a render. The render line says how many scripts it kept and compiled; the first version
+of this cache was never installed, and nothing said so.
+
+A cold start also lost what `clean` deletes and a build-cache restore never brings back. The transpile
+tasks kept their declaration shapes in their temporary dirs, so after `clean` every session re-emitted
+its whole module (pocket2's lua: all 148 files, 42 s to ready); the shapes now live in a cached output.
+The Panorama resource compile kept its source listing in a temporary dir too, and without one it rebuilt
+the whole compiled tree (5.7 s on pocket2); with no listing it now reads the compiled tree as its own,
+rebuilding only when a compiled file's kind names no source. The Panorama load check spent 4 s of each
+pocket2 check on stub panels whose `GetParent()` never ended; the chain now ends at `Hud`, and the check
+takes 0.2 s.
+
+Measured on the published snapshots, `clean` then `dev` with a warm build cache: every session finds its
+output current and re-emits nothing. pocket2's Lua session is ready in 2.2 s instead of 42 s, its
+Panorama session in 2.8 s instead of 25 s, its resources compile in 1.5 s, and its load check takes
+0.3-0.4 s. The example's sessions are ready in 0.4 s and 1.7 s, down from 6.8 s and 7.8 s. The Gradle
+build before the sessions takes 18 s on pocket2 and 10 s on the example, and the warm-up after it 5 s
+and 6 s.
 
 A KV spec edit that changed a VALUE still re-emitted most of pocket2's lua module (`+119 affected`,
 19–28 s; the comment-only probe the earlier timings used never reshapes anything). A reshaped class
