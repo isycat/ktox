@@ -2,7 +2,7 @@ package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtExpression
-import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtLambdaArgument
 
 /**
  * Utility to reorder Kotlin call arguments to match the parameter order of the
@@ -51,15 +51,9 @@ object KtArgumentReorderer {
 
         // Trailing lambdas (outside parentheses) appear in BOTH lambdaArguments AND
         // valueArguments due to a PSI quirk. We exclude them from valueArguments here
-        // to avoid double-counting; they are handled separately at each call site.
-        val trailingLambdaExprs: Set<KtLambdaExpression> =
-            call.lambdaArguments.mapNotNull { it.getLambdaExpression() }.toSet()
-
-        val filteredArgs =
-            args.filter { va ->
-                val argExpr = va.getArgumentExpression()
-                argExpr !is KtLambdaExpression || argExpr !in trailingLambdaExprs
-            }
+        // to avoid double-counting; they are handled separately at each call site. By
+        // argument KIND: a labelled trailing lambda's expression is the label, not the lambda.
+        val filteredArgs = args.filter { it !is KtLambdaArgument }
 
         // If there are no named arguments, return expressions as-is unless placeholders are requested.
         if (filteredArgs.none { it.isNamed() }) {
