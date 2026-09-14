@@ -601,6 +601,18 @@ object KtoxAnalysis {
         }
 
     /**
+     * What the labelled jump [jump] (`return@label`, `break@label`, `continue@label`) leaves, as the
+     * frontend resolved its label: a lambda, a function or a loop. Null for an unlabelled jump, a node it
+     * never analyzed, or without analysis.
+     */
+    fun labelTargetOf(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): org.jetbrains.kotlin.com.intellij.psi.PsiElement? =
+        KtoxTiming.count("KtoxAnalysis.labelTargetOf") {
+            val label = jump.getTargetLabel() ?: return@count null
+            val context = contextOf(label) ?: return@count null
+            context[BindingContext.LABEL_TARGET, label]
+        }
+
+    /**
      * Whether `value.fn(args)` INVOKES a function VALUE typed with a receiver (`fn: T.() -> R`),
      * the qualifier being the function's first argument: the frontend resolves such a call to
      * `kotlin.FunctionN.invoke` with the qualifier as that invoke's extension receiver. A method

@@ -29,6 +29,7 @@ import com.isycat.ktox.core.charMember
 import com.isycat.ktox.core.hasCharSequenceReceiver
 import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.isScopeFunctionCall
+import com.isycat.ktox.core.isReturnTarget
 import com.isycat.ktox.core.engineMember
 import com.isycat.ktox.core.stdlibArgument
 import com.isycat.ktox.core.stdlibVarargArguments
@@ -615,12 +616,13 @@ class JsExpressionTranspiler(
 
         // A bare `run { … }` STATEMENT is just a scoped block: `{ … }` (let/const stay scoped).
         // The old emission called a nonexistent `run` global — a ReferenceError at runtime
-        // (KTOX-ISSUES #50).
+        // (KTOX-ISSUES #50). Not when a `return@run` leaves the block: written in place it returned
+        // from the enclosing function, so that block keeps its function.
         if (element is KtCallExpression && element.isScopeFunctionCall("run") &&
             element.valueArguments.size == element.lambdaArguments.size
         ) {
             val lambda = element.lambdaArguments.firstOrNull()?.getLambdaExpression()
-            if (lambda != null) {
+            if (lambda != null && !lambda.isReturnTarget()) {
                 writer.beginBlock("")
                 lambda.bodyExpression?.let { transpileBlock(it, context) }
                 writer.endBlock()

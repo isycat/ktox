@@ -564,6 +564,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.outerLoop")
 
         /**
+         * Stamped on a labelled `return@label`: the lambda literal
+         * ([org.jetbrains.kotlin.psi.KtFunctionLiteral]) or the function it returns from, as the frontend
+         * resolved the label. An emitter that writes a lambda's body in place, with no function of its
+         * own, cannot let such a return through: it would leave the enclosing function instead.
+         */
+        val RETURN_TARGET: org.jetbrains.kotlin.com.intellij.openapi.util.Key<PsiElement> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.returnTarget")
+
+        /**
          * CLASSIFICATION tag: resolution found NO user or native member for this qualified access —
          * the languages MAY apply their name-based stdlib lowerings (`size` → `#recv`/`.length`, Pair
          * indices, …). Absent on a LOWERED tree = a user member claims the name; the language must emit
@@ -844,6 +853,7 @@ class KtoxLoweringPass(
         flattenPackageQualifiers(file)
         rejectNonLocalReturns(file)
         stampResolvedTargets(file)
+        stampReturnTargets(file)
         stampMemberEmissions(file)
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
         // the synthesized lambda's arity and receiver type, and it can only be asked about the
@@ -870,6 +880,19 @@ class KtoxLoweringPass(
         lowerChildren(file, owner = null)
         stampOuterLoopJumps(file)
         file.putUserData(LOWERED, true)
+    }
+
+    /**
+     * Records on every labelled `return` in [file] what it returns from ([RETURN_TARGET]). A PRE-pass:
+     * the frontend answers only for the pristine label nodes, and the stamp travels with the return
+     * wherever a rewrite moves it.
+     */
+    private fun stampReturnTargets(file: KtFile) {
+        for (ret in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtReturnExpression>()) {
+            if (ret.getLabelName() == null) continue
+            val target = KtoxAnalysis.labelTargetOf(ret) ?: continue
+            ret.putUserData(RETURN_TARGET, (target as? org.jetbrains.kotlin.psi.KtLambdaExpression)?.functionLiteral ?: target)
+        }
     }
 
     /**

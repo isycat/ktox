@@ -138,6 +138,32 @@ fun KtReturnExpression.isDirectStatementOfContinuingLoop(): Boolean {
 }
 
 /**
+ * Whether a labelled `return` leaves this lambda, from its own body or from a lambda nested in it. The
+ * frontend's answer ([KtoxLoweringPass.RETURN_TARGET]) decides; an unresolved return counts when its
+ * label is one this lambda answers to (its own label, or the name of the call it is passed to), so a
+ * doubt keeps the lambda a function of its own.
+ */
+fun KtLambdaExpression.isReturnTarget(): Boolean {
+    val literal = functionLiteral
+    val lambda = this
+    val names =
+        buildSet {
+            (lambda.parent as? org.jetbrains.kotlin.psi.KtLabeledExpression)?.getLabelName()?.let { add(it) }
+            val call = PsiTreeUtil.getParentOfType(lambda, org.jetbrains.kotlin.psi.KtCallExpression::class.java)
+            if (call != null && call.lambdaArguments.any { it.getLambdaExpression() === lambda }) {
+                call.calleeExpression?.text?.let { add(it) }
+            }
+        }
+    return PsiTreeUtil.findChildrenOfType(bodyExpression, KtReturnExpression::class.java).any { ret ->
+        val label = ret.getLabelName() ?: return@any false
+        when (val target = ret.getUserData(KtoxLoweringPass.RETURN_TARGET)) {
+            null -> label in names
+            else -> target === literal
+        }
+    }
+}
+
+/**
  * Whether this statement stands as a VALUE when it ends a block whose value is used — not a
  * declaration, a loop, an assignment, or a jump (`return`/`throw`/`break`/`continue` leave instead).
  */

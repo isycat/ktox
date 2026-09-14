@@ -33,6 +33,7 @@ import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.bodyContinuesThisLoop
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.isDirectStatementOfContinuingLoop
+import com.isycat.ktox.core.isReturnTarget
 import com.isycat.ktox.core.isValueTail
 import com.isycat.ktox.core.isJumpExpression
 import com.isycat.ktox.core.referenceExtensionReceiverFqn
@@ -1525,12 +1526,13 @@ class LuaExpressionTranspiler(
         }
         // A bare `run { … }` STATEMENT is just a scoped block — emit `do … end`, not an IIFE:
         // two ADJACENT IIFE statements are Lua 5.1's "ambiguous syntax (function call x new
-        // statement)" load error (KTOX-ISSUES #33).
+        // statement)" load error (KTOX-ISSUES #33). Not when a `return@run` leaves the block: written
+        // in place it returned from the enclosing function, so that block keeps its function.
         if (element is KtCallExpression && element.isScopeFunctionCall("run") &&
             element.valueArguments.size == element.lambdaArguments.size
         ) {
             val lambda = element.lambdaArguments.firstOrNull()?.getLambdaExpression()
-            if (lambda != null) {
+            if (lambda != null && !lambda.isReturnTarget()) {
                 getTranspilerWriter().sourceLineHint = element.kotlinLine()
                 writer.beginBlock("do")
                 lambda.bodyExpression?.let { transpile(it, context) }
