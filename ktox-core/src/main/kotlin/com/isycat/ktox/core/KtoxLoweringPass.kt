@@ -548,6 +548,22 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.numericRangeLoop")
 
         /**
+         * Stamped on a LOOP that a `break@label` / `continue@label` leaves from inside a loop nested in
+         * it. Every target's plain `break`/`continue` leaves the innermost loop, so such a jump needs a
+         * name for its loop — a JS statement label, a lua or C++ `goto` label — and the Kotlin label
+         * cannot be that name: Kotlin lets a nested loop repeat it.
+         */
+        val LOOP_JUMP_TARGET: org.jetbrains.kotlin.com.intellij.openapi.util.Key<LoopJumpTarget> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.loopTarget")
+
+        /**
+         * Stamped on a `break` / `continue` that leaves a loop OTHER than the innermost one around it:
+         * the [LoopJumpTarget.id] of the loop it leaves. Absent, the jump is the plain innermost one.
+         */
+        val OUTER_LOOP_JUMP: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Int> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.outerLoop")
+
+        /**
          * CLASSIFICATION tag: resolution found NO user or native member for this qualified access —
          * the languages MAY apply their name-based stdlib lowerings (`size` → `#recv`/`.length`, Pair
          * indices, …). Absent on a LOWERED tree = a user member claims the name; the language must emit
@@ -852,7 +868,73 @@ class KtoxLoweringPass(
         // moved initializer and the new locals unlowered.
         rewriteComponentNDestructuringStatements(file)
         lowerChildren(file, owner = null)
+        stampOuterLoopJumps(file)
         file.putUserData(LOWERED, true)
+    }
+
+    /**
+     * Stamps both ends of every `break@label` / `continue@label` in [file] that leaves a loop other
+     * than the innermost one around it: [OUTER_LOOP_JUMP] on the jump, [LOOP_JUMP_TARGET] on the loop.
+     * The last pass, so the stamps describe the tree the emitters render.
+     *
+     * Every target rendered such a jump as its plain form, leaving the innermost loop instead, and the
+     * labelled loop itself did not render at all. A jump that leaves a lambda on its way is not one of
+     * these.
+     */
+    private fun stampOuterLoopJumps(file: KtFile) {
+        val jumps = mutableListOf<Pair<org.jetbrains.kotlin.psi.KtExpressionWithLabel, org.jetbrains.kotlin.psi.KtLoopExpression>>()
+        for (jump in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtExpressionWithLabel>()) {
+            if (jump !is org.jetbrains.kotlin.psi.KtBreakExpression && jump !is org.jetbrains.kotlin.psi.KtContinueExpression) continue
+            val label = jump.getLabelName() ?: continue
+            outerLoopLeftBy(jump, label)?.let { jumps.add(jump to it) }
+        }
+        if (jumps.isEmpty()) return
+        // Ids in document order, so a file emits the same names however its jumps were found.
+        var nextId = 0
+        for (loop in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtLoopExpression>()) {
+            val reaching = jumps.filter { it.second === loop }.map { it.first }
+            if (reaching.isEmpty()) continue
+            loop.putUserData(
+                LOOP_JUMP_TARGET,
+                LoopJumpTarget(
+                    id = nextId++,
+                    breaks = reaching.any { it is org.jetbrains.kotlin.psi.KtBreakExpression },
+                    continues = reaching.any { it is org.jetbrains.kotlin.psi.KtContinueExpression },
+                ),
+            )
+        }
+        for ((jump, loop) in jumps) jump.putUserData(OUTER_LOOP_JUMP, checkNotNull(loop.getUserData(LOOP_JUMP_TARGET)).id)
+    }
+
+    /**
+     * The loop `break@[label]` / `continue@[label]` leaves, when that is not the innermost loop whose
+     * body holds [jump]; null when it is, or when a lambda or a function lies between the two.
+     */
+    private fun outerLoopLeftBy(
+        jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel,
+        label: String,
+    ): org.jetbrains.kotlin.psi.KtLoopExpression? {
+        var innermost: org.jetbrains.kotlin.psi.KtLoopExpression? = null
+        var current: PsiElement? = jump.parent
+        while (current != null) {
+            when (current) {
+                is org.jetbrains.kotlin.psi.KtFunctionLiteral, is KtNamedFunction, is KtClassOrObject,
+                is org.jetbrains.kotlin.psi.KtPropertyAccessor, is KtFile,
+                -> return null
+                is org.jetbrains.kotlin.psi.KtLoopExpression -> {
+                    // A jump in a loop's condition or range belongs to the loops around that loop.
+                    val body = current.body
+                    if (body != null && org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(body, jump, false)) {
+                        if ((current.parent as? org.jetbrains.kotlin.psi.KtLabeledExpression)?.getLabelName() == label) {
+                            return current.takeIf { innermost != null }
+                        }
+                        if (innermost == null) innermost = current
+                    }
+                }
+            }
+            current = current.parent
+        }
+        return null
     }
 
     /**
@@ -6009,3 +6091,13 @@ class NumericRangeLoop(
     fun withStep(stepBinary: KtBinaryExpression): NumericRangeLoop =
         NumericRangeLoop(bounds, stepBinary, endExclusive, descending)
 }
+
+/**
+ * Payload of [KtoxLoweringPass.LOOP_JUMP_TARGET]: the loop's [id], unique within its file, and which
+ * labelled jumps from nested loops reach it.
+ */
+class LoopJumpTarget(
+    val id: Int,
+    val breaks: Boolean,
+    val continues: Boolean,
+)

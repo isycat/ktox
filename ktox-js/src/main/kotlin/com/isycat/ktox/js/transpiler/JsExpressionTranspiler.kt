@@ -668,6 +668,15 @@ class JsExpressionTranspiler(
                 transpileTry(element, context)
                 return
             }
+
+            // A labelled loop is a loop: its label names a jump target the lowering resolved.
+            is KtLabeledExpression -> {
+                val base = element.baseExpression
+                if (base is org.jetbrains.kotlin.psi.KtLoopExpression) {
+                    transpile(base, context)
+                    return
+                }
+            }
         }
 
         val result = jsDispatch(element, context, Inline.AS_STATEMENT)
@@ -804,7 +813,7 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ) {
         val cond = asExpression(expression.condition ?: return, context)
-        writer.beginBlock("while ($cond)")
+        writer.beginBlock("${loopLabel(expression)}while ($cond)")
         val body = expression.body
         if (body is KtBlockExpression) {
             transpileBlock(body, context)
@@ -818,7 +827,7 @@ class JsExpressionTranspiler(
         expression: KtDoWhileExpression,
         context: TranspilerContext,
     ) {
-        writer.beginBlock("do")
+        writer.beginBlock("${loopLabel(expression)}do")
         val body = expression.body
         if (body is KtBlockExpression) {
             transpileBlock(body, context)
@@ -874,10 +883,10 @@ class JsExpressionTranspiler(
                     counted.descending -> "$loopVar -= $stride"
                     else -> "$loopVar += $stride"
                 }
-            writer.beginBlock("for (let $loopVar = $start; $loopVar $test $end; $advance)")
+            writer.beginBlock("${loopLabel(expression)}for (let $loopVar = $start; $loopVar $test $end; $advance)")
         } else {
             val rangeExpr = asExpression(range, context)
-            writer.beginBlock("for (const $loopVar of $rangeExpr)")
+            writer.beginBlock("${loopLabel(expression)}for (const $loopVar of $rangeExpr)")
         }
 
         val body = expression.body
@@ -893,15 +902,21 @@ class JsExpressionTranspiler(
         expression: KtBreakExpression,
         context: TranspilerContext,
     ) {
-        writer.line("break;")
+        val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
+        writer.line(if (outer != null) "break __ktox_loop$outer;" else "break;")
     }
 
     override fun transpileContinue(
         expression: KtContinueExpression,
         context: TranspilerContext,
     ) {
-        writer.line("continue;")
+        val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
+        writer.line(if (outer != null) "continue __ktox_loop$outer;" else "continue;")
     }
+
+    /** `__ktox_loopN: ` on a loop that a labelled jump leaves from a loop nested inside it. */
+    private fun loopLabel(loop: org.jetbrains.kotlin.psi.KtLoopExpression): String =
+        loop.getUserData(KtoxLoweringPass.LOOP_JUMP_TARGET)?.let { "__ktox_loop${it.id}: " } ?: ""
 
     override fun transpileTry(
         expression: KtTryExpression,

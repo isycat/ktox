@@ -244,7 +244,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 } else {
                     transpileAnnotated(e, context)
                 }
-            is KtLabeledExpression -> transpileLabeled(e, context)
+            // A labelled LOOP is a statement like any loop: the label only names a jump target, which
+            // the lowering resolved (KtoxLoweringPass.LOOP_JUMP_TARGET).
+            is KtLabeledExpression ->
+                when (val base = e.baseExpression) {
+                    is org.jetbrains.kotlin.psi.KtLoopExpression -> inlineOrOther { transpile(base, context) }
+                    else -> transpileLabeled(e, context)
+                }
             is KtCollectionLiteralExpression -> transpileCollectionLiteral(e, context)
             is KtProperty -> inlineOrOther { transpileLocalProperty(e, context) }
             is KtDestructuringDeclaration -> inlineOrOther { transpileDestructuringDeclaration(e, context) }
@@ -2545,6 +2551,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 transpile(expression, context)
                 return
             }
+
+            // A labelled loop is a loop: no value to return.
+            is KtLabeledExpression ->
+                if (expression.baseExpression is org.jetbrains.kotlin.psi.KtLoopExpression) {
+                    transpile(expression, context)
+                    return
+                }
 
             // Assignments (incl. compound forms the lowering leaves as binaries) are STATEMENTS in
             // Kotlin - no value exists to return, and return-wrapping one emits invalid code in

@@ -237,6 +237,15 @@ class CppExpressionTranspiler(
                 transpileTry(element, context)
                 return
             }
+
+            // A labelled loop is a loop: its label names a jump target the lowering resolved.
+            is KtLabeledExpression -> {
+                val base = element.baseExpression
+                if (base is org.jetbrains.kotlin.psi.KtLoopExpression) {
+                    transpile(base, context)
+                    return
+                }
+            }
         }
 
         // Expression-statements: get string, then add C++ semicolon.
@@ -400,13 +409,9 @@ class CppExpressionTranspiler(
     ) {
         val cond = asExpression(expression.condition ?: return, context)
         writer.beginBlock("while ($cond)")
-        val body = expression.body
-        if (body is KtBlockExpression) {
-            transpileBlock(body, context)
-        } else if (body != null) {
-            transpile(body, context)
-        }
+        transpileLoopBody(expression, context)
         writer.endBlock()
+        writeLabelAfterLoop(expression)
     }
 
     override fun transpileDoWhile(
@@ -414,14 +419,10 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ) {
         writer.beginBlock("do")
-        val body = expression.body
-        if (body is KtBlockExpression) {
-            transpileBlock(body, context)
-        } else if (body != null) {
-            transpile(body, context)
-        }
+        transpileLoopBody(expression, context)
         val cond = asExpression(expression.condition ?: return, context)
         writer.endBlock("while ($cond);")
+        writeLabelAfterLoop(expression)
     }
 
     override fun transpileFor(
@@ -469,27 +470,56 @@ class CppExpressionTranspiler(
             writer.beginBlock("for (auto& $loopVar : $rangeExpr)")
         }
 
-        val body = expression.body
+        transpileLoopBody(expression, context)
+        writer.endBlock()
+        writeLabelAfterLoop(expression)
+    }
+
+    /**
+     * A loop's body. A `continue@label` from a loop nested inside it jumps to a label at the body's
+     * end, so the body then gets a scope of its own: a `goto` may not skip a declaration that is still
+     * in scope at its label.
+     */
+    private fun transpileLoopBody(
+        loop: org.jetbrains.kotlin.psi.KtLoopExpression,
+        context: TranspilerContext,
+    ) {
+        val continueLabel =
+            loop.getUserData(KtoxLoweringPass.LOOP_JUMP_TARGET)?.takeIf { it.continues }?.let { "__ktox_continue${it.id}" }
+        if (continueLabel != null) writer.beginBlock("")
+        val body = loop.body
         if (body is KtBlockExpression) {
             transpileBlock(body, context)
         } else if (body != null) {
             transpile(body, context)
         }
-        writer.endBlock()
+        if (continueLabel != null) {
+            writer.endBlock()
+            writer.line("$continueLabel:;")
+        }
+    }
+
+    /** The label a `break@label` from a loop nested inside [loop] jumps to. */
+    private fun writeLabelAfterLoop(loop: org.jetbrains.kotlin.psi.KtLoopExpression) {
+        loop.getUserData(KtoxLoweringPass.LOOP_JUMP_TARGET)?.takeIf { it.breaks }?.let {
+            writer.line("__ktox_break${it.id}:;")
+        }
     }
 
     override fun transpileBreak(
         expression: KtBreakExpression,
         context: TranspilerContext,
     ) {
-        writer.line("break;")
+        val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
+        writer.line(if (outer != null) "goto __ktox_break$outer;" else "break;")
     }
 
     override fun transpileContinue(
         expression: KtContinueExpression,
         context: TranspilerContext,
     ) {
-        writer.line("continue;")
+        val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
+        writer.line(if (outer != null) "goto __ktox_continue$outer;" else "continue;")
     }
 
     override fun transpileTry(

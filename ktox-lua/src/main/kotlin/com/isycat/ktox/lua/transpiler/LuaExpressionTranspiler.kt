@@ -1985,8 +1985,9 @@ class LuaExpressionTranspiler(
         val cond = transpileExpression(expression.condition, context)
         writer.beginBlock("while $cond do")
         expression.body?.let { transpile(it, context) }
-        if (expression.bodyContinuesThisLoop()) writer.line("::continue::")
+        writeLoopBodyLabels(expression)
         writer.endBlock()
+        writeLabelAfterLoop(expression)
     }
 
     /**
@@ -1999,8 +2000,9 @@ class LuaExpressionTranspiler(
     ) {
         writer.beginBlock("repeat")
         expression.body?.let { transpile(it, context) }
-        if (expression.bodyContinuesThisLoop()) writer.line("::continue::")
+        writeLoopBodyLabels(expression)
         writer.endBlock("until not (${transpileExpression(expression.condition, context)})")
+        writeLabelAfterLoop(expression)
     }
 
     /**
@@ -2042,8 +2044,9 @@ class LuaExpressionTranspiler(
                 }
             }
             expression.body?.let { transpile(it, context) }
-            if (expression.bodyContinuesThisLoop()) writer.line("::continue::")
+            writeLoopBodyLabels(expression)
             writer.endBlock()
+            writeLabelAfterLoop(expression)
             return
         }
 
@@ -2115,19 +2118,39 @@ class LuaExpressionTranspiler(
             }
         }
         expression.body?.let { transpile(it, context) }
-        if (expression.bodyContinuesThisLoop()) writer.line("::continue::")
+        writeLoopBodyLabels(expression)
         writer.endBlock()
+        writeLabelAfterLoop(expression)
+    }
+
+    /**
+     * The labels a loop body ends with: `::continue::` for its own `continue`s, and one of its own for
+     * a `continue@label` from a loop nested inside it.
+     */
+    private fun writeLoopBodyLabels(loop: org.jetbrains.kotlin.psi.KtLoopExpression) {
+        if (loop.bodyContinuesThisLoop()) writer.line("::continue::")
+        loop.getUserData(KtoxLoweringPass.LOOP_JUMP_TARGET)?.takeIf { it.continues }?.let {
+            writer.line("::__ktox_continue${it.id}::")
+        }
+    }
+
+    /** The label a `break@label` from a loop nested inside [loop] jumps to. */
+    private fun writeLabelAfterLoop(loop: org.jetbrains.kotlin.psi.KtLoopExpression) {
+        loop.getUserData(KtoxLoweringPass.LOOP_JUMP_TARGET)?.takeIf { it.breaks }?.let {
+            writer.line("::__ktox_break${it.id}::")
+        }
     }
 
     /**
      * Transpiles a `break` statement.
-     * Example: `break` -> `break`
+     * Example: `break` -> `break`; `break@outer` from a nested loop -> `goto __ktox_break0`
      */
     override fun transpileBreak(
         expression: KtBreakExpression,
         context: TranspilerContext,
     ) {
-        writer.line("break")
+        val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
+        writer.line(if (outer != null) "goto __ktox_break$outer" else "break")
     }
 
     /**
@@ -2143,7 +2166,8 @@ class LuaExpressionTranspiler(
         expression: KtContinueExpression,
         context: TranspilerContext,
     ) {
-        writer.line("goto continue")
+        val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
+        writer.line(if (outer != null) "goto __ktox_continue$outer" else "goto continue")
     }
 
     /**

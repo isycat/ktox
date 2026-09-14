@@ -133,7 +133,8 @@ fun KtReturnExpression.isDirectStatementOfContinuingLoop(): Boolean {
     // A loop body hangs off a container node, so the loop is not the block's direct parent — the
     // identity check against `body` is what proves this block IS the body.
     val loop = PsiTreeUtil.getParentOfType(block, KtLoopExpression::class.java) ?: return false
-    return loop.body === block && loop.bodyContinuesThisLoop()
+    return loop.body === block &&
+        (loop.bodyContinuesThisLoop() || loop.getUserData(KtoxLoweringPass.LOOP_JUMP_TARGET)?.continues == true)
 }
 
 /**
