@@ -2149,8 +2149,7 @@ class LuaExpressionTranspiler(
         expression: KtBreakExpression,
         context: TranspilerContext,
     ) {
-        val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
-        writer.line(if (outer != null) "goto __ktox_break$outer" else "break")
+        writer.line(loopJump(expression))
     }
 
     /**
@@ -2166,8 +2165,34 @@ class LuaExpressionTranspiler(
         expression: KtContinueExpression,
         context: TranspilerContext,
     ) {
-        val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
-        writer.line(if (outer != null) "goto __ktox_continue$outer" else "goto continue")
+        writer.line(loopJump(expression))
+    }
+
+    /**
+     * A `break` / `continue` as lua writes it: out of the innermost loop, to an outer loop's label, or —
+     * from inside a try body, whose pcall closure no jump can leave — as a marker that try performs.
+     */
+    private fun loopJump(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): String =
+        if (jump.tryBlocksLeftForLoop().isNotEmpty()) {
+            // `do … end`: a `return` has to end its block, and the jump may sit anywhere in one.
+            "do return {__ktox_jump = \"${loopJumpMarker(jump)}\"} end"
+        } else {
+            loopJumpStatement(jump)
+        }
+
+    /** The name of the marker a loop jump carries out of a try body. */
+    private fun loopJumpMarker(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): String =
+        (if (jump is KtBreakExpression) "break" else "continue") +
+            (jump.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)?.toString() ?: "")
+
+    /** The plain statement for a loop jump, where no closure stands between it and its loop. */
+    private fun loopJumpStatement(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): String {
+        val outer = jump.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
+        return if (jump is KtBreakExpression) {
+            if (outer != null) "goto __ktox_break$outer" else "break"
+        } else {
+            if (outer != null) "goto __ktox_continue$outer" else "goto continue"
+        }
     }
 
     /**
@@ -2255,10 +2280,25 @@ class LuaExpressionTranspiler(
             writer.endBlock()
         }
 
-        // Return propagation (#17): a direct return in the body produced a marker table.
-        if (propagatesReturn) {
+        // Return propagation (#17): a direct return in the body produced a marker table. A loop jump —
+        // a `break`/`continue` for a loop outside this try — leaves as a marker too, performed here
+        // unless another try body lies between this one and the loop; that try's epilogue does it then.
+        val loopJumps =
+            PsiTreeUtil
+                .findChildrenOfType(expression.tryBlock, org.jetbrains.kotlin.psi.KtExpressionWithLabel::class.java)
+                .filter { it is KtBreakExpression || it is KtContinueExpression }
+                .mapNotNull { jump ->
+                    val crossed = jump.tryBlocksLeftForLoop()
+                    if (expression.tryBlock !in crossed) return@mapNotNull null
+                    val action = if (crossed.last() === expression.tryBlock) loopJumpStatement(jump) else "return __r"
+                    loopJumpMarker(jump) to action
+                }.distinctBy { it.first }
+        if (propagatesReturn || loopJumps.isNotEmpty()) {
             writer.beginBlock("if __ok and __r ~= nil then")
-            writer.line(if (selfInsideOuterTry) "return {__r[1]}" else "return __r[1]")
+            for ((marker, action) in loopJumps) {
+                writer.line("if __r.__ktox_jump == \"$marker\" then $action end")
+            }
+            if (propagatesReturn) writer.line(if (selfInsideOuterTry) "return {__r[1]}" else "return __r[1]")
             writer.endBlock()
         }
     }

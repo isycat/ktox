@@ -392,6 +392,43 @@ fun KtTryExpression.bodyPropagatesReturn(): Boolean {
 }
 
 /**
+ * The try-body blocks a `break` / `continue` leaves on its way to its loop, innermost first. Each is a
+ * pcall CLOSURE that a plain `break` or `goto` cannot leave, so the jump travels out as a marker the
+ * try's epilogue performs. Empty when no try body lies between the jump and its loop — and when a
+ * function, a lambda, or an `if`/`when`/`try` in expression position does: those closures are not
+ * crossed this way.
+ */
+fun org.jetbrains.kotlin.psi.KtExpressionWithLabel.tryBlocksLeftForLoop(): List<KtBlockExpression> {
+    val outer = getUserData(com.isycat.ktox.core.KtoxLoweringPass.OUTER_LOOP_JUMP)
+    val crossed = mutableListOf<KtBlockExpression>()
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
+    while (current != null) {
+        when (current) {
+            is KtNamedFunction, is KtLambdaExpression -> return emptyList()
+            is org.jetbrains.kotlin.psi.KtLoopExpression -> {
+                val body = current.body
+                val holdsJump =
+                    body != null && org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(body, this, false)
+                val named = outer == null || current.getUserData(com.isycat.ktox.core.KtoxLoweringPass.LOOP_JUMP_TARGET)?.id == outer
+                if (holdsJump && named) return crossed
+            }
+            is org.jetbrains.kotlin.psi.KtIfExpression, is org.jetbrains.kotlin.psi.KtWhenExpression, is KtTryExpression -> {
+                val holder = current.parent
+                if (holder !is KtBlockExpression &&
+                    holder !is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody &&
+                    holder !is org.jetbrains.kotlin.psi.KtWhenEntry
+                ) {
+                    return emptyList()
+                }
+            }
+            is KtBlockExpression -> if ((current.parent as? KtTryExpression)?.tryBlock === current) crossed.add(current)
+        }
+        current = current.parent
+    }
+    return emptyList()
+}
+
+/**
  * [rendered] made safe to hang a `:method()` / `.field` off, parenthesising it when lua's grammar
  * will not accept it bare.
  *
