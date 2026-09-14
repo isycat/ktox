@@ -286,6 +286,6 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "custom(10, [&](auto& it)")
+        assertContains(cpp, "custom(10, [&](auto&& it)")
     }
 }

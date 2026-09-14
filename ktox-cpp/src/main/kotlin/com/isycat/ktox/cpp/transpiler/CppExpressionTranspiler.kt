@@ -1246,8 +1246,9 @@ class CppExpressionTranspiler(
                         "$pType ${cppParamName(param.name, i)}"
                     }.joinToString(", ")
             } else if (e.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true) {
-                // Implicit `it` single-parameter lambda
-                "auto& it"
+                // Implicit `it` single-parameter lambda. A forwarding reference: it binds the
+                // temporary a `std::function` parameter hands over as well as a container's element.
+                "auto&& it"
             } else {
                 ""
             }
