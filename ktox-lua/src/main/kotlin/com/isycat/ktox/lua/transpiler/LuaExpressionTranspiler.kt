@@ -2985,31 +2985,36 @@ class LuaExpressionTranspiler(
             return if (wrapInDo) "do $statement end" else statement
         }
 
-        // Inc/dec in RETURN position is an assignment in lua — `return x = x + 1` is a syntax
-        // error (KTOX-ISSUES #22). Hoist the mutation into statements; postfix returns the OLD
-        // value, prefix the new one.
-        if (value is KtUnaryExpression) {
-            val op =
-                when (value.operationReference.text) {
-                    "++" -> "+"
-                    "--" -> "-"
-                    else -> null
-                }
-            val base = value.baseExpression
-            if (op != null && base is KtNameReferenceExpression) {
-                val name = transpileExpression(base, context)
-                return if (value is KtPostfixExpression) {
-                    writer.line("local __ktox_old = $name")
-                    writer.line("$name = $name $op 1")
-                    render("__ktox_old")
-                } else {
-                    writer.line("$name = $name $op 1")
-                    render(name)
-                }
-            }
-        }
-
+        incDecReturnValue(value, context)?.let { return render(it) }
         return render(value?.let { transpileExpression(it, context) })
+    }
+
+    /**
+     * Inc/dec whose VALUE a return carries is an assignment in lua — `return x = x + 1` is a syntax
+     * error (KTOX-ISSUES #22). Writes the mutation as statements and answers the value to return:
+     * postfix the OLD one, prefix the new. Null for any other [value].
+     */
+    private fun incDecReturnValue(
+        value: KtExpression?,
+        context: TranspilerContext,
+    ): String? {
+        if (value !is KtUnaryExpression) return null
+        val op =
+            when (value.operationReference.text) {
+                "++" -> "+"
+                "--" -> "-"
+                else -> return null
+            }
+        val base = value.baseExpression as? KtNameReferenceExpression ?: return null
+        val name = transpileExpression(base, context)
+        return if (value is KtPostfixExpression) {
+            writer.line("local __ktox_old = $name")
+            writer.line("$name = $name $op 1")
+            "__ktox_old"
+        } else {
+            writer.line("$name = $name $op 1")
+            name
+        }
     }
 
     /**
@@ -5130,6 +5135,12 @@ class LuaExpressionTranspiler(
                     writer.line("return $finalVar")
                 }
             }
+            return
+        }
+
+        // An increment the lambda answers: the mutation as statements, then its value (#22's form).
+        incDecReturnValue(expression, context)?.let {
+            writer.line("return $it")
             return
         }
 

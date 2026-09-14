@@ -407,4 +407,22 @@ class CppControlFlowRuntimeTest {
             "3|neg:-2|42|13|-1|2|found|f|3|5|5",
         )
     }
+
+    @Test
+    fun `an increment that ends a lambda counts, and answers the value Kotlin gives it`() {
+        CppExecutionHarness.assertProbe(
+            """
+                fun probe(): String {
+                    var n = 0
+                    listOf(1, 2, 3).forEach { n++ }
+                    var k = 10
+                    val olds = listOf(1, 2).map { k++ }
+                    var m = 0
+                    val news = listOf(1, 2).map { ++m }
+                    return "${'$'}n|" + olds.joinToString(",") + "|${'$'}k|" + news.joinToString(",")
+                }
+            """,
+            "3|10,11|12|1,2",
+        )
+    }
 }

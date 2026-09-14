@@ -395,6 +395,25 @@ class LuaControlFlowRuntimeTest {
         // and a break or continue did not load.
         assertProbe(NON_LOCAL_EXITS, NON_LOCAL_EXITS_ANSWER)
     }
+
+    @Test
+    fun `an increment that ends a lambda counts, and answers the value Kotlin gives it`() {
+        // Ending a lambda, `n++` was return-wrapped as `return n = n + 1`, which lua does not load.
+        assertProbe(
+            """
+            fun probe(): String {
+                var n = 0
+                listOf(1, 2, 3).forEach { n++ }
+                var k = 10
+                val olds = listOf(1, 2).map { k++ }
+                var m = 0
+                val news = listOf(1, 2).map { ++m }
+                return "${'$'}n|" + olds.joinToString(",") + "|${'$'}k|" + news.joinToString(",")
+            }
+            """,
+            "3|10,11|12|1,2",
+        )
+    }
 }
 
 internal const val NON_LOCAL_EXITS_ANSWER = "3|neg:-2|42|13|-1|2|found|f|3|5|5"

@@ -2577,6 +2577,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 return
             }
 
+            // `n++` / `--n` ending a lambda the frontend typed `Unit` is a STATEMENT: return-wrapping
+            // it emitted `return n = n + 1`, which lua does not load, for a value nothing reads.
+            is org.jetbrains.kotlin.psi.KtUnaryExpression ->
+                if (expression.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS ||
+                    expression.operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS
+                ) {
+                    val function =
+                        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                            .getParentOfType(expression, org.jetbrains.kotlin.psi.KtFunction::class.java)
+                    if (function != null && KtoxAnalysis.returnsUnit(function) == true) {
+                        transpile(expression, context)
+                        return
+                    }
+                }
+
             // A labelled loop is a loop: no value to return.
             is KtLabeledExpression ->
                 if (expression.baseExpression is org.jetbrains.kotlin.psi.KtLoopExpression) {
