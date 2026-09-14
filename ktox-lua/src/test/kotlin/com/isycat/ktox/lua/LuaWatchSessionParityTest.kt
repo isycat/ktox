@@ -36,6 +36,7 @@ class LuaWatchSessionParityTest {
         out: File,
         shared: File? = null,
         scratch: File = File(tempDir, "scratch-${out.name}"),
+        state: File = scratch,
     ) = KotlinToLuaWatchSession(
         sourceDirs = listOf(src),
         rootNamespace = "",
@@ -44,6 +45,7 @@ class LuaWatchSessionParityTest {
         copyKtoxLib = true,
         resolutionSourceDirs = listOfNotNull(shared),
         scratchDir = scratch,
+        stateDir = state,
     )
 
     /** Every `.lua` under [dir], by relative path. */
@@ -96,6 +98,34 @@ class LuaWatchSessionParityTest {
             globals.load(File(out, "$name.lua").readText(), "@$name.lua").call()
         }
         assertEquals("unit:4", globals.get("probe").call(globals.get("PureUnit")).tojstring(), diagnostics)
+    }
+
+    /**
+     * After `clean`, the build cache restores a transpile task's output tree and its incremental state
+     * dir, never its temporary dir. A session handed the state dir finds the recorded shapes current
+     * and re-emits nothing, whatever scratch dir it has.
+     */
+    @Test
+    fun `a session continues the task's state from its state dir, whatever its scratch dir`() {
+        val src = File(tempDir, "src").apply { mkdirs() }
+        File(src, "Model.kt").writeText("class Counter {\n    val actives: Int = 3\n}\n")
+        File(src, "Reader.kt").writeText("fun read(c: Counter): Int = c.actives * 2\n")
+        val out = File(tempDir, "out")
+        val state = File(tempDir, "state")
+        val buildScratch = File(tempDir, "scratch-build")
+        session(src, out, scratch = buildScratch, state = state).use { it.initialBuild() }
+        assertTrue(com.isycat.ktox.core.KtoxDeclarationShapes.fileIn(state).isFile, "the shapes are recorded in the state dir")
+        assertFalse(com.isycat.ktox.core.KtoxDeclarationShapes.fileIn(buildScratch).exists(), "and nowhere else")
+
+        session(src, out, scratch = File(tempDir, "scratch-dev"), state = state).use { session ->
+            val initial = session.initialBuild()
+            assertFalse(initial.reemittedAll, "the recorded shapes are current")
+            assertEquals(emptySet(), initial.processed)
+        }
+        session(src, out, scratch = File(tempDir, "scratch-other"), state = File(tempDir, "state-other")).use { session ->
+            assertTrue(session.initialBuild().reemittedAll, "without the state, nothing says the tree is current")
+        }
+        assertEquals(freshBuild(src), outputs(out))
     }
 
     /**

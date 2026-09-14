@@ -105,6 +105,7 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
             p.languageId.set(LanguageType.LUA.id)
             p.outputFileExtension.set("lua")
             p.temporaryDirPath.set(temporaryDir.absolutePath)
+            p.incrementalStateDirectory.set(incrementalStateDirectory)
             p.skipRequirePackages.set(skipRequirePackages)
             p.writeMappingsYaml.set(writeMappingsYaml)
             p.emitLuaLsAnnotations.set(emitLuaLsAnnotations)

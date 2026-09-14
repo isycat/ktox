@@ -78,6 +78,12 @@ interface KtoxTranspileWorkParameters : WorkParameters {
     val temporaryDirPath: Property<String>
 
     /**
+     * The task's [KtoxTranspileTask.incrementalStateDirectory]. Unset, the state lives in the temporary
+     * directory, which a build-cache restore never brings back.
+     */
+    val incrementalStateDirectory: DirectoryProperty
+
+    /**
      * When `true`, every transpiled file is automatically registered as a library
      * source and bundled in the output JAR's descriptor — as if every file had
      * `@KtoxLibrarySource` in auto-transpile mode.  Any existing
@@ -167,6 +173,7 @@ fun KtoxTranspileWorkParameters.toRunnerParams(
         languageId = languageId.get(),
         outputFileExtension = outputFileExtension.get(),
         temporaryDir = File(temporaryDirPath.get()),
+        stateDir = incrementalStateDirectory.orNull?.asFile ?: File(temporaryDirPath.get()),
         treatAllAsLibrarySource = treatAllAsLibrarySource.get(),
         failOnUnsupported = failOnUnsupported.get(),
         excludeFileAnnotations = excludeFileAnnotations.getOrElse(emptySet()),

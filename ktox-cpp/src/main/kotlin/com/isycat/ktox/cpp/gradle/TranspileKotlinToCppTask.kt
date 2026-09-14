@@ -43,6 +43,7 @@ abstract class TranspileKotlinToCppTask : KtoxTranspileTask() {
             p.languageId.set(LanguageType.CPP.id)
             p.outputFileExtension.set("hpp")
             p.temporaryDirPath.set(temporaryDir.absolutePath)
+            p.incrementalStateDirectory.set(incrementalStateDirectory)
             p.skipIncludePackages.set(skipIncludePackages)
         }
     }

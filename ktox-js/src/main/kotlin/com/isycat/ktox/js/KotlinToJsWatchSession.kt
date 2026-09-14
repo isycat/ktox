@@ -43,8 +43,10 @@ class KotlinToJsWatchSession(
      * sources and never transpiled. See [com.isycat.ktox.lua.KotlinToLuaWatchSession].
      */
     resolutionSourceDirs: Collection<File> = emptyList(),
-    /** The build task's temporary dir, so the session continues its incremental state. */
+    /** The build task's temporary dir. */
     scratchDir: File = File(outDir.parentFile ?: outDir, ".ktox-watch-js"),
+    /** The build task's incremental state dir, so the session continues its incremental state. */
+    stateDir: File = scratchDir,
     includePackages: List<String> = emptyList(),
     treatAllAsLibrarySource: Boolean = false,
     failOnUnsupported: Boolean = true,
@@ -68,6 +70,7 @@ class KotlinToJsWatchSession(
             resolutionSourceDirs = resolutionSourceDirs.toList(),
             outDir = outDir,
             scratchDir = scratchDir,
+            stateDir = stateDir,
             rootNamespace = rootNamespace,
             includePackages = includePackages,
             copyKtoxLib = copyKtoxLib,

@@ -68,6 +68,21 @@ abstract class KtoxTranspileTask : DefaultTask() {
     @get:OutputDirectory
     abstract val libraryResourcesDirectory: DirectoryProperty
 
+    /**
+     * Where the task keeps its incremental state: the declaration shapes its next run compares the
+     * sources against to decide what re-emits. An output, so the build cache keeps the state with the
+     * tree it describes — a task restored from the cache runs no action, and without its state the
+     * next incremental run, or a `dev` session continuing the task, re-emits the whole module.
+     *
+     * Defaults to `build/ktox/<task name>`.
+     */
+    @get:OutputDirectory
+    abstract val incrementalStateDirectory: DirectoryProperty
+
+    init {
+        incrementalStateDirectory.convention(project.layout.buildDirectory.dir("ktox/$name"))
+    }
+
     @get:Input
     abstract val rootNamespace: Property<String>
 

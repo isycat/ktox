@@ -36,8 +36,10 @@ class KotlinToLuaWatchSession(
      * sources and never transpiled, exactly the full build's `resolutionSources`.
      */
     resolutionSourceDirs: Collection<File> = emptyList(),
-    /** The build task's temporary dir, so the session continues its incremental state. */
+    /** The build task's temporary dir. */
     scratchDir: File = File(outDir.parentFile ?: outDir, ".ktox-watch-lua"),
+    /** The build task's incremental state dir, so the session continues its incremental state. */
+    stateDir: File = scratchDir,
     includePackages: List<String> = emptyList(),
     treatAllAsLibrarySource: Boolean = false,
     failOnUnsupported: Boolean = true,
@@ -62,6 +64,7 @@ class KotlinToLuaWatchSession(
             resolutionSourceDirs = resolutionSourceDirs.toList(),
             outDir = outDir,
             scratchDir = scratchDir,
+            stateDir = stateDir,
             rootNamespace = rootNamespace,
             includePackages = includePackages,
             copyKtoxLib = copyKtoxLib,

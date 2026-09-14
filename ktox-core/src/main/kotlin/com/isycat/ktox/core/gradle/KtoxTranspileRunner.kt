@@ -81,6 +81,9 @@ object KtoxTranspileRunner {
      * @param outputFileExtension File extension of generated output files.
      * @param temporaryDir     Scratch space for downloaded library sources; maps to
      *                         [org.gradle.api.Task.getTemporaryDir].
+     * @param stateDir         Where the incremental state — the declaration shapes the next run
+     *                         compares against — lives between runs; maps to
+     *                         [KtoxTranspileTask.incrementalStateDirectory].
      */
     data class Params(
         val allSourceFiles: Set<File>,
@@ -100,6 +103,7 @@ object KtoxTranspileRunner {
         val languageId: String,
         val outputFileExtension: String,
         val temporaryDir: File,
+        val stateDir: File = temporaryDir,
         /**
          * When `true`, every transpiled file is treated as a library source and
          * bundled in the output JAR descriptor automatically.  Ignores any
@@ -346,7 +350,7 @@ object KtoxTranspileRunner {
                     relativeOutputPath(file, params)
                 }
             }
-            val recorded = if (params.incremental) com.isycat.ktox.core.KtoxDeclarationShapes.read(params.temporaryDir) else null
+            val recorded = if (params.incremental) com.isycat.ktox.core.KtoxDeclarationShapes.read(params.stateDir) else null
             var runIncremental = params.incremental
             var affected: Set<File> = emptySet()
             var changedNames: Set<String> = emptySet()
@@ -439,7 +443,7 @@ object KtoxTranspileRunner {
 
             // Recorded only after a successful emission: a run that threw must not convince the
             // next one that the tree on disk matches these shapes.
-            com.isycat.ktox.core.KtoxDeclarationShapes.write(params.temporaryDir, shapes)
+            com.isycat.ktox.core.KtoxDeclarationShapes.write(params.stateDir, shapes)
 
             // Step 3.5 — Runtime libs required by the deployed output.
             // Companion-lib detection (step 0.5) only sees the current module's `.kt`

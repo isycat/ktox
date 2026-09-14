@@ -23,10 +23,11 @@ import java.io.File
  * that, and not a private PSI cache, is where the loop's speed comes from.
  *
  * ## The initial build
- * [initialBuild] is the same incremental run with no changed files. Given the scratch dir the
- * build task records its shape signature in ([Config.scratchDir]), a session started right after
- * that task ran finds the signature current and re-emits nothing — the staged tree IS the task's.
- * A missing or stale signature, or an expected output that is not on disk, re-emits everything.
+ * [initialBuild] is the same incremental run with no changed files. Given the directory the build
+ * task records its declaration shapes in ([Config.stateDir]), a session started right after that
+ * task ran — or was restored from the build cache — finds the shapes current and re-emits nothing:
+ * the staged tree IS the task's. Missing shapes, or an expected output that is not on disk,
+ * re-emit everything.
  *
  * Language modules subclass this with their transpiler and their emission step (the one the
  * build's work action uses too).
@@ -44,11 +45,14 @@ abstract class KtoxWatchSession(
         /** Kotlin sources of local project dependencies — resolution context, never emitted. */
         val resolutionSourceDirs: List<File> = emptyList(),
         val outDir: File,
-        /**
-         * Where the declaration-shape signature lives between batches. Hand the build task's own
-         * temporary dir here so a session and the task continue each other's incremental state.
-         */
+        /** Scratch space for library source downloads — the build task's temporary dir. */
         val scratchDir: File,
+        /**
+         * Where the declaration shapes live between batches. Hand the build task's own state dir here
+         * ([com.isycat.ktox.core.gradle.KtoxTranspileTask.incrementalStateDirectory]) so a session and
+         * the task continue each other's incremental state.
+         */
+        val stateDir: File = scratchDir,
         val rootNamespace: String = "",
         val includePackages: List<String> = emptyList(),
         val copyKtoxLib: Boolean = true,
@@ -103,12 +107,12 @@ abstract class KtoxWatchSession(
     // ── Public API ─────────────────────────────────────────────────────────
 
     /**
-     * Parse everything and bring [Config.outDir] up to date — a full emission unless the shape
-     * signature in [Config.scratchDir] is current and every expected output exists.
+     * Parse everything and bring [Config.outDir] up to date — a full emission unless the shapes
+     * recorded in [Config.stateDir] are current and every expected output exists.
      */
     fun initialBuild(): BatchResult {
         parser.restorePristine()
-        if (!expectedOutputsPresent()) KtoxDeclarationShapes.fileIn(config.scratchDir).delete()
+        if (!expectedOutputsPresent()) KtoxDeclarationShapes.fileIn(config.stateDir).delete()
         return runBatch(changed = emptySet(), removed = emptySet())
     }
 
@@ -249,6 +253,7 @@ abstract class KtoxWatchSession(
                 languageId = languageType.id,
                 outputFileExtension = outputFileExtension,
                 temporaryDir = config.scratchDir,
+                stateDir = config.stateDir,
                 treatAllAsLibrarySource = config.treatAllAsLibrarySource,
                 failOnUnsupported = config.failOnUnsupported,
                 excludeFileAnnotations = config.excludeFileAnnotations,

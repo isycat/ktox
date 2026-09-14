@@ -84,6 +84,7 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
             p.languageId.set(LanguageType.JS.id)
             p.outputFileExtension.set("js")
             p.temporaryDirPath.set(temporaryDir.absolutePath)
+            p.incrementalStateDirectory.set(incrementalStateDirectory)
             p.skipImportPackages.set(skipImportPackages)
             p.useV8Target.set(useV8Target.orElse(false))
             p.printlnFunctionName.set(printlnFunctionName.orElse("console.log"))
