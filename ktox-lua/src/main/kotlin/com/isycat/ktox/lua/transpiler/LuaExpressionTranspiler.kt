@@ -33,6 +33,7 @@ import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.bodyContinuesThisLoop
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.isDirectStatementOfContinuingLoop
+import com.isycat.ktox.core.isValueTail
 import com.isycat.ktox.core.isJumpExpression
 import com.isycat.ktox.core.referenceExtensionReceiverFqn
 import com.isycat.ktox.core.destructuringLambdaArg
@@ -2208,21 +2209,44 @@ class LuaExpressionTranspiler(
     override fun transpileTry(
         expression: KtTryExpression,
         context: TranspilerContext,
+    ) = emitTry(expression, context, implicitReturn = false)
+
+    /**
+     * A try whose value the enclosing function returns: the body's last expression leaves the pcall as
+     * the direct-return marker, and a catch's is held in `__v` until `finally` has run.
+     */
+    override fun transpileTryAsImplicitReturn(
+        expression: KtTryExpression,
+        context: TranspilerContext,
+    ) = emitTry(expression, context, implicitReturn = true)
+
+    private fun emitTry(
+        expression: KtTryExpression,
+        context: TranspilerContext,
+        implicitReturn: Boolean,
     ) {
         val catches = expression.catchClauses
         val hasCatch = catches.isNotEmpty()
         val hasFinally = expression.finallyBlock != null
-        val propagatesReturn = expression.bodyPropagatesReturn()
+        val bodyValue = expression.tryBlock.statements.lastOrNull()?.takeIf { implicitReturn && it.isValueTail() }
+        val propagatesReturn = expression.bodyPropagatesReturn() || bodyValue != null
         // A try nested inside ANOTHER try's body re-raises INTO that outer pcall closure —
         // the propagated return must stay wrapped for the outer epilogue.
         val selfInsideOuterTry = expression.nearestPcallTryBlock() != null
 
+        if (implicitReturn && hasCatch) writer.line("local __v")
         writer.beginBlock("local __ok, __r = pcall(function()")
         val innerWriter = writer.createInnerWriter()
         val innerTranspiler = makeInner(innerWriter)
         // Context follows the body into the inner writer (#142: context-routed statements
         // like `when` would otherwise write to the OUTER writer, scrambling the pcall body).
-        innerTranspiler.transpile(expression.tryBlock, context.makeInner(innerWriter, innerTranspiler))
+        val innerContext = context.makeInner(innerWriter, innerTranspiler)
+        if (bodyValue == null) {
+            innerTranspiler.transpile(expression.tryBlock, innerContext)
+        } else {
+            expression.tryBlock.statements.dropLast(1).forEach { innerTranspiler.transpile(it, innerContext) }
+            innerWriter.line("return {${innerTranspiler.asExpression(bodyValue, innerContext)}}")
+        }
         writer.raw(innerWriter.toString())
         writer.endBlock("end)")
 
@@ -2235,7 +2259,7 @@ class LuaExpressionTranspiler(
             if (catches.size == 1 && lastIsCatchAll) {
                 val catch = catches[0]
                 writer.line("local ${catch.catchParameter?.name ?: "_"} = ktox_exception_wrap(__r)")
-                catch.catchBody?.let { transpile(it, context) }
+                catch.catchBody?.let { emitCatchBody(it, context, implicitReturn) }
             } else {
                 catches.forEachIndexed { i, catch ->
                     val typeName = catchTypeName(catch)
@@ -2250,7 +2274,7 @@ class LuaExpressionTranspiler(
                         writer.indent()
                     }
                     writer.line("local ${catch.catchParameter?.name ?: "_"} = ktox_exception_wrap(__r)")
-                    catch.catchBody?.let { transpile(it, context) }
+                    catch.catchBody?.let { emitCatchBody(it, context, implicitReturn) }
                 }
                 if (needsUnhandledFlag) {
                     writer.dedent()
@@ -2280,6 +2304,13 @@ class LuaExpressionTranspiler(
             writer.endBlock()
         }
 
+        // A catch's value, held until finally ran.
+        if (implicitReturn && hasCatch) {
+            writer.beginBlock("if __v ~= nil then")
+            writer.line(if (selfInsideOuterTry) "return {__v[1]}" else "return __v[1]")
+            writer.endBlock()
+        }
+
         // Return propagation (#17): a direct return in the body produced a marker table. A loop jump —
         // a `break`/`continue` for a loop outside this try — leaves as a marker too, performed here
         // unless another try body lies between this one and the loop; that try's epilogue does it then.
@@ -2301,6 +2332,22 @@ class LuaExpressionTranspiler(
             if (propagatesReturn) writer.line(if (selfInsideOuterTry) "return {__r[1]}" else "return __r[1]")
             writer.endBlock()
         }
+    }
+
+    /** A catch clause's body; when [implicitReturn], its last expression is held in `__v` for the epilogue. */
+    private fun emitCatchBody(
+        body: KtExpression,
+        context: TranspilerContext,
+        implicitReturn: Boolean,
+    ) {
+        val statements = (body as? KtBlockExpression)?.statements ?: listOf(body)
+        val value = statements.lastOrNull()?.takeIf { implicitReturn && it.isValueTail() }
+        if (value == null) {
+            transpile(body, context)
+            return
+        }
+        statements.dropLast(1).forEach { transpile(it, context) }
+        writer.line("__v = {${transpileExpression(value, context)}}")
     }
 
     /** Simple name of a catch clause's declared exception type. */

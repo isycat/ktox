@@ -525,6 +525,22 @@ class CppExpressionTranspiler(
     override fun transpileTry(
         expression: KtTryExpression,
         context: TranspilerContext,
+    ) = emitTry(expression, context) { transpile(it, context) }
+
+    override fun transpileTryAsImplicitReturn(
+        expression: KtTryExpression,
+        context: TranspilerContext,
+    ) = emitTry(expression, context) { body ->
+        val statements = (body as? KtBlockExpression)?.statements ?: listOf(body)
+        statements.dropLast(1).forEach { transpile(it, context) }
+        statements.lastOrNull()?.let { transpileStatementAsImplicitReturn(it, context) }
+    }
+
+    /** A try statement whose body and catch blocks are each rendered by [branch]. */
+    private fun emitTry(
+        expression: KtTryExpression,
+        context: TranspilerContext,
+        branch: (KtExpression) -> Unit,
     ) {
         val finallyBlock = expression.finallyBlock
         val hasCatches = expression.catchClauses.isNotEmpty()
@@ -542,7 +558,7 @@ class CppExpressionTranspiler(
 
         if (hasCatches) {
             writer.beginBlock("try")
-            transpileBlock(expression.tryBlock, context)
+            branch(expression.tryBlock)
             writer.endBlock()
             for (catch in expression.catchClauses) {
                 val param = catch.catchParameter
@@ -552,13 +568,13 @@ class CppExpressionTranspiler(
                         ?: "std::exception"
                 val paramName = param?.name ?: "e"
                 writer.beginBlock("catch ($paramType& $paramName)")
-                catch.catchBody?.let { transpile(it, context) }
+                catch.catchBody?.let { branch(it) }
                 writer.endBlock()
             }
         } else {
             // No catch clauses: emit the try body directly.
             // The ScopeGuard (if any) handles finally semantics via RAII.
-            transpileBlock(expression.tryBlock, context)
+            branch(expression.tryBlock)
         }
 
         if (finallyBlock != null) {

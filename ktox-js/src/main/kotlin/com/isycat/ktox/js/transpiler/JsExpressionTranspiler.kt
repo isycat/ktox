@@ -921,13 +921,29 @@ class JsExpressionTranspiler(
     override fun transpileTry(
         expression: KtTryExpression,
         context: TranspilerContext,
+    ) = emitTry(expression, context) { transpile(it, context) }
+
+    override fun transpileTryAsImplicitReturn(
+        expression: KtTryExpression,
+        context: TranspilerContext,
+    ) = emitTry(expression, context) { body ->
+        val statements = (body as? KtBlockExpression)?.statements ?: listOf(body)
+        statements.dropLast(1).forEach { transpile(it, context) }
+        statements.lastOrNull()?.let { transpileStatementAsImplicitReturn(it, context) }
+    }
+
+    /** A try statement whose body and catch blocks are each rendered by [branch]. */
+    private fun emitTry(
+        expression: KtTryExpression,
+        context: TranspilerContext,
+        branch: (KtExpression) -> Unit,
     ) {
         val finallyBlock = expression.finallyBlock
         val hasCatches = expression.catchClauses.isNotEmpty()
 
         if (hasCatches) {
             writer.beginBlock("try")
-            transpileBlock(expression.tryBlock, context)
+            branch(expression.tryBlock)
             writer.endBlock()
             // JS only supports a single catch clause; combine multiple Kotlin catches into one.
             val firstParam =
@@ -940,7 +956,7 @@ class JsExpressionTranspiler(
                 expression.catchClauses
                     .first()
                     .catchBody
-                    ?.let { transpile(it, context) }
+                    ?.let { branch(it) }
                 writer.endBlock()
             } else {
                 // Multiple catch clauses: emit as instanceof checks inside a single catch block.
@@ -961,7 +977,7 @@ class JsExpressionTranspiler(
                     val keyword = if (first) "if" else "else if"
                     writer.beginBlock("$keyword (__e instanceof $typeName)")
                     writer.line("const $paramName = __e;")
-                    clause.catchBody?.let { transpile(it, context) }
+                    clause.catchBody?.let { branch(it) }
                     writer.endBlock()
                     first = false
                 }
@@ -974,10 +990,10 @@ class JsExpressionTranspiler(
             // No catch still needs its `try`: a bare `finally` after the body is a SyntaxError that
             // takes the whole file down.
             writer.beginBlock("try")
-            transpileBlock(expression.tryBlock, context)
+            branch(expression.tryBlock)
             writer.endBlock()
         } else {
-            transpileBlock(expression.tryBlock, context)
+            branch(expression.tryBlock)
         }
 
         if (finallyBlock != null) {

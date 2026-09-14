@@ -138,6 +138,22 @@ fun KtReturnExpression.isDirectStatementOfContinuingLoop(): Boolean {
 }
 
 /**
+ * Whether this statement stands as a VALUE when it ends a block whose value is used — not a
+ * declaration, a loop, an assignment, or a jump (`return`/`throw`/`break`/`continue` leave instead).
+ */
+fun KtExpression.isValueTail(): Boolean =
+    when (this) {
+        is org.jetbrains.kotlin.psi.KtProperty, is org.jetbrains.kotlin.psi.KtDestructuringDeclaration,
+        is KtLoopExpression, is KtReturnExpression, is org.jetbrains.kotlin.psi.KtThrowExpression,
+        is org.jetbrains.kotlin.psi.KtBreakExpression, is KtContinueExpression,
+        -> false
+        is KtBinaryExpression ->
+            operationToken !in
+                setOf(KtTokens.EQ, KtTokens.PLUSEQ, KtTokens.MINUSEQ, KtTokens.MULTEQ, KtTokens.DIVEQ, KtTokens.PERCEQ)
+        else -> true
+    }
+
+/**
  * If this expression is an elvis whose right-hand side is a control-flow jump — `lhs ?: return`,
  * `lhs ?: throw …`, `lhs ?: break`, `lhs ?: continue` — returns `(lhs, jump)`; otherwise `null`.
  *

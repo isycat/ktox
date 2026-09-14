@@ -367,6 +367,16 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String? = null
 
     /**
+     * A `try` that ENDS a function or lambda whose result it is: the body's last expression, or the
+     * last expression of the catch that ran, is returned from where it stands, `finally` running first.
+     * The default is the statement form, which drops the value.
+     */
+    fun transpileTryAsImplicitReturn(
+        expression: KtTryExpression,
+        context: TranspilerContext,
+    ) = transpile(expression, context)
+
+    /**
      * Transpiles a `try` statement.
      * Example: `try { ... } catch (e: Exception) { ... }`
      */
@@ -2544,11 +2554,26 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
             is KtBreakExpression, is KtContinueExpression,
             // These terminate, don't return a value.
-            is KtThrowExpression, is KtTryExpression,
+            is KtThrowExpression,
             // A bare block — delegate to normal statement handling.
             is KtBlockExpression,
             -> {
                 transpile(expression, context)
+                return
+            }
+
+            // A try's VALUE is its body's last expression, or that of the catch that ran. The statement
+            // form dropped it (`xs.map { try { … } catch (…) { 0 } }` mapped every element to nothing);
+            // a function the frontend typed `Unit`, or never analyzed, still takes that form.
+            is KtTryExpression -> {
+                val function =
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                        .getParentOfType(expression, org.jetbrains.kotlin.psi.KtFunction::class.java)
+                if (function != null && KtoxAnalysis.returnsUnit(function) == false) {
+                    transpileTryAsImplicitReturn(expression, context)
+                } else {
+                    transpile(expression, context)
+                }
                 return
             }
 

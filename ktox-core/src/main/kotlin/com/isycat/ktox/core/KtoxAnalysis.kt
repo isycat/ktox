@@ -590,6 +590,17 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether the frontend typed [function] — a lambda literal, or a named or anonymous function — as
+     * returning `Unit`; null for a node it never analyzed (a lowering-synthesized one) or without analysis.
+     */
+    fun returnsUnit(function: org.jetbrains.kotlin.psi.KtFunction): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.returnsUnit") {
+            val context = contextOf(function) ?: return@count null
+            val descriptor = context[BindingContext.FUNCTION, function] ?: return@count null
+            descriptor.returnType?.let { KotlinBuiltIns.isUnit(it) }
+        }
+
+    /**
      * Whether `value.fn(args)` INVOKES a function VALUE typed with a receiver (`fn: T.() -> R`),
      * the qualifier being the function's first argument: the frontend resolves such a call to
      * `kotlin.FunctionN.invoke` with the qualifier as that invoke's extension receiver. A method
