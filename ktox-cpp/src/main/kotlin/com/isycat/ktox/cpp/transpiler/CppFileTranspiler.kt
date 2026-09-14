@@ -360,8 +360,13 @@ class CppFileTranspiler(
         return t
     }
 
-    fun buildParamList(func: KtNamedFunction): String =
-        func.valueParameters.joinToString(", ") { param ->
+    fun buildParamList(func: KtNamedFunction): String {
+        val params = func.valueParameters
+        // C++ takes defaults only on a TRAILING run of parameters. A Kotlin default before a parameter
+        // without one (`extra: String = "none", block: () -> Int`) was a signature MSVC rejects; every
+        // call site already fills a slot like that from its default (buildArgList), so it carries none.
+        val firstTrailingDefault = params.indexOfLast { it.defaultValue == null } + 1
+        return params.withIndex().joinToString(", ") { (index, param) ->
             val name = param.name ?: "_"
             val rawType = param.typeReference?.text ?: "auto"
             val type =
@@ -373,9 +378,10 @@ class CppFileTranspiler(
                 }
             // Known limitation (docs/known-limitations.md): raw Kotlin default text — a non-C++-literal
             // default, or one that references another parameter (`b: Int = a * 2`), is ill-formed C++.
-            val default = param.defaultValue?.text?.let { " = $it" } ?: ""
+            val default = param.defaultValue?.takeIf { index >= firstTrailingDefault }?.text?.let { " = $it" } ?: ""
             "$type $name$default"
         }
+    }
 
     /**
      * Build a parameter list for an extension function, prepending `ReceiverType self`
