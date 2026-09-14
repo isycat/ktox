@@ -955,6 +955,12 @@ class JsExpressionTranspiler(
                 writer.endBlock()
                 writer.endBlock()
             }
+        } else if (finallyBlock != null) {
+            // No catch still needs its `try`: a bare `finally` after the body is a SyntaxError that
+            // takes the whole file down.
+            writer.beginBlock("try")
+            transpileBlock(expression.tryBlock, context)
+            writer.endBlock()
         } else {
             transpileBlock(expression.tryBlock, context)
         }
