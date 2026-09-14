@@ -19,6 +19,8 @@
 #include <concepts>
 #include <typeinfo>
 #include <any>
+#include <type_traits>
+#include <utility>
 
 namespace ktox {
 
@@ -97,9 +99,18 @@ Range<T> range_until(T start, T end) { return Range<T>(start, end, false); }
 
 // Safe optional access helpers
 template<typename T, typename F>
+    requires (!std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>)
 auto safe_call(const std::optional<T>& opt, F func) -> std::optional<decltype(func(*opt))> {
     if (!opt.has_value()) return std::nullopt;
     return func(*opt);
+}
+
+// A call whose function answers nothing — a statement `x?.let { … }` — has no value to wrap, and
+// std::optional<void> does not exist: this one runs the function when there is a value, and is void.
+template<typename T, typename F>
+    requires std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>
+void safe_call(const std::optional<T>& opt, F func) {
+    if (opt.has_value()) func(*opt);
 }
 
 template<typename T, typename F>
