@@ -270,10 +270,21 @@ object PanoramaLayoutRenderer {
      * Gradle build. Each evaluated FILE gets its own child loader for the consumer's classes
      * from [extraClasspath]; the compiled script class is loaded under it, so a `@PanoramaView
      * object`'s class initialiser — its DSL registration — runs once per document.
+     *
+     * **Compiles kept across renders:** compiling is nearly all of a script's cost. With
+     * [scriptAbiKey], the host keeps each script's compile while its text and the key are unchanged,
+     * and a re-render evaluates that compile in a fresh document loader, which defines the script
+     * class anew, so object views still register per document. The key must move with everything a
+     * compile takes from the consumer's classes — signatures, constants, inline bodies — and a view's
+     * ordinary body edit then leaves it alone. Without a key (the build's single render) every script
+     * compiles every time.
      */
     fun resolveXmlUtilsMethod(
         classpath: Set<File>,
         extraClasspath: Set<File> = emptySet(),
+        scriptAbiKey: (() -> String?)? = null,
+        /** Told, for every script compile the host looks up, whether a kept compile served it. */
+        onScriptLookup: ((kept: Boolean) -> Unit)? = null,
     ): (File) -> String {
         val loaders = DocumentClassLoaders(classpath, extraClasspath)
         val shared = loaders.shared
@@ -320,7 +331,12 @@ object PanoramaLayoutRenderer {
                             "and its kotlin-scripting-jvm-host transitive dep are on dotaXmlDslClasspath. Cause: $it",
                     )
                 }
-            host = hostClass.getDeclaredConstructor().newInstance()
+            host =
+                if (scriptAbiKey == null) {
+                    hostClass.getDeclaredConstructor().newInstance()
+                } else {
+                    cachingHost(shared, hostClass, scriptAbiKey, onScriptLookup)
+                }
 
             // ── Compilation configuration ──────────────────────────────────────────
             val compClass =
@@ -582,6 +598,103 @@ object PanoramaLayoutRenderer {
                 documentLoader.close()
             }
         }
+    }
+
+    /**
+     * A `BasicJvmScriptingHost` whose compiler keeps each script's compile, one per script location,
+     * replaced when the script's text or [abiKey] moves — see [resolveXmlUtilsMethod]. Built through
+     * reflection on [shared], like the evaluation configuration: this module does not compile
+     * against the scripting host.
+     */
+    private fun cachingHost(
+        shared: ClassLoader,
+        hostClass: Class<*>,
+        abiKey: () -> String?,
+        onLookup: ((Boolean) -> Unit)?,
+    ): Any {
+        val sourceCodeClass = shared.loadClass("kotlin.script.experimental.api.SourceCode")
+        val getText = sourceCodeClass.getMethod("getText")
+        val getLocationId = sourceCodeClass.getMethod("getLocationId")
+        val kept = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Any>>()
+
+        // A script's location, and the key its compile is kept under: its text and the classes' ABI.
+        fun keyOf(script: Any): Pair<String, String>? {
+            val abi = abiKey() ?: return null
+            val text = getText.invoke(script) as String
+            val textDigest =
+                java.security.MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(text.toByteArray())
+                    .joinToString("") { "%02x".format(it) }
+            return ((getLocationId.invoke(script) as String?) ?: textDigest) to "$abi|$textDigest"
+        }
+
+        val cacheClass = shared.loadClass("kotlin.script.experimental.jvm.CompiledJvmScriptsCache")
+        val cache =
+            java.lang.reflect.Proxy.newProxyInstance(shared, arrayOf(cacheClass)) { proxy, method, args ->
+                when (method.name) {
+                    "get" ->
+                        keyOf(args[0])
+                            ?.let { (location, key) -> kept[location]?.takeIf { it.first == key }?.second }
+                            .also { onLookup?.invoke(it != null) }
+                    "store" -> {
+                        keyOf(args[1])?.let { (location, key) -> kept[location] = key to args[0] }
+                        null
+                    }
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "equals" -> proxy === args?.getOrNull(0)
+                    else -> "ktox kept script compiles"
+                }
+            }
+
+        val hostConfigurationClass = shared.loadClass("kotlin.script.experimental.host.ScriptingHostConfiguration")
+        val keyClass = shared.loadClass("kotlin.script.experimental.util.PropertiesCollection\$Key")
+        val setProperty =
+            shared
+                .loadClass("kotlin.script.experimental.util.PropertiesCollection\$Builder")
+                .getMethod("invoke", keyClass, Any::class.java)
+        val function1Class = shared.loadClass("kotlin.jvm.functions.Function1")
+        val unit = shared.loadClass("kotlin.Unit").getField("INSTANCE").get(null)
+        // A host configuration builder is the receiver the `jvm` keys extension reads from.
+        val keysReceiver =
+            shared
+                .loadClass("kotlin.script.experimental.host.ScriptingHostConfiguration\$Builder")
+                .getConstructor(Iterable::class.java)
+                .newInstance(emptyList<Any>())
+        val jvmKeys =
+            shared
+                .loadClass("kotlin.script.experimental.jvm.JvmScriptingHostConfigurationKt")
+                .getMethod("getJvm", shared.loadClass("kotlin.script.experimental.host.ScriptingHostConfigurationKeys"))
+                .invoke(null, keysReceiver)
+        val compilationCacheKey =
+            shared
+                .loadClass("kotlin.script.experimental.jvm.JvmScriptCachingKt")
+                .getMethod("getCompilationCache", shared.loadClass("kotlin.script.experimental.jvm.JvmScriptingHostConfigurationKeys"))
+                .invoke(null, jvmKeys)
+        // ScriptingHostConfiguration { jvm { compilationCache(cache) } }
+        val body =
+            java.lang.reflect.Proxy.newProxyInstance(shared, arrayOf(function1Class)) { proxy, method, args ->
+                when (method.name) {
+                    "invoke" -> {
+                        setProperty.invoke(args[0], compilationCacheKey, cache)
+                        unit
+                    }
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "equals" -> proxy === args?.getOrNull(0)
+                    else -> "ktox host configuration"
+                }
+            }
+        val hostConfiguration =
+            hostConfigurationClass.getConstructor(Iterable::class.java, function1Class).newInstance(emptyList<Any>(), body)
+        // The default-arguments constructor: the compiler and evaluator a plain host builds, over this configuration.
+        return hostClass
+            .getConstructor(
+                hostConfigurationClass,
+                shared.loadClass("kotlin.script.experimental.jvmhost.JvmScriptCompiler"),
+                shared.loadClass("kotlin.script.experimental.api.ScriptEvaluator"),
+                Int::class.javaPrimitiveType,
+                shared.loadClass("kotlin.jvm.internal.DefaultConstructorMarker"),
+            ).newInstance(hostConfiguration, null, null, 0b110, null)
     }
 
     /**
