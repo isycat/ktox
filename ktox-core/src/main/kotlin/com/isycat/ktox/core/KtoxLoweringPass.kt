@@ -4353,8 +4353,14 @@ class KtoxLoweringPass(
         }
         if (!access.isFunctionCall) {
             // Plain, un-renamed member with NO user symbol claiming the name → the languages' stdlib
-            // property lowerings may apply. (A rename or a user member disqualifies.)
-            if (!claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))) {
+            // property lowerings may apply. (A rename or a user member disqualifies.) A receiver the
+            // frontend types as one the standard library owns needs no by-name walk, as for a call: no
+            // program declaration can add a member to it, and an untyped receiver's walk borrowed any
+            // program class's member of the name — `xs.size` on a `listOfNotNull(a?.b)` result took
+            // `Events.size` and read a field the list does not have (pocket2 KTOX-ISSUES #212's positions).
+            if ((receiverExpr != null && KtoxAnalysis.isStandardLibraryOwnedReceiver(receiverExpr)) ||
+                !claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))
+            ) {
                 e.putUserData(STDLIB_ELIGIBLE, true)
                 // A Char has no runtime identity in either target, so `c.code` read `undefined` in JS
                 // and, on a Char LITERAL, emitted lua that does not even LOAD. The emitters have no

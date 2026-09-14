@@ -3596,6 +3596,59 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 212 - listOfNotNull with a null-safe argument renders the factory in block positions too`() {
+        // pocket2 Generic.spreadTargets, as #212 reported it: the call is the operand of a `return`
+        // inside nested blocks of a block-bodied function, not an expression body.
+        val lua =
+            transpileSource(
+                """
+                class Aimed(val asPocketUnit: String?)
+
+                class Events(val size: Int)
+
+                fun spreadTargets(events: Events?, aimed: Aimed?): List<String> {
+                    if (events == null) {
+                        return listOfNotNull(aimed?.asPocketUnit)
+                    }
+                    return listOf("battle")
+                }
+
+                fun nested(events: Events?, aimed: Aimed?): List<String> {
+                    if (events != null) {
+                        if (events.size > 0) {
+                            return listOfNotNull(aimed?.asPocketUnit)
+                        }
+                    }
+                    return emptyList()
+                }
+
+                fun counted(aimed: Aimed?): Int {
+                    val xs = listOfNotNull(aimed?.asPocketUnit)
+                    return xs.size + listOfNotNull(aimed?.asPocketUnit).size
+                }
+                """,
+            )
+        assertFalse(Regex("""(?<![\w.])listOfNotNull\(""").containsMatchIn(lua), "#212: bare listOfNotNull is a nil global:$NL$lua")
+        assertLoads(lua, "#212")
+        val run = { expression: String ->
+            try {
+                evalWith(lua, expression)
+            } catch (e: org.luaj.vm2.LuaError) {
+                throw AssertionError("#212: `$expression` failed: ${e.message}$NL$lua", e)
+            }
+        }
+        assertEquals(
+            "1:pikachu",
+            run("""#spreadTargets(nil, Aimed:new("pikachu")) .. ":" .. spreadTargets(nil, Aimed:new("pikachu"))[1]"""),
+            "#212: the return inside the block answers a 1-element list",
+        )
+        assertEquals("0", run("""#nested(Events:new(1), Aimed:new(nil))"""), "#212: a nil chain compacts to empty")
+        assertEquals("1", run("""#nested(Events:new(1), Aimed:new("x"))"""), "#212: two blocks down")
+        assertEquals("2", run("""counted(Aimed:new("x"))"""), "#212: in expression positions")
+        assertEquals("0", run("""counted(nil)"""), "#212: a nil receiver compacts to empty")
+    }
+
+    @Test
     fun `issue 212 - a stdlib bare call renders the same with ONE null-safe argument`() {
         // pocket2 Generic.spreadTargets: `listOfNotNull(aimed?.asPocketUnit)` — the SAME callee #177
         // pinned, one argument instead of two. A single `?.` argument takes the temp-chain branch,
