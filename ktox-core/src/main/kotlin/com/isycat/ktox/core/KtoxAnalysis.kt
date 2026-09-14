@@ -1231,6 +1231,20 @@ object KtoxAnalysis {
             )
         }
 
+    /**
+     * Whether the frontend bound the property reference [ref] to a MEMBER — a property of a class,
+     * with no extension receiver — rather than to an extension property. Null when it bound [ref] to
+     * no property at all: a lowering-synthesized node, or analysis unavailable.
+     */
+    fun bindsMemberProperty(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.bindsMemberProperty") {
+            val context = contextOf(ref) ?: return@count null
+            val target =
+                context[BindingContext.REFERENCE_TARGET, ref] as? org.jetbrains.kotlin.descriptors.PropertyDescriptor
+                    ?: return@count null
+            target.extensionReceiverParameter == null && target.containingDeclaration is ClassDescriptor
+        }
+
     private fun overridesAnyMember(descriptor: CallableMemberDescriptor): Boolean =
         rootsOf(descriptor).any { root -> (root.containingDeclaration as? ClassDescriptor)?.let(KotlinBuiltIns::isAny) == true }
 

@@ -133,4 +133,55 @@ class ExternViewMemberCallTest {
             """
         assertEquals("7:true:2:true:true", run(lua, handle), lua)
     }
+
+    /**
+     * A MEMBER beats a same-named extension. On `DotaUnit : BaseNPC, PureUnit`, Kotlin resolves
+     * `this.dota.health` to BaseNPC's `health` and `this.dota.removeSelf()` to BaseNPC's `removeSelf`,
+     * never to the `PureUnit` extensions of the same names they sit in. Resolved to the extension
+     * instead, the getter called itself forever (`return PureUnit_health(PureUnit_dota(self))`) and the
+     * write became a plain field assignment. pocket2 worked around it with private `engine*()` bindings.
+     */
+    @Test
+    fun `a member wins over a same-named extension on a source interface extending an extern`() {
+        val lua =
+            transpileSource(
+                """
+                interface PureUnit
+
+                interface DotaUnit :
+                    BaseNPC,
+                    PureUnit
+
+                val PureUnit.dota: DotaUnit get() = this as DotaUnit
+
+                val PureUnit.health: Int get() = this.dota.health
+
+                fun PureUnit.heal(amount: Int) {
+                    this.dota.health = this.dota.health + amount
+                }
+
+                fun PureUnit.removeSelf() {
+                    this.dota.removeSelf()
+                }
+
+                fun probe(unit: PureUnit): String {
+                    unit.heal(3)
+                    unit.removeSelf()
+                    return "" + unit.health
+                }
+                """,
+            )
+        for (face in listOf(":GetHealth()", ":SetHealth(", ":RemoveSelf()")) {
+            assertContains(lua, face, message = "the member's engine method `$face`:\n$lua")
+        }
+        val handle =
+            """
+            setmetatable({ hp = 4 }, { __index = {
+                GetHealth = function(self) return self.hp end,
+                SetHealth = function(self, v) self.hp = v end,
+                RemoveSelf = function(self) self.hp = self.hp + 100 end,
+            } })
+            """
+        assertEquals("107", run(lua, handle), lua)
+    }
 }

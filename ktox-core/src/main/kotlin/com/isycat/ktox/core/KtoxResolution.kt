@@ -1904,6 +1904,12 @@ class KtoxResolution(
         // as a field, nil. A property the descriptor reads as a FIELD takes the by-name route; a
         // plain field is a plain field on both.
         boundPropertyAccessor(receiverExpr, propName, isSetter)?.let { return PropertyAccessInfo(it, isFunctionCall = true) }
+        // A MEMBER always beats a same-named extension, and the frontend has already bound the
+        // selector. On `DotaUnit : BaseNPC, PureUnit`, `unit.dota.health` is BaseNPC's member even
+        // inside `val PureUnit.health`'s own getter; by name, the extension claimed it, so the getter
+        // called itself and the write became a plain field. No extension face below may claim a
+        // selector the frontend bound to a member.
+        val bindsMember = qualifiedSelectorOf(receiverExpr, propName)?.let { KtoxAnalysis.bindsMemberProperty(it) } == true
         val rawFqn = getReceiverFqn(receiverExpr, ownerClass)
         // getReceiverFqn's LAST resort GUESSES the receiver's bare name as a class/object name
         // (correct for `Timers.method` statics). When that guess grounds to NOTHING — neither a
@@ -1920,7 +1926,7 @@ class KtoxResolution(
                     resolveSymbols(rawReceiverName).none { it is KtClassOrObject } &&
                     runCatching { forNameOrPropertyType(fqn) }.getOrNull() == null
             }
-        val resolved = resolveSymbolForReceiver(propName, receiverFqn)
+        val resolved = resolveSymbolForReceiver(propName, receiverFqn)?.takeUnless { bindsMember && it.isExtensionCallable() }
         // An UNATTRIBUTABLE receiver with no resolved symbol falls back to a bare-name
         // classpath accessor rename — a guess. When SOME source class declares this name as
         // a PLAIN property (no annotations, no accessor bodies), the guess is wrong more
@@ -1963,7 +1969,7 @@ class KtoxResolution(
         // not: a native class table may never exist as a global in the running VM (#86), and a
         // …the AMBIGUOUS name first: several extension properties share it, so the ONE the
         // receiver's type selects has to be chosen before any single-candidate branch guesses.
-        if (!isSetter) {
+        if (!isSetter && !bindsMember) {
             val srcResolverForAmbiguous: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
                 resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
             }
@@ -1997,7 +2003,7 @@ class KtoxResolution(
         // Selected by the RECEIVER, not by the by-name symbol: `level` is declared on PocketUnit
         // (a val) and on PocketMove (a var), and the name alone picked the first — so a write
         // through a move fell straight through this branch.
-        if (isSetter && !memberClaimsName(resolved, receiverFqn)) {
+        if (isSetter && !bindsMember && !memberClaimsName(resolved, receiverFqn)) {
             selectExtensionPropertySetter(propName, receiverFqn)?.let { winner ->
                 val srcResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
                     resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
@@ -2024,7 +2030,7 @@ class KtoxResolution(
         val sourceExtensionDeclined =
             resolved is KtProperty && resolved.receiverTypeReference != null &&
                 !receiverMatchesExtensionReceiver(receiverFqn, resolved)
-        if ((resolved == null || sourceExtensionDeclined) && !isSetter && effectiveFqn != null) {
+        if ((resolved == null || sourceExtensionDeclined) && !isSetter && !bindsMember && effectiveFqn != null) {
             resolveImportedExtensionPropertyGetterInfo(file, propName, effectiveFqn)?.let { (_, freeName) ->
                 return PropertyAccessInfo(freeName, isFunctionCall = true, isFreeFunction = true)
             }
@@ -2054,12 +2060,20 @@ class KtoxResolution(
         propName: String,
         isSetter: Boolean,
     ): String? {
+        val selector = qualifiedSelectorOf(receiverExpr, propName) ?: return null
+        val bound = selector.getUserData(KtoxLoweringPass.RESOLVED_PROPERTY) ?: KtoxAnalysis.boundPropertyOf(selector) ?: return null
+        return if (isSetter) bound.setter else bound.getter
+    }
+
+    /** The selector of the qualified access `receiverExpr.propName` whose receiver [receiverExpr] is, or null. */
+    private fun qualifiedSelectorOf(
+        receiverExpr: KtExpression?,
+        propName: String,
+    ): KtNameReferenceExpression? {
         val qualified = receiverExpr?.parent as? KtQualifiedExpression ?: return null
         if (qualified.receiverExpression !== receiverExpr) return null
         val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
-        if (selector.getReferencedName() != propName) return null
-        val bound = selector.getUserData(KtoxLoweringPass.RESOLVED_PROPERTY) ?: KtoxAnalysis.boundPropertyOf(selector) ?: return null
-        return if (isSetter) bound.setter else bound.getter
+        return selector.takeIf { it.getReferencedName() == propName }
     }
 
     /**
