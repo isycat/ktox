@@ -336,4 +336,55 @@ class LuaControlFlowRuntimeTest {
             "caught|outer|1|abc1c2c3",
         )
     }
+
+    @Test
+    fun `a try used as a value runs its finally`() {
+        // The expression form returned straight out of its pcall and never emitted the finally.
+        assertProbe(
+            """
+            var trail = ""
+
+            fun parsed(s: String): Int {
+                val n = try {
+                    if (s.isEmpty()) throw IllegalArgumentException("empty")
+                    s.length
+                } catch (e: IllegalArgumentException) {
+                    -1
+                } finally {
+                    trail += "f"
+                }
+                return n
+            }
+
+            fun escalated(): String {
+                var out = "none"
+                try {
+                    val n = try {
+                        throw IllegalStateException("inner")
+                    } catch (e: IllegalStateException) {
+                        throw IllegalArgumentException("outer")
+                    } finally {
+                        trail += "g"
+                    }
+                    out = "value ${'$'}n"
+                } catch (e: IllegalArgumentException) {
+                    out = "escalated"
+                }
+                return out
+            }
+
+            fun wrapped(): String = "<" + (try { "in" } finally { trail += "h" }) + ">"
+
+            fun probe(): String {
+                val a = parsed("abc")
+                val b = parsed("")
+                val c = escalated()
+                val w = wrapped()
+                val t = trail
+                return "${'$'}a|${'$'}b|${'$'}c|${'$'}w|${'$'}t"
+            }
+            """,
+            "3|-1|escalated|<in>|ffgh",
+        )
+    }
 }

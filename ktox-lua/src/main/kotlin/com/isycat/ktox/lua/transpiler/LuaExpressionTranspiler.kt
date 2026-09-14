@@ -2479,19 +2479,48 @@ class LuaExpressionTranspiler(
         body.beginBlock("local __ok, __r = pcall(function()")
         emitStatementsWithTailReturn(inner, body, e.tryBlock, innerContext, wrapTail = true)
         body.endBlock("end)")
-        body.beginBlock("if __ok then")
-        body.line("return __r[1]")
-        body.endBlock()
-        for (catch in e.catchClauses) {
-            val typeName = catchTypeName(catch)
-            body.beginBlock("if ktox_exception_matches(__r, \"$typeName\") then")
-            body.line("local ${catch.catchParameter?.name ?: "_"} = ktox_exception_wrap(__r)")
-            catch.catchBody?.let { catchBody ->
-                emitStatementsWithTailReturn(inner, body, catchBody, innerContext, wrapTail = false)
+        val finallyBlock = e.finallyBlock
+        if (finallyBlock == null) {
+            body.beginBlock("if __ok then")
+            body.line("return __r[1]")
+            body.endBlock()
+            for (catch in e.catchClauses) {
+                val typeName = catchTypeName(catch)
+                body.beginBlock("if ktox_exception_matches(__r, \"$typeName\") then")
+                body.line("local ${catch.catchParameter?.name ?: "_"} = ktox_exception_wrap(__r)")
+                catch.catchBody?.let { catchBody ->
+                    emitStatementsWithTailReturn(inner, body, catchBody, innerContext, wrapTail = false)
+                }
+                body.endBlock()
             }
+            body.line("error(__r, 0)")
+            return "(function()\n${body.toString().trimEnd()}\nend)()"
+        }
+        // With a finally, the value is settled first and leaves after finally has run. The catch clauses
+        // run in a pcall of their own, so an error raised in one reaches finally too. (This form returned
+        // straight out of its pcall and never emitted the finally at all.)
+        if (e.catchClauses.isNotEmpty()) {
+            body.beginBlock("if not __ok then")
+            body.line("local __err = __r")
+            body.beginBlock("__ok, __r = pcall(function()")
+            for (catch in e.catchClauses) {
+                val typeName = catchTypeName(catch)
+                body.beginBlock("if ktox_exception_matches(__err, \"$typeName\") then")
+                body.line("local ${catch.catchParameter?.name ?: "_"} = ktox_exception_wrap(__err)")
+                catch.catchBody?.let { catchBody ->
+                    emitStatementsWithTailReturn(inner, body, catchBody, innerContext, wrapTail = true)
+                }
+                body.endBlock()
+            }
+            body.line("error(__err, 0)")
+            body.endBlock("end)")
             body.endBlock()
         }
+        inner.transpile(finallyBlock.finalExpression, innerContext)
+        body.beginBlock("if not __ok then")
         body.line("error(__r, 0)")
+        body.endBlock()
+        body.line("return __r[1]")
         return "(function()\n${body.toString().trimEnd()}\nend)()"
     }
 
