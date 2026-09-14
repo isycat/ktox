@@ -274,7 +274,7 @@ class TranspilerExceptionTest {
             auto test() {
                 auto x = 0;
                 {
-                    auto __finally = ktox::ScopeGuard([&] {
+                    auto __ktox_finally = ktox::ScopeGuard([&] {
                         x = 3;
                     });
                     try {
@@ -314,7 +314,7 @@ class TranspilerExceptionTest {
             """
             std::string test() {
                 {
-                    auto __finally = ktox::ScopeGuard([&] {
+                    auto __ktox_finally = ktox::ScopeGuard([&] {
                         const auto cleanup = 42;
                     });
                     try {
@@ -354,7 +354,7 @@ class TranspilerExceptionTest {
             auto test() {
                 auto x = 0;
                 {
-                    auto __finally = ktox::ScopeGuard([&] {
+                    auto __ktox_finally = ktox::ScopeGuard([&] {
                         x = 2;
                     });
                     x = 1;

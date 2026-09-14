@@ -120,7 +120,7 @@ try {
 **C++:**
 ```cpp
 {
-    auto __finally = ktox::ScopeGuard([&] {
+    auto __ktox_finally = ktox::ScopeGuard([&] {
         cleanup();
     });
     try {

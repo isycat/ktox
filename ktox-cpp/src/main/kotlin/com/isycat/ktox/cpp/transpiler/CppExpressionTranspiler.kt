@@ -503,8 +503,9 @@ class CppExpressionTranspiler(
             // Wrap in an anonymous scope so the RAII ScopeGuard is destroyed on scope exit,
             // guaranteeing the finally body runs whether the try block exits normally or via
             // an exception (including uncaught ones that propagate past the catch clauses).
+            // Not `__finally`: MSVC reserves it for structured exception handling.
             writer.beginBlock("")
-            writer.beginBlock("auto __finally = ktox::ScopeGuard([&]")
+            writer.beginBlock("auto __ktox_finally = ktox::ScopeGuard([&]")
             transpile(finallyBlock.finalExpression, context)
             writer.endBlock(");")
         }
