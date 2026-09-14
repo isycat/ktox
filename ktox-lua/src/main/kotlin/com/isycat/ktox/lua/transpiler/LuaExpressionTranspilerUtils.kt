@@ -355,17 +355,27 @@ fun LuaExpressionTranspiler.withComparerArg(
 }
 
 /**
- * The NEAREST enclosing try-body block this element sits in — crossing no function/lambda
- * boundary — or null. In Lua the try body runs inside a pcall CLOSURE, so `return`s lexically
- * inside it need the wrap/re-raise protocol (KTOX-ISSUES #17).
+ * A block lua runs inside a pcall CLOSURE: a try's body, and — so that finally runs before anything
+ * leaves one — the catch body of a try that has a finally.
+ */
+fun KtBlockExpression.isPcallRegion(): Boolean {
+    val holder = parent
+    if (holder is KtTryExpression) return holder.tryBlock === this
+    val clause = holder as? org.jetbrains.kotlin.psi.KtCatchClause ?: return false
+    return (clause.parent as? KtTryExpression)?.finallyBlock != null
+}
+
+/**
+ * The NEAREST enclosing pcall region ([isPcallRegion]) this element sits in — crossing no
+ * function/lambda boundary — or null. A `return` lexically inside one executes inside a pcall
+ * CLOSURE, so it needs the wrap/re-raise protocol (KTOX-ISSUES #17).
  */
 fun org.jetbrains.kotlin.com.intellij.psi.PsiElement.nearestPcallTryBlock(): KtBlockExpression? {
     var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
     while (current != null) {
         when {
             current is KtNamedFunction || current is KtLambdaExpression -> return null
-            current is KtBlockExpression && (current.parent as? KtTryExpression)?.tryBlock === current ->
-                return current
+            current is KtBlockExpression && current.isPcallRegion() -> return current
         }
         current = current.parent
     }
@@ -377,17 +387,20 @@ fun org.jetbrains.kotlin.com.intellij.psi.PsiElement.nearestPcallTryBlock(): KtB
  * boundary) will execute inside this try's pcall closure — i.e. the emission needs the
  * return-propagation epilogue.
  */
-fun KtTryExpression.bodyPropagatesReturn(): Boolean {
-    val block = tryBlock
+fun KtTryExpression.bodyPropagatesReturn(): Boolean = tryBlock.holdsReturn()
+
+/** Whether a `return` lies under this expression, crossing no function or lambda boundary. */
+fun KtExpression.holdsReturn(): Boolean {
+    val root = this
     return org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-        .findChildrenOfType(block, KtReturnExpression::class.java)
+        .findChildrenOfType(root, KtReturnExpression::class.java)
         .any { ret ->
             var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = ret.parent
-            while (cur != null && cur !== block) {
+            while (cur != null && cur !== root) {
                 if (cur is KtNamedFunction || cur is KtLambdaExpression) return@any false
                 cur = cur.parent
             }
-            cur === block
+            cur === root
         }
 }
 
@@ -421,7 +434,7 @@ fun org.jetbrains.kotlin.psi.KtExpressionWithLabel.tryBlocksLeftForLoop(): List<
                     return emptyList()
                 }
             }
-            is KtBlockExpression -> if ((current.parent as? KtTryExpression)?.tryBlock === current) crossed.add(current)
+            is KtBlockExpression -> if (current.isPcallRegion()) crossed.add(current)
         }
         current = current.parent
     }

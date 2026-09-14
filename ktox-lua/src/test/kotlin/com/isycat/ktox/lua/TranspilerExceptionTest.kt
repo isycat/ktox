@@ -100,11 +100,17 @@ class TranspilerExceptionTest {
                 local __ok, __r = pcall(function()
                     println("try")
                 end)
+                local __cok, __cr = true, nil
                 if not __ok then
-                    local e = ktox_exception_wrap(__r)
-                    println("catch")
+                    __cok, __cr = pcall(function()
+                        local e = ktox_exception_wrap(__r)
+                        println("catch")
+                    end)
                 end
                 println("finally")
+                if not __cok then
+                    error(__cr, 0)
+                end
             end
             """.trimIndent().trim()
         )

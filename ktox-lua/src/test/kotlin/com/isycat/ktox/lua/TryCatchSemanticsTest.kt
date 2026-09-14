@@ -105,10 +105,12 @@ class TryCatchSemanticsTest {
                 }
                 """,
             )
-        assertContains(lua, "local __handled = true")
-        assertContains(lua, "__handled = false")
+        // With a finally, the clauses run in a pcall closure of their own: an unmatched error is raised
+        // again inside it and leaves through `__cok`/`__cr`, after finally.
+        assertContains(lua, "__cok, __cr = pcall(function()")
+        assertContains(lua, "error(__r, 0)")
         val finallyIdx = lua.indexOf("print(\"cleanup\")")
-        val rethrowIdx = lua.indexOf("if not __ok and not __handled then")
+        val rethrowIdx = lua.indexOf("if not __cok then")
         assertTrue(finallyIdx in 1 until rethrowIdx, "finally must run before the rethrow:\n$lua")
     }
 

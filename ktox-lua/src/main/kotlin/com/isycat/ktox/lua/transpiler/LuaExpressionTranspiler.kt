@@ -2230,13 +2230,16 @@ class LuaExpressionTranspiler(
         val catches = expression.catchClauses
         val hasCatch = catches.isNotEmpty()
         val hasFinally = expression.finallyBlock != null
+        // With a finally, the catch clauses run in a pcall closure of their own (emitCatchClosure): a value,
+        // a return, a loop jump or an error leaving a catch comes back here, and finally runs first.
+        val catchesInClosure = hasCatch && hasFinally
         val bodyValue = expression.tryBlock.statements.lastOrNull()?.takeIf { implicitReturn && it.isValueTail() }
         val propagatesReturn = expression.bodyPropagatesReturn() || bodyValue != null
         // A try nested inside ANOTHER try's body re-raises INTO that outer pcall closure —
         // the propagated return must stay wrapped for the outer epilogue.
         val selfInsideOuterTry = expression.nearestPcallTryBlock() != null
 
-        if (implicitReturn && hasCatch) writer.line("local __v")
+        if (implicitReturn && hasCatch && !catchesInClosure) writer.line("local __v")
         writer.beginBlock("local __ok, __r = pcall(function()")
         val innerWriter = writer.createInnerWriter()
         val innerTranspiler = makeInner(innerWriter)
@@ -2253,10 +2256,12 @@ class LuaExpressionTranspiler(
         writer.endBlock("end)")
 
         val lastIsCatchAll = hasCatch && isCatchAllType(catchTypeName(catches.last()))
-        val needsUnhandledFlag = hasCatch && !lastIsCatchAll
+        val needsUnhandledFlag = hasCatch && !lastIsCatchAll && !catchesInClosure
         if (needsUnhandledFlag) writer.line("local __handled = true")
 
-        if (hasCatch) {
+        if (catchesInClosure) {
+            emitCatchClosure(expression, context, implicitReturn)
+        } else if (hasCatch) {
             writer.beginBlock("if not __ok then")
             if (catches.size == 1 && lastIsCatchAll) {
                 val catch = catches[0]
@@ -2305,35 +2310,126 @@ class LuaExpressionTranspiler(
             writer.line("error(__r, 0)")
             writer.endBlock()
         }
+        // An error raised in a catch, or one no clause matched, re-raises after cleanup too.
+        if (catchesInClosure) {
+            writer.beginBlock("if not __cok then")
+            writer.line("error(__cr, 0)")
+            writer.endBlock()
+        }
 
         // A catch's value, held until finally ran.
-        if (implicitReturn && hasCatch) {
+        if (implicitReturn && hasCatch && !catchesInClosure) {
             writer.beginBlock("if __v ~= nil then")
             writer.line(if (selfInsideOuterTry) "return {__v[1]}" else "return __v[1]")
             writer.endBlock()
         }
 
-        // Return propagation (#17): a direct return in the body produced a marker table. A loop jump —
-        // a `break`/`continue` for a loop outside this try — leaves as a marker too, performed here
-        // unless another try body lies between this one and the loop; that try's epilogue does it then.
-        val loopJumps =
-            PsiTreeUtil
-                .findChildrenOfType(expression.tryBlock, org.jetbrains.kotlin.psi.KtExpressionWithLabel::class.java)
-                .filter { it is KtBreakExpression || it is KtContinueExpression }
-                .mapNotNull { jump ->
-                    val crossed = jump.tryBlocksLeftForLoop()
-                    if (expression.tryBlock !in crossed) return@mapNotNull null
-                    val action = if (crossed.last() === expression.tryBlock) loopJumpStatement(jump) else "return __r"
-                    loopJumpMarker(jump) to action
-                }.distinctBy { it.first }
-        if (propagatesReturn || loopJumps.isNotEmpty()) {
-            writer.beginBlock("if __ok and __r ~= nil then")
-            for ((marker, action) in loopJumps) {
-                writer.line("if __r.__ktox_jump == \"$marker\" then $action end")
-            }
-            if (propagatesReturn) writer.line(if (selfInsideOuterTry) "return {__r[1]}" else "return __r[1]")
-            writer.endBlock()
+        // Return propagation (#17): a direct return produced a marker table, and so does a loop jump
+        // leaving a pcall region. Catches run in their closure hand theirs out through `__cr`.
+        if (catchesInClosure) {
+            val catchBodies = catches.mapNotNull { it.catchBody }
+            val catchReturns =
+                catchBodies.any { body ->
+                    body.holdsReturn() ||
+                        (implicitReturn && ((body as? KtBlockExpression)?.statements?.lastOrNull() ?: body).isValueTail())
+                }
+            emitMarkerEpilogue("__cok", "__cr", catchBodies, catchReturns, selfInsideOuterTry)
         }
+        emitMarkerEpilogue("__ok", "__r", listOf(expression.tryBlock), propagatesReturn, selfInsideOuterTry)
+    }
+
+    /**
+     * The catch clauses of a try that also has a finally, run in a pcall closure (`__cok, __cr`) so that
+     * every way out of a catch passes finally first. An error no clause matches is raised again inside
+     * the closure and leaves the same way.
+     */
+    private fun emitCatchClosure(
+        expression: KtTryExpression,
+        context: TranspilerContext,
+        implicitReturn: Boolean,
+    ) {
+        val catches = expression.catchClauses
+        writer.line("local __cok, __cr = true, nil")
+        writer.beginBlock("if not __ok then")
+        writer.beginBlock("__cok, __cr = pcall(function()")
+        val inner = writer.createInnerWriter()
+        val innerTranspiler = makeInner(inner)
+        // #142: context-routed statements must follow the clauses into the inner writer.
+        val innerContext = context.makeInner(inner, innerTranspiler)
+
+        fun clause(catch: org.jetbrains.kotlin.psi.KtCatchClause) {
+            inner.line("local ${catch.catchParameter?.name ?: "_"} = ktox_exception_wrap(__r)")
+            val body = catch.catchBody ?: return
+            val statements = (body as? KtBlockExpression)?.statements ?: listOf(body)
+            val value = statements.lastOrNull()?.takeIf { implicitReturn && it.isValueTail() }
+            if (value == null) {
+                innerTranspiler.transpile(body, innerContext)
+            } else {
+                statements.dropLast(1).forEach { innerTranspiler.transpile(it, innerContext) }
+                inner.line("return {${innerTranspiler.asExpression(value, innerContext)}}")
+            }
+        }
+
+        if (catches.size == 1 && isCatchAllType(catchTypeName(catches[0]))) {
+            clause(catches[0])
+        } else {
+            catches.forEachIndexed { i, catch ->
+                val typeName = catchTypeName(catch)
+                if (i == 0) {
+                    inner.beginBlock("if ktox_exception_matches(__r, \"$typeName\") then")
+                } else {
+                    inner.dedent()
+                    val trailingCatchAll = isCatchAllType(typeName) && i == catches.size - 1
+                    inner.line(if (trailingCatchAll) "else" else "elseif ktox_exception_matches(__r, \"$typeName\") then")
+                    inner.indent()
+                }
+                clause(catch)
+            }
+            if (!isCatchAllType(catchTypeName(catches.last()))) {
+                inner.dedent()
+                inner.line("else")
+                inner.indent()
+                inner.line("error(__r, 0)")
+            }
+            inner.endBlock()
+        }
+        writer.raw(inner.toString())
+        writer.endBlock("end)")
+        writer.endBlock()
+    }
+
+    /**
+     * What leaves the pcall region [blocks] ran in ([ok], [result]): a direct return's marker, returned
+     * here, and each loop jump's — performed when no other region lies between this one and the loop,
+     * handed on otherwise.
+     */
+    private fun emitMarkerEpilogue(
+        ok: String,
+        result: String,
+        blocks: List<KtExpression>,
+        propagatesReturn: Boolean,
+        selfInsideOuterTry: Boolean,
+    ) {
+        val loopJumps =
+            blocks
+                .flatMap { block ->
+                    PsiTreeUtil
+                        .findChildrenOfType(block, org.jetbrains.kotlin.psi.KtExpressionWithLabel::class.java)
+                        .filter { it is KtBreakExpression || it is KtContinueExpression }
+                        .mapNotNull { jump ->
+                            val crossed = jump.tryBlocksLeftForLoop()
+                            if (crossed.none { it === block }) return@mapNotNull null
+                            val action = if (crossed.last() === block) loopJumpStatement(jump) else "return $result"
+                            loopJumpMarker(jump) to action
+                        }
+                }.distinctBy { it.first }
+        if (!propagatesReturn && loopJumps.isEmpty()) return
+        writer.beginBlock("if $ok and $result ~= nil then")
+        for ((marker, action) in loopJumps) {
+            writer.line("if $result.__ktox_jump == \"$marker\" then $action end")
+        }
+        if (propagatesReturn) writer.line(if (selfInsideOuterTry) "return {$result[1]}" else "return $result[1]")
+        writer.endBlock()
     }
 
     /** A catch clause's body; when [implicitReturn], its last expression is held in `__v` for the epilogue. */
