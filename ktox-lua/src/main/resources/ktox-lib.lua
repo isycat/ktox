@@ -91,6 +91,8 @@ end
 -- catch-alls (any lua error is catchable there). ktox exceptions match their own type or any
 -- recorded supertype; a transpiled user exception CLASS instance matches via the metatable chain.
 function ktox_exception_matches(err, typeName)
+    -- A non-local exit passing through (a jump leaving an inlined lambda) is no clause's exception.
+    if type(err) == "table" and err.__ktox_exit ~= nil then return false end
     if typeName == "Exception" or typeName == "Throwable" then return true end
     if type(err) ~= "table" then return false end
     if err.__ktox_exception ~= nil then

@@ -18,6 +18,7 @@
 #include <memory>
 #include <concepts>
 #include <typeinfo>
+#include <any>
 
 namespace ktox {
 
@@ -52,6 +53,15 @@ struct ScopeGuard {
     ~ScopeGuard() { if (cleanup) cleanup(); }
     ScopeGuard(const ScopeGuard&) = delete;
     ScopeGuard& operator=(const ScopeGuard&) = delete;
+};
+
+// A `return`, `break` or `continue` leaving an inlined lambda: thrown at the jump and caught by the
+// function, lambda or loop it leaves, which knows it by the address of its own token. Not a
+// std::exception, so no catch clause a program writes takes it.
+struct NonLocalExit {
+    const char* token;
+    int kind; // 0 return, 1 break, 2 continue
+    std::any value;
 };
 
 // Range support for Kotlin's .. operator

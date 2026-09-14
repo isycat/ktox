@@ -3433,30 +3433,30 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 242 - a NON-LOCAL return inside ANY lambda is rejected, not just a scope function's`() {
-        // #191 covered let/run/also; the same silent miscompile still shipped through the COLLECTION
-        // functions. `cards.forEach { if (…) return }` emitted a return from the callback, the loop
-        // carried on, and the enclosing function ran to its end as though the branch never fired —
-        // pocket2's armed auto-buy disarmed itself instead of waiting for the player's gold.
+    fun `issue 242 - a NON-LOCAL return inside ANY lambda returns from the enclosing function`() {
+        // #191 covered let/run/also; the same miscompile shipped through the COLLECTION functions:
+        // `cards.forEach { if (…) return }` returned from the callback, the loop carried on, and the
+        // enclosing function ran to its end as though the branch never fired — pocket2's armed
+        // auto-buy disarmed itself instead of waiting for the player's gold. It was refused next, which
+        // left valid Kotlin untranslatable; it now returns from the function.
         listOf("forEach", "map", "filter", "any").forEach { fn ->
-            val error =
-                assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
-                    transpileSource(
-                        """
-                        fun firstBig(xs: List<Int>): Int {
-                            xs.$fn { x ->
-                                if (x > 10) return x
-                                x
-                            }
-                            return 0
+            val lua =
+                transpileSource(
+                    """
+                    fun firstBig(xs: List<Int>): Int {
+                        xs.$fn { x ->
+                            if (x > 10) return x
+                            x < 0
                         }
-                        """,
-                    )
-                }
-            assertContains(error.message ?: "", "NON-LOCAL return", message = "#242: $fn names the construct")
+                        return 0
+                    }
+                    """,
+                )
+            assertEquals("12", evalWith(lua, "firstBig({3, 12, 40})"), "#242: $fn returns from firstBig:\n$lua")
+            assertEquals("0", evalWith(lua, "firstBig({3, 4})"), "#242: $fn falls through without a hit:\n$lua")
         }
-        // A user's own inline function is no different: the target emits a closure either way.
-        assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
+        // A user's own inline function is no different.
+        val inline =
             transpileSource(
                 """
                 inline fun withEach(xs: List<Int>, block: (Int) -> Unit) {
@@ -3471,52 +3471,40 @@ class PocketIssueMatrixTest {
                 }
                 """,
             )
-        }
-        // The LABELLED form is closure-local — Kotlin's `continue` for a lambda — and stays supported.
-        val lua =
+        assertEquals("40", evalWith(inline, "firstBig({3, 40, 12})"), "#242: a user inline function too:\n$inline")
+        // The LABELLED form is closure-local — Kotlin's `continue` for a lambda.
+        val labelled =
             transpileSource(
                 """
                 fun countBig(xs: List<Int>): Int {
                     var n = 0
                     xs.forEach { x ->
                         if (x <= 10) return@forEach
-                        n++
+                        n += 1
                     }
                     return n
                 }
                 """,
             )
-        assertContains(lua, "function countBig(xs)", message = "#242: the labelled form still emits: $lua")
+        assertEquals("2", evalWith(labelled, "countBig({3, 12, 40})"), "#242: the labelled form still counts:\n$labelled")
     }
 
     @Test
-    fun `issue 191 - a NON-LOCAL return inside a scope lambda is rejected, not silently localized`() {
+    fun `issue 191 - a NON-LOCAL return inside a scope lambda returns from the enclosing function`() {
         // Kotlin INLINES the scope functions, so a bare `return` there returns from the enclosing
-        // FUNCTION. Every target lowers the lambda to a CLOSURE, where the same `return` leaves
-        // only the closure and the enclosing function carries on — silent and wrong.
-        // `weatherOf(move)?.let { if (!changes) return false }` compiled clean, emitted clean, and
-        // vetoed nothing.
-        val error =
-            assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
-                transpileSource(
-                    """
-                    fun weatherOf(id: String): String? = if (id == "rain") "rain" else null
-
-                    fun usable(id: String): Boolean {
-                        weatherOf(id)?.let { w ->
-                            if (w == "rain") return false
-                        }
-                        return true
-                    }
-                    """,
-                )
-            }
-        assertContains(error.message ?: "", "NON-LOCAL return", message = "#191: names the construct")
-        // The LABELLED form is closure-local by Kotlin's own rules and stays supported.
+        // FUNCTION. `weatherOf(move)?.let { if (!changes) return false }` once compiled clean, emitted a
+        // return from the callback alone, and vetoed nothing; it was refused next, and now vetoes.
         val lua =
             transpileSource(
                 """
                 fun weatherOf(id: String): String? = if (id == "rain") "rain" else null
+
+                fun usable(id: String): Boolean {
+                    weatherOf(id)?.let { w ->
+                        if (w == "rain") return false
+                    }
+                    return true
+                }
 
                 fun describe(id: String): String {
                     var out = "clear"
@@ -3528,7 +3516,10 @@ class PocketIssueMatrixTest {
                 }
                 """,
             )
-        assertContains(lua, "out = w", message = "#191: a labelled return keeps working:\n$lua")
+        assertEquals("false", evalWith(lua, "usable(\"rain\")"), "#191: the return vetoes:\n$lua")
+        assertEquals("true", evalWith(lua, "usable(\"sun\")"), "#191: no weather, no veto:\n$lua")
+        // The LABELLED form is closure-local by Kotlin's own rules.
+        assertEquals("rain", evalWith(lua, "describe(\"rain\")"), "#191: a labelled return keeps working:\n$lua")
     }
 
     @Test

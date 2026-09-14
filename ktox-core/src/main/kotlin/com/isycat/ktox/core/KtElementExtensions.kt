@@ -114,6 +114,8 @@ fun KtCallableReferenceExpression.referenceStaticOwner(): String? =
  * so the question is answered once, here, rather than re-walked per language.
  */
 fun KtLoopExpression.bodyContinuesThisLoop(): Boolean {
+    // A non-local `continue` for this loop is performed by the catch around its body.
+    if (getUserData(KtoxLoweringPass.NON_LOCAL_EXIT_TARGET)?.kinds?.contains(JumpKind.CONTINUE) == true) return true
     val body = body ?: return false
     return PsiTreeUtil
         .findChildrenOfType(body, KtContinueExpression::class.java)

@@ -13,6 +13,7 @@ import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.JumpKind
 import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtSymbolResolver
 import com.isycat.ktox.core.KtoxResolution
@@ -2175,13 +2176,19 @@ class LuaExpressionTranspiler(
      * A `break` / `continue` as lua writes it: out of the innermost loop, to an outer loop's label, or —
      * from inside a try body, whose pcall closure no jump can leave — as a marker that try performs.
      */
-    private fun loopJump(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): String =
-        if (jump.tryBlocksLeftForLoop().isNotEmpty()) {
+    private fun loopJump(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): String {
+        // Leaving an inlined lambda on its way (core's NON_LOCAL_EXIT): thrown to the loop's landing.
+        jump.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT)?.let { exit ->
+            val kind = if (jump is KtBreakExpression) "break" else "continue"
+            return "error({__ktox_exit = __ktox_exit${exit.targetId}, k = \"$kind\"}, 0)"
+        }
+        return if (jump.tryBlocksLeftForLoop().isNotEmpty()) {
             // `do … end`: a `return` has to end its block, and the jump may sit anywhere in one.
             "do return {__ktox_jump = \"${loopJumpMarker(jump)}\"} end"
         } else {
             loopJumpStatement(jump)
         }
+    }
 
     /** The name of the marker a loop jump carries out of a try body. */
     private fun loopJumpMarker(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): String =
@@ -2238,8 +2245,13 @@ class LuaExpressionTranspiler(
         // A try nested inside ANOTHER try's body re-raises INTO that outer pcall closure —
         // the propagated return must stay wrapped for the outer epilogue.
         val selfInsideOuterTry = expression.nearestPcallTryBlock() != null
+        // The lowering's wrap around a body that non-local exits leave (core's NON_LOCAL_EXIT_TARGET).
+        val exitTarget = catches.singleOrNull()?.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT_TARGET)
 
-        if (implicitReturn && hasCatch && !catchesInClosure) writer.line("local __v")
+        if (implicitReturn && hasCatch && !catchesInClosure && exitTarget == null) writer.line("local __v")
+        // A fresh token per run of the body: an exit carries its own run's, so a recursive call's exit
+        // lands where it was thrown.
+        if (exitTarget != null) writer.line("local __ktox_exit${exitTarget.id} = {}")
         writer.beginBlock("local __ok, __r = pcall(function()")
         val innerWriter = writer.createInnerWriter()
         val innerTranspiler = makeInner(innerWriter)
@@ -2255,7 +2267,31 @@ class LuaExpressionTranspiler(
         writer.raw(innerWriter.toString())
         writer.endBlock("end)")
 
-        val lastIsCatchAll = hasCatch && isCatchAllType(catchTypeName(catches.last()))
+        if (exitTarget != null) {
+            // The landing: an exit carrying this run's token performs its jump; anything else goes on.
+            writer.beginBlock("if not __ok then")
+            writer.beginBlock("if type(__r) == \"table\" and __r.__ktox_exit == __ktox_exit${exitTarget.id} then")
+            val kinds = exitTarget.kinds
+            when {
+                JumpKind.RETURN in kinds -> writer.line("return __r.v")
+                JumpKind.BREAK in kinds && JumpKind.CONTINUE in kinds -> {
+                    writer.line("if __r.k == \"break\" then break end")
+                    writer.line("goto continue")
+                }
+                JumpKind.BREAK in kinds -> writer.line("break")
+                else -> writer.line("goto continue")
+            }
+            writer.endBlock()
+            writer.line("error(__r, 0)")
+            writer.endBlock()
+            emitMarkerEpilogue("__ok", "__r", listOf(expression.tryBlock), propagatesReturn, selfInsideOuterTry)
+            return
+        }
+
+        // A try a non-local exit can pass through takes no catch-all shortcut: every clause matches
+        // explicitly, and ktox_exception_matches is false for an exit, which then leaves after finally.
+        val guardExits = expression.getUserData(KtoxLoweringPass.PASSES_NON_LOCAL_EXITS) == true
+        val lastIsCatchAll = hasCatch && isCatchAllType(catchTypeName(catches.last())) && !guardExits
         val needsUnhandledFlag = hasCatch && !lastIsCatchAll && !catchesInClosure
         if (needsUnhandledFlag) writer.line("local __handled = true")
 
@@ -2270,7 +2306,7 @@ class LuaExpressionTranspiler(
             } else {
                 catches.forEachIndexed { i, catch ->
                     val typeName = catchTypeName(catch)
-                    val trailingCatchAll = isCatchAllType(typeName) && i == catches.size - 1
+                    val trailingCatchAll = isCatchAllType(typeName) && i == catches.size - 1 && !guardExits
                     if (i == 0) {
                         writer.beginBlock("if ktox_exception_matches(__r, \"$typeName\") then")
                     } else {
@@ -2349,6 +2385,7 @@ class LuaExpressionTranspiler(
         implicitReturn: Boolean,
     ) {
         val catches = expression.catchClauses
+        val guardExits = expression.getUserData(KtoxLoweringPass.PASSES_NON_LOCAL_EXITS) == true
         writer.line("local __cok, __cr = true, nil")
         writer.beginBlock("if not __ok then")
         writer.beginBlock("__cok, __cr = pcall(function()")
@@ -2370,7 +2407,7 @@ class LuaExpressionTranspiler(
             }
         }
 
-        if (catches.size == 1 && isCatchAllType(catchTypeName(catches[0]))) {
+        if (catches.size == 1 && isCatchAllType(catchTypeName(catches[0])) && !guardExits) {
             clause(catches[0])
         } else {
             catches.forEachIndexed { i, catch ->
@@ -2379,13 +2416,13 @@ class LuaExpressionTranspiler(
                     inner.beginBlock("if ktox_exception_matches(__r, \"$typeName\") then")
                 } else {
                     inner.dedent()
-                    val trailingCatchAll = isCatchAllType(typeName) && i == catches.size - 1
+                    val trailingCatchAll = isCatchAllType(typeName) && i == catches.size - 1 && !guardExits
                     inner.line(if (trailingCatchAll) "else" else "elseif ktox_exception_matches(__r, \"$typeName\") then")
                     inner.indent()
                 }
                 clause(catch)
             }
-            if (!isCatchAllType(catchTypeName(catches.last()))) {
+            if (guardExits || !isCatchAllType(catchTypeName(catches.last()))) {
                 inner.dedent()
                 inner.line("else")
                 inner.indent()
@@ -2921,6 +2958,12 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val value = e.returnedExpression
+        // A return leaving an inlined lambda (core's NON_LOCAL_EXIT) is thrown, with this run's token of
+        // the body it leaves; that body's landing returns the carried value.
+        e.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT)?.let { exit ->
+            val payload = value?.let { ", v = ${transpileExpression(it, context)}" } ?: ""
+            return "error({__ktox_exit = __ktox_exit${exit.targetId}$payload}, 0)"
+        }
         // A return DIRECTLY inside a try body executes inside the pcall CLOSURE — the value leaves
         // in a marker table that transpileTry re-raises as a REAL return of the enclosing function
         // (KTOX-ISSUES #17: the bare return silently returned from the closure only).

@@ -601,6 +601,22 @@ object KtoxAnalysis {
         }
 
     /**
+     * The type [function] — a function, a property accessor or a lambda literal — answers, as the
+     * simple-named source text a declaration spells it with; null when it answers `Unit`, or for a node
+     * the frontend never analyzed, or without analysis.
+     */
+    fun returnValueTypeText(function: org.jetbrains.kotlin.psi.KtDeclarationWithBody): String? =
+        KtoxTiming.count("KtoxAnalysis.returnValueTypeText") {
+            val context = contextOf(function) ?: return@count null
+            val descriptor =
+                context[BindingContext.FUNCTION, function]
+                    ?: context[BindingContext.DECLARATION_TO_DESCRIPTOR, function] as? FunctionDescriptor
+                    ?: return@count null
+            val type = descriptor.returnType ?: return@count null
+            if (KotlinBuiltIns.isUnit(type)) null else renderType(type)
+        }
+
+    /**
      * What the labelled jump [jump] (`return@label`, `break@label`, `continue@label`) leaves, as the
      * frontend resolved its label: a lambda, a function or a loop. Null for an unlabelled jump, a node it
      * never analyzed, or without analysis.

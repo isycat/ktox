@@ -510,6 +510,10 @@ class CppExpressionTranspiler(
         expression: KtBreakExpression,
         context: TranspilerContext,
     ) {
+        expression.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT)?.let {
+            writer.line("throw ktox::NonLocalExit{&__ktox_exit${it.targetId}, 1};")
+            return
+        }
         val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
         writer.line(if (outer != null) "goto __ktox_break$outer;" else "break;")
     }
@@ -518,6 +522,10 @@ class CppExpressionTranspiler(
         expression: KtContinueExpression,
         context: TranspilerContext,
     ) {
+        expression.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT)?.let {
+            writer.line("throw ktox::NonLocalExit{&__ktox_exit${it.targetId}, 2};")
+            return
+        }
         val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
         writer.line(if (outer != null) "goto __ktox_continue$outer;" else "continue;")
     }
@@ -544,6 +552,34 @@ class CppExpressionTranspiler(
     ) {
         val finallyBlock = expression.finallyBlock
         val hasCatches = expression.catchClauses.isNotEmpty()
+
+        // The lowering's wrap around a body that non-local exits leave: its one clause takes exactly the
+        // exits carrying the address of this run's token, and performs their jump.
+        expression.catchClauses.singleOrNull()?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.NON_LOCAL_EXIT_TARGET)?.let { target ->
+            val token = "__ktox_exit${target.id}"
+            writer.line("char $token = 0;")
+            writer.beginBlock("try")
+            branch(expression.tryBlock)
+            writer.endBlock()
+            writer.beginBlock("catch (const ktox::NonLocalExit& __e)")
+            writer.line("if (__e.token != &$token) throw;")
+            val kinds = target.kinds
+            when {
+                com.isycat.ktox.core.JumpKind.RETURN in kinds ->
+                    writer.line(
+                        target.valueTypeText?.let { "return std::any_cast<${fileTranspiler.mapType(it)}>(__e.value);" }
+                            ?: "return;",
+                    )
+                com.isycat.ktox.core.JumpKind.BREAK in kinds && com.isycat.ktox.core.JumpKind.CONTINUE in kinds -> {
+                    writer.line("if (__e.kind == 1) break;")
+                    writer.line("continue;")
+                }
+                com.isycat.ktox.core.JumpKind.BREAK in kinds -> writer.line("break;")
+                else -> writer.line("continue;")
+            }
+            writer.endBlock()
+            return
+        }
 
         if (finallyBlock != null) {
             // Wrap in an anonymous scope so the RAII ScopeGuard is destroyed on scope exit,
@@ -992,6 +1028,18 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val returned = e.returnedExpression
+        e.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT)?.let { exit ->
+            // Converted to the target's own return type here, so the catch that performs the return
+            // reads back exactly that type.
+            val value =
+                returned?.let {
+                    val rendered = asExpression(it, context)
+                    val type = exit.valueTypeText?.let { text -> fileTranspiler.mapType(text) }
+                    ", std::any(${if (type != null) "$type($rendered)" else rendered})"
+                } ?: ""
+            // Its own `;`: a statement ending in `}` is taken for a block and gets none.
+            return "throw ktox::NonLocalExit{&__ktox_exit${exit.targetId}, 0$value};"
+        }
         return if (returned != null) "return ${asExpression(returned, context)}" else "return"
     }
 

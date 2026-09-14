@@ -30,6 +30,8 @@ import com.isycat.ktox.core.hasCharSequenceReceiver
 import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isReturnTarget
+import com.isycat.ktox.core.JumpKind
+import com.isycat.ktox.core.NonLocalExitTarget
 import com.isycat.ktox.core.engineMember
 import com.isycat.ktox.core.stdlibArgument
 import com.isycat.ktox.core.stdlibVarargArguments
@@ -904,6 +906,10 @@ class JsExpressionTranspiler(
         expression: KtBreakExpression,
         context: TranspilerContext,
     ) {
+        expression.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT)?.let {
+            writer.line("throw { __ktox_exit: __ktox_exit${it.targetId}, k: \"break\" };")
+            return
+        }
         val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
         writer.line(if (outer != null) "break __ktox_loop$outer;" else "break;")
     }
@@ -912,9 +918,23 @@ class JsExpressionTranspiler(
         expression: KtContinueExpression,
         context: TranspilerContext,
     ) {
+        expression.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT)?.let {
+            writer.line("throw { __ktox_exit: __ktox_exit${it.targetId}, k: \"continue\" };")
+            return
+        }
         val outer = expression.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
         writer.line(if (outer != null) "continue __ktox_loop$outer;" else "continue;")
     }
+
+    /** The jump a caught non-local exit performs where it lands. */
+    private fun exitJump(target: NonLocalExitTarget): List<String> =
+        when {
+            JumpKind.RETURN in target.kinds -> listOf("return __e.v;")
+            JumpKind.BREAK in target.kinds && JumpKind.CONTINUE in target.kinds ->
+                listOf("if (__e.k === \"break\") break;", "continue;")
+            JumpKind.BREAK in target.kinds -> listOf("break;")
+            else -> listOf("continue;")
+        }
 
     /** `__ktox_loopN: ` on a loop that a labelled jump leaves from a loop nested inside it. */
     private fun loopLabel(loop: org.jetbrains.kotlin.psi.KtLoopExpression): String =
@@ -943,6 +963,23 @@ class JsExpressionTranspiler(
         val finallyBlock = expression.finallyBlock
         val hasCatches = expression.catchClauses.isNotEmpty()
 
+        // The lowering's wrap around a body that non-local exits leave: its one clause takes exactly the
+        // exits carrying this run's token, and performs their jump.
+        expression.catchClauses.singleOrNull()?.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT_TARGET)?.let { target ->
+            val token = "__ktox_exit${target.id}"
+            writer.line("const $token = {};")
+            writer.beginBlock("try")
+            branch(expression.tryBlock)
+            writer.endBlock()
+            writer.beginBlock("catch (__e)")
+            writer.beginBlock("if (__e !== null && typeof __e === \"object\" && __e.__ktox_exit === $token)")
+            exitJump(target).forEach { writer.line(it) }
+            writer.endBlock()
+            writer.line("throw __e;")
+            writer.endBlock()
+            return
+        }
+
         if (hasCatches) {
             writer.beginBlock("try")
             branch(expression.tryBlock)
@@ -955,6 +992,13 @@ class JsExpressionTranspiler(
                     ?.name ?: "e"
             if (expression.catchClauses.size == 1) {
                 writer.beginBlock("catch ($firstParam)")
+                // A non-local exit passing through is not this clause's exception.
+                if (expression.getUserData(KtoxLoweringPass.PASSES_NON_LOCAL_EXITS) == true) {
+                    writer.line(
+                        "if ($firstParam !== null && typeof $firstParam === \"object\" && " +
+                            "$firstParam.__ktox_exit !== undefined) throw $firstParam;",
+                    )
+                }
                 expression.catchClauses
                     .first()
                     .catchBody
@@ -1379,6 +1423,10 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val returned = e.returnedExpression
+        e.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT)?.let { exit ->
+            val value = returned?.let { ", v: ${asExpression(it, context)}" } ?: ""
+            return "throw { __ktox_exit: __ktox_exit${exit.targetId}$value };"
+        }
         return if (returned != null) "return ${asExpression(returned, context)}" else "return"
     }
 

@@ -573,6 +573,30 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.returnTarget")
 
         /**
+         * Stamped on a `return`, `break` or `continue` that leaves one or more LAMBDAS on its way to what
+         * it leaves. Kotlin inlines those lambdas, so the jump leaves the function, lambda or loop around
+         * them; every target writes a lambda as a function of its own, which a plain jump cannot leave. The
+         * jump is thrown instead, carrying the token of the body it leaves ([NON_LOCAL_EXIT_TARGET]).
+         */
+        val NON_LOCAL_EXIT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<NonLocalExit> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.nonLocalExit")
+
+        /**
+         * Stamped on the function, lambda or loop that non-local exits leave, and on the one catch clause of
+         * the try the lowering wraps its body in: a fresh token per run of that body, and a clause that takes
+         * exactly the exits carrying it and performs their jump.
+         */
+        val NON_LOCAL_EXIT_TARGET: org.jetbrains.kotlin.com.intellij.openapi.util.Key<NonLocalExitTarget> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.nonLocalExitTarget")
+
+        /**
+         * Stamped on a try a non-local exit can pass through — one between an exit and what it leaves, or
+         * any try in an inline function, which a caller's exit reaches: its catch clauses let the exit go on.
+         */
+        val PASSES_NON_LOCAL_EXITS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.passesNonLocalExits")
+
+        /**
          * CLASSIFICATION tag: resolution found NO user or native member for this qualified access —
          * the languages MAY apply their name-based stdlib lowerings (`size` → `#recv`/`.length`, Pair
          * indices, …). Absent on a LOWERED tree = a user member claims the name; the language must emit
@@ -851,7 +875,6 @@ class KtoxLoweringPass(
         // Before anything stamps: every rewrite below sees the imported spelling, and the nodes this
         // moves keep the frontend's bindings.
         flattenPackageQualifiers(file)
-        rejectNonLocalReturns(file)
         stampResolvedTargets(file)
         stampReturnTargets(file)
         stampMemberEmissions(file)
@@ -879,7 +902,184 @@ class KtoxLoweringPass(
         rewriteComponentNDestructuringStatements(file)
         lowerChildren(file, owner = null)
         stampOuterLoopJumps(file)
+        lowerNonLocalExits(file)
         file.putUserData(LOWERED, true)
+    }
+
+    /**
+     * Lowers every `return`, `break` and `continue` in [file] that leaves a lambda on its way to what it
+     * leaves. Kotlin inlines such lambdas, so the jump leaves the function, lambda or loop around them;
+     * every target writes a lambda as a function of its own, which a plain jump cannot leave. The jump is
+     * stamped [NON_LOCAL_EXIT] for the emitters to throw, and the body it leaves is wrapped here in a try
+     * whose one catch clause ([NON_LOCAL_EXIT_TARGET]) takes exactly those exits and performs the jump.
+     * Every try an exit can pass through is marked [PASSES_NON_LOCAL_EXITS]. The last pass, so the wraps
+     * describe the tree the emitters render.
+     *
+     * A non-local return used to be refused outright (pocket2 KTOX-ISSUES #191, #242), which left valid
+     * Kotlin untranslatable in every target; a non-local `break` or `continue` did not load at all.
+     */
+    private fun lowerNonLocalExits(file: KtFile) {
+        for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
+            if (!function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.INLINE_KEYWORD)) continue
+            // A caller's exit passes through the inline function's own tries on its way out.
+            for (tryExpression in function.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtTryExpression>()) {
+                tryExpression.putUserData(PASSES_NON_LOCAL_EXITS, true)
+            }
+        }
+        val exits = mutableListOf<Pair<org.jetbrains.kotlin.psi.KtExpressionWithLabel, PsiElement>>()
+        for (jump in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtExpressionWithLabel>()) {
+            if (jump !is org.jetbrains.kotlin.psi.KtReturnExpression &&
+                jump !is org.jetbrains.kotlin.psi.KtBreakExpression &&
+                jump !is org.jetbrains.kotlin.psi.KtContinueExpression
+            ) {
+                continue
+            }
+            val target = nonLocalTargetOf(jump) ?: continue
+            exits.add(jump to target)
+            var passed: PsiElement? = jump.parent
+            while (passed != null && passed !== target) {
+                if (passed is org.jetbrains.kotlin.psi.KtTryExpression) passed.putUserData(PASSES_NON_LOCAL_EXITS, true)
+                passed = passed.parent
+            }
+        }
+        if (exits.isEmpty()) return
+        // Ids in document order, so a file emits the same token names however its jumps were found.
+        val targets = exits.map { it.second }.distinct().sortedBy { it.textRange.startOffset }
+        for ((id, target) in targets.withIndex()) {
+            val reaching = exits.filter { it.second === target }.map { it.first }
+            val kinds = reaching.map { jumpKindOf(it) }.toSet()
+            val valueType = if (JumpKind.RETURN in kinds) exitValueTypeText(target) else null
+            target.putUserData(NON_LOCAL_EXIT_TARGET, NonLocalExitTarget(id, kinds, valueType))
+            for (jump in reaching) jump.putUserData(NON_LOCAL_EXIT, NonLocalExit(id, jumpKindOf(jump), valueType))
+        }
+        for (target in targets) wrapInExitCatch(target, checkNotNull(target.getUserData(NON_LOCAL_EXIT_TARGET)))
+    }
+
+    private fun jumpKindOf(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): JumpKind =
+        when (jump) {
+            is org.jetbrains.kotlin.psi.KtBreakExpression -> JumpKind.BREAK
+            is org.jetbrains.kotlin.psi.KtContinueExpression -> JumpKind.CONTINUE
+            else -> JumpKind.RETURN
+        }
+
+    /**
+     * What [jump] leaves — a function, a property accessor, a lambda or a loop — when a lambda lies between
+     * the two; null when none does, or when the target cannot be resolved.
+     */
+    private fun nonLocalTargetOf(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): PsiElement? {
+        val label = jump.getLabelName()
+        val isReturn = jump is org.jetbrains.kotlin.psi.KtReturnExpression
+        val resolved = if (isReturn && label != null) jump.getUserData(RETURN_TARGET) else null
+        var crossesLambda = false
+        var current: PsiElement? = jump.parent
+        while (current != null) {
+            when (current) {
+                is org.jetbrains.kotlin.psi.KtFunctionLiteral -> {
+                    val named =
+                        isReturn && label != null &&
+                            (current === resolved || (resolved == null && lambdaAnswersTo(current, label)))
+                    if (named) return current.takeIf { crossesLambda }
+                    crossesLambda = true
+                }
+                is KtNamedFunction, is org.jetbrains.kotlin.psi.KtPropertyAccessor, is org.jetbrains.kotlin.psi.KtSecondaryConstructor -> {
+                    if (!isReturn) return null
+                    val named =
+                        label == null || current === resolved ||
+                            (resolved == null && (current as? KtNamedFunction)?.name == label)
+                    return current.takeIf { named && crossesLambda }
+                }
+                is org.jetbrains.kotlin.psi.KtLoopExpression ->
+                    if (!isReturn) {
+                        val body = current.body
+                        val holdsJump =
+                            body != null && org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(body, jump, false)
+                        val named =
+                            label == null || (current.parent as? org.jetbrains.kotlin.psi.KtLabeledExpression)?.getLabelName() == label
+                        if (holdsJump && named) return current.takeIf { crossesLambda }
+                    }
+                is KtClassOrObject, is KtFile -> return null
+            }
+            current = current.parent
+        }
+        return null
+    }
+
+    /** Whether `return@[label]` names [literal]'s lambda: by its own label, or else by the call it is passed to. */
+    private fun lambdaAnswersTo(
+        literal: org.jetbrains.kotlin.psi.KtFunctionLiteral,
+        label: String,
+    ): Boolean {
+        val lambda = literal.parent as? org.jetbrains.kotlin.psi.KtLambdaExpression ?: return false
+        (lambda.parent as? org.jetbrains.kotlin.psi.KtLabeledExpression)?.let { return it.getLabelName() == label }
+        val call = org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(lambda, KtCallExpression::class.java) ?: return false
+        val passed =
+            call.lambdaArguments.any { it.getLambdaExpression() === lambda } ||
+                call.valueArguments.any { it.getArgumentExpression() === lambda }
+        return passed && call.calleeExpression?.text == label
+    }
+
+    /** The type a returning exit to [target] carries: as [target] declares it, else as the frontend typed it. */
+    private fun exitValueTypeText(target: PsiElement): String? {
+        val declared =
+            when (target) {
+                is KtNamedFunction -> target.typeReference?.text
+                is org.jetbrains.kotlin.psi.KtPropertyAccessor -> target.property.typeReference?.text?.takeIf { target.isGetter }
+                else -> null
+            }
+        if (declared != null) return declared.takeUnless { it.trim() == "Unit" }
+        return (target as? org.jetbrains.kotlin.psi.KtDeclarationWithBody)?.let { KtoxAnalysis.returnValueTypeText(it) }
+    }
+
+    /**
+     * Moves [target]'s body into a `try` whose one catch clause carries [info], the clause every emitter
+     * renders as the landing of the exits that leave [target]. Statements MOVE, never re-parsed.
+     */
+    private fun wrapInExitCatch(
+        target: PsiElement,
+        info: NonLocalExitTarget,
+    ) {
+        val body: KtBlockExpression =
+            when (target) {
+                is org.jetbrains.kotlin.psi.KtFunctionLiteral -> target.bodyExpression
+                is org.jetbrains.kotlin.psi.KtDeclarationWithBody -> target.bodyBlockExpression ?: blockBodyFor(target)
+                is org.jetbrains.kotlin.psi.KtLoopExpression -> target.body as? KtBlockExpression ?: bracedLoopBodyFor(target)
+                else -> null
+            } ?: return
+        val wrap = factory.createExpression("try {\n} catch (__ktox_exit: Throwable) {\n}") as org.jetbrains.kotlin.psi.KtTryExpression
+        wrap.catchClauses.single().putUserData(NON_LOCAL_EXIT_TARGET, info)
+        val tryBlock = wrap.tryBlock
+        for (statement in body.statements) {
+            val node = statement.node
+            node.treeParent.removeChild(node)
+            tryBlock.node.addChild(node, tryBlock.rBrace?.node)
+            tryBlock.node.addChild(factory.createNewLine().node, tryBlock.rBrace?.node)
+        }
+        body.node.addChild(wrap.node, body.rBrace?.node)
+    }
+
+    /** Turns [function]'s expression body (`= expr`) into the block `{ return expr }`, the expression moved. */
+    private fun blockBodyFor(function: org.jetbrains.kotlin.psi.KtDeclarationWithBody): KtBlockExpression? {
+        val expression = function.bodyExpression ?: return null
+        val equals = function.equalsToken ?: return null
+        val block = factory.createBlock("return __ktox_value")
+        val placeholder =
+            (block.statements.single() as org.jetbrains.kotlin.psi.KtReturnExpression).returnedExpression ?: return null
+        val expressionNode = expression.node
+        expressionNode.treeParent.replaceChild(expressionNode, block.node)
+        placeholder.node.treeParent.replaceChild(placeholder.node, expressionNode)
+        equals.node.treeParent.removeChild(equals.node)
+        return block
+    }
+
+    /** Gives [loop] a braced body holding the single statement it had, moved. */
+    private fun bracedLoopBodyFor(loop: org.jetbrains.kotlin.psi.KtLoopExpression): KtBlockExpression? {
+        val body = loop.body ?: return null
+        val block = factory.createBlock("__ktox_value")
+        val placeholder = block.statements.single()
+        val bodyNode = body.node
+        bodyNode.treeParent.replaceChild(bodyNode, block.node)
+        placeholder.node.treeParent.replaceChild(placeholder.node, bodyNode)
+        return block
     }
 
     /**
@@ -2022,8 +2222,8 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Every `return@[label]` belonging to [root]'s own level — the [ownUnlabelledReturn] scoping:
-     * nested literals and local functions are skipped, their returns are their own.
+     * Every `return@[label]` belonging to [root]'s own level: nested literals and local functions are
+     * skipped, their returns are their own.
      */
     private fun ownLabeledReturns(
         root: PsiElement,
@@ -3218,98 +3418,7 @@ class KtoxLoweringPass(
             val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
             if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
         }
-        rejectNonLocalReturn(call, source)
         call.putUserData(SCOPE_FUNCTION, source)
-    }
-
-    /**
-     * Rejects a NON-LOCAL `return` inside a scope-function lambda. Kotlin's scope functions are
-     * INLINE, so a bare `return` there returns from the ENCLOSING FUNCTION — but every target
-     * language lowers the lambda to a real closure, where the same `return` leaves only the
-     * closure. The enclosing function then carries on as though the branch never fired.
-     *
-     * Silent and wrong, which is the one outcome ktox does not ship: `weatherOf(move)?.let {
-     * if (!changes) return false }` compiled clean, emitted clean, and vetoed nothing. Labelled
-     * returns (`return@let`, `return@forEach`) ARE closure-local and stay supported.
-     *
-     * A rejection rather than a lowering, matching the jump-elvis constraint it rhymes with: the
-     * rewrite is mechanical and the author is the one who should choose it.
-     */
-    /** The first `return` with NO label anywhere under [root] — Kotlin's non-local return. */
-    private fun firstUnlabelledReturn(root: PsiElement): org.jetbrains.kotlin.psi.KtReturnExpression? {
-        if (root is org.jetbrains.kotlin.psi.KtReturnExpression && root.getLabelName() == null) return root
-        for (child in root.children) {
-            firstUnlabelledReturn(child)?.let { return it }
-        }
-        return null
-    }
-
-    private fun rejectNonLocalReturn(
-        call: KtCallExpression,
-        source: String,
-    ) {
-        val lambda =
-            call.lambdaArguments
-                .firstOrNull()
-                ?.getLambdaExpression()
-                ?.bodyExpression ?: return
-        val offender = firstUnlabelledReturn(lambda) ?: return
-        throw KtoxUnsupportedException(
-            "A bare `return` inside a `$source { … }` lambda is a NON-LOCAL return (Kotlin inlines " +
-                "the lambda), but every target lowers the lambda to a CLOSURE, where it would " +
-                "return from the closure alone and the enclosing function would carry on. Bind the " +
-                "receiver first: `val v = x ?: return` / `if (v != null) { … return … }`, or use a " +
-                "labelled `return@$source` if a closure-local return is what you meant. At: " +
-                offender.text.take(120),
-        )
-    }
-
-    /**
-     * Rejects EVERY non-local `return` in [file], whatever inline function the lambda was passed to.
-     *
-     * The scope-function check above only covered `let`/`run`/`also`/…, so the same silent miscompile
-     * still shipped through the collection functions: `cards.forEach { if (…) return }` emits a
-     * `return` from the JS/lua CALLBACK, the loop carries on, and the enclosing function runs to its
-     * end as though the branch never fired (pocket2 KTOX-ISSUES #242 — an armed auto-buy disarmed
-     * itself instead of waiting for gold).
-     *
-     * Every lambda a target emits is a CLOSURE, so a bare return inside one is wrong wherever it
-     * appears; and Kotlin only ACCEPTS a bare return inside a lambda that is inlined, so anything
-     * this catches is genuinely a non-local return rather than a closure-local one. Labelled returns
-     * (`return@forEach`) are closure-local and stay supported.
-     */
-    private fun rejectNonLocalReturns(file: KtFile) {
-        file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtFunctionLiteral>().forEach { lambda ->
-            val body = lambda.bodyExpression ?: return@forEach
-            val offender = ownUnlabelledReturn(body) ?: return@forEach
-            val callee =
-                (lambda.parent?.parent as? KtCallExpression)
-                    ?.calleeExpression
-                    ?.text
-                    ?: (lambda.parent?.parent?.parent as? KtCallExpression)?.calleeExpression?.text
-                    ?: "…"
-            throw KtoxUnsupportedException(
-                "A bare `return` inside a `$callee { … }` lambda is a NON-LOCAL return (Kotlin " +
-                    "inlines the lambda), but every target lowers the lambda to a CLOSURE, where it " +
-                    "returns from the closure alone and the enclosing function carries on as though " +
-                    "the branch never fired. Use an indexed `for` loop when the branch has to leave " +
-                    "the function, or a labelled `return@$callee` if a closure-local return is what " +
-                    "you meant. At: " + offender.text.take(120),
-            )
-        }
-    }
-
-    /**
-     * The first unlabelled `return` that belongs to [root]'s own lambda — a return inside a NESTED
-     * lambda or local function is that one's problem, and is reported when the walk reaches it.
-     */
-    private fun ownUnlabelledReturn(root: PsiElement): org.jetbrains.kotlin.psi.KtReturnExpression? {
-        if (root is org.jetbrains.kotlin.psi.KtReturnExpression && root.getLabelName() == null) return root
-        for (child in root.children) {
-            if (child is org.jetbrains.kotlin.psi.KtFunctionLiteral || child is KtNamedFunction) continue
-            ownUnlabelledReturn(child)?.let { return it }
-        }
-        return null
     }
 
     /**
@@ -6123,4 +6232,29 @@ class LoopJumpTarget(
     val id: Int,
     val breaks: Boolean,
     val continues: Boolean,
+)
+
+/** Which jump a non-local exit performs where it lands. */
+enum class JumpKind { RETURN, BREAK, CONTINUE }
+
+/**
+ * Payload of [KtoxLoweringPass.NON_LOCAL_EXIT]: the [NonLocalExitTarget.id] of what the jump leaves, its
+ * [kind], and [valueTypeText] — the type a returning exit carries, as its target declares it; null for
+ * `Unit` or when unknown.
+ */
+class NonLocalExit(
+    val targetId: Int,
+    val kind: JumpKind,
+    val valueTypeText: String?,
+)
+
+/**
+ * Payload of [KtoxLoweringPass.NON_LOCAL_EXIT_TARGET]: [id] names the body's token and is unique within its
+ * file, [kinds] are the exits that reach it, and [valueTypeText] is the type a returning one carries (null
+ * for `Unit` or when unknown).
+ */
+class NonLocalExitTarget(
+    val id: Int,
+    val kinds: Set<JumpKind>,
+    val valueTypeText: String?,
 )
