@@ -43,7 +43,7 @@ class JsScopeFunctionsTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `also with implicit it binds receiver to const it and returns it`() {
+    fun `also with implicit it hands the lambda its receiver and returns it`() {
         val js = transpileSource(
             """
             data class Msg(val text: String)
@@ -58,16 +58,16 @@ class JsScopeFunctionsTest {
             js,
             """
             function test() {
-                const m = (() => { const it = new Msg("hi"); ((it) => {
+                const m = (() => { const __ktox_receiver = new Msg("hi"); ((it) => {
                     console.log(it.text);
-                })(it); return it; })();
+                })(__ktox_receiver); return __ktox_receiver; })();
             }
             """.trimIndent().trim(),
         )
     }
 
     @Test
-    fun `also with explicit param binds receiver to named const and returns it`() {
+    fun `also with an explicit parameter hands the lambda its receiver and returns it`() {
         val js = transpileSource(
             """
             data class Msg(val text: String)
@@ -82,9 +82,9 @@ class JsScopeFunctionsTest {
             js,
             """
             function test() {
-                const m = (() => { const msg = new Msg("hi"); ((msg) => {
+                const m = (() => { const __ktox_receiver = new Msg("hi"); ((msg) => {
                     console.log(msg.text);
-                })(msg); return msg; })();
+                })(__ktox_receiver); return __ktox_receiver; })();
             }
             """.trimIndent().trim(),
         )
@@ -116,7 +116,7 @@ class JsScopeFunctionsTest {
         )
         // The assertion the count was standing in for: the return names the BINDING. Without this,
         // any lowering that re-created the receiver under a different spelling would still pass.
-        assertContains(body, "return it; })()", false, "the also returns the bound receiver: $js")
+        assertContains(body, "return __ktox_receiver; })()", false, "the also returns the bound receiver: $js")
         // And the other `new Msg` is the data class's own copy(), not a second construction here.
         assertContains(js, "return new Msg(text);", message = "copy() rebuilds the record: $js")
     }

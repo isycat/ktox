@@ -2613,16 +2613,19 @@ class JsExpressionTranspiler(
                 "($lambda)($receiver)"
             }
 
+            // The receiver is bound to a name of its own, never the lambda's parameter: a receiver spelled like the
+            // parameter read itself before initialization (`const self = self` inside an extension function,
+            // `const it = it` for `it.also { … }`), a ReferenceError the moment it ran.
             "also" -> {
                 val params = trailingLambda?.valueParameters ?: emptyList()
                 val paramName = params.firstOrNull()?.name ?: "it"
                 val lambda = funcExpr(paramName, implicitReturn = false)
-                "(() => { const $paramName = $receiver; ($lambda)($paramName); return $paramName; })()"
+                "(() => { const __ktox_receiver = $receiver; ($lambda)(__ktox_receiver); return __ktox_receiver; })()"
             }
 
             "apply" -> {
                 val lambda = funcExpr("self", implicitReturn = false)
-                "(() => { const self = $receiver; ($lambda)(self); return self; })()"
+                "(() => { const __ktox_receiver = $receiver; ($lambda)(__ktox_receiver); return __ktox_receiver; })()"
             }
 
             // The QUALIFIED `run` binds its receiver as the lambda's parameter, which is the only

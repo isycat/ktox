@@ -631,10 +631,10 @@ class JsNativeNameTest {
             js,
             """
             function main() {
-                const tc = (() => { const it = new TestCatOwooOo("teacup"); ((it) => {
+                const tc = (() => { const __ktox_receiver = new TestCatOwooOo("teacup"); ((it) => {
                     it.SetCatName("teacup");
                     console.log(it.GetCatName());
-                })(it); return it; })();
+                })(__ktox_receiver); return __ktox_receiver; })();
             }
             """.trimIndent().trim(),
         )
