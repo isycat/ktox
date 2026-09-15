@@ -3367,14 +3367,37 @@ class JsExpressionTranspiler(
                             "($listReceiver, ${asExpression(other, context)})"
                     }
                 }
-                if (!ignoresCase(call)) {
-                    "$listReceiver.$funcName($args)"
-                } else {
-                    val needle =
-                        (call.stdlibArgument("string") ?: call.stdlibArgument("char"))
-                            ?.let { asExpression(it, context) } ?: "\"\""
-                    val fromIndex = call.stdlibArgument("startIndex")?.let { ", ${asExpression(it, context)}" } ?: ""
-                    "$receiver.toLowerCase().$funcName(${needle.lowered()}$fromIndex)"
+                // The String overloads name their needle `string` or `char`; a List's is `element`, and JS's Array
+                // methods answer that one as Kotlin does.
+                val needleArg = call.stdlibArgument("string") ?: call.stdlibArgument("char")
+                if (needleArg == null) return "$listReceiver.$funcName($args)"
+                val needle = asExpression(needleArg, context)
+                val start = call.stdlibArgument("startIndex")?.let { asExpression(it, context) }
+                val ignoreCase = ignoresCase(call)
+                when {
+                    // A case-sensitive indexOf is the JVM's String.indexOf, which JS's indexOf matches at both ends.
+                    funcName == "indexOf" && !ignoreCase ->
+                        "$receiver.indexOf($needle${start?.let { ", $it" } ?: ""})"
+                    // With ignoreCase it is Kotlin's region scan over startIndex through the length, which finds nothing
+                    // past the length, not even an empty needle.
+                    funcName == "indexOf" ->
+                        "((__s, __x, __f) => { const __i = __f === undefined || __f < 0 ? 0 : __f; " +
+                            "return __i > __s.length ? -1 : __s.toLowerCase().indexOf(__x.toLowerCase(), __i); })" +
+                            "($receiver, $needle, ${start ?: "undefined"})"
+                    // lastIndexOf starts at startIndex, by default the last index, clamped to the last index a match could
+                    // begin at (the JVM's String.lastIndexOf) or, with ignoreCase, to the last index (Kotlin's region
+                    // scan). JS's own lastIndexOf clamps to the length instead, and reads a negative start as 0.
+                    else -> {
+                        val bound = if (ignoreCase) "__s.length - 1" else "__s.length - __x.length"
+                        val search =
+                            if (ignoreCase) {
+                                "__s.toLowerCase().lastIndexOf(__x.toLowerCase(), __i)"
+                            } else {
+                                "__s.lastIndexOf(__x, __i)"
+                            }
+                        "((__s, __x, __f) => { const __i = Math.min(__f === undefined ? __s.length - 1 : __f, $bound); " +
+                            "return __i < 0 ? -1 : $search; })($receiver, $needle, ${start ?: "undefined"})"
+                    }
                 }
             }
 

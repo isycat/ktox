@@ -3708,16 +3708,26 @@ function ktox_indexOf(s, sub, startIndex, ignoreCase)
         end
         return -1
     end
-    if ignoreCase then s, sub = string.lower(s), string.lower(sub) end
-    local lua_start = startIndex and (startIndex + 1) or 1
-    local pos = s:find(sub, lua_start, true)
+    -- A case-sensitive search is the JVM's String.indexOf: a startIndex before the start searches from 0, and one at or
+    -- past the length finds only an empty needle, at the length. With ignoreCase it is Kotlin's own region scan over
+    -- every index from startIndex through the length, so past the length not even an empty needle is found. A negative
+    -- start must not reach string.find, which reads it as counting back from the end.
+    local from = startIndex or 0
+    if from < 0 then from = 0 end
+    if ignoreCase then
+        if from > #s then return -1 end
+        s, sub = string.lower(s), string.lower(sub)
+    elseif from >= #s then
+        if #sub == 0 then return #s end
+        return -1
+    end
+    local pos = s:find(sub, from + 1, true)
     if pos == nil then return -1 end
     return pos - 1
 end
 
--- lastIndexOf: for strings, returns the 0-based index of the last occurrence of sub.
--- For lists, returns the 0-based index of the last occurrence of sub (element equality).
--- Returns -1 if not found.
+-- lastIndexOf: for strings, the 0-based index of the last occurrence of sub that begins at or before startIndex, or -1.
+-- For lists, the 0-based index of the last element equal to sub, or -1.
 function ktox_lastIndexOf(s, sub, startIndex, ignoreCase)
     if type(s) == "table" then
         -- Same comparer slot as ktox_indexOf's table branch.
@@ -3727,16 +3737,27 @@ function ktox_lastIndexOf(s, sub, startIndex, ignoreCase)
         end
         return -1
     end
-    if ignoreCase then s, sub = string.lower(s), string.lower(sub) end
-    local result = -1
-    local pos = 1
-    while true do
-        local found = s:find(sub, pos, true)
-        if found == nil then break end
-        result = found - 1
-        pos = found + 1
+    -- startIndex defaults to the last index. A case-sensitive search is the JVM's String.lastIndexOf, which clamps it to
+    -- the last index a match could begin at; with ignoreCase it is Kotlin's own region scan, which clamps it to the last
+    -- index instead.
+    local from = startIndex
+    if from == nil then from = #s - 1 end
+    if ignoreCase then
+        s, sub = string.lower(s), string.lower(sub)
+        if from > #s - 1 then from = #s - 1 end
+    elseif from > #s - #sub then
+        from = #s - #sub
     end
-    return result
+    if from < 0 then return -1 end
+    -- An empty needle occurs at every index. It must not reach the walk below: string.find clamps its start to the
+    -- length, so an empty needle is found at the end forever.
+    if #sub == 0 then return from end
+    local found, pos = -1, 1
+    while true do
+        local start = s:find(sub, pos, true)
+        if start == nil or start - 1 > from then return found end
+        found, pos = start - 1, start + 1
+    end
 end
 
 -- startsWith: true when s starts with prefix AT startIndex (0-based, default 0). The startIndex
