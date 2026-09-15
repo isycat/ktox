@@ -4530,6 +4530,11 @@ class KtoxLoweringPass(
         // classpath-getter matcher saw Panel's GetType behind the shared Type enum's name
         // inside a panel-derived class).
         if (resolution.resolveSymbols(name).any { it is KtClassOrObject }) return null
+        // A bare read the frontend bound to the innermost RECEIVER DECLARATION's `this` (an extension's receiver, or a
+        // receiver lambda's) reads that receiver's member, whatever type declares it: `size` inside
+        // `fun <T> List<T>.lastItem()`, `length` inside `with(s) { … }`. The by-name rules below look for a member of a
+        // source class or a compiled getter or field, which a builtin's `size` is not, so it emitted as a global.
+        if (KtoxAnalysis.bareReadBindsReceiverDeclaration(ref) == true) return spellBareOnThis(ref, name)
         // A bare READ of the SCOPE receiver's member (`health` inside `x.apply { … }`)
         // reads the receiver's property under Kotlin's innermost-receiver rule, never a
         // global — qualify to `this.name` and let the qualified read machinery convert

@@ -1261,6 +1261,24 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether a BARE property read [ref] reads through the innermost `this` of a RECEIVER DECLARATION, as the frontend
+     * bound it: an extension function's or property's receiver, or a receiver lambda's. Such a read names no variable
+     * of its own, so written bare it reads a global. A read through a class's or an object's `this` is not one: the
+     * emitters render a member of the declaration they emit on their own receiver. Null when the frontend did not bind
+     * the read.
+     */
+    fun bareReadBindsReceiverDeclaration(ref: org.jetbrains.kotlin.psi.KtNameReferenceExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.bareReadBindsReceiverDeclaration") {
+            val context = contextOf(ref) ?: return@count null
+            val resolved = ref.getResolvedCall(context) ?: return@count null
+            val receiver =
+                (resolved.extensionReceiver ?: resolved.dispatchReceiver)
+                    as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver ?: return@count false
+            val owner = thisOwnerDeclarationOf(receiver) ?: return@count false
+            owner !is KtClassOrObject && owner === innermostThisOwnerOf(ref, context)
+        }
+
+    /**
      * The accessor faces of the CLASSPATH program property [ref] reads or writes — see
      * [BoundProperty] — or null when the reference is not one: a SOURCE declaration's (its own
      * declaration is on the tree, the by-declaration route's), a top-level or extension property

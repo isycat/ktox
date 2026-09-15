@@ -681,7 +681,7 @@ class TranspilerControlFlowTest {
             """
             function test(s)
                 return (function(self)
-                    return length
+                    return #(self)
                 end)(s)
             end
             """.trimIndent().trim()
