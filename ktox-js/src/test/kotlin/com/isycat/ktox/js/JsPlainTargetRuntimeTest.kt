@@ -1,6 +1,6 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
+import com.isycat.ktox.js.engine.V8Engine
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -10,7 +10,7 @@ import kotlin.test.assertEquals
  * A plain (non-panorama) JS target has a runtime, and the helpers it emits actually run.
  *
  * EXECUTED as a real module: the emitted file is written to disk with nothing beside it but the
- * runtime the transpile task ships, and node loads it the way a consumer would. Nothing here is
+ * runtime the transpile task ships, and V8 loads it the way a consumer would. Nothing here is
  * concatenated or pre-seeded, because that is exactly what hid the hole — every `ktox_*` helper
  * lived in ktox_panorama.js, so outside panorama each one was a ReferenceError on first use and
  * the emitters had been working around it one call site at a time.
@@ -18,17 +18,10 @@ import kotlin.test.assertEquals
 class JsPlainTargetRuntimeTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-plain-runtime").toFile()
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
-
     private fun assertProbe(
         source: String,
         expected: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val transpiler = KotlinToJsTranspiler()
         val js =
             try {
@@ -48,9 +41,8 @@ class JsPlainTargetRuntimeTest {
                         "if (got !== \"$expected\") { console.log(\"probe() answered \" + got); process.exit(1); }\n",
                 )
             }
-        val process = ProcessBuilder("node", runner.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n\n$js")
+        val result = V8Engine.run(V8TestEngine.engineDir, listOf("--module", runner.absolutePath))
+        assertEquals(0, result.exitCode, "expected $expected:\n${result.output}\n\n$js")
     }
 
     @Test

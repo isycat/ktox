@@ -2,6 +2,7 @@ package com.isycat.ktox.js.targets.v8
 
 import com.isycat.ktox.core.gradle.KtoxPluginSupport
 import com.isycat.ktox.core.gradle.KtoxTranspileExtension
+import com.isycat.ktox.js.engine.V8Engine
 import com.isycat.ktox.js.gradle.TranspileKotlinToJsTask
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -45,10 +46,14 @@ class V8JsPlugin : Plugin<Project> {
             KtoxPluginSupport.wireWorkerClasspath(project, task, V8JsPlugin::class.java)
         }
 
+        val v8 = V8Engine.register(project)
         project.tasks.register("checkJsOutput", com.isycat.ktox.js.gradle.CheckJsOutputTask::class.java) { task ->
             task.jsDirectory.convention(extension.outputDirectory)
+            task.engineDirectory.convention(v8.flatMap { it.engineDirectory })
+            // This target emits scripts: no import or export.
+            task.modules.convention(false)
             task.dependsOn("transpileKotlinToV8Js")
-            task.description = "Syntax-checks every emitted .js file with node --check (skips without node)."
+            task.description = "Syntax-checks every emitted .js file on the V8 Gradle supplies."
             task.group = "verification"
         }
 
@@ -56,7 +61,7 @@ class V8JsPlugin : Plugin<Project> {
             assemble.dependsOn("transpileKotlinToV8Js")
         }
 
-        // Emitted-output syntax check rides the check lifecycle (best-effort: skips without node).
+        // Emitted-output syntax check rides the check lifecycle.
         project.tasks.matching { it.name == "check" }.configureEach { check ->
             check.dependsOn("checkJsOutput")
         }

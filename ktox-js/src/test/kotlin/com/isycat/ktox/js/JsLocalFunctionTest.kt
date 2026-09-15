@@ -1,13 +1,12 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A local `fun` is CALLED BY NAME, EXECUTED under node.
+ * A local `fun` is CALLED BY NAME, EXECUTED on V8.
  *
  * It used to emit as the anonymous form — a bare arrow expression statement with the name thrown
  * away — so every call to it was a ReferenceError on first execution, from a transpile that reported
@@ -16,12 +15,6 @@ import kotlin.test.assertEquals
  */
 class JsLocalFunctionTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-local-function").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
@@ -37,7 +30,6 @@ class JsLocalFunctionTest {
         source: String,
         expected: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val js = transpile(source)
         val script =
             """
@@ -48,10 +40,8 @@ class JsLocalFunctionTest {
 
             assert.strictEqual(String(case0()), ${'"'}$expected${'"'});
             """.trimIndent()
-        val scriptFile = File(tempDir, "local-function-check.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the emitted JS did not call the local function:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "the emitted JS did not call the local function:\n${result.output}\n\n$script")
     }
 
     @Test

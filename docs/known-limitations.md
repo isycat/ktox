@@ -7,7 +7,7 @@ yet meet that contract. They are grouped by how they surface today.
 Legend:
 
 - 🔴 **Silent miscompilation** — ktox emits output that transpiles and passes the output check
-  (`checkLuaOutput` load / `checkJsOutput` `node --check` / `checkCppOutput` `-fsyntax-only`) but is
+  (`checkLuaOutput` load / `checkJsOutput` V8 parse / `checkCppOutput` `-fsyntax-only`) but is
   wrong at runtime. These are the priority gaps: a user gets no signal.
 - 🟠 **Invalid output** — ktox emits target code that does not load/compile. The *output check*
   catches it (a clear error), but the transpiler itself does not reject the input up front.
@@ -68,7 +68,7 @@ f(0)   // default fires
 JS and C++ carry a parameter default into the emitted signature as the **raw Kotlin default text**:
 `function f(a, xs = listOf(1, 2))`. `listOf` is not a JS/C++ symbol, so the default throws
 `ReferenceError` (JS) / fails to compile (C++). In JS the emitted default is *syntactically* valid, so
-`node --check` passes — the failure only appears at runtime when the default is actually used.
+`checkJsOutput`'s V8 parse passes — the failure only appears at runtime when the default is actually used.
 
 - **Backends:** JS and C++. Lua is correct here — it transpiles the default **expression**
   (`if xs == nil then xs = {1, 2} end`), not raw text.

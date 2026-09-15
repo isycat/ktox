@@ -2,7 +2,6 @@ package com.isycat.ktox.js
 
 import com.isycat.ktox.core.KtoxUnsupportedException
 import org.junit.After
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import java.io.File
 import java.nio.file.Files
@@ -25,7 +24,7 @@ import kotlin.test.assertTrue
  * answer rather than the author's recollection of it.
  *
  * Each probe is transpiled ALONE, so a rejection is attributed to exactly one overload; the
- * survivors are then executed together under node.
+ * survivors are then executed together on V8.
  */
 class JsStringOverloadParityTest {
     private lateinit var transpiler: KotlinToJsTranspiler
@@ -43,12 +42,6 @@ class JsStringOverloadParityTest {
         tempDir.deleteRecursively()
     }
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
-
     private fun transpile(source: String): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source.trimIndent()) }
         return transpiler.transpile(file, allSourceFiles = listOf(file))
@@ -63,7 +56,6 @@ class JsStringOverloadParityTest {
 
     @Test
     fun `every String and Char overload is Kotlin-correct or rejected by name`() {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val failures = mutableListOf<String>()
         for ((expr, expected) in probes) {
             val js =
@@ -88,7 +80,7 @@ class JsStringOverloadParityTest {
     }
 
     /**
-     * Runs ONE probe in its own node process. Per-probe rather than batched because an emission can
+     * Runs ONE probe in its own V8 process. Per-probe rather than batched because an emission can
      * be invalid JS outright — `7.digitToChar()` emits `7.digitToChar()`, a SyntaxError that takes
      * the whole file, so a batch would report one failure for a hundred working probes.
      */
@@ -100,10 +92,9 @@ class JsStringOverloadParityTest {
         val script =
             js + "\n\n" + HARNESS + "\nchk(${jsString(expr)}, probe, ${jsLiteral(expected)});\n" +
                 "if (F.length) console.log(F.join(\"\\n\"));\n"
-        val scriptFile = File(tempDir, "overload-parity.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText().trim()
-        if (process.waitFor() != 0) {
+        val result = V8TestEngine.run(script)
+        val output = result.output.trim()
+        if (result.exitCode != 0) {
             return "$expr  ->  the emitted JS did not even run: ${output.lines().take(4).joinToString(" / ")}"
         }
         return output.takeIf { it.isNotBlank() }

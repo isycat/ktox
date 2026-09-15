@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -12,7 +11,7 @@ import kotlin.test.assertTrue
  * A call the frontend binds to a TOP-LEVEL function that exists on the classpath only takes the
  * name that function's own descriptor emits under — its `@NativeName`, else its Kotlin name —
  * from every face a bare call has: a class body, an object body, a top-level function, a
- * receiver lambda and a local function. Executed under node against the JS the library's own
+ * receiver lambda and a local function. Executed on V8 against the JS the library's own
  * source emits, because the wrong overload is valid JS that runs the wrong body.
  *
  * The questkit shape: `fun signal(hook: String, amount: Int = 1)` beside
@@ -22,12 +21,6 @@ import kotlin.test.assertTrue
  */
 class JsTopLevelCalleeFacesTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-top-level-callee-faces").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(
         source: String,
@@ -47,16 +40,13 @@ class JsTopLevelCalleeFacesTest {
         expected: String,
         entry: String = "probe",
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val script =
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" +
                 chunks.joinToString("\n") + "\n" +
                 "const got = String($entry());\n" +
                 "if (got !== \"$expected\") { console.log(\"$entry() answered \" + got); process.exit(1); }\n"
-        val file = File(tempDir, "top-level-callee-faces.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n${chunks.joinToString("\n")}")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected $expected:\n${result.output}\n${chunks.joinToString("\n")}")
     }
 
     private val librarySource: String

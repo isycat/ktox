@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -10,19 +9,13 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 /**
- * `super.member(...)` reaches the BASE implementation, EXECUTED under node.
+ * `super.member(...)` reaches the BASE implementation, EXECUTED on V8.
  *
  * Emission cannot tell the two failures apart: a self-call reads exactly like a correct one and then
  * recurses until the stack dies, so the base body actually running is the contract under test.
  */
 class JsSuperMemberDispatchTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-super-member").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
@@ -38,7 +31,6 @@ class JsSuperMemberDispatchTest {
         source: String,
         expected: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val js = transpile(source)
         val script =
             """
@@ -49,10 +41,8 @@ class JsSuperMemberDispatchTest {
 
             assert.strictEqual(case0(), ${'"'}$expected${'"'});
             """.trimIndent()
-        val scriptFile = File(tempDir, "super-check.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the emitted JS did not reach the base implementation:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "the emitted JS did not reach the base implementation:\n${result.output}\n\n$script")
     }
 
     @Test

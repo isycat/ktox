@@ -1,7 +1,6 @@
 package com.isycat.ktox.js
 
 import com.isycat.ktox.core.KtoxUnsupportedException
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -13,18 +12,12 @@ import kotlin.test.assertFailsWith
  * Nested classifiers EMIT in JS, as flat siblings of their enclosing construct (pocket2
  * KTOX-ISSUES js entry at 4814).
  *
- * EXECUTED under node, because the two old failure modes were a dead binding (`class Outer {}`
+ * EXECUTED on V8, because the two old failure modes were a dead binding (`class Outer {}`
  * emitted, `Nested` nowhere) and — worse — unparseable output (`const Registry = …` between two
  * class methods), which an assertContains test happily passed on.
  */
 class JsNestedClassifierEmissionTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-nested-emission").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
@@ -40,16 +33,13 @@ class JsNestedClassifierEmissionTest {
         source: String,
         expected: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val js = transpile(source)
         val script =
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" + js + "\n" +
                 "const got = String(probe());\n" +
                 "if (got !== \"$expected\") { console.log(\"probe() answered \" + got); process.exit(1); }\n"
-        val file = File(tempDir, "nested-emission.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n$js")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected $expected:\n${result.output}\n$js")
     }
 
     @Test

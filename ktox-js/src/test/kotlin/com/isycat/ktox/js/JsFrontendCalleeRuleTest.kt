@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -12,19 +11,13 @@ import kotlin.test.assertFalse
  * THE RULE, executed: a call the frontend bound to a PROGRAM declaration — a member, a top-level
  * function, an extension, an `operator fun invoke` reached through a value; declared in source or
  * compiled onto the classpath — is named and routed by that descriptor, and never by whatever else
- * in scope happens to share its name. Every face here runs under node beside the same-named
+ * in scope happens to share its name. Every face here runs on V8 beside the same-named
  * claimants the by-name passes know — a member import, a standard library function, an extern
  * binding, a companion member, an unrelated extension — because each misroute is valid JS that
  * runs the wrong body, or a TypeError at the first call.
  */
 class JsFrontendCalleeRuleTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-frontend-callee-rule").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(
         source: String,
@@ -64,16 +57,13 @@ class JsFrontendCalleeRuleTest {
         expected: String,
         diagnostics: String = chunks.joinToString("\n"),
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val script =
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" +
                 chunks.joinToString("\n") + "\n" +
                 "const got = String(probe());\n" +
                 "if (got !== \"$expected\") { console.log(\"probe() answered \" + got); process.exit(1); }\n"
-        val file = File(tempDir, "frontend-callee-rule.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n$diagnostics")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected $expected:\n${result.output}\n$diagnostics")
     }
 
     private val libraryText: String

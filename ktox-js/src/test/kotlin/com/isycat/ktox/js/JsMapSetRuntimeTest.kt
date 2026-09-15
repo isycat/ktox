@@ -1,13 +1,12 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The RUNTIME contract of the MAP, SET and SCOPE-FUNCTION lowerings, EXECUTED under node in a STRICT
+ * The RUNTIME contract of the MAP, SET and SCOPE-FUNCTION lowerings, EXECUTED on V8 in a STRICT
  * module — every expected value produced by calling the REAL Kotlin stdlib in the test JVM, so these
  * are Kotlin parity by construction rather than by the author's recollection of the contract.
  *
@@ -21,12 +20,6 @@ import kotlin.test.assertEquals
  */
 class JsMapSetRuntimeTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-mapset-runtime").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
@@ -50,14 +43,13 @@ class JsMapSetRuntimeTest {
         }
 
     /**
-     * Transpiles one zero-argument Kotlin function per case and asserts, under node, that the emitted
+     * Transpiles one zero-argument Kotlin function per case and asserts, on V8, that the emitted
      * JS answers what Kotlin answered. [prelude] carries shared Kotlin declarations.
      */
     private fun assertKotlinParity(
         cases: List<Pair<String, Any?>>,
         prelude: String = "",
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val kotlin =
             prelude + "\n" + cases.mapIndexed { i, (expr, _) -> "fun case$i() = $expr" }.joinToString("\n\n")
         val js = transpile(kotlin)
@@ -79,10 +71,8 @@ class JsMapSetRuntimeTest {
 
             $checks
             """.trimIndent()
-        val scriptFile = File(tempDir, "runtime-check.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the emitted JS did not satisfy the Kotlin contract:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "the emitted JS did not satisfy the Kotlin contract:\n${result.output}\n\n$script")
     }
 
     private val m = mapOf("a" to 1, "b" to 2, "c" to 0)

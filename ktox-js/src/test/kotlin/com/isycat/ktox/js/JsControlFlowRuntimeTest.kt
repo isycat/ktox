@@ -1,29 +1,21 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Control flow EXECUTED under node: where a `try`, a loop or a jump hands control is only visible by
+ * Control flow EXECUTED on V8: where a `try`, a loop or a jump hands control is only visible by
  * running it. Each probe's `probe()` answers a string built along the path the program took.
  */
 class JsControlFlowRuntimeTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-control-flow").toFile()
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
-
     private fun assertProbe(
         source: String,
         expected: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val transpiler = KotlinToJsTranspiler(useV8 = true)
         val js =
             try {
@@ -35,11 +27,10 @@ class JsControlFlowRuntimeTest {
         val script =
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" + js + "\n" +
                 "console.log(String(probe()));\n"
-        val file = File(tempDir, "control-flow.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText().trim()
-        assertEquals(0, process.waitFor(), "node failed:\n$output\n\n$js")
-        assertEquals(expected, output, "probe() under node:\n$js")
+        val result = V8TestEngine.run(script)
+        val output = result.output.trim()
+        assertEquals(0, result.exitCode, "V8 failed:\n$output\n\n$js")
+        assertEquals(expected, output, "probe() on V8:\n$js")
     }
 
     @Test

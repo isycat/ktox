@@ -1,13 +1,12 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A FUNCTION-TYPED PROPERTY is called through, not dispatched to, EXECUTED under node.
+ * A FUNCTION-TYPED PROPERTY is called through, not dispatched to, EXECUTED on V8.
  *
  * `listener?.invoke(true)` emitted `listener.invoke(true)` — a JS function has no `.invoke`, so the
  * handler died on its first call; and a bare `required(true)` inside the class emitted a receiverless
@@ -16,12 +15,6 @@ import kotlin.test.assertEquals
  */
 class JsFunctionPropertyCallTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-function-property").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
@@ -37,7 +30,6 @@ class JsFunctionPropertyCallTest {
         source: String,
         expected: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val js = transpile(source)
         val script =
             """
@@ -48,10 +40,8 @@ class JsFunctionPropertyCallTest {
 
             assert.strictEqual(String(case0()), ${'"'}$expected${'"'});
             """.trimIndent()
-        val scriptFile = File(tempDir, "function-property-check.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the emitted JS did not call the stored function:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "the emitted JS did not call the stored function:\n${result.output}\n\n$script")
     }
 
     @Test

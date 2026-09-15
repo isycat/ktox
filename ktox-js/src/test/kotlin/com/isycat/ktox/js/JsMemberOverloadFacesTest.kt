@@ -1,7 +1,6 @@
 package com.isycat.ktox.js
 
 import com.isycat.ktox.core.KtoxUnsupportedException
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -14,7 +13,7 @@ import kotlin.test.assertTrue
 /**
  * Every FACE of a call to an overloaded MEMBER reaches the overload the frontend bound it to, and
  * the declaration emits under the same name that face spells — for a callee declared in source and
- * for one that exists on the classpath only. Executed under node, because each of these misrouted
+ * for one that exists on the classpath only. Executed on V8, because each of these misrouted
  * SILENTLY: valid JS that ran the wrong overload, or a TypeError at the first call.
  *
  * The faces: a subclass overload beside an inherited member, a companion overload beside an
@@ -25,12 +24,6 @@ import kotlin.test.assertTrue
  */
 class JsMemberOverloadFacesTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-member-overload-faces").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(
         source: String,
@@ -50,16 +43,13 @@ class JsMemberOverloadFacesTest {
         expected: String,
         entry: String = "probe",
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val script =
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" +
                 chunks.joinToString("\n") + "\n" +
                 "const got = String($entry());\n" +
                 "if (got !== \"$expected\") { console.log(\"$entry() answered \" + got); process.exit(1); }\n"
-        val file = File(tempDir, "member-overload-faces.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n${chunks.joinToString("\n")}")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected $expected:\n${result.output}\n${chunks.joinToString("\n")}")
     }
 
     private fun assertProbe(

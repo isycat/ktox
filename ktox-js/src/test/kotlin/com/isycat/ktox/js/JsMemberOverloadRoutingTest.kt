@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -10,24 +9,17 @@ import kotlin.test.assertEquals
  * A call to an overloaded MEMBER reaches the overload the frontend bound it to, whatever the
  * spelling (dotted or infix) and whatever the declaration order: an explicit `@NativeName` on one
  * overload names that overload alone, and unannotated overloads emit and route under distinct
- * parameter-typed names, a vararg form apart from a single one. Executed under node, because the
+ * parameter-typed names, a vararg form apart from a single one. Executed on V8, because the
  * misroute was silent at transpile time: every call site spelled the vararg sibling's name.
  */
 class JsMemberOverloadRoutingTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-member-overload-routing").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun assertProbe(
         source: String,
         expected: String,
         entry: String = "probe",
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val transpiler = KotlinToJsTranspiler(useV8 = true)
         val js =
             try {
@@ -40,10 +32,8 @@ class JsMemberOverloadRoutingTest {
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" + js + "\n" +
                 "const got = String($entry());\n" +
                 "if (got !== \"$expected\") { console.log(\"$entry() answered \" + got); process.exit(1); }\n"
-        val file = File(tempDir, "member-overload-routing.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n$js")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected $expected:\n${result.output}\n$js")
     }
 
     private val expectedRouting = "vararg,text,row,row,vararg | vararg:2;text:hi;row:a;row:a;vararg:0"

@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -17,16 +16,10 @@ import kotlin.test.assertTrue
  * `java.util.HashMap` declares `remove(Object)` beside `remove(Object, Object)`, so the frontend's
  * slot space calls `remove` contested, and `scripted.remove(unitName)` emitted
  * `this.scripted.remove_K(unitName)` — a TypeError on the `Map` the runtime's map is, silent at
- * transpile time (the live addon's QuestNpcs shape). Executed under node.
+ * transpile time (the live addon's QuestNpcs shape). Executed on V8.
  */
 class JsRuntimeOwnedMemberTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-runtime-owned-member").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
@@ -42,7 +35,6 @@ class JsRuntimeOwnedMemberTest {
         js: String,
         expected: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         // The runtime module a sequence-typed value needs in-engine, loaded the way the engine does.
         val sequenceLib =
             if ("KtoxSequence" in js) {
@@ -56,10 +48,8 @@ class JsRuntimeOwnedMemberTest {
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" + sequenceLib + js + "\n" +
                 "const got = String(probe());\n" +
                 "if (got !== \"$expected\") { console.log(\"probe() answered \" + got); process.exit(1); }\n"
-        val file = File(tempDir, "runtime-owned-member.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n$js")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected $expected:\n${result.output}\n$js")
     }
 
     private fun assertProbe(

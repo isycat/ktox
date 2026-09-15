@@ -5,6 +5,8 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
@@ -13,27 +15,35 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
 
 /**
- * Syntax-checks EVERY `.js` file in the output directory with `node --check` (parse only, nothing
- * executes). Catches emitted output that transpiled cleanly but cannot actually be parsed by a JS
- * engine: invalid statement shapes, keywords leaking from Kotlin (`a and b`), truncated files.
- * Fails the build listing every offending file and its parse error.
+ * Syntax-checks EVERY `.js` file in the output directory on V8 (parse only, nothing executes). Catches emitted output
+ * that transpiled cleanly but cannot actually be parsed by a JS engine: invalid statement shapes, keywords leaking
+ * from Kotlin (`a and b`), truncated files. Fails the build listing every offending file and its parse error.
  *
- * ktox bundles no JS engine, so this uses the system `node` when available and SKIPS with an info
- * message otherwise — the check is best-effort insurance, not a hard toolchain requirement.
+ * The engine is the V8 Gradle supplies ([com.isycat.ktox.js.engine.V8Engine]) at the version Valve's Panorama runs,
+ * never a tool found on the machine. Without it the check fails; it does not skip.
  *
  * Task id: `checkJsOutput` (wired into `check`).
  */
-@DisableCachingByDefault(because = "fast local parse check; depends on the system node")
+@DisableCachingByDefault(because = "fast local parse check")
 abstract class CheckJsOutputTask : DefaultTask() {
     /** The transpiler's output directory (every `.js` beneath it is checked). */
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val jsDirectory: DirectoryProperty
 
+    /** The unpacked V8 build the files are parsed with ([com.isycat.ktox.js.engine.V8Engine.UNPACK_TASK]'s output). */
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val engineDirectory: DirectoryProperty
+
+    /** Whether the files are ES modules (`import`/`export`) rather than scripts. */
+    @get:Input
+    abstract val modules: Property<Boolean>
+
     /**
      * Success marker: a task with no declared output is NEVER up-to-date, so this check
-     * re-ran (seconds of `node --check` across every file) on every build — including
-     * no-op builds. The marker makes gradle skip it while [jsDirectory] is unchanged.
+     * re-ran (seconds of parsing across every file) on every build — including
+     * no-op builds. The marker makes gradle skip it while its inputs are unchanged.
      */
     @get:OutputFile
     abstract val markerFile: RegularFileProperty
@@ -49,31 +59,18 @@ abstract class CheckJsOutputTask : DefaultTask() {
             logger.info("[ktox] checkJsOutput: no output directory at $dir — nothing to check")
             return
         }
-        if (!JsOutputChecker.nodeAvailable) {
-            logger.info("[ktox] checkJsOutput: no `node` on PATH — skipping the emitted-JS syntax check")
-            return
-        }
-        val failures = mutableListOf<String>()
-        var checked = 0
-        dir
-            .walkTopDown()
-            .filter { it.isFile && it.extension == "js" }
-            .forEach { file ->
-                checked++
-                JsOutputChecker.checkFile(file)?.let { error ->
-                    failures += "${file.relativeTo(dir).path}: $error"
-                }
-            }
+        val files = dir.walkTopDown().filter { it.isFile && it.extension == "js" }.toList()
+        val failures = JsOutputChecker.check(engineDirectory.get().asFile, files, modules.get())
         if (failures.isNotEmpty()) {
             throw GradleException(
-                "checkJsOutput: ${failures.size} of $checked emitted JS file(s) failed to parse:\n" +
-                    failures.joinToString("\n") { "  - $it" },
+                "checkJsOutput: ${failures.size} of ${files.size} emitted JS file(s) failed to parse:\n" +
+                    failures.entries.joinToString("\n") { (file, error) -> "  - ${file.relativeTo(dir).path}: $error" },
             )
         }
         markerFile.get().asFile.apply {
             parentFile?.mkdirs()
-            writeText("checked=$checked\n")
+            writeText("checked=${files.size}\n")
         }
-        logger.lifecycle("[ktox] checkJsOutput: $checked JS file(s) parse clean")
+        logger.lifecycle("[ktox] checkJsOutput: ${files.size} JS file(s) parse clean")
     }
 }

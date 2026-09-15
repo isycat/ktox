@@ -1,13 +1,12 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The RUNTIME contract of the LIST / ARRAY / SEQUENCE lowerings, EXECUTED under node, with every
+ * The RUNTIME contract of the LIST / ARRAY / SEQUENCE lowerings, EXECUTED on V8, with every
  * expected value produced by calling the REAL Kotlin stdlib in this test JVM — the idiom of
  * [JsStringLoweringRuntimeTest] and [JsMapSetRuntimeTest].
  *
@@ -21,12 +20,6 @@ import kotlin.test.assertEquals
 class JsListRuntimeTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-list-runtime").toFile()
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
-
     /** Transpiles for the V8 target — an inline script, no import/require to resolve. */
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
@@ -39,10 +32,8 @@ class JsListRuntimeTest {
     }
 
     private fun runNode(script: String) {
-        val scriptFile = File(tempDir, "runtime-check.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the emitted JS did not satisfy the Kotlin contract:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "the emitted JS did not satisfy the Kotlin contract:\n${result.output}\n\n$script")
     }
 
     private fun jsString(s: String): String =
@@ -70,14 +61,13 @@ class JsListRuntimeTest {
         }
 
     /**
-     * Transpiles one zero-argument Kotlin function per case and asserts, under node in strict mode,
+     * Transpiles one zero-argument Kotlin function per case and asserts, on V8 in strict mode,
      * that the emitted JS answers what Kotlin answered.
      */
     private fun assertKotlinParity(
         cases: List<Pair<String, Any?>>,
         prelude: String = "",
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val kotlin =
             prelude + "\n" +
                 cases.mapIndexed { i, (expr, _) -> "fun case$i() = $expr" }.joinToString("\n\n")
@@ -554,7 +544,7 @@ class JsListRuntimeTest {
      * panorama a TypeError abandons the remainder of the script.
      *
      * An emission assertion cannot catch this — the emitted JS was always right. Only EXECUTING the
-     * chain against the shipped runtime can, so every case below runs under node and is checked against
+     * chain against the shipped runtime can, so every case below runs on V8 and is checked against
      * what the real Kotlin stdlib answers in this JVM. The list spellings sit beside the sequence ones
      * deliberately: the defect was the two paths DISAGREEING, so both are pinned to one answer.
      */

@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -9,17 +8,12 @@ import kotlin.test.assertEquals
 /**
  * `KClass.simpleName` under JS: a class IS its constructor, so `X::class.simpleName` is `X.name`
  * and `this::class.simpleName` is `this.constructor.name` — the RUNTIME class, subclass included.
- * Unhandled, the latter emitted `this.simpleName`, a read of nothing. EXECUTED under node.
+ * Unhandled, the latter emitted `this.simpleName`, a read of nothing. EXECUTED on V8.
  */
 class JsClassSimpleNameTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-class-simplename").toFile()
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching { ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0 }.getOrDefault(false)
-    }
-
     private fun probe(source: String): String {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val transpiler = KotlinToJsTranspiler(useV8 = true)
         val js =
             try {
@@ -29,11 +23,9 @@ class JsClassSimpleNameTest {
                 transpiler.close()
             }
         val script = "\"use strict\";\n" + KtoxJsRuntime.lib + "\n" + js + "\nprocess.stdout.write(String(probe()));\n"
-        val file = File(tempDir, "simplename.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val out = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "node failed:\n$out\n$script")
-        return out.trim()
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "V8 failed:\n${result.output}\n$script")
+        return result.output.trim()
     }
 
     @Test

@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -17,12 +16,6 @@ import kotlin.test.assertEquals
  */
 class JsMemberOverExtensionTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-member-over-extension").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     @Test
     fun `a member wins over a same-named extension on a source interface extending an extern`() {
@@ -68,15 +61,12 @@ class JsMemberOverExtensionTest {
         for (face in listOf(".GetHealth()", ".SetHealth(", ".RemoveSelf()")) {
             assertContains(js, face, message = "the member's engine method `$face`:\n$js")
         }
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val script =
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" + js + "\n" +
                 "const handle = { hp: 4, GetHealth() { return this.hp; }, SetHealth(v) { this.hp = v; }, RemoveSelf() { this.hp += 100; } };\n" +
                 "const got = String(probe(handle));\n" +
                 "if (got !== \"107\") { console.log(\"probe() answered \" + got); process.exit(1); }\n"
-        val file = File(tempDir, "member-over-extension.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected 107:\n$output\n$js")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected 107:\n${result.output}\n$js")
     }
 }

@@ -24,6 +24,9 @@ repositories {
     mavenCentral()
 }
 
+// The JS runtime tests execute emitted JS on the V8 Gradle supplies, never a node found on the machine.
+apply(from = rootProject.file("gradle/ktox-v8.gradle.kts"))
+
 dependencies {
     implementation(project(":ktox-js"))
     implementation(gradleApi())

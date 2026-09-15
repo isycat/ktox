@@ -11,7 +11,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import org.junit.Assume.assumeTrue
 
 /**
  * Verification matrix for the pocket2 KTOX-ISSUES list (JS side): one test per issue whose
@@ -1039,12 +1038,6 @@ class PocketIssueMatrixTest {
     }
     // ── #248: data-class members, destructuring routing and structural `==` ──────────────────
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
-
     /** Transpiles for the V8 target — an inline script, no import/require to resolve. */
     private fun transpileForNode(source: String): String {
         val v8 = KotlinToJsTranspiler(useV8 = true)
@@ -1056,16 +1049,14 @@ class PocketIssueMatrixTest {
         }
     }
 
-    /** Runs [js] under node with [checks] appended; a non-zero exit is the failure. */
+    /** Runs [js] on V8 with [checks] appended; a non-zero exit is the failure. */
     private fun runNode(
         js: String,
         checks: String,
     ) {
         val script = "\"use strict\";\nconst assert = require(\"node:assert/strict\");\n\n$js\n\n$checks\n"
-        val scriptFile = File(tempDir, "runtime-check.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the emitted JS did not satisfy the Kotlin contract:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "the emitted JS did not satisfy the Kotlin contract:\n${result.output}\n\n$script")
     }
 
     @Test
@@ -1332,7 +1323,6 @@ class PocketIssueMatrixTest {
         assertFalse(js.contains("equals(other) { return this === other"), "#248: never identity: $js")
 
         // And the RUNTIME contract, which is the whole point of the shape.
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val runnable =
             transpileForNode(
                 """
@@ -1397,7 +1387,6 @@ class PocketIssueMatrixTest {
         val plainBody = js.substringAfter("function plain(a, b)").substringBefore("\n}")
         assertContains(plainBody, "return a === b;", false, "#248: a plain class keeps identity: $js")
 
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val runnable =
             transpileForNode(
                 """
@@ -1478,7 +1467,6 @@ class PocketIssueMatrixTest {
             message = "#252: the class's own equality is a leg of its comparer: $js",
         )
 
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val runnable =
             transpileForNode(
                 """
@@ -1560,7 +1548,6 @@ class PocketIssueMatrixTest {
         assertFalse(js.contains("__ktox_r.title"), "#253: the source accessor name is undefined: $js")
 
         // And the RUNTIME contract, which the build failure was hiding.
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val runnable =
             transpileForNode(
                 """
@@ -1632,7 +1619,6 @@ class PocketIssueMatrixTest {
         assertContains(js, "Math.min(Math.max(x, 1), 9)", message = "#238: both bounds are numbers: $js")
         assertFalse(js.contains("ktox_rangeTo(1, 9)"), "#238: the range must not be a bound: $js")
 
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         runNode(
             transpileForNode(
                 """
@@ -1701,7 +1687,6 @@ class PocketIssueMatrixTest {
         assertContains(js, "for (let i = n; i >= 1; i -= 2)", message = "#238: a stepped downTo steps down: $js")
         assertFalse(js.contains(" step "), "#238: `step` is not JavaScript: $js")
 
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         runNode(
             transpileForNode(
                 """
@@ -1752,7 +1737,6 @@ class PocketIssueMatrixTest {
         assertContains(js, "ktox_rangeUntil(0, n)", message = "#238: the value form is the helper: $js")
         assertFalse(js.contains("0.until"), "#238: never emitted verbatim: $js")
 
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         runNode(
             transpileForNode(
                 """
@@ -1932,7 +1916,6 @@ class PocketIssueMatrixTest {
         assertFalse(js.contains("field"), "#244: no bare `field` may survive: $js")
         assertFalse(js.contains("this.getQuantity()"), "#244: the getter must not call itself: $js")
 
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val runnable =
             transpileForNode(
                 """
@@ -2083,7 +2066,6 @@ class PocketIssueMatrixTest {
         // And a LITERAL null operand keeps #51's loose null check rather than growing an IIFE.
         assertContains(js, "return a == null;", message = "#252: `== null` is still a null check: $js")
 
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val runnable =
             transpileForNode(
                 """

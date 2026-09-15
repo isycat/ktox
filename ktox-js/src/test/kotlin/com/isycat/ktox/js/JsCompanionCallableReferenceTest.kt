@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -20,12 +19,6 @@ import kotlin.test.assertFalse
 class JsCompanionCallableReferenceTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-companion-ref").toFile()
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
-
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
         try {
@@ -36,20 +29,17 @@ class JsCompanionCallableReferenceTest {
         }
     }
 
-    /** Runs `probe()` under node in strict mode and asserts what it answers. */
+    /** Runs `probe()` on V8 in strict mode and asserts what it answers. */
     private fun assertProbeAnswers(
         js: String,
         expected: Int,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val script =
             "\"use strict\";\n" + js + "\n\n" +
                 "const got = probe();\n" +
                 "if (got !== $expected) { console.log(\"probe() answered \" + JSON.stringify(got)); process.exit(1); }\n"
-        val scriptFile = File(tempDir, "companion-ref.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected $expected:\n${result.output}\n\n$script")
     }
 
     private fun cardSource(reference: String): String =

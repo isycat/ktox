@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -17,17 +16,10 @@ import kotlin.test.assertTrue
 class JsUserOperatorTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-user-operator").toFile()
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
-
     private fun assertProbe(
         source: String,
         expected: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val transpiler = KotlinToJsTranspiler(useV8 = true)
         val js =
             try {
@@ -41,10 +33,8 @@ class JsUserOperatorTest {
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + lib + "\n" + js + "\n" +
                 "const got = String(probe());\n" +
                 "if (got !== \"$expected\") { console.log(\"probe() answered \" + got); process.exit(1); }\n"
-        val file = File(tempDir, "user-operator.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected $expected:\n$output")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected $expected:\n${result.output}")
     }
 
     @Test
@@ -216,7 +206,6 @@ class JsUserOperatorTest {
 
     @Test
     fun `an implicit invoke on a NATIVE callable stays a plain call`() {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val transpiler = KotlinToJsTranspiler(useV8 = true)
         val js =
             try {
@@ -240,10 +229,8 @@ class JsUserOperatorTest {
                 KtoxJsRuntime.all + "\n" + js + "\n" +
                 "const got = String(probe());\n" +
                 "if (got !== \"found:#Root\") { console.log(\"probe() answered \" + got); process.exit(1); }\n"
-        val file = File(tempDir, "native-invoke.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected found:#Root:\n$output")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected found:#Root:\n${result.output}")
     }
 
     @Test

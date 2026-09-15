@@ -36,7 +36,7 @@ class JsFilePrivateTopLevelNameTest {
         return files.map { transpiler.transpile(it, allSourceFiles = files) }
     }
 
-    /** Runs every emitted chunk in ONE node scope (as panorama does) with [checks] appended. */
+    /** Runs every emitted chunk in ONE V8 scope (as panorama does) with [checks] appended. */
     private fun runNode(
         chunks: List<String>,
         checks: String,
@@ -51,10 +51,8 @@ class JsFilePrivateTopLevelNameTest {
         val script =
             "\"use strict\";\nconst assert = require(\"node:assert/strict\");\n\n" +
                 KtoxJsRuntime.lib + "\n\n" + body + "\n\n" + checks + "\n"
-        val scriptFile = File(tempDir, "runtime-check.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the emitted JS did not satisfy the Kotlin contract:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "the emitted JS did not satisfy the Kotlin contract:\n${result.output}\n\n$script")
     }
 
     @Test

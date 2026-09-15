@@ -1,5 +1,6 @@
 package com.isycat.ktox.panorama
 
+import com.isycat.ktox.js.engine.V8Engine
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -9,17 +10,15 @@ import kotlin.test.assertEquals
  * Grafting a view walks its whole prototype CHAIN, so a subclass that overrides a member meets the
  * base's copy of it one step later. That is overriding, not colliding.
  *
- * EXECUTED against node, because the failure is a message rather than an error: pocket2's console
+ * EXECUTED on V8, because the failure is a message rather than an error: pocket2's console
  * carried five of these per shop card per repaint, and warnings nobody can act on are how the real
  * one goes unread.
  */
 class GraftOverrideTest {
     private val tempDir: File = Files.createTempDirectory("ktox-panorama-graft").toFile()
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
+    private val engineDir: File by lazy {
+        File(System.getProperty("ktox.v8.dir") ?: error("ktox.v8.dir is not set: run the tests through Gradle, which supplies V8"))
     }
 
     private val lib: String =
@@ -29,11 +28,9 @@ class GraftOverrideTest {
             .decodeToString()
 
     /**
-     * Runs [body] against the runtime lib and answers everything it warned, one per line, or null
-     * where there is no node to run it with.
+     * Runs [body] against the runtime lib and answers everything it warned, one per line.
      */
-    private fun warningsFrom(body: String): String? {
-        if (!nodeOnPath) return null
+    private fun warningsFrom(body: String): String {
         val script =
             "\"use strict\";\n" +
                 "var warnings = [];\n" +
@@ -42,10 +39,9 @@ class GraftOverrideTest {
                 body + "\n" +
                 "console.log(warnings.join(\"\\n\"));\n"
         val file = File(tempDir, "graft.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the harness itself failed:\n$output")
-        return output.trim()
+        val result = V8Engine.run(engineDir, listOf(file.absolutePath))
+        assertEquals(0, result.exitCode, "the harness itself failed:\n${result.output}")
+        return result.output.trim()
     }
 
     @Test
@@ -61,7 +57,6 @@ class GraftOverrideTest {
                 """.trimIndent(),
             )
 
-        if (warnings == null) return
         assertEquals("", warnings, "an overridden member warned")
     }
 
@@ -78,7 +73,6 @@ class GraftOverrideTest {
                 """.trimIndent(),
             )
 
-        if (warnings == null) return
         assertEquals("", warnings, "a re-bootstrap warned")
     }
 
@@ -94,7 +88,6 @@ class GraftOverrideTest {
                 """.trimIndent(),
             )
 
-        if (warnings == null) return
         assertEquals(
             "[ktox] View.visible collides with a member the panel already owns; " +
                 "the view's own is unreachable — rename it",
@@ -118,7 +111,6 @@ class GraftOverrideTest {
                 """.trimIndent(),
             )
 
-        if (warnings == null) return
         assertEquals("", warnings, "the accessor was read to compare it")
     }
 }

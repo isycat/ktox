@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -14,18 +13,12 @@ import kotlin.test.assertFalse
  * (roshandatingsim's questkit) — routes every extension call, every property read and every
  * interface membership by the descriptors the frontend hands back: the scoped free face the
  * library emitted (receiver, name, overload suffix), the accessor it wrote for a getter-backed
- * property, the interface list its `is` checks consult. Each shape runs under node beside the
+ * property, the interface list its `is` checks consult. Each shape runs on V8 beside the
  * library's own emitted output, in the jar shape and the resolution shape alike, because the
  * misroutes were silent: a bare free call nobody defines, a field read answering undefined.
  */
 class JsClasspathLibraryFacesTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-classpath-library-faces").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(
         source: String,
@@ -61,16 +54,13 @@ class JsClasspathLibraryFacesTest {
         expected: String,
         diagnostics: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val script =
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" +
                 chunks.joinToString("\n") + "\n" +
                 "const got = String(probe());\n" +
                 "if (got !== \"$expected\") { console.log(\"probe() answered \" + got); process.exit(1); }\n"
-        val file = File(tempDir, "classpath-library-faces.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n$diagnostics")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "expected $expected:\n${result.output}\n$diagnostics")
     }
 
     private val libraryText: String

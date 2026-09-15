@@ -1,6 +1,5 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -8,7 +7,7 @@ import kotlin.test.assertEquals
 
 /**
  * A stdlib call whose callback is a function VALUE — `glow?.let(body::addClass)`, `xs.mapIndexed(::pair)` —
- * rather than a lambda literal, EXECUTED under node.
+ * rather than a lambda literal, EXECUTED on V8.
  *
  * Every case here emitted `()` before: an empty callee, which is a SyntaxError, which in panorama
  * abandons the whole script and takes the panel with it. The emitters assumed a trailing lambda and
@@ -20,12 +19,6 @@ import kotlin.test.assertEquals
 class JsFunctionValueArgumentTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-function-value-arg").toFile()
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
-
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
         try {
@@ -36,12 +29,11 @@ class JsFunctionValueArgumentTest {
         }
     }
 
-    /** Transpiles `case0()` and asserts, under node in strict mode, that it answers [expected]. */
+    /** Transpiles `case0()` and asserts, on V8 in strict mode, that it answers [expected]. */
     private fun assertAnswers(
         source: String,
         expected: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val js = transpile(source)
         val script =
             """
@@ -52,10 +44,8 @@ class JsFunctionValueArgumentTest {
 
             assert.strictEqual(String(case0()), ${'"'}$expected${'"'});
             """.trimIndent()
-        val scriptFile = File(tempDir, "function-value-check.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the emitted JS did not answer what Kotlin answers:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "the emitted JS did not answer what Kotlin answers:\n${result.output}\n\n$script")
     }
 
     @Test

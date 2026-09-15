@@ -76,7 +76,7 @@ println(js)
 | Task | Description | Group |
 | :--- | :--- | :--- |
 | `transpileKotlinToJs` / `transpileKotlinToV8Js` | Transpiles Kotlin sources to JavaScript. Wired into `assemble`. | `build` |
-| `checkJsOutput` | Syntax-checks every emitted `.js` with `node --check` (skips when `node` is not on the PATH). Wired into `check`. | `verification` |
+| `checkJsOutput` | Syntax-checks every emitted `.js` on V8 (parse only). Gradle supplies V8 at the version Valve's Panorama runs; nothing is taken from the machine, and the check fails rather than skipping. Wired into `check`. | `verification` |
 
 ## Targets
 

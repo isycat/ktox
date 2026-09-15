@@ -1,13 +1,12 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The RUNTIME contract of the String lowerings, executed under node: every expected value in this
+ * The RUNTIME contract of the String lowerings, executed on V8: every expected value in this
  * file is
  * produced by calling the REAL Kotlin stdlib in the test JVM, so the assertions are Kotlin parity
  * by construction rather than by the author's recollection of the contract.
@@ -22,12 +21,6 @@ import kotlin.test.assertEquals
 class JsStringLoweringRuntimeTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-string-runtime").toFile()
 
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
-
     /** Transpiles [source] for the V8 target — an inline script, no import/require to resolve. */
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
@@ -40,10 +33,8 @@ class JsStringLoweringRuntimeTest {
     }
 
     private fun runNode(script: String) {
-        val scriptFile = File(tempDir, "runtime-check.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the emitted JS did not satisfy the Kotlin contract:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "the emitted JS did not satisfy the Kotlin contract:\n${result.output}\n\n$script")
     }
 
     /** A JS literal for a value Kotlin's stdlib produced — the assertion's right-hand side. */
@@ -75,12 +66,11 @@ class JsStringLoweringRuntimeTest {
         }
 
     /**
-     * Transpiles one zero-argument Kotlin function per case and asserts, under node, that the
+     * Transpiles one zero-argument Kotlin function per case and asserts, on V8, that the
      * emitted JS answers what Kotlin answered. [cases] pairs the Kotlin EXPRESSION SOURCE with the
      * value the same expression produced in this JVM.
      */
     private fun assertKotlinParity(cases: List<Pair<String, Any?>>) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val kotlin =
             cases.mapIndexed { i, (expr, _) -> "fun case$i() = $expr" }.joinToString("\n\n")
         val js = transpile(kotlin)
@@ -277,7 +267,6 @@ class JsStringLoweringRuntimeTest {
 
     @Test
     fun `a side-effecting receiver is evaluated exactly once`() {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val js =
             transpile(
                 """

@@ -1,13 +1,12 @@
 package com.isycat.ktox.js
 
-import org.junit.Assume.assumeTrue
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A safe call evaluates its RECEIVER ONCE, EXECUTED under node.
+ * A safe call evaluates its RECEIVER ONCE, EXECUTED on V8.
  *
  * JS has no and-then idiom, so `a?.b` becomes a ternary that names the receiver twice — and a receiver
  * that DOES something did it twice. `next()?.let { … }` advanced two steps per call and
@@ -16,12 +15,6 @@ import kotlin.test.assertEquals
  */
 class JsSafeCallReceiverTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-safe-receiver").toFile()
-
-    private val nodeOnPath: Boolean by lazy {
-        runCatching {
-            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
-        }.getOrDefault(false)
-    }
 
     private fun transpile(source: String): String {
         val transpiler = KotlinToJsTranspiler(useV8 = true)
@@ -33,12 +26,11 @@ class JsSafeCallReceiverTest {
         }
     }
 
-    /** Transpiles `case0()` and asserts, under node, that it answers [expected]. */
+    /** Transpiles `case0()` and asserts, on V8, that it answers [expected]. */
     private fun assertAnswers(
         source: String,
         expected: String,
     ) {
-        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
         val js = transpile(source)
         val script =
             """
@@ -49,10 +41,8 @@ class JsSafeCallReceiverTest {
 
             assert.strictEqual(String(case0()), ${'"'}$expected${'"'});
             """.trimIndent()
-        val scriptFile = File(tempDir, "safe-receiver-check.js").apply { writeText(script) }
-        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().readText()
-        assertEquals(0, process.waitFor(), "the emitted JS did not evaluate the receiver once:\n$output\n\n$script")
+        val result = V8TestEngine.run(script)
+        assertEquals(0, result.exitCode, "the emitted JS did not evaluate the receiver once:\n${result.output}\n\n$script")
     }
 
     private val counterPrelude =
