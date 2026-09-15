@@ -69,7 +69,10 @@ class CppReferenceSemanticsTest {
     }
 
     @Test
-    fun `a declared equals makes == structural across distinct instances`() {
+    fun `an equals overload leaves == as reference identity`() {
+        // Kotlin's `==` calls `equals(other: Any?)`, the override every class inherits. A member
+        // `fun equals(other: Word)` is an overload that only an explicit `a.equals(b)` reaches, so
+        // `==` stays identity here; this test used to pin `true` for `a == b`, which Kotlin never answers.
         CppExecutionHarness.assertProbe(
             """
             class Word(val s: String) {
@@ -79,10 +82,10 @@ class CppReferenceSemanticsTest {
                 val a = Word("hi")
                 val b = Word("hi")
                 val c = Word("no")
-                return "${'$'}{a == b},${'$'}{a == c},${'$'}{a === b}"
+                return "${'$'}{a == b},${'$'}{a == c},${'$'}{a === b},${'$'}{a.equals(b)}"
             }
             """,
-            "true,false,false",
+            "false,false,false,true",
         )
     }
 

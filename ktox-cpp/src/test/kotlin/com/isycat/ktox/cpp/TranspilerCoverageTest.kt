@@ -453,8 +453,10 @@ class TranspilerCoverageTest {
     @Test
     fun `equality on references routes through ktox eq - no free operator== is emitted`() {
         // A free ==/!= on shared_ptr operands would silently shadow reference identity, so the
-        // reference model emits NONE: Kotlin's == lowers to ktox::eq, which calls a declared
-        // equals member (null-safe) and falls back to identity — Any.equals — otherwise.
+        // reference model emits NONE: Kotlin's == lowers to ktox::eq, which falls back to identity,
+        // Any.equals, for a class that does not override equals. `fun equals(other: Word)` is an
+        // overload `==` never calls, and core names it with its parameter type (a member overload's
+        // suffix), so ktox::eq cannot reach it as `equals`.
         val cpp = transpileSource(
             """
             class Word(val s: String) {
@@ -464,7 +466,7 @@ class TranspilerCoverageTest {
             fun ident(a: Word, b: Word): Boolean = a === b
             """.trimIndent(),
         )
-        assertContains(cpp, "bool equals(std::shared_ptr<Word> other)")
+        assertContains(cpp, "bool equals_Word(std::shared_ptr<Word> other)")
         assertContains(cpp, "return ktox::eq(a, b);")
         assertContains(cpp, "return a == b;")
         assertFalse(cpp.contains("operator=="), "no free operator== may shadow reference identity")
