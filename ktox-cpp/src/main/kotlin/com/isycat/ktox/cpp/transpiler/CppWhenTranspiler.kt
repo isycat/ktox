@@ -66,7 +66,7 @@ object CppWhenTranspiler : KtWhenTranspiler {
             if (entry.isElse) {
                 val keyword = if (first) "if (true)" else "else"
                 writer.beginBlock(keyword)
-                if (body != null) emitBranchBody(body, asReturn, expr, context, writer)
+                if (body != null) emitBranchBody(body, asReturn, expr, context)
                 writer.endBlock()
                 break
             }
@@ -114,7 +114,7 @@ object CppWhenTranspiler : KtWhenTranspiler {
             val condStr = conditions.joinToString(" || ")
             val keyword = if (first) "if ($condStr)" else "else if ($condStr)"
             writer.beginBlock(keyword)
-            if (body != null) emitBranchBody(body, asReturn, expr, context, writer)
+            if (body != null) emitBranchBody(body, asReturn, expr, context)
             writer.endBlock()
             first = false
         }
@@ -147,34 +147,20 @@ object CppWhenTranspiler : KtWhenTranspiler {
     }
 
     /**
-     * Emit a single when-branch body.  If the body is a block expression, its
-     * statements are emitted inline (with the last one as an implicit return when
-     * [asReturn] is true).  Simple (non-block) expressions are emitted as either
-     * a `return` statement or a regular expression-statement.
+     * Emit a single when-branch body: a block's statements inline, or the one expression. The last
+     * statement is what the branch answers when [asReturn] is true, and core decides what that is —
+     * a `throw` or a `Nothing` call stays the statement it is (`return throw …` did not compile).
      */
     private fun emitBranchBody(
         body: org.jetbrains.kotlin.psi.KtExpression,
         asReturn: Boolean,
         expr: CppExpressionTranspiler,
         context: TranspilerContext,
-        writer: CppWriter,
     ) {
-        if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
-            val stmts = body.statements
-            stmts.dropLast(1).forEach { expr.transpile(it, context) }
-            stmts.lastOrNull()?.let { last ->
-                if (asReturn) {
-                    expr.transpileStatementAsImplicitReturn(last, context)
-                } else {
-                    expr.transpile(last, context)
-                }
-            }
-        } else {
-            if (asReturn) {
-                writer.line("return ${expr.asExpression(body, context)};")
-            } else {
-                expr.transpile(body, context)
-            }
+        val statements = (body as? org.jetbrains.kotlin.psi.KtBlockExpression)?.statements ?: listOf(body)
+        statements.dropLast(1).forEach { expr.transpile(it, context) }
+        statements.lastOrNull()?.let { last ->
+            if (asReturn) expr.transpileStatementAsImplicitReturn(last, context) else expr.transpile(last, context)
         }
     }
 }

@@ -75,7 +75,7 @@ object JsWhenTranspiler : KtWhenTranspiler {
             if (entry.isElse) {
                 val keyword = if (first) "if (true)" else "else"
                 writer.beginBlock(keyword)
-                if (body != null) emitBranchBody(body, asReturn, expr, context, writer)
+                if (body != null) emitBranchBody(body, asReturn, expr, context)
                 writer.endBlock()
                 break
             }
@@ -141,7 +141,7 @@ object JsWhenTranspiler : KtWhenTranspiler {
             val condStr = conditions.joinToString(" || ")
             val keyword = if (first) "if ($condStr)" else "else if ($condStr)"
             writer.beginBlock(keyword)
-            if (body != null) emitBranchBody(body, asReturn, expr, context, writer)
+            if (body != null) emitBranchBody(body, asReturn, expr, context)
             writer.endBlock()
             first = false
         }
@@ -165,24 +165,13 @@ object JsWhenTranspiler : KtWhenTranspiler {
         asReturn: Boolean,
         expr: JsExpressionTranspiler,
         context: TranspilerContext,
-        writer: JsWriter,
     ) {
-        if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
-            val stmts = body.statements
-            stmts.dropLast(1).forEach { expr.transpile(it, context) }
-            stmts.lastOrNull()?.let { last ->
-                if (asReturn) {
-                    expr.transpileStatementAsImplicitReturn(last, context)
-                } else {
-                    expr.transpile(last, context)
-                }
-            }
-        } else {
-            if (asReturn) {
-                writer.line("return ${expr.asExpression(body, context)};")
-            } else {
-                expr.transpile(body, context)
-            }
+        val statements = (body as? org.jetbrains.kotlin.psi.KtBlockExpression)?.statements ?: listOf(body)
+        statements.dropLast(1).forEach { expr.transpile(it, context) }
+        statements.lastOrNull()?.let { last ->
+            // Core decides what a returned branch answers: a `throw` or a `Nothing` call stays the statement it is
+            // (`return throw …` was a SyntaxError).
+            if (asReturn) expr.transpileStatementAsImplicitReturn(last, context) else expr.transpile(last, context)
         }
     }
 }

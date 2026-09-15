@@ -2544,8 +2544,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ) {
         getTranspilerWriter().sourceLineHint = expression.kotlinLine()
-        // The lowering made each branch deliver this construct's value itself.
-        if (expression.getUserData(KtoxLoweringPass.STATEMENTIZED) == true) {
+        // The lowering made each branch deliver this construct's value itself; and a tail typed `Nothing`
+        // (`throw …`, `fail("…")`) never completes, so it has no value to return either.
+        if (expression.getUserData(KtoxLoweringPass.STATEMENTIZED) == true || KtoxAnalysis.isNothing(expression)) {
             transpile(expression, context)
             return
         }

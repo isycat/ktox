@@ -906,6 +906,8 @@ class KtoxLoweringPass(
         // A PRE-pass: it turns value positions into statements, which every rewrite below then sees as the
         // ordinary statements they are.
         statementizeValueControlFlow(file)
+        // A PRE-pass for the same reason: an expression body that never completes becomes the statement it is.
+        blockBodiesForExits(file)
         // A PRE-pass, unlike its lambda twin, because it replaces ONE statement with several: the
         // walker's child snapshot predates the insertion, so rewriting mid-walk would leave both the
         // moved initializer and the new locals unlowered.
@@ -1196,6 +1198,29 @@ class KtoxLoweringPass(
         slot.node.treeParent.replaceChild(slot.node, valueNode)
     }
 
+    /**
+     * Gives a function or accessor whose expression body never completes — a `throw`, a `return`, a call typed
+     * `Nothing` — a block body holding it as a statement. Every target writes an expression body as
+     * `return <body>`: `return throw …` is not JS, and C++ cannot return what a `throw` or a `Nothing` call
+     * leaves unless the function returns nothing. A binding keeps its body: `= externalSource()` is the marker
+     * its emitters read, not a call.
+     */
+    private fun blockBodiesForExits(file: KtFile) {
+        for (declaration in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtDeclarationWithBody>()) {
+            if (declaration is org.jetbrains.kotlin.psi.KtFunctionLiteral || declaration.hasBlockBody()) continue
+            val bound =
+                when (declaration) {
+                    is KtNamedFunction -> declaration.isExternalBinding()
+                    is org.jetbrains.kotlin.psi.KtPropertyAccessor -> declaration.property.isExternalBinding()
+                    else -> false
+                }
+            if (bound) continue
+            val body = declaration.bodyExpression?.let { org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(it) } ?: continue
+            if (body.isValueTail() && !KtoxAnalysis.isNothing(body)) continue
+            blockBodyFor(declaration, returning = false)
+        }
+    }
+
     /** Whether `return@[label]` names [literal]'s lambda: by its own label, or else by the call it is passed to. */
     private fun lambdaAnswersTo(
         literal: org.jetbrains.kotlin.psi.KtFunctionLiteral,
@@ -1249,16 +1274,29 @@ class KtoxLoweringPass(
         body.node.addChild(wrap.node, body.rBrace?.node)
     }
 
-    /** Turns [function]'s expression body (`= expr`) into the block `{ return expr }`, the expression moved. */
-    private fun blockBodyFor(function: org.jetbrains.kotlin.psi.KtDeclarationWithBody): KtBlockExpression? {
+    /**
+     * Turns [function]'s expression body (`= expr`) into a block holding the expression, moved: `{ return expr }`,
+     * or `{ expr }` (its parentheses dropped) when not [returning].
+     */
+    private fun blockBodyFor(
+        function: org.jetbrains.kotlin.psi.KtDeclarationWithBody,
+        returning: Boolean = true,
+    ): KtBlockExpression? {
         val expression = function.bodyExpression ?: return null
         val equals = function.equalsToken ?: return null
-        val block = factory.createBlock("return __ktox_value")
+        val block = factory.createBlock(if (returning) "return __ktox_value" else "__ktox_value")
         val placeholder =
-            (block.statements.single() as org.jetbrains.kotlin.psi.KtReturnExpression).returnedExpression ?: return null
+            if (returning) {
+                (block.statements.single() as org.jetbrains.kotlin.psi.KtReturnExpression).returnedExpression ?: return null
+            } else {
+                block.statements.single()
+            }
+        val moved = if (returning) expression else org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(expression)
         val expressionNode = expression.node
         expressionNode.treeParent.replaceChild(expressionNode, block.node)
-        placeholder.node.treeParent.replaceChild(placeholder.node, expressionNode)
+        val movedNode = moved.node
+        if (moved !== expression) movedNode.treeParent.removeChild(movedNode)
+        placeholder.node.treeParent.replaceChild(placeholder.node, movedNode)
         equals.node.treeParent.removeChild(equals.node)
         return block
     }

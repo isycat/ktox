@@ -732,7 +732,10 @@ class JsExpressionTranspiler(
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
             is KtReturnExpression -> transpileReturn(e, context)
-            is KtThrowExpression -> transpileThrow(e, context)
+            // JS has no throw expression: where a value is expected, the throw runs in an arrow function
+            // called in place (`c ? 3 : throw …` was a SyntaxError).
+            is KtThrowExpression ->
+                if (inline.value) transpileThrow(e, context) else "(() => { ${transpileThrow(e, context)}; })()"
             is KtIsExpression -> transpileIs(e, context)
             is KtBinaryExpressionWithTypeRHS -> transpileBinaryWithTypeRHS(e, context)
             is KtAnnotatedExpression -> transpileAnnotated(e, context)
