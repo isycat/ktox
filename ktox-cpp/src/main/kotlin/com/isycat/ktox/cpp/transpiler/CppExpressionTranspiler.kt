@@ -2312,12 +2312,10 @@ class CppExpressionTranspiler(
                 e.valueArguments
                     .filter { it.getArgumentExpression() !is KtLambdaExpression }
                     .mapNotNull { it.getArgumentExpression() }
-            val inferredType =
-                when {
-                    nonLambdaArgExprs.isEmpty() -> ""
-                    nonLambdaArgExprs.all { it is KtStringTemplateExpression } -> "<std::string>"
-                    else -> ""
-                }
+            // No element and no type argument: the declared type this initializes names the element type, and an
+            // empty `ktox::List{}` deduces none. The Set and Map factories answer `{}` the same way.
+            if (nonLambdaArgExprs.isEmpty()) return "{}"
+            val inferredType = if (nonLambdaArgExprs.all { it is KtStringTemplateExpression }) "<std::string>" else ""
             return "ktox::List$inferredType{$args}"
         }
         if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
