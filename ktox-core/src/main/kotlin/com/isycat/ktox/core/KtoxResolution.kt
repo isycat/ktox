@@ -211,11 +211,19 @@ class KtoxResolution(
         fun walk(current: KtClassOrObject): Boolean {
             if (!seen.add(current.name ?: return false)) return false
             if (current is KtClass && current.isData()) return true
+            // Only the OVERRIDE of `Any.equals(other: Any?)` is the equality `==` calls. A member such as
+            // `fun equals(other: Word)` is an overload that only an explicit `a.equals(b)` reaches; counting it
+            // made `==`, `!=` and every collection membership test answer through it where Kotlin compares
+            // identity. `override` with one parameter can only be that signature: any other overrides nothing.
             val declaresEquals =
                 current.body
                     ?.declarations
                     ?.filterIsInstance<KtNamedFunction>()
-                    ?.any { it.name == KotlinInfix.EQUALS } == true
+                    ?.any {
+                        it.name == KotlinInfix.EQUALS &&
+                            it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) &&
+                            it.valueParameters.size == 1
+                    } == true
             if (declaresEquals) return true
             return current.superTypeListEntries.any { entry ->
                 val superName =
