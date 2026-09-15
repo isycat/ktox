@@ -455,6 +455,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredMemberEmission")
 
         /**
+         * Stamped on a top-level SOURCE extension function: the whole free name its call sites are rewritten to
+         * ([KtoxResolution.extensionFreeNameOf]: receiver prefix, `@NativeName` or source name, overload suffix), so a
+         * declaration emitter names the declaration exactly as its calls name it. Absent for an external binding, whose
+         * call is the engine's member, and for a receiver core builds no prefix for (a primitive's is each language's own).
+         */
+        val EXTENSION_FREE_NAME: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.extensionFreeName")
+
+        /**
          * Stamped on every MEMBER function in the same pre-pass: whether it is one of `Any`'s
          * members by the frontend's overridden chain ([KtoxAnalysis.overridesAnyMember]) — the
          * members no interface default materializes and no `by` clause forwards. Read through
@@ -4105,6 +4114,13 @@ class KtoxLoweringPass(
     private fun stampMemberEmissions(file: KtFile) {
         KtoxTiming.count("lower.stampMemberEmissions") {
             for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
+                // A top-level source extension's calls are rewritten to its free name ([EXTENSION_FREE_NAME]); the
+                // declaration carries the same name, so an emitter that names declarations itself cannot name another.
+                if (function.parent is KtFile && function.receiverTypeReference != null && !function.isExternalBinding()) {
+                    resolution.extensionFreeNameOf(function, sourceClassResolver)?.let {
+                        function.putUserData(EXTENSION_FREE_NAME, it)
+                    }
+                }
                 if (function.parent !is org.jetbrains.kotlin.psi.KtClassBody) continue
                 function.putUserData(OVERRIDES_ANY_MEMBER, KtoxAnalysis.overridesAnyMember(function))
                 val emission = KtoxAnalysis.memberEmission(function) ?: continue

@@ -412,8 +412,9 @@ class TranspilerInfixPropertiesAndInheritanceTest {
         )
         assertContains(cpp, "int32_t Slot_doubled(std::shared_ptr<Slot> self) {")
         assertContains(cpp, "Slot_doubled(s)")
-        // The extension FUNCTION control: already the free face, pinned so the fix cannot regress it.
-        assertContains(cpp, "std::string describe(std::shared_ptr<Slot> self, std::string prefix)")
-        assertContains(cpp, "describe(s, \"p\")")
+        // The extension FUNCTION control: its declaration and its call share the free name. This used to pin the
+        // declaration as `describe` beside a `Slot_describe(s, "p")` call, which named an undeclared function.
+        assertContains(cpp, "std::string Slot_describe(std::shared_ptr<Slot> self, std::string prefix)")
+        assertContains(cpp, "Slot_describe(s, \"p\")")
     }
 }

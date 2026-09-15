@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.TranspilerContext
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -22,7 +23,10 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val writer = context.writer as? CppWriter ?: return
         val expr = context.expressionTranspiler
 
-        // The function name is resolved by core (passed via the name parameter).
+        // The function name is resolved by core (passed via the name parameter). An extension's receiver prefix is the
+        // emitter's to add, and core stamped the whole free name its call sites are rewritten to (`Box_bump`) on the
+        // declaration, overload suffix included. An extension core stamped no name on (an external binding, or a
+        // receiver core builds no prefix for, such as a primitive) keeps the name it was given, which its calls use too.
         // Kotlin's `operator fun invoke(...)` maps to C++ `operator()` (must be a member function).
         val resolvedName =
             if (name == "invoke" &&
@@ -30,7 +34,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             ) {
                 "operator()"
             } else {
-                name
+                element.getUserData(KtoxLoweringPass.EXTENSION_FREE_NAME) ?: name
             }
         val receiverTypeRef = element.receiverTypeReference
         val params =
