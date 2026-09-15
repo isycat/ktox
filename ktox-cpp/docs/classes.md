@@ -57,7 +57,9 @@ A Kotlin list is a reference too. `List`, `MutableList`, `ArrayList` and `Array`
 list shares it, so a list a function fills is the caller's list. As with `std::shared_ptr`, a
 `const` handle still lets the list change, which is Kotlin's `val` holding a mutable list. `==`
 compares the elements with Kotlin's equality, and an operation that answers a new list (`plus`,
-`sorted`, `toMutableList`, …) builds a new one.
+`sorted`, `toMutableList`, …) builds a new one. A set is a reference the same way: `Set`,
+`MutableSet`, `HashSet` and `LinkedHashSet` emit as `ktox::LinkedSet<T>`, whose copies share one
+set.
 
 ### Classes
 

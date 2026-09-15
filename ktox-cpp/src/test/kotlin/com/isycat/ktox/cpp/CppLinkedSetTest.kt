@@ -55,7 +55,7 @@ class CppLinkedSetTest {
         CppExecutionHarness.assertProbe(
             """
             fun probe(): String {
-                var s = mutableSetOf<Int>()
+                val s = mutableSetOf<Int>()
                 val firstAdd = s.add(5)
                 val secondAdd = s.add(5)
                 s.add(6)

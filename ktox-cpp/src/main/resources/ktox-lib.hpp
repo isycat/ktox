@@ -350,6 +350,10 @@ private:
 //
 // push_back is add under the name the container helpers append with (filter, plus, minus), so what they
 // build from a set stays a set.
+//
+// A LinkedSet is a reference, as List is: every copy, and every move, shares the one set, so a set a function fills
+// is the caller's set, and the members that change it are const members. Its elements stay read-only in place:
+// reassigning one could make two of them equal.
 // ---------------------------------------------------------------------------
 template<typename T>
 class LinkedSet {
@@ -365,32 +369,40 @@ public:
         for (const auto& element : elements) push_back(element);
     }
 
-    template<typename It>
+    template<std::input_iterator It>
     LinkedSet(It first, It last) {
         for (; first != last; ++first) push_back(*first);
     }
 
+    LinkedSet(const LinkedSet&) = default;
+    LinkedSet(LinkedSet&& other) noexcept : items_(other.items_) {}
+    LinkedSet& operator=(const LinkedSet&) = default;
+    LinkedSet& operator=(LinkedSet&& other) noexcept {
+        items_ = other.items_;
+        return *this;
+    }
+
     // Kotlin's add: false, and no change, when an equal element is already there.
-    bool add(const T& element) { return push_back(element); }
+    bool add(const T& element) const { return push_back(element); }
 
     // Kotlin's addAll: true when any element was new.
     template<typename C>
-    bool addAll(const C& elements) {
+    bool addAll(const C& elements) const {
         bool changed = false;
         for (const auto& element : elements) changed = push_back(element) || changed;
         return changed;
     }
 
-    bool push_back(const T& element) {
+    bool push_back(const T& element) const {
         if (contains(element)) return false;
-        items_.push_back(element);
+        items_->push_back(element);
         return true;
     }
 
-    bool remove(const T& element) {
-        for (auto it = items_.begin(); it != items_.end(); ++it) {
+    bool remove(const T& element) const {
+        for (auto it = items_->begin(); it != items_->end(); ++it) {
             if (eq(*it, element)) {
-                items_.erase(it);
+                items_->erase(it);
                 return true;
             }
         }
@@ -398,19 +410,19 @@ public:
     }
 
     bool contains(const T& element) const {
-        for (const auto& item : items_) {
+        for (const auto& item : *items_) {
             if (eq(item, element)) return true;
         }
         return false;
     }
 
-    size_type size() const { return items_.size(); }
-    bool empty() const { return items_.empty(); }
-    void clear() { items_.clear(); }
-    const_iterator begin() const { return items_.begin(); }
-    const_iterator end() const { return items_.end(); }
-    const T& front() const { return items_.front(); }
-    const T& back() const { return items_.back(); }
+    size_type size() const { return items_->size(); }
+    bool empty() const { return items_->empty(); }
+    void clear() const { items_->clear(); }
+    const_iterator begin() const { return items_->cbegin(); }
+    const_iterator end() const { return items_->cend(); }
+    const T& front() const { return items_->front(); }
+    const T& back() const { return items_->back(); }
 
     // Kotlin's Set equality: the same elements, in any order.
     friend bool operator==(const LinkedSet& a, const LinkedSet& b) {
@@ -422,7 +434,8 @@ public:
     }
 
 private:
-    std::vector<T> items_;
+    // Every constructor but a copy or a move starts a new, empty set.
+    std::shared_ptr<std::vector<T>> items_ = std::make_shared<std::vector<T>>();
 };
 
 template<typename It>
