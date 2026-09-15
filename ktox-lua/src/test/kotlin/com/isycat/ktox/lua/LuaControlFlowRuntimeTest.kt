@@ -4,6 +4,7 @@ import org.luaj.vm2.lib.jse.JsePlatform
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 
 /**
@@ -14,10 +15,11 @@ import kotlin.test.assertEquals
 class LuaControlFlowRuntimeTest {
     private val tempDir: File = Files.createTempDirectory("ktox-lua-control-flow").toFile()
 
+    /** Runs [source]'s `probe()` under LuaJ, asserts it answers [expected], and answers the emitted Lua. */
     private fun assertProbe(
         source: String,
         expected: String,
-    ) {
+    ): String {
         val transpiler = KotlinToLuaTranspiler()
         val lua =
             try {
@@ -39,6 +41,7 @@ class LuaControlFlowRuntimeTest {
                 globals.load("return tostring(probe())", "probe.lua").call().tojstring()
             }.getOrElse { "!! ${it.message}" }
         assertEquals(expected, actual, "probe() under LuaJ:\n$lua")
+        return lua
     }
 
     @Test
@@ -527,6 +530,49 @@ class LuaControlFlowRuntimeTest {
             """,
             "122|0|7:-1|ff|v=x",
         )
+    }
+
+    @Test
+    fun `a break or return that Lua finds statements after still ends its block`() {
+        // LuaJIT, like Lua 5.1, requires `break` and `return` to END their block. LuaJ lets a break stand anywhere,
+        // so only the emitted text shows it: a break ahead of a continuing loop's label, or ahead of unreachable
+        // statements, was written bare. A return ahead of unreachable statements did not load at all.
+        val lua =
+            assertProbe(
+                """
+                fun firstEven(xs: List<Int>): Int {
+                    var found = -1
+                    for (x in xs) {
+                        if (x % 2 != 0) continue
+                        found = x
+                        break
+                    }
+                    return found
+                }
+
+                fun upTo(xs: List<Int>, stop: Int): Int {
+                    var sum = 0
+                    for (x in xs) {
+                        if (x == stop) {
+                            break
+                            sum += 100
+                        }
+                        sum += x
+                    }
+                    return sum
+                }
+
+                fun early(): Int {
+                    return 7
+                    println("unreachable")
+                }
+
+                fun probe(): String = "${'$'}{firstEven(listOf(1, 3, 4, 6))}|${'$'}{upTo(listOf(1, 2, 3), 3)}|${'$'}{early()}"
+                """,
+                "4|3|7",
+            )
+        assertEquals(2, Regex("do break end").findAll(lua).count(), "each break ends a block of its own:\n$lua")
+        assertContains(lua, "do return 7 end")
     }
 }
 

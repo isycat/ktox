@@ -123,14 +123,14 @@ fun KtLoopExpression.bodyContinuesThisLoop(): Boolean {
 }
 
 /**
- * Whether this `return` is a DIRECT statement of the body of a loop that also `continue`s — the one
- * position where a language emulating `continue` with a trailing marker emits that marker BEHIND the
- * return (KTOX-ISSUES #211, fatal where `return` must END its block).
+ * Whether this `return` or `break` is a DIRECT statement of the body of a loop that also `continue`s — the
+ * one position where a language emulating `continue` with a trailing marker emits that marker BEHIND the
+ * jump (KTOX-ISSUES #211, fatal where the jump must END its block).
  *
- * A return nested any deeper — an `if`/`when` branch, a `try` body, a lambda — closes its own block
+ * A jump nested any deeper — an `if`/`when` branch, a `try` body, a lambda — closes its own block
  * before the marker and is unaffected.
  */
-fun KtReturnExpression.isDirectStatementOfContinuingLoop(): Boolean {
+fun org.jetbrains.kotlin.psi.KtExpressionWithLabel.isDirectStatementOfContinuingLoop(): Boolean {
     val block = parent as? KtBlockExpression ?: return false
     // A loop body hangs off a container node, so the loop is not the block's direct parent — the
     // identity check against `body` is what proves this block IS the body.

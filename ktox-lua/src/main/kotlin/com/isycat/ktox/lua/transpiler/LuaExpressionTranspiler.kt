@@ -2195,11 +2195,24 @@ class LuaExpressionTranspiler(
         (if (jump is KtBreakExpression) "break" else "continue") +
             (jump.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)?.toString() ?: "")
 
+    /**
+     * Whether Lua finds a statement after [jump] in its block, where a `return` or a `break` must END the block: a
+     * later statement of the jump's own block, or the labels a loop that also continues writes after its body.
+     */
+    private fun isFollowedInItsBlock(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): Boolean =
+        jump.isDirectStatementOfContinuingLoop() ||
+            (jump.parent as? KtBlockExpression)?.statements?.lastOrNull().let { it != null && it !== jump }
+
     /** The plain statement for a loop jump, where no closure stands between it and its loop. */
     private fun loopJumpStatement(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): String {
         val outer = jump.getUserData(KtoxLoweringPass.OUTER_LOOP_JUMP)
         return if (jump is KtBreakExpression) {
-            if (outer != null) "goto __ktox_break$outer" else "break"
+            when {
+                outer != null -> "goto __ktox_break$outer"
+                // LuaJIT holds `break` to ending its block, as Lua 5.1 does; LuaJ, which the load check runs, does not.
+                isFollowedInItsBlock(jump) -> "do break end"
+                else -> "break"
+            }
         } else {
             if (outer != null) "goto __ktox_continue$outer" else "goto continue"
         }
@@ -2971,9 +2984,9 @@ class LuaExpressionTranspiler(
         // Lua requires `return` to be the LAST statement of its block, and a loop that also
         // `continue`s carries a `::continue::` label written AFTER its body — so an early return
         // there emitted `return` with the label behind it, and the whole FILE failed to load
-        // (KTOX-ISSUES #211). `do return end` is a plain statement, legal anywhere in a block,
-        // and is the standard lua idiom for exactly this.
-        val wrapInDo = e.isDirectStatementOfContinuingLoop()
+        // (KTOX-ISSUES #211); so did a return ahead of unreachable statements. `do return end` is a
+        // plain statement, legal anywhere in a block, and is the standard lua idiom for exactly this.
+        val wrapInDo = isFollowedInItsBlock(e)
 
         fun render(payload: String?): String {
             val statement =
