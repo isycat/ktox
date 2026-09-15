@@ -1,5 +1,6 @@
 package com.isycat.ktox.cpp.gradle
 
+import com.isycat.ktox.cpp.toolchain.ZigToolchain
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.Internal
@@ -20,7 +21,8 @@ abstract class RunCppTask : DefaultTask() {
                 logger.warn("No C++ binary directory configured — skipping runCpp.")
                 return
             }
-        val binary = binaryDir.resolve("program")
+        // compileCpp links `program.exe` on Windows, and looking for a bare `program` there never found it.
+        val binary = ZigToolchain.programFile(binaryDir, "program")
         if (!binary.exists()) {
             logger.warn(
                 "Compiled binary not found at ${binary.absolutePath}. " +

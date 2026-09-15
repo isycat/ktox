@@ -1,185 +1,99 @@
 package com.isycat.ktox.cpp
 
+import com.isycat.ktox.cpp.toolchain.ZigToolchain
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 /**
- * Syntax-checks emitted `.hpp` with the system C++ compiler (parse + semantic analysis, no
- * codegen, no linking). Every emitted header is self-describing (it includes `ktox-lib.hpp` and
- * its cross-file dependencies relative to the output root), so a per-file check with the output
- * root on the include path is complete.
- *
- * ktox bundles no C++ compiler, so everything is best-effort: with no toolchain at all the check
- * reports unavailable — mirroring [com.isycat.ktox.js.JsOutputChecker]'s node-optional pattern.
- * This is the single source of truth for toolchain discovery, shared by the compile task and the
- * test-side execution harness. Discovery order: `g++`, `clang++`, `cl` on PATH, then — Windows
- * only — vswhere → vcvars64; probing only g++/clang++ made MSVC-only machines silently skip BOTH
- * checkCppOutput and compileCpp, a green build whose C++ gate never ran.
+ * Compiles and checks emitted C++ with the compiler Gradle supplies: `zig c++`, from the Zig release [ZigToolchain]
+ * resolves and unpacks. Every emitted header is self-describing (it includes `ktox-lib.hpp` and its cross-file
+ * dependencies relative to the output root), so a per-file check with the output root on the include path is complete.
+ * The checkCppOutput and compileCpp tasks and the test-side execution harness all compile through [Toolchain].
  */
 object CppOutputChecker {
-    private val isWindows = System.getProperty("os.name").startsWith("Windows")
-
     /**
-     * One resolved compiler. [environment] replaces the process env when non-empty (MSVC's
-     * vcvars); the vcvars route resolves it ONCE per JVM (a temp `.bat` calling vcvars64 then
-     * `set`) so every invocation skips the multi-second vcvars startup.
+     * The compiler in the Zig release unpacked at [toolchainDir]. It builds what a target needs once (libc++,
+     * compiler_rt, the C runtime) into [cacheDir], so the first compile takes longer than the rest.
      */
-    class Toolchain internal constructor(
-        val label: String,
-        val isMsvc: Boolean,
-        private val binary: String,
-        private val environment: Map<String, String>,
+    class Toolchain(
+        toolchainDir: File,
+        private val cacheDir: File,
     ) {
-        /** The parse-only check: gcc-style `-fsyntax-only -x c++`, MSVC `/Zs /TP`. */
-        fun syntaxCheckCommand(
+        /** The `zig` driver; `zig c++` takes clang's command line. */
+        val driver: File = ZigToolchain.executable(toolchainDir)
+
+        val label: String = "zig c++ (${toolchainDir.name})"
+
+        init {
+            check(driver.isFile) { "ktox: no Zig compiler at $driver; the ${ZigToolchain.UNPACK_TASK} task supplies it" }
+        }
+
+        /**
+         * Compiles the header [file] on its own into the throwaway [objectFile]. Zig's driver cannot run clang's
+         * `-fsyntax-only`: it looks for the object clang never wrote and fails with FileNotFound on valid input. A
+         * compile to an object is the same parse and semantic analysis, plus code generation, which only adds errors.
+         */
+        fun checkCommand(
             file: File,
             includeRoot: File,
             standard: String,
+            objectFile: File,
         ): List<String> =
-            if (isMsvc) {
-                listOf(
-                    binary, "/nologo", "/Zs", "/EHsc", "/std:$standard", "/permissive-",
-                    "/I", includeRoot.absolutePath, "/TP", file.absolutePath,
-                )
-            } else {
-                listOf(
-                    binary, "-fsyntax-only", "-x", "c++", "-std=$standard",
-                    "-I", includeRoot.absolutePath, file.absolutePath,
-                )
-            }
+            listOf(
+                driver.absolutePath, "c++", "-c", "-x", "c++", "-std=$standard",
+                "-I", includeRoot.absolutePath, file.absolutePath, "-o", objectFile.absolutePath,
+            )
 
-        /**
-         * The compile-to-binary command. `/permissive-` keeps MSVC close to the GCC semantics the
-         * other arms use; `/Fo` drops the `.obj` beside the binary instead of the working
-         * directory. MSVC appends `.exe` to a bare `/Fe:` name itself.
-         */
+        /** Compiles and links [mainCpp] into [exe]. */
         fun compileCommand(
             mainCpp: File,
             includeRoot: File,
             exe: File,
             standard: String,
         ): List<String> =
-            if (isMsvc) {
-                listOf(
-                    binary, "/nologo", "/EHsc", "/std:$standard", "/permissive-",
-                    "/I", includeRoot.absolutePath,
-                    mainCpp.absolutePath,
-                    "/Fe:${exe.absolutePath}",
-                    "/Fo${exe.parentFile.absolutePath}\\",
-                )
-            } else {
-                listOf(
-                    binary, "-std=$standard", "-I", includeRoot.absolutePath,
-                    mainCpp.absolutePath, "-o", exe.absolutePath,
-                )
-            }
+            listOf(
+                driver.absolutePath, "c++", "-std=$standard", "-I", includeRoot.absolutePath,
+                mainCpp.absolutePath, "-o", exe.absolutePath,
+            )
 
-        /** Runs [command] under this toolchain's environment; answers (exit code, merged output). */
+        /** Runs [command] with the compiler's cache; answers (exit code, merged output). A run past [timeoutSeconds] is ended. */
         fun run(
             command: List<String>,
             workingDir: File?,
             timeoutSeconds: Long,
-        ): Pair<Int, String> = runProcess(command, environment, workingDir, timeoutSeconds)
+        ): Pair<Int, String> =
+            runProcess(
+                command,
+                mapOf("ZIG_GLOBAL_CACHE_DIR" to cacheDir.absolutePath, "ZIG_LOCAL_CACHE_DIR" to cacheDir.absolutePath),
+                workingDir,
+                timeoutSeconds,
+            )
     }
 
-    /** Probed once per JVM — the PATH does not change mid-build. Null when no toolchain exists. */
-    val toolchain: Toolchain? by lazy {
-        listOf("g++", "clang++")
-            .firstOrNull { probes(listOf(it, "--version"), emptyMap()) }
-            ?.let { return@lazy Toolchain(it, isMsvc = false, binary = it, environment = emptyMap()) }
-        if (probes(listOf("cl"), emptyMap())) {
-            return@lazy Toolchain("cl (MSVC)", isMsvc = true, binary = "cl", environment = emptyMap())
-        }
-        if (isWindows) msvcViaVswhere() else null
-    }
-
-    /**
-     * The first error line for [file] (checked against [includeRoot] with [standard]), or null
-     * when it parses clean — or when no compiler is available.
-     */
+    /** The first error line for [file] (checked against [includeRoot] with [standard]), or null when it compiles clean. */
     fun checkFile(
+        toolchain: Toolchain,
         file: File,
         includeRoot: File,
         standard: String,
     ): String? {
-        val tc = toolchain ?: return null
-        val (code, output) = tc.run(tc.syntaxCheckCommand(file, includeRoot, standard), null, timeoutSeconds = 60)
+        val scratch = Files.createTempDirectory("ktox-cpp-check").toFile()
+        val (code, output) =
+            try {
+                val objectFile = File(scratch, file.nameWithoutExtension + ".o")
+                toolchain.run(toolchain.checkCommand(file, includeRoot, standard, objectFile), null, timeoutSeconds = 600)
+            } finally {
+                scratch.deleteRecursively()
+            }
         if (code == 0) return null
-        // Both dialects say "error" (gcc `error:`, MSVC `error C1234:`); MSVC also echoes the
-        // bare file name first, which carries nothing.
-        return output
-            .lineSequence()
-            .firstOrNull { it.contains("error") }
-            ?: output.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+        // clang writes `path:line:col: error: message`; a bare "error" also matches header names such as
+        // `filesystem_error.h` in the include notes printed ahead of it.
+        val lines = output.lineSequence()
+        return lines.firstOrNull { ": error:" in it }
+            ?: lines.firstOrNull { "error:" in it }
+            ?: lines.firstOrNull { it.isNotBlank() }.orEmpty()
     }
-
-    private fun msvcViaVswhere(): Toolchain? {
-        val programFilesX86 = System.getenv("ProgramFiles(x86)") ?: return null
-        val vswhere = File(programFilesX86, "Microsoft Visual Studio/Installer/vswhere.exe")
-        if (!vswhere.isFile) return null
-        val (code, out) =
-            runProcess(
-                listOf(
-                    vswhere.absolutePath, "-latest", "-products", "*",
-                    "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-                    "-property", "installationPath",
-                ),
-                emptyMap(),
-                null,
-                timeoutSeconds = 60,
-            )
-        if (code != 0) return null
-        val install = out.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
-        val vcvars = File(install, "VC/Auxiliary/Build/vcvars64.bat")
-        if (!vcvars.isFile) return null
-        val environment = captureVcvarsEnvironment(vcvars) ?: return null
-        // The absolute path matters twice over: Windows resolves a bare `cl` against the PARENT
-        // process's PATH (the captured environment only reaches the child), and vcvars64 itself
-        // may grumble on stderr (a broken vswhere on ITS OWN PATH) while still configuring cl
-        // correctly — so trust a direct probe of the resolved binary, not vcvars' chatter.
-        val clExe = findOnCapturedPath(environment, "cl.exe") ?: return null
-        if (!probes(listOf(clExe), environment)) return null
-        return Toolchain("cl (MSVC via vswhere)", isMsvc = true, binary = clExe, environment = environment)
-    }
-
-    private fun findOnCapturedPath(
-        environment: Map<String, String>,
-        binary: String,
-    ): String? =
-        environment.entries
-            .firstOrNull { it.key.equals("PATH", ignoreCase = true) }
-            ?.value
-            ?.splitToSequence(';')
-            ?.filter { it.isNotBlank() }
-            ?.map { File(it.trim(), binary) }
-            ?.firstOrNull { it.isFile }
-            ?.absolutePath
-
-    /** A temp `.bat` (call vcvars64, then `set`) sidesteps cmd's nested-quote parsing. */
-    private fun captureVcvarsEnvironment(vcvars: File): Map<String, String>? {
-        val bat = Files.createTempFile("ktox-vcvars", ".bat").toFile()
-        return try {
-            bat.writeText("@echo off\r\ncall \"${vcvars.absolutePath}\" >nul 2>&1\r\nset\r\n")
-            val (code, out) = runProcess(listOf("cmd", "/c", bat.absolutePath), emptyMap(), null, timeoutSeconds = 120)
-            if (code != 0) return null
-            val environment =
-                out
-                    .lineSequence()
-                    .mapNotNull { line ->
-                        val eq = line.indexOf('=')
-                        if (eq > 0) line.substring(0, eq) to line.substring(eq + 1).trimEnd() else null
-                    }.toMap()
-            environment.takeIf { env -> env.keys.any { it.equals("INCLUDE", ignoreCase = true) } }
-        } finally {
-            bat.delete()
-        }
-    }
-
-    private fun probes(
-        command: List<String>,
-        environment: Map<String, String>,
-    ): Boolean = runCatching { runProcess(command, environment, null, timeoutSeconds = 30).first == 0 }.getOrDefault(false)
 
     private fun runProcess(
         command: List<String>,
@@ -189,16 +103,20 @@ object CppOutputChecker {
     ): Pair<Int, String> {
         val builder = ProcessBuilder(command).redirectErrorStream(true)
         workingDir?.let { builder.directory(it) }
-        if (environment.isNotEmpty()) {
-            builder.environment().clear()
-            builder.environment().putAll(environment)
-        }
+        builder.environment().putAll(environment)
         val process = builder.start()
-        val output = process.inputStream.bufferedReader().readText()
-        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            return -1 to "${command.first()} timed out after ${timeoutSeconds}s:\n$output"
-        }
-        return process.exitValue() to output
+        val output = StringBuilder()
+        // Read on its own thread: the timeout has to fire even while the process holds its output open.
+        val reader =
+            Thread { process.inputStream.bufferedReader().use { output.append(it.readText()) } }
+                .apply {
+                    isDaemon = true
+                    start()
+                }
+        val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+        if (!finished) process.destroyForcibly()
+        reader.join(5_000)
+        if (!finished) return -1 to "${command.first()} timed out after ${timeoutSeconds}s:\n$output"
+        return process.exitValue() to output.toString()
     }
 }

@@ -1,25 +1,28 @@
 package com.isycat.ktox.cpp
 
-import org.junit.Assume.assumeTrue
+import com.isycat.ktox.cpp.toolchain.ZigToolchain
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertEquals
 
 /**
- * Compile-and-run contract harness for emitted C++ — this backend's twin of the luaj and node
+ * Compile-and-run contract harness for emitted C++ — this backend's twin of the LuaJ and V8
  * runtime suites. Golden tests pin what the emitter WRITES; only executing the output pins what
  * it MEANS, and the lazy-memo defects this harness was built for answered wrong values with
  * exit 0.
  *
- * Toolchain discovery is [CppOutputChecker.toolchain] — the same g++ → clang++ → cl → vswhere
- * chain the checkCppOutput and compileCpp tasks use, so the harness exercises exactly the
- * toolchain a consumer's build would. No toolchain at all skips the suite via [assumeTrue] — the
- * same accepted blind spot as the node/luaj harnesses.
+ * The compiler is the Zig release Gradle supplies the test JVM (gradle/ktox-zig.gradle.kts), the
+ * same `zig c++` the checkCppOutput and compileCpp tasks run. A test JVM without it fails; the
+ * suite never skips.
  */
 object CppExecutionHarness {
-    private val isWindows = System.getProperty("os.name").startsWith("Windows")
+    val toolchain: CppOutputChecker.Toolchain by lazy {
+        CppOutputChecker.Toolchain(File(requiredProperty("ktox.zig.dir")), File(requiredProperty("ktox.zig.cache")))
+    }
 
-    val toolchain: CppOutputChecker.Toolchain? get() = CppOutputChecker.toolchain
+    /** A system property gradle/ktox-zig.gradle.kts sets on the test JVM. */
+    fun requiredProperty(name: String): String =
+        checkNotNull(System.getProperty(name)) { "ktox: the test JVM has no `$name`; gradle/ktox-zig.gradle.kts supplies it" }
 
     /**
      * Transpiles [source], compiles it against ktox-lib.hpp, runs it, and asserts that
@@ -31,8 +34,6 @@ object CppExecutionHarness {
         expected: String,
     ) {
         val tc = toolchain
-        assumeTrue("no C++ toolchain (g++/clang++/cl/vswhere) — skipping the C++ runtime contract", tc != null)
-        checkNotNull(tc)
         val dir = Files.createTempDirectory("ktox-cpp-exec").toFile()
         try {
             val transpiler = KotlinToCppTranspiler()
@@ -60,13 +61,14 @@ object CppExecutionHarness {
                         """.trimMargin(),
                     )
                 }
-            val exe = File(dir, if (isWindows) "probe.exe" else "probe")
+            val exe = ZigToolchain.programFile(dir, "probe")
+            // The first compile under a fresh cache builds libc++ and the C runtime for the target.
             val (compileCode, compileLog) =
-                tc.run(tc.compileCommand(mainCpp, dir, exe, "c++20"), dir, timeoutSeconds = 300)
+                tc.run(tc.compileCommand(mainCpp, dir, exe, "c++20"), dir, timeoutSeconds = 900)
             assertEquals(0, compileCode, "C++ compile failed (${tc.label}):\n$compileLog\n--- Snippet.hpp ---\n$cpp")
             val (runCode, runOut) = tc.run(listOf(exe.absolutePath), dir, timeoutSeconds = 60)
             // Expected-correct output only, never a specific wrong value: the defects this suite
-            // pins dereference an empty std::optional, and what THAT answers is the CRT's whim.
+            // pins dereference an empty std::optional, and what THAT answers is the runtime's whim.
             assertEquals(expected, runOut.trim(), "probe() under ${tc.label} (exit $runCode):\n--- Snippet.hpp ---\n$cpp")
             assertEquals(0, runCode, "probe() exited non-zero under ${tc.label}:\n$runOut")
         } finally {

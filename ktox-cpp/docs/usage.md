@@ -62,7 +62,24 @@ The plugin adds several tasks to your Gradle project:
 | Task | Description | Group |
 | :--- | :--- | :--- |
 | `transpileKotlinToCpp` | Transpiles Kotlin sources to C++ headers. Wired into `assemble`. | `build` |
-| `checkCppOutput` | Syntax-checks every emitted `.hpp` with `-fsyntax-only` (skips when no `g++`/`clang++` is on the PATH). Wired into `check`. | `verification` |
+| `checkCppOutput` | Syntax-checks every emitted `.hpp` with `zig c++ -fsyntax-only`. Wired into `check`. | `verification` |
+| `compileCpp` | Compiles and links the output into a program when `mainFunction` is set. | `build` |
+| `ktoxUnpackZig` | Unpacks the Zig release the two tasks above compile with. | |
+
+### The C++ compiler
+
+The C++ tasks never use a compiler installed on the machine. Gradle resolves Zig's official release archive
+(`https://ziglang.org/download/`, 0.16.0 by default) like any other dependency, checks it against its published
+SHA-256 and unpacks it; `zig c++` is a self-contained clang with its own libc++, so the checks answer the same on
+Windows, Linux and macOS. What the compiler builds once per target is cached under the Gradle user home. To use another
+release, set both its version and the SHA-256 `index.json` publishes for your platform's archive:
+
+```kotlin
+ktoxZig {
+    version = "0.16.0"
+    sha256 = "…"
+}
+```
 
 ## Runtime Support
 

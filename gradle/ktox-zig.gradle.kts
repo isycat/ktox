@@ -1,0 +1,168 @@
+// The compiler ktox's C++ tests compile and run emitted C++ with: the Zig Software Foundation's official release at the
+// version com.isycat.ktox.cpp.toolchain.ZigToolchain pins, resolved by Gradle like any dependency (downloaded once,
+// cached), checked against its published SHA-256 and unpacked for the test JVM, which finds it through `ktox.zig.dir`.
+// Nothing is taken from the machine. The test JVM also gets the version and checksum pinned here, and ZigToolchainTest
+// fails when they drift from ZigToolchain's.
+//
+// Applied by ktox-cpp: `apply(from = rootProject.file("gradle/ktox-zig.gradle.kts"))`.
+
+import org.gradle.api.file.RelativePath
+import org.tukaani.xz.XZInputStream
+import java.security.MessageDigest
+import javax.inject.Inject
+
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        // Linux and macOS releases are xz-compressed tarballs, which Gradle's archive support does not decompress.
+        classpath("org.tukaani:xz:1.10")
+    }
+}
+
+val ktoxZigVersion = "0.16.0"
+
+val ktoxZigPlatform: String =
+    System.getProperty("os.name").lowercase().let { os ->
+        val cpu =
+            when (val arch = System.getProperty("os.arch").lowercase()) {
+                "amd64", "x86_64" -> "x86_64"
+                "aarch64", "arm64" -> "aarch64"
+                else -> throw GradleException("Zig publishes no release for the $arch processor this build runs on")
+            }
+        when {
+            os.startsWith("windows") -> "$cpu-windows"
+            os.startsWith("mac") -> "$cpu-macos"
+            os.startsWith("linux") -> "$cpu-linux"
+            else -> throw GradleException("Zig publishes no release for $os, which this build runs on")
+        }
+    }
+
+// Each archive's SHA-256, as https://ziglang.org/download/index.json publishes them.
+val ktoxZigSha256: String =
+    mapOf(
+        "x86_64-windows" to "68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e",
+        "aarch64-windows" to "aee38316ee4111717900f45dd3130145c39289e105541d737eb8c5ed653c78ef",
+        "x86_64-linux" to "70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00",
+        "aarch64-linux" to "ea4b09bfb22ec6f6c6ceac57ab63efb6b46e17ab08d21f69f3a48b38e1534f17",
+        "x86_64-macos" to "0387557ed1877bc6a2e1802c8391953baddba76081876301c522f52977b52ba7",
+        "aarch64-macos" to "b23d70deaa879b5c2d486ed3316f7eaa53e84acf6fc9cc747de152450d401489",
+    ).getValue(ktoxZigPlatform)
+
+val ktoxZigArchiveExtension = if (ktoxZigPlatform.endsWith("-windows")) "zip" else "tar.xz"
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            ivy("https://ziglang.org/download/") {
+                name = "ktoxZigReleases"
+                patternLayout { artifact("[revision]/zig-[classifier]-[revision].[ext]") }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeGroup("org.ziglang") }
+    }
+}
+
+val ktoxZigReleases: Configuration =
+    configurations.create("ktoxZig") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
+
+dependencies.add(ktoxZigReleases.name, "org.ziglang:zig:$ktoxZigVersion:$ktoxZigPlatform@$ktoxZigArchiveExtension")
+
+val ktoxZigDir: Provider<Directory> = layout.buildDirectory.dir("ktox/zig/$ktoxZigVersion-$ktoxZigPlatform")
+
+// What the compiler builds once per target (libc++, compiler_rt), shared by every build under this Gradle user home.
+val ktoxZigCache: File = gradle.gradleUserHomeDir.resolve("caches/ktox/zig/$ktoxZigVersion-$ktoxZigPlatform")
+
+/** Checks the resolved archive's SHA-256, then unpacks the release without its top-level directory. */
+abstract class UnpackKtoxZig : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val archive: ConfigurableFileCollection
+
+    @get:Input
+    abstract val sha256: Property<String>
+
+    // Internal: a release is thousands of files, which Gradle would fingerprint on every build. The marker stands for them.
+    @get:Internal
+    abstract val toolchainDirectory: DirectoryProperty
+
+    @get:OutputFile
+    abstract val marker: RegularFileProperty
+
+    @get:Inject
+    abstract val archives: ArchiveOperations
+
+    @get:Inject
+    abstract val fileSystem: FileSystemOperations
+
+    @TaskAction
+    fun unpack() {
+        val file = archive.singleFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(1 shl 16)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        if (actual != sha256.get()) {
+            throw GradleException("the Zig archive ${file.name} has SHA-256 $actual, not the published ${sha256.get()}, so it is not unpacked")
+        }
+        val target = toolchainDirectory.get().asFile
+        val tarball =
+            if (file.name.endsWith(".zip")) {
+                null
+            } else {
+                File(temporaryDir, file.name.removeSuffix(".xz")).also { tar ->
+                    XZInputStream(file.inputStream().buffered()).use { input -> tar.outputStream().buffered().use { input.copyTo(it) } }
+                }
+            }
+        try {
+            fileSystem.sync {
+                from(if (tarball == null) archives.zipTree(file) else archives.tarTree(tarball)) {
+                    eachFile {
+                        val segments = relativePath.segments
+                        if (segments.size < 2) {
+                            exclude()
+                        } else {
+                            relativePath = RelativePath(relativePath.isFile, *segments.copyOfRange(1, segments.size))
+                        }
+                    }
+                    includeEmptyDirs = false
+                }
+                into(target)
+            }
+        } finally {
+            tarball?.delete()
+        }
+        val driver = listOf("zig.exe", "zig").map { File(target, it) }.firstOrNull { it.isFile }
+            ?: throw GradleException("the Zig archive ${file.name} has no zig driver at the top of its release directory")
+        driver.setExecutable(true)
+        marker.get().asFile.writeText("${sha256.get()}\n")
+    }
+}
+
+val unpackKtoxZig =
+    tasks.register<UnpackKtoxZig>("unpackKtoxZig") {
+        description = "Unpacks the Zig release Gradle resolved for the C++ tests, after checking its published SHA-256."
+        archive.from(ktoxZigReleases)
+        sha256.set(ktoxZigSha256)
+        toolchainDirectory.set(ktoxZigDir)
+        marker.set(ktoxZigDir.map { it.file(".ktox-unpacked") })
+    }
+
+tasks.withType<Test>().configureEach {
+    dependsOn(unpackKtoxZig)
+    systemProperty("ktox.zig.dir", ktoxZigDir.get().asFile.absolutePath)
+    systemProperty("ktox.zig.cache", ktoxZigCache.absolutePath)
+    systemProperty("ktox.zig.version", ktoxZigVersion)
+    systemProperty("ktox.zig.sha256", ktoxZigSha256)
+}

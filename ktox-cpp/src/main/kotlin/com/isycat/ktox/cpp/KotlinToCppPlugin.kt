@@ -2,9 +2,11 @@ package com.isycat.ktox.cpp
 
 import com.isycat.ktox.core.gradle.KtoxPluginSupport
 import com.isycat.ktox.core.gradle.KtoxTranspileExtension
+import com.isycat.ktox.cpp.gradle.CheckCppOutputTask
 import com.isycat.ktox.cpp.gradle.CompileCppTask
 import com.isycat.ktox.cpp.gradle.RunCppTask
 import com.isycat.ktox.cpp.gradle.TranspileKotlinToCppTask
+import com.isycat.ktox.cpp.toolchain.ZigToolchain
 import com.isycat.ktox.cpp.transpiler.CppFileTranspiler
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -21,6 +23,12 @@ class KotlinToCppPlugin : Plugin<Project> {
 
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/cpp"))
         val cppBinaryDir = project.layout.buildDirectory.dir("generated/cpp-binary")
+
+        // The compiler every C++ task runs: the Zig release Gradle resolves, never one found on the machine.
+        val zig = ZigToolchain.register(project)
+        val gradleUserHome = project.gradle.gradleUserHomeDir
+        val zigCache =
+            project.layout.dir(zig.flatMap { it.version }.map { ZigToolchain.cacheDirectory(gradleUserHome, it) })
 
         project.tasks.register("transpileKotlinToCpp", TranspileKotlinToCppTask::class.java) { task ->
             KtoxPluginSupport.wireSourceDirectories(project, task)
@@ -43,8 +51,11 @@ class KotlinToCppPlugin : Plugin<Project> {
             task.mainHeader.convention(extension.mainHeader)
             task.cppStandard.convention(extension.cppStandard)
             task.failOnCppErrors.convention(extension.failOnCppErrors)
-            task.dependsOn("transpileKotlinToCpp")
-            task.description = "Compiles the transpiled C++ output."
+            task.toolchainVersion.convention(zig.flatMap { it.version })
+            task.toolchainDirectory.convention(zig.flatMap { it.toolchainDirectory })
+            task.toolchainCacheDirectory.convention(zigCache)
+            task.dependsOn("transpileKotlinToCpp", zig)
+            task.description = "Compiles the transpiled C++ output with the Zig compiler Gradle supplies."
             task.group = "build"
         }
 
@@ -60,16 +71,19 @@ class KotlinToCppPlugin : Plugin<Project> {
 
         KtoxPluginSupport.wireKtoxLibraryResources(project, "transpileKotlinToCpp")
 
-        project.tasks.register("checkCppOutput", com.isycat.ktox.cpp.gradle.CheckCppOutputTask::class.java) { task ->
+        project.tasks.register("checkCppOutput", CheckCppOutputTask::class.java) { task ->
             task.cppDirectory.convention(extension.outputDirectory)
             task.cppStandard.convention(extension.cppStandard)
-            task.dependsOn("transpileKotlinToCpp")
-            task.description = "Syntax-checks every emitted .hpp with -fsyntax-only (skips without g++/clang++)."
+            task.toolchainVersion.convention(zig.flatMap { it.version })
+            task.toolchainDirectory.convention(zig.flatMap { it.toolchainDirectory })
+            task.toolchainCacheDirectory.convention(zigCache)
+            task.dependsOn("transpileKotlinToCpp", zig)
+            task.description = "Syntax-checks every emitted .hpp with the Zig compiler Gradle supplies."
             task.group = "verification"
         }
 
-        // Emitted-output syntax check rides the check lifecycle (best-effort: skips without a
-        // compiler) - the same guarantee checkLuaOutput/checkJsOutput give the other targets.
+        // Emitted-output syntax check rides the check lifecycle - the same guarantee
+        // checkLuaOutput/checkJsOutput give the other targets.
         project.tasks.matching { it.name == "check" }.configureEach { check ->
             check.dependsOn("checkCppOutput")
         }
@@ -105,9 +119,7 @@ abstract class KotlinToCppExtension : KtoxTranspileExtension() {
         mainFunction.convention("")
         mainHeader.convention("Main.hpp")
         // The emitter TARGETS C++20: object literals lower to designated initialisers, which
-        // c++17 only accepts as a GCC/clang extension — MSVC refuses them outright (C7555), so
-        // the old c++17 default meant the emitted output could not compile on the one toolchain
-        // family the discovery chain reaches on Windows.
+        // c++17 only accepts as a compiler extension.
         cppStandard.convention("c++20")
     }
 }

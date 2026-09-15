@@ -24,11 +24,16 @@ repositories {
     mavenCentral()
 }
 
+// The C++ tests compile and run emitted C++ with the Zig release Gradle supplies, never a compiler found on the machine.
+apply(from = rootProject.file("gradle/ktox-zig.gradle.kts"))
+
 dependencies {
     api(project(":ktox-core"))
     api(project(":ktox-annotations"))
     testImplementation(project(":ktox-annotations"))
     implementation(gradleApi())
+    // Linux and macOS Zig releases are xz-compressed tarballs, which Gradle's archive support does not decompress.
+    implementation("org.tukaani:xz:1.10")
     compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")

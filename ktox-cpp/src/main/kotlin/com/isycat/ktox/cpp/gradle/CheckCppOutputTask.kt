@@ -4,10 +4,11 @@ import com.isycat.ktox.cpp.CppOutputChecker
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
-import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -15,18 +16,16 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
 
 /**
- * Syntax-checks EVERY emitted `.hpp` in the output directory with the system C++ compiler
- * (`-fsyntax-only` — parse + semantic analysis only, nothing compiles to objects or links).
- * Catches output that transpiled cleanly but no C++ compiler would accept. Fails the build
- * listing every offending file and its first error.
+ * Syntax-checks EVERY emitted `.hpp` in the output directory with `zig c++ -fsyntax-only` (parse and semantic analysis
+ * only; nothing compiles to objects or links). Catches output that transpiled cleanly but no C++ compiler would accept.
+ * Fails the build listing every offending file and its first error.
  *
- * ktox bundles no C++ compiler, so this uses the discovered system toolchain (g++, clang++, or
- * MSVC — see [CppOutputChecker.toolchain]) and SKIPS with an info message when there is none —
- * best-effort insurance, mirroring `checkJsOutput`'s node-optional pattern.
+ * The compiler is the Zig release Gradle supplies ([com.isycat.ktox.cpp.toolchain.ZigToolchain]), never one found on
+ * the machine, so the check always runs and answers the same on every machine.
  *
  * Task id: `checkCppOutput` (wired into `check`).
  */
-@DisableCachingByDefault(because = "fast local syntax check; depends on the system compiler")
+@DisableCachingByDefault(because = "fast local syntax check")
 abstract class CheckCppOutputTask : DefaultTask() {
     /** The transpiler's output directory (every `.hpp` beneath it is checked; also the -I root). */
     @get:InputDirectory
@@ -36,6 +35,18 @@ abstract class CheckCppOutputTask : DefaultTask() {
     /** Language standard passed as `-std=` (same option the compile task uses). */
     @get:Input
     abstract val cppStandard: Property<String>
+
+    /** The Zig release the check compiles with; it stands for [toolchainDirectory]'s thousands of files. */
+    @get:Input
+    abstract val toolchainVersion: Property<String>
+
+    /** The unpacked Zig release. */
+    @get:Internal
+    abstract val toolchainDirectory: DirectoryProperty
+
+    /** Where the compiler keeps what it builds once per target. */
+    @get:Internal
+    abstract val toolchainCacheDirectory: DirectoryProperty
 
     /**
      * Success marker: a task with no declared output is NEVER up-to-date, so this check
@@ -56,10 +67,7 @@ abstract class CheckCppOutputTask : DefaultTask() {
             logger.info("[ktox] checkCppOutput: no output directory at $dir — nothing to check")
             return
         }
-        if (CppOutputChecker.toolchain == null) {
-            logger.info("[ktox] checkCppOutput: no C++ toolchain (g++/clang++/cl/vswhere) — skipping the emitted-C++ syntax check")
-            return
-        }
+        val toolchain = CppOutputChecker.Toolchain(toolchainDirectory.get().asFile, toolchainCacheDirectory.get().asFile)
         val failures = mutableListOf<String>()
         var checked = 0
         dir
@@ -67,7 +75,7 @@ abstract class CheckCppOutputTask : DefaultTask() {
             .filter { it.isFile && it.extension == "hpp" }
             .forEach { file ->
                 checked++
-                CppOutputChecker.checkFile(file, dir, cppStandard.get())?.let { error ->
+                CppOutputChecker.checkFile(toolchain, file, dir, cppStandard.get())?.let { error ->
                     failures += "${file.relativeTo(dir).path}: $error"
                 }
             }
@@ -81,6 +89,6 @@ abstract class CheckCppOutputTask : DefaultTask() {
             parentFile?.mkdirs()
             writeText("checked=$checked")
         }
-        logger.lifecycle("[ktox] checkCppOutput: $checked C++ file(s) parse clean")
+        logger.lifecycle("[ktox] checkCppOutput: $checked C++ file(s) parse clean under ${toolchain.label}")
     }
 }
