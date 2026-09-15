@@ -65,6 +65,6 @@ The transpiler includes a C++ header `ktox-lib.hpp` alongside generated code. It
 | `String` | `std::string` |
 | `T?` | `std::optional<T>` |
 | `List<T>` | `ktox::List<T>`, a reference to one shared `std::vector<T>` |
-| `Map<K,V>` | `std::unordered_map<K,V>` |
+| `Map<K,V>` | `ktox::LinkedMap<K,V>`, a reference to one insertion-ordered map |
 | `Unit` | `void` |
 | `Any` | `ktox::Any` |

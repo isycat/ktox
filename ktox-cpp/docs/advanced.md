@@ -55,7 +55,7 @@ void let(T self, F block) {
 
 ### Collections & Standard Library
 
-`ktox-cpp` provides a runtime library (`ktox-lib.hpp`) that maps Kotlin's standard library functions to C++ over `ktox::List` (a reference to one shared `std::vector`) and `std::unordered_map`.
+`ktox-cpp` provides a runtime library (`ktox-lib.hpp`) that maps Kotlin's standard library functions to C++ over `ktox::List` (a reference to one shared `std::vector`) and `ktox::LinkedMap` (a reference to one insertion-ordered map).
 
 **Kotlin:**
 ```kotlin

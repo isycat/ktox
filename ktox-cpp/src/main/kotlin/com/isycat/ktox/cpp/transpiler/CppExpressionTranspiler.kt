@@ -2322,7 +2322,11 @@ class CppExpressionTranspiler(
         }
         if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)
-            return "std::unordered_map${if (typeArgs.isNotEmpty()) "<$typeArgs>" else ""}{$args}"
+            if (typeArgs.isNotEmpty()) return "ktox::LinkedMap<$typeArgs>{$args}"
+            // No entry and no type argument: the declared type this initializes names the key and the value type,
+            // and an empty `ktox::LinkedMap{}` deduces neither.
+            if (args.isEmpty()) return "{}"
+            return "ktox::LinkedMap{$args}"
         }
 
         val typeArgsStr = buildTypeArgString(e)

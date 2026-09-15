@@ -649,7 +649,7 @@ class TranspilerAdvancedCollectionsTest {
     }
 
     // ------------------------------------------------------------------
-    // Collection + / - : ktox::List and std::unordered_map define no such
+    // Collection + / - : ktox::List and ktox::LinkedMap define no such
     // operators, so a raw `a + b` is a COMPILE error.
     // ------------------------------------------------------------------
 

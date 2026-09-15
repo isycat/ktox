@@ -326,20 +326,6 @@ class CppFileTranspiler(
             val baseName = t.substring(0, angleBracket).trim()
             val typeArgsStr = t.substring(angleBracket + 1, t.length - 1)
             val rawArgs = splitTypeArgs(typeArgsStr)
-            // A DATA-CLASS key in a hashed container would hash the shared_ptr — IDENTITY where
-            // Kotlin's data semantics are STRUCTURAL, a wrong set membership with exit 0. Until
-            // structural hashing lands, reject loudly (the value model failed the C++ compile on
-            // the missing std::hash here, so no working program regresses).
-            if (baseName in HASHED_KEY_CONTAINERS &&
-                typeModel.kindOf(rawArgs.firstOrNull()) == CppClassKind.DATA
-            ) {
-                throw com.isycat.ktox.core.KtoxUnsupportedException(
-                    "ktox-cpp: '$t' keys a HASHED container by a data class — the reference " +
-                        "emission would hash identity where Kotlin's data equality is " +
-                        "structural, answering wrong membership silently. Key by a scalar " +
-                        "field, or use a List of pairs.",
-                )
-            }
             val typeArgs = rawArgs.joinToString(", ") { mapType(it) }
             KOTLIN_COLLECTION_TO_CPP[baseName]?.let { return "$it<$typeArgs>" }
             val generic = "$baseName<$typeArgs>"
@@ -478,18 +464,6 @@ class CppFileTranspiler(
                 "Error" to "std::runtime_error",
             )
 
-        /**
-         * Containers that HASH their key (first type argument). A Set is not one: ktox::LinkedSet finds its elements
-         * through Kotlin's equality, so a data-class element compares by value.
-         */
-        val HASHED_KEY_CONTAINERS: Set<String> =
-            setOf(
-                "Map",
-                "MutableMap",
-                "HashMap",
-                "LinkedHashMap",
-            )
-
         val KOTLIN_COLLECTION_TO_CPP: Map<String, String> =
             mapOf(
                 // A Kotlin list is a reference: ktox::List shares one list between every name that holds it (ktox-lib.hpp).
@@ -501,10 +475,11 @@ class CppFileTranspiler(
                 "MutableSet" to "ktox::LinkedSet",
                 "HashSet" to "ktox::LinkedSet",
                 "LinkedHashSet" to "ktox::LinkedSet",
-                "Map" to "std::unordered_map",
-                "MutableMap" to "std::unordered_map",
-                "HashMap" to "std::unordered_map",
-                "LinkedHashMap" to "std::unordered_map",
+                // A Kotlin map is a reference whose entries iterate in insertion order: ktox::LinkedMap (ktox-lib.hpp).
+                "Map" to "ktox::LinkedMap",
+                "MutableMap" to "ktox::LinkedMap",
+                "HashMap" to "ktox::LinkedMap",
+                "LinkedHashMap" to "ktox::LinkedMap",
                 "Array" to "ktox::List",
                 "Pair" to "std::pair",
                 "Triple" to "std::tuple",

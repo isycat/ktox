@@ -368,7 +368,7 @@ class TranspilerBasicTest {
         assertContains(
             cpp,
             """
-            std::unordered_map<std::string, int32_t> foo() {
+            ktox::LinkedMap<std::string, int32_t> foo() {
             """.trimIndent(),
         )
     }

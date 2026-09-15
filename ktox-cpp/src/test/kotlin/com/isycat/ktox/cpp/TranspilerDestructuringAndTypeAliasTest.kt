@@ -132,7 +132,7 @@ class TranspilerDestructuringAndTypeAliasTest {
         assertContains(
             cpp,
             """
-            using IndexMap = std::unordered_map<std::string, int32_t>;
+            using IndexMap = ktox::LinkedMap<std::string, int32_t>;
             """.trimIndent(),
         )
     }

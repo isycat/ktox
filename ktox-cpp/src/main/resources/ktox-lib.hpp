@@ -126,8 +126,13 @@ bool contains(const C& container, const T& value) {
     return std::find(container.begin(), container.end(), value) != container.end();
 }
 
+// Declared here for the map overload below; the map itself is defined further down, and a template's body is only
+// instantiated once its types are complete.
+template<typename K, typename V>
+class LinkedMap;
+
 template<typename K, typename V, typename T>
-bool contains(const std::unordered_map<K,V>& map, const T& key) {
+bool contains(const LinkedMap<K, V>& map, const T& key) {
     return map.find(key) != map.end();
 }
 
@@ -469,6 +474,115 @@ auto toSet(const C& elements) {
     using T = std::remove_cvref_t<decltype(*elements.begin())>;
     return LinkedSet<T>(elements.begin(), elements.end());
 }
+
+// ---------------------------------------------------------------------------
+// Kotlin's Map, MutableMap, HashMap and LinkedHashMap: a REFERENCE to one map whose entries iterate in the order
+// their keys were first put. mapOf, mutableMapOf and linkedMapOf build a LinkedHashMap, and a HashMap's order is
+// unspecified, so insertion order is a faithful answer for every Kotlin Map. Copies and moves share the one map, as
+// List's do, and the members that change it are const members. Keys are found through eq, Kotlin's `==`: a
+// data-class key compares by value and any other class by identity. That is a linear search, correct for every key
+// type, as LinkedSet's is.
+// ---------------------------------------------------------------------------
+template<typename K, typename V>
+class LinkedMap {
+public:
+    using key_type = K;
+    using mapped_type = V;
+    using value_type = std::pair<K, V>;
+    using size_type = std::size_t;
+    using iterator = typename std::vector<value_type>::iterator;
+    using const_iterator = iterator;
+
+    LinkedMap() = default;
+
+    LinkedMap(std::initializer_list<value_type> entries) {
+        for (const auto& entry : entries) push_back(entry);
+    }
+
+    template<std::input_iterator It>
+    LinkedMap(It first, It last) {
+        for (; first != last; ++first) push_back(*first);
+    }
+
+    LinkedMap(const LinkedMap&) = default;
+    LinkedMap(LinkedMap&& other) noexcept : entries_(other.entries_) {}
+    LinkedMap& operator=(const LinkedMap&) = default;
+    LinkedMap& operator=(LinkedMap&& other) noexcept {
+        entries_ = other.entries_;
+        return *this;
+    }
+
+    iterator begin() const { return entries_->begin(); }
+    iterator end() const { return entries_->end(); }
+    size_type size() const { return entries_->size(); }
+    bool empty() const { return entries_->empty(); }
+    void clear() const { entries_->clear(); }
+
+    template<typename Key>
+    iterator find(const Key& key) const {
+        for (auto it = entries_->begin(); it != entries_->end(); ++it) {
+            if (eq(it->first, key)) return it;
+        }
+        return entries_->end();
+    }
+
+    template<typename Key>
+    size_type count(const Key& key) const { return find(key) == end() ? 0 : 1; }
+
+    // The value under key, first put as a default V when the key is new: the face `m[k] = v` writes through.
+    template<typename Key>
+    V& operator[](const Key& key) const {
+        auto it = find(key);
+        if (it != end()) return it->second;
+        entries_->emplace_back(K(key), V{});
+        return entries_->back().second;
+    }
+
+    // Puts each entry whose key is new and keeps the value of a key already there, as std::unordered_map's insert
+    // does. The entries are copied out first, since they may be this map's own.
+    template<std::input_iterator It>
+    void insert(It first, It last) const {
+        std::vector<value_type> incoming(first, last);
+        for (const auto& entry : incoming) {
+            if (find(entry.first) == end()) entries_->push_back(entry);
+        }
+    }
+
+    // Puts the entry, replacing the value of a key already there: how the container helpers add to a map.
+    void push_back(const value_type& entry) const {
+        auto it = find(entry.first);
+        if (it != end()) {
+            it->second = entry.second;
+        } else {
+            entries_->push_back(entry);
+        }
+    }
+
+    template<typename Key>
+    size_type erase(const Key& key) const {
+        auto it = find(key);
+        if (it == end()) return 0;
+        entries_->erase(it);
+        return 1;
+    }
+
+    // Kotlin's Map equality: the same keys, each with an equal value, in any order.
+    friend bool operator==(const LinkedMap& a, const LinkedMap& b) {
+        if (a.size() != b.size()) return false;
+        for (const auto& [key, value] : a) {
+            auto it = b.find(key);
+            if (it == b.end() || !eq(it->second, value)) return false;
+        }
+        return true;
+    }
+
+private:
+    // Every constructor but a copy or a move starts a new, empty map.
+    std::shared_ptr<std::vector<value_type>> entries_ = std::make_shared<std::vector<value_type>>();
+};
+
+template<typename K, typename V>
+LinkedMap(std::initializer_list<std::pair<K, V>>) -> LinkedMap<K, V>;
 
 // Kotlin </<=/>/>= on objects dereference: a declared compareTo (its emitted face takes the
 // reference) decides, else the pointee's operator<. There is NO identity fallback — ordering
@@ -909,23 +1023,28 @@ C minus(const C& a, const T& element) {
 
 // mapPlus: Kotlin's `+` on a Map. A duplicate key from the right-hand side WINS, matching
 // Kotlin — hence the assignment rather than `insert` (which keeps the existing entry).
+// Each builds a NEW map: a ktox::LinkedMap argument shares the caller's map, so putting into it would change the
+// map the call only reads.
 template<typename M>
-M mapPlus(M a, const M& b) {
-    for (const auto& [k, v] : b) a[k] = v;
-    return a;
+M mapPlus(const M& a, const M& b) {
+    M result(a.begin(), a.end());
+    for (const auto& [k, v] : b) result[k] = v;
+    return result;
 }
 
 template<typename M, typename K, typename V>
-M mapPlus(M a, const std::pair<K, V>& entry) {
-    a[entry.first] = entry.second;
-    return a;
+M mapPlus(const M& a, const std::pair<K, V>& entry) {
+    M result(a.begin(), a.end());
+    result[entry.first] = entry.second;
+    return result;
 }
 
 // mapMinus: Kotlin's `-` on a Map, dropping the given key (or every key in the container).
 template<typename M, typename K>
-M mapMinus(M a, const K& key) {
-    a.erase(key);
-    return a;
+M mapMinus(const M& a, const K& key) {
+    M result(a.begin(), a.end());
+    result.erase(key);
+    return result;
 }
 
 // flatMap: apply block to each element, then flatten results
@@ -1107,7 +1226,7 @@ template<typename C, typename F>
 auto groupBy(const C& container, F keySelector) {
     using K = std::decay_t<decltype(keySelector(*container.begin()))>;
     using V = typename C::value_type;
-    std::unordered_map<K, List<V>> result;
+    LinkedMap<K, List<V>> result;
     for (const auto& item : container) result[keySelector(item)].push_back(item);
     return result;
 }
@@ -1117,7 +1236,7 @@ template<typename C, typename F>
 auto associateBy(const C& container, F keySelector) {
     using K = std::decay_t<decltype(keySelector(*container.begin()))>;
     using V = typename C::value_type;
-    std::unordered_map<K, V> result;
+    LinkedMap<K, V> result;
     for (const auto& item : container) result[keySelector(item)] = item;
     return result;
 }
@@ -1156,10 +1275,10 @@ auto maxByOrNull(const C& container, F selector)
         [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
 }
 
-// toMap: convert a list of pairs to unordered_map
+// toMap: convert a list of pairs to a map, in the order the pairs come
 template<typename K, typename V>
-std::unordered_map<K, V> toMap(const List<std::pair<K, V>>& pairs) {
-    std::unordered_map<K, V> result;
+LinkedMap<K, V> toMap(const List<std::pair<K, V>>& pairs) {
+    LinkedMap<K, V> result;
     for (const auto& p : pairs) result[p.first] = p.second;
     return result;
 }
@@ -1175,57 +1294,55 @@ auto with(T&& obj, F block) -> decltype(block(obj)) {
 
 // Map helpers
 template<typename K, typename V>
-bool containsValue(const std::unordered_map<K, V>& map, const V& value) {
-    for (const auto& p : map) if (p.second == value) return true;
+bool containsValue(const LinkedMap<K, V>& map, const V& value) {
+    for (const auto& p : map) if (eq(p.second, value)) return true;
     return false;
 }
 
 template<typename K, typename V, typename KP>
-V getOrDefault(const std::unordered_map<K, V>& map, const KP& key, const V& defaultValue) {
-    auto k = K{key};
-    auto it = map.find(k);
+V getOrDefault(const LinkedMap<K, V>& map, const KP& key, const V& defaultValue) {
+    auto it = map.find(key);
     return it != map.end() ? it->second : defaultValue;
 }
 
 template<typename K, typename V, typename KP, typename F>
-V getOrElse(const std::unordered_map<K, V>& map, const KP& key, F defaultBlock) {
-    auto k = K{key};
-    auto it = map.find(k);
+V getOrElse(const LinkedMap<K, V>& map, const KP& key, F defaultBlock) {
+    auto it = map.find(key);
     return it != map.end() ? it->second : defaultBlock();
 }
 
 template<typename K, typename V, typename F>
-auto mapValues(const std::unordered_map<K, V>& map, F transform)
-    -> std::unordered_map<K, std::decay_t<decltype(transform(std::declval<V>()))>> {
-    std::unordered_map<K, std::decay_t<decltype(transform(std::declval<V>()))>> result;
+auto mapValues(const LinkedMap<K, V>& map, F transform)
+    -> LinkedMap<K, std::decay_t<decltype(transform(std::declval<V>()))>> {
+    LinkedMap<K, std::decay_t<decltype(transform(std::declval<V>()))>> result;
     for (const auto& p : map) result[p.first] = transform(p.second);
     return result;
 }
 
 template<typename K, typename V, typename F>
-auto mapKeys(const std::unordered_map<K, V>& map, F transform)
-    -> std::unordered_map<std::decay_t<decltype(transform(std::declval<K>()))>, V> {
-    std::unordered_map<std::decay_t<decltype(transform(std::declval<K>()))>, V> result;
+auto mapKeys(const LinkedMap<K, V>& map, F transform)
+    -> LinkedMap<std::decay_t<decltype(transform(std::declval<K>()))>, V> {
+    LinkedMap<std::decay_t<decltype(transform(std::declval<K>()))>, V> result;
     for (const auto& p : map) result[transform(p.first)] = p.second;
     return result;
 }
 
 template<typename K, typename V, typename F>
-std::unordered_map<K, V> filterKeys(const std::unordered_map<K, V>& map, F predicate) {
-    std::unordered_map<K, V> result;
+LinkedMap<K, V> filterKeys(const LinkedMap<K, V>& map, F predicate) {
+    LinkedMap<K, V> result;
     for (const auto& p : map) if (predicate(p.first)) result[p.first] = p.second;
     return result;
 }
 
 template<typename K, typename V, typename F>
-std::unordered_map<K, V> filterValues(const std::unordered_map<K, V>& map, F predicate) {
-    std::unordered_map<K, V> result;
+LinkedMap<K, V> filterValues(const LinkedMap<K, V>& map, F predicate) {
+    LinkedMap<K, V> result;
     for (const auto& p : map) if (predicate(p.second)) result[p.first] = p.second;
     return result;
 }
 
 template<typename K, typename V>
-List<K> keys(const std::unordered_map<K, V>& map) {
+List<K> keys(const LinkedMap<K, V>& map) {
     List<K> result;
     result.reserve(map.size());
     for (const auto& p : map) result.push_back(p.first);
@@ -1233,7 +1350,7 @@ List<K> keys(const std::unordered_map<K, V>& map) {
 }
 
 template<typename K, typename V>
-List<V> values(const std::unordered_map<K, V>& map) {
+List<V> values(const LinkedMap<K, V>& map) {
     List<V> result;
     result.reserve(map.size());
     for (const auto& p : map) result.push_back(p.second);

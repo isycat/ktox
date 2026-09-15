@@ -1,11 +1,6 @@
 package com.isycat.ktox.cpp
 
-import com.isycat.ktox.core.KtoxUnsupportedException
-import java.io.File
-import java.nio.file.Files
 import kotlin.test.Test
-import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 
 /**
  * EXECUTED contract for data classes under the reference model: a Kotlin data class is a
@@ -14,6 +9,9 @@ import kotlin.test.assertTrue
  * (the reference half), while ==/copy()/destructuring stay structural (the data half).
  */
 class CppDataClassReferenceTest {
+    /** The oracle for the map test's expected values; each probe declares its own Point in its source. */
+    private data class Point(val x: Int, val y: Int)
+
     @Test
     fun `mutation through a data-class parameter is visible to the caller`() {
         CppExecutionHarness.assertProbe(
@@ -176,36 +174,27 @@ class CppDataClassReferenceTest {
     }
 
     @Test
-    fun `a data class key in a hashed map is rejected loudly`() {
-        // Identity hashing on a structural type would answer wrong membership with exit 0 —
-        // the transpiler refuses the shape instead (the value model failed the C++ compile on
-        // the missing std::hash here, so nothing that worked regresses).
-        val tempDir = Files.createTempDirectory("ktox-cpp-data-key").toFile()
-        try {
-            val transpiler = KotlinToCppTranspiler()
-            try {
-                val kt =
-                    File(tempDir, "Test.kt").apply {
-                        writeText(
-                            """
-                            data class Point(val x: Int, val y: Int)
-                            fun probe(): Int {
-                                val seen: MutableMap<Point, Int> = mutableMapOf()
-                                return seen.size
-                            }
-                            """.trimIndent(),
-                        )
-                    }
-                val e =
-                    assertFailsWith<KtoxUnsupportedException> {
-                        transpiler.transpile(kt, allSourceFiles = listOf(kt))
-                    }
-                assertTrue("HASHED" in (e.message ?: ""), "the rejection must name the hashed-key hazard: ${e.message}")
-            } finally {
-                transpiler.close()
+    fun `a map keyed by data classes finds a key by value`() {
+        // ktox::LinkedMap finds a key through ktox::eq, so equal data-class values are one key, as in Kotlin.
+        // A hashed map would have hashed the reference's address and answered wrong membership with exit 0.
+        val counts: MutableMap<Point, Int> = mutableMapOf()
+        counts[Point(1, 2)] = 1
+        counts[Point(1, 2)] = 2
+        counts[Point(3, 4)] = 5
+        val kotlin = "" + counts.size + "|" + counts.containsKey(Point(1, 2)) + "|" + counts[Point(1, 2)]
+        CppExecutionHarness.assertProbe(
+            """
+            data class Point(val x: Int, val y: Int)
+
+            fun probe(): String {
+                val counts: MutableMap<Point, Int> = mutableMapOf()
+                counts[Point(1, 2)] = 1
+                counts[Point(1, 2)] = 2
+                counts[Point(3, 4)] = 5
+                return "" + counts.size + "|" + counts.containsKey(Point(1, 2)) + "|" + counts[Point(1, 2)]
             }
-        } finally {
-            tempDir.deleteRecursively()
-        }
+            """,
+            kotlin,
+        )
     }
 }

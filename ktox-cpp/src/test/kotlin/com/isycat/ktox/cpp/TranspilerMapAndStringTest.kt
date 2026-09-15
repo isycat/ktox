@@ -78,7 +78,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            bool hasKey(std::unordered_map<std::string, int32_t> m, std::string k) {
+            bool hasKey(ktox::LinkedMap<std::string, int32_t> m, std::string k) {
                 return m.count(k) > 0;
             }
             """.trimIndent(),
@@ -101,7 +101,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            bool hasValue(std::unordered_map<std::string, int32_t> m, int32_t v) {
+            bool hasValue(ktox::LinkedMap<std::string, int32_t> m, int32_t v) {
                 return ktox::containsValue(m, v);
             }
             """.trimIndent(),
@@ -124,7 +124,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            int32_t safeGet(std::unordered_map<std::string, int32_t> m, std::string k) {
+            int32_t safeGet(ktox::LinkedMap<std::string, int32_t> m, std::string k) {
                 return ktox::getOrDefault(m, k, 0);
             }
             """.trimIndent(),
@@ -147,7 +147,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            bool checkEmpty(std::unordered_map<std::string, int32_t> m) {
+            bool checkEmpty(ktox::LinkedMap<std::string, int32_t> m) {
                 return m.empty();
             }
             """.trimIndent(),
@@ -166,7 +166,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            bool checkNotEmpty(std::unordered_map<std::string, int32_t> m) {
+            bool checkNotEmpty(ktox::LinkedMap<std::string, int32_t> m) {
                 return !m.empty();
             }
             """.trimIndent(),
@@ -189,7 +189,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            int32_t mapCount(std::unordered_map<std::string, int32_t> m) {
+            int32_t mapCount(ktox::LinkedMap<std::string, int32_t> m) {
                 return m.size();
             }
             """.trimIndent(),
@@ -212,7 +212,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            ktox::List<std::string> getKeys(std::unordered_map<std::string, int32_t> m) {
+            ktox::List<std::string> getKeys(ktox::LinkedMap<std::string, int32_t> m) {
                 return ktox::keys(m);
             }
             """.trimIndent(),
@@ -231,7 +231,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            ktox::List<int32_t> getValues(std::unordered_map<std::string, int32_t> m) {
+            ktox::List<int32_t> getValues(ktox::LinkedMap<std::string, int32_t> m) {
                 return ktox::values(m);
             }
             """.trimIndent(),

@@ -54,7 +54,7 @@ Kotlin types are mapped to their standard C++ equivalents from `<cstdint>` and `
 | `Double` | `double` | |
 | `String` | `std::string` | |
 | `Boolean` | `bool` | |
-| `List`, `Map` | `ktox::List`, `std::unordered_map` | `ktox::List` (`ktox-lib.hpp`) is a reference to one shared `std::vector` |
+| `List`, `Map` | `ktox::List`, `ktox::LinkedMap` | References (`ktox-lib.hpp`): copies share one list or map, and a map iterates in insertion order |
 | `null` | `std::nullopt` | Uses `std::optional` for nullable types |
 
 ### Functions

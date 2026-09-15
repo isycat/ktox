@@ -78,7 +78,7 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
 
             "+", "-" -> {
-                // Kotlin overloads `+`/`-` on List and Map, but `std::vector`/`std::unordered_map`
+                // Kotlin overloads `+`/`-` on List and Map, but `ktox::List`/`ktox::LinkedMap`
                 // define no such operators — a raw `a + b` is a COMPILE error, so these must route
                 // to the ktox helpers (mirroring the Lua backend's ktox_plus/ktox_minus, #79).
                 collectionOperator(e, op, left, right) ?: stringPlus(e, op, left, right) ?: "$left $op $right"
@@ -240,8 +240,8 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
      *
      * The List helpers are overloaded in ktox-lib.hpp on container-vs-element, so the emitted
      * call is the same either way and C++ partial ordering picks the right one. Maps need a
-     * distinct helper name because a `std::unordered_map` has no `push_back` for the generic
-     * overload to fall back on.
+     * distinct helper name because a map's `+` replaces the value of a key the map already
+     * holds, and its `-` takes a key.
      */
     private fun collectionOperator(
         e: KtBinaryExpression,
