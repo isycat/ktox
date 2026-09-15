@@ -906,8 +906,8 @@ class KtoxLoweringPass(
         // A PRE-pass: it turns value positions into statements, which every rewrite below then sees as the
         // ordinary statements they are.
         statementizeValueControlFlow(file)
-        // A PRE-pass for the same reason: an expression body that never completes becomes the statement it is.
-        blockBodiesForExits(file)
+        // A PRE-pass for the same reason: an expression body a jump cannot stay in becomes a block.
+        blockBodiesForJumps(file)
         // A PRE-pass, unlike its lambda twin, because it replaces ONE statement with several: the
         // walker's child snapshot predates the insertion, so rewriting mid-walk would leave both the
         // moved initializer and the new locals unlowered.
@@ -1199,13 +1199,19 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Gives a function or accessor whose expression body never completes — a `throw`, a `return`, a call typed
-     * `Nothing` — a block body holding it as a statement. Every target writes an expression body as
-     * `return <body>`: `return throw …` is not JS, and C++ cannot return what a `throw` or a `Nothing` call
-     * leaves unless the function returns nothing. A binding keeps its body: `= externalSource()` is the marker
-     * its emitters read, not a call.
+     * Gives a function or accessor a block body where its expression body cannot stay one.
+     *
+     * A body that never completes — a `throw`, a `return`, a call typed `Nothing` — becomes the statement it is.
+     * Every target writes an expression body as `return <body>`: `return throw …` is not JS, and C++ cannot return
+     * what a `throw` or a `Nothing` call leaves unless the function returns nothing.
+     *
+     * A body a `return` leaves from inside (`= maxOf(a ?: return -1, b)`) becomes `{ return <body> }`, so the
+     * jump has a block to be hoisted into ([hoistExpressionJumpElvis]); with none, it stayed where no target
+     * renders it. A return inside a lambda is left to [lowerNonLocalExits].
+     *
+     * A binding keeps its body: `= externalSource()` is the marker its emitters read, not a call.
      */
-    private fun blockBodiesForExits(file: KtFile) {
+    private fun blockBodiesForJumps(file: KtFile) {
         for (declaration in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtDeclarationWithBody>()) {
             if (declaration is org.jetbrains.kotlin.psi.KtFunctionLiteral || declaration.hasBlockBody()) continue
             val bound =
@@ -1216,10 +1222,21 @@ class KtoxLoweringPass(
                 }
             if (bound) continue
             val body = declaration.bodyExpression?.let { org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(it) } ?: continue
-            if (body.isValueTail() && !KtoxAnalysis.isNothing(body)) continue
-            blockBodyFor(declaration, returning = false)
+            when {
+                !body.isValueTail() || KtoxAnalysis.isNothing(body) -> blockBodyFor(declaration, returning = false)
+                returnsFromInside(declaration, body) -> blockBodyFor(declaration)
+            }
         }
     }
+
+    /** Whether a `return` inside [body], and not inside a lambda there, leaves [declaration]. */
+    private fun returnsFromInside(
+        declaration: org.jetbrains.kotlin.psi.KtDeclarationWithBody,
+        body: KtExpression,
+    ): Boolean =
+        body.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtReturnExpression>().any { ret ->
+            jumpTargetAndCrossing(ret)?.let { (target, crossesLambda) -> target === declaration && !crossesLambda } == true
+        }
 
     /** Whether `return@[label]` names [literal]'s lambda: by its own label, or else by the call it is passed to. */
     private fun lambdaAnswersTo(
