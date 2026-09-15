@@ -7,6 +7,7 @@ import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtSymbolResolver
@@ -2298,16 +2299,12 @@ class CppExpressionTranspiler(
             return when {
                 // No element and no type argument: the declared type this initializes names the element type.
                 elements.isEmpty() -> "{}"
-                // String literals alone would deduce const char*.
-                elements.all { it is KtStringTemplateExpression } -> "ktox::LinkedSet<std::string>{$args}"
-                else -> "ktox::LinkedSet{$args}"
+                else -> "${literalCppType(e) ?: literalCppTypeByShape("ktox::LinkedSet", elements)}{$args}"
             }
         }
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)
             if (typeArgs.isNotEmpty()) return "ktox::List<$typeArgs>{$args}"
-            // If no explicit type args, check if all args are string templates to avoid
-            // const char* deduction (e.g., listOf("a", "b") → ktox::List<std::string>{...})
             val nonLambdaArgExprs =
                 e.valueArguments
                     .filter { it.getArgumentExpression() !is KtLambdaExpression }
@@ -2315,8 +2312,7 @@ class CppExpressionTranspiler(
             // No element and no type argument: the declared type this initializes names the element type, and an
             // empty `ktox::List{}` deduces none. The Set and Map factories answer `{}` the same way.
             if (nonLambdaArgExprs.isEmpty()) return "{}"
-            val inferredType = if (nonLambdaArgExprs.all { it is KtStringTemplateExpression }) "<std::string>" else ""
-            return "ktox::List$inferredType{$args}"
+            return "${literalCppType(e) ?: literalCppTypeByShape("ktox::List", nonLambdaArgExprs)}{$args}"
         }
         if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)
@@ -2324,7 +2320,7 @@ class CppExpressionTranspiler(
             // No entry and no type argument: the declared type this initializes names the key and the value type,
             // and an empty `ktox::LinkedMap{}` deduces neither.
             if (args.isEmpty()) return "{}"
-            return "ktox::LinkedMap{$args}"
+            return "${literalCppType(e) ?: "ktox::LinkedMap"}{$args}"
         }
 
         val typeArgsStr = buildTypeArgString(e)
@@ -2422,6 +2418,29 @@ class CppExpressionTranspiler(
         }
         return element.children.any { referencesBareName(it, names) }
     }
+
+    /**
+     * The C++ type a collection literal that spells no type argument of its own is built as, from the type the
+     * FRONTEND gave it — the same mapping a variable declared with that Kotlin type gets.
+     *
+     * Deduction from the braces alone cannot answer it: for a single element that is a specialization of the same
+     * class template, C++ prefers the COPY deduction candidate, so `listOf(listOf(1, 2))` built the INNER list and
+     * answered size 2 where Kotlin answers 1. Null when analysis cannot name the type (or names one with no type
+     * argument at all), and the caller keeps its guess from the elements' spelling.
+     */
+    private fun literalCppType(e: KtCallExpression): String? =
+        KtoxAnalysis.expressionTypeText(e)
+            ?.takeIf { it.contains('<') }
+            ?.let { fileTranspiler.mapType(it) }
+
+    /**
+     * The historic guess from the elements' spelling, for a literal whose type analysis cannot name: string literals
+     * alone would deduce `const char*`, so they are built as std::string.
+     */
+    private fun literalCppTypeByShape(
+        base: String,
+        elements: List<KtExpression>,
+    ): String = if (elements.all { it is KtStringTemplateExpression }) "$base<std::string>" else base
 
     private fun buildTypeArgString(e: KtCallExpression): String =
         e.typeArguments.joinToString(", ") { ta ->
