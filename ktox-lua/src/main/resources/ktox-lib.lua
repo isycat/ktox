@@ -4053,6 +4053,9 @@ local function _ktox_find_any_of(s, strings, startIndex, ignoreCase, last)
             if from < 0 then return nil end
             local limit = math.min(from, #s - #needle)
             if limit < 0 then return nil end
+            -- An empty needle occurs at every index, so its last one is the limit itself. It must not reach the walk
+            -- below: string.find clamps its start to the length, so an empty needle is found at the end forever.
+            if #needle == 0 then return {limit, needle} end
             local found, pos = nil, 1
             while true do
                 local start = s:find(needle, pos, true)

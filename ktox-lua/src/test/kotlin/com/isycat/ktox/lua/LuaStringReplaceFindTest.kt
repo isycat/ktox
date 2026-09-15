@@ -24,6 +24,8 @@ class LuaStringReplaceFindTest {
                 transpiler.close()
             }
         val globals = JsePlatform.standardGlobals()
+        // A search that never ends has to fail here, not hang the suite.
+        globals.load(LuaTimeLimit())
         for (name in listOf("/ktox-lib.lua", "/ktox_math.lua")) {
             val lib = checkNotNull(javaClass.getResource(name)) { "$name not on classpath" }
             globals.load(lib.readText(), name).call()
@@ -71,6 +73,11 @@ class LuaStringReplaceFindTest {
             show(u.findLastAnyOf(listOf("one", "two"))),
             show(u.findLastAnyOf(listOf("two"), 6)),
             show(u.findLastAnyOf(listOf("ONE"), ignoreCase = true)),
+            // An empty needle, from past the end, from the default start, and in an empty receiver.
+            show("abc".findLastAnyOf(listOf(""), 10)),
+            show("abc".findLastAnyOf(listOf(""))),
+            show(empty.findLastAnyOf(listOf(""))),
+            show("abc".findAnyOf(listOf(""), 10)),
         ).joinToString("|")
     }
 
@@ -106,6 +113,10 @@ class LuaStringReplaceFindTest {
                     show(u.findLastAnyOf(listOf("one", "two"))),
                     show(u.findLastAnyOf(listOf("two"), 6)),
                     show(u.findLastAnyOf(listOf("ONE"), ignoreCase = true)),
+                    show("abc".findLastAnyOf(listOf(""), 10)),
+                    show("abc".findLastAnyOf(listOf(""))),
+                    show(empty.findLastAnyOf(listOf(""))),
+                    show("abc".findAnyOf(listOf(""), 10)),
                 ).joinToString("|")
             }
             """

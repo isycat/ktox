@@ -63,6 +63,11 @@ class JsStringReplaceFindTest {
             show(u.findLastAnyOf(listOf("one", "two"))),
             show(u.findLastAnyOf(listOf("two"), 6)),
             show(u.findLastAnyOf(listOf("ONE"), ignoreCase = true)),
+            // An empty needle, from past the end, from the default start, and in an empty receiver.
+            show("abc".findLastAnyOf(listOf(""), 10)),
+            show("abc".findLastAnyOf(listOf(""))),
+            show(empty.findLastAnyOf(listOf(""))),
+            show("abc".findAnyOf(listOf(""), 10)),
         ).joinToString("|")
     }
 
@@ -98,6 +103,10 @@ class JsStringReplaceFindTest {
                     show(u.findLastAnyOf(listOf("one", "two"))),
                     show(u.findLastAnyOf(listOf("two"), 6)),
                     show(u.findLastAnyOf(listOf("ONE"), ignoreCase = true)),
+                    show("abc".findLastAnyOf(listOf(""), 10)),
+                    show("abc".findLastAnyOf(listOf(""))),
+                    show(empty.findLastAnyOf(listOf(""))),
+                    show("abc".findAnyOf(listOf(""), 10)),
                 ).joinToString("|")
             }
             """
