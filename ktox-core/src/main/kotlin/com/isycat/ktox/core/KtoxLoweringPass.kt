@@ -2827,8 +2827,15 @@ class KtoxLoweringPass(
                     } ?: return@mapNotNull null
                 if (inHeader(dot) || KtoxAnalysis.packageNamedBy(reference) != null) return@mapNotNull null
                 val pkg = KtoxAnalysis.packageNamedBy(dot.receiverExpression) ?: return@mapNotNull null
-                if (!isProgramDeclaration("$pkg.${reference.getReferencedName()}", reference)) return@mapNotNull null
-                Triple(dot, pkg, reference.getReferencedName())
+                val name = reference.getReferencedName()
+                // A STANDARD LIBRARY declaration spelled with its package (`kotlin.random.Random.nextInt(1, 7)`,
+                // `kotlin.math.abs(x)`) flattens too, unless the program declares its bare name. Every target maps the
+                // standard library's modules from a file's imports, so the qualified spelling reached none of them: a nil
+                // global in lua, a ReferenceError in JS. Imported, a bare name nothing else declares means what it meant,
+                // to Kotlin and to every emitter's by-name routing.
+                val standardLibrary = (pkg == "kotlin" || pkg.startsWith("kotlin.")) && resolution.resolveSymbols(name).isEmpty()
+                if (!standardLibrary && !isProgramDeclaration("$pkg.$name", reference)) return@mapNotNull null
+                Triple(dot, pkg, name)
             }
         val types =
             file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUserType>().mapNotNull { type ->
@@ -2855,9 +2862,11 @@ class KtoxLoweringPass(
     }
 
     /**
-     * A declaration the PROGRAM emits — in its sources, or in a jar bundling transpiled output — the
-     * only kind [flattenPackageQualifiers] rewrites. A qualified classpath name (`kotlin.collections.List`
-     * beside a source class `List`) is routed by what the frontend bound, and a declared type never emits.
+     * A declaration the PROGRAM emits — in its sources, or in a jar bundling transpiled output — which
+     * [flattenPackageQualifiers] rewrites wherever it is spelled with its package. The standard library's
+     * own declarations flatten only where the program declares no bare name of theirs: a qualified
+     * classpath name (`kotlin.collections.List` beside a source class `List`) is routed by what the frontend
+     * bound, and a declared type never emits.
      */
     private fun isProgramDeclaration(
         fqn: String,
