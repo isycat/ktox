@@ -2544,6 +2544,11 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ) {
         getTranspilerWriter().sourceLineHint = expression.kotlinLine()
+        // The lowering made each branch deliver this construct's value itself.
+        if (expression.getUserData(KtoxLoweringPass.STATEMENTIZED) == true) {
+            transpile(expression, context)
+            return
+        }
         when (expression) {
             // Already a return — delegate unchanged.
             is KtReturnExpression,

@@ -597,6 +597,13 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.passesNonLocalExits")
 
         /**
+         * Stamped on an `if`, `when` or `try` whose branches the lowering made deliver its value themselves
+         * (statementizeValueControlFlow): a statement wherever it stands, a lambda's last one included.
+         */
+        val STATEMENTIZED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.statementized")
+
+        /**
          * CLASSIFICATION tag: resolution found NO user or native member for this qualified access —
          * the languages MAY apply their name-based stdlib lowerings (`size` → `#recv`/`.length`, Pair
          * indices, …). Absent on a LOWERED tree = a user member claims the name; the language must emit
@@ -896,6 +903,9 @@ class KtoxLoweringPass(
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
         renameSelfCollisions(file)
+        // A PRE-pass: it turns value positions into statements, which every rewrite below then sees as the
+        // ordinary statements they are.
+        statementizeValueControlFlow(file)
         // A PRE-pass, unlike its lambda twin, because it replaces ONE statement with several: the
         // walker's child snapshot predates the insertion, so rewriting mid-walk would leave both the
         // moved initializer and the new locals unlowered.
@@ -966,27 +976,35 @@ class KtoxLoweringPass(
      * What [jump] leaves — a function, a property accessor, a lambda or a loop — when a lambda lies between
      * the two; null when none does, or when the target cannot be resolved.
      */
-    private fun nonLocalTargetOf(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): PsiElement? {
+    private fun nonLocalTargetOf(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): PsiElement? =
+        jumpTargetAndCrossing(jump)?.takeIf { it.second }?.first
+
+    /**
+     * What [jump] leaves, and whether a lambda lies between the two; null when it cannot be resolved. A
+     * return's recorded [RETURN_TARGET] decides, labelled or not: the lowering records one on the returns
+     * it writes for a lambda's result.
+     */
+    private fun jumpTargetAndCrossing(jump: org.jetbrains.kotlin.psi.KtExpressionWithLabel): Pair<PsiElement, Boolean>? {
         val label = jump.getLabelName()
         val isReturn = jump is org.jetbrains.kotlin.psi.KtReturnExpression
-        val resolved = if (isReturn && label != null) jump.getUserData(RETURN_TARGET) else null
+        val resolved = if (isReturn) jump.getUserData(RETURN_TARGET) else null
         var crossesLambda = false
         var current: PsiElement? = jump.parent
         while (current != null) {
             when (current) {
                 is org.jetbrains.kotlin.psi.KtFunctionLiteral -> {
                     val named =
-                        isReturn && label != null &&
-                            (current === resolved || (resolved == null && lambdaAnswersTo(current, label)))
-                    if (named) return current.takeIf { crossesLambda }
+                        isReturn &&
+                            (current === resolved || (resolved == null && label != null && lambdaAnswersTo(current, label)))
+                    if (named) return current to crossesLambda
                     crossesLambda = true
                 }
                 is KtNamedFunction, is org.jetbrains.kotlin.psi.KtPropertyAccessor, is org.jetbrains.kotlin.psi.KtSecondaryConstructor -> {
                     if (!isReturn) return null
                     val named =
-                        label == null || current === resolved ||
-                            (resolved == null && (current as? KtNamedFunction)?.name == label)
-                    return current.takeIf { named && crossesLambda }
+                        current === resolved ||
+                            (resolved == null && (label == null || (current as? KtNamedFunction)?.name == label))
+                    return if (named) current to crossesLambda else null
                 }
                 is org.jetbrains.kotlin.psi.KtLoopExpression ->
                     if (!isReturn) {
@@ -995,13 +1013,187 @@ class KtoxLoweringPass(
                             body != null && org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(body, jump, false)
                         val named =
                             label == null || (current.parent as? org.jetbrains.kotlin.psi.KtLabeledExpression)?.getLabelName() == label
-                        if (holdsJump && named) return current.takeIf { crossesLambda }
+                        if (holdsJump && named) return current to crossesLambda
                     }
                 is KtClassOrObject, is KtFile -> return null
             }
             current = current.parent
         }
         return null
+    }
+
+    /**
+     * Rewrites an `if`, `when` or `try` whose VALUE a statement uses — a local's initializer, a `return`'s
+     * operand, an expression body, a lambda's result — as a statement, with the value delivered where each
+     * branch ends: `val x = if (c) a else { log(); return }` becomes `var x: T` followed by
+     * `if (c) x = a else { log(); return }`.
+     *
+     * Every target writes such a value as a function of its own called in place, and a `return`, `break` or
+     * `continue` inside it left only that function: a return answered the value while the enclosing function
+     * went on, and a break or continue did not load. An `if` or `when` is rewritten when a jump inside it
+     * leaves it; a `try` always is, since neither JS nor C++ has a `try` that yields a value. Subtrees MOVE,
+     * never re-parsed.
+     */
+    private fun statementizeValueControlFlow(file: KtFile) {
+        // Document order, outer first: a rewrite delivers the tails of the constructs nested in its own
+        // tails, which are statements by the time the walk reaches them.
+        val constructs =
+            file
+                .collectDescendantsOfType<KtExpression> {
+                    it is org.jetbrains.kotlin.psi.KtIfExpression ||
+                        it is org.jetbrains.kotlin.psi.KtWhenExpression ||
+                        it is org.jetbrains.kotlin.psi.KtTryExpression
+                }.sortedBy { it.textRange.startOffset }
+        for (construct in constructs) {
+            if (construct.getUserData(STATEMENTIZED) == true) continue
+            if (construct !is org.jetbrains.kotlin.psi.KtTryExpression && !hasJumpLeaving(construct)) continue
+            statementize(construct)
+        }
+    }
+
+    /** Whether a `return`, `break` or `continue` inside [construct] leaves it. */
+    private fun hasJumpLeaving(construct: KtExpression): Boolean =
+        construct.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtExpressionWithLabel>().any { jump ->
+            val isJump =
+                jump is org.jetbrains.kotlin.psi.KtReturnExpression ||
+                    jump is org.jetbrains.kotlin.psi.KtBreakExpression ||
+                    jump is org.jetbrains.kotlin.psi.KtContinueExpression
+            val target = if (isJump) jumpTargetAndCrossing(jump)?.first else null
+            target != null && !org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(construct, target, false)
+        }
+
+    private fun statementize(construct: KtExpression) {
+        val parent = construct.parent
+        when {
+            parent is KtProperty && parent.initializer === construct && parent.parent is KtBlockExpression ->
+                declareThenAssign(parent, construct)
+            parent is org.jetbrains.kotlin.psi.KtReturnExpression && parent.returnedExpression === construct &&
+                (
+                    parent.parent is KtBlockExpression ||
+                        parent.parent is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody ||
+                        parent.parent is org.jetbrains.kotlin.psi.KtWhenEntry
+                ) ->
+                returnFromBranches(parent, construct)
+            parent is org.jetbrains.kotlin.psi.KtDeclarationWithBody && parent !is org.jetbrains.kotlin.psi.KtFunctionLiteral &&
+                parent.bodyExpression === construct -> {
+                val block = blockBodyFor(parent) ?: return
+                returnFromBranches(block.statements.single() as org.jetbrains.kotlin.psi.KtReturnExpression, construct)
+            }
+            parent is KtBlockExpression && parent.statements.lastOrNull() === construct &&
+                parent.parent is org.jetbrains.kotlin.psi.KtFunctionLiteral && construct.isValueTail() ->
+                lambdaResultFromBranches(parent.parent as org.jetbrains.kotlin.psi.KtFunctionLiteral, construct)
+        }
+    }
+
+    /** `val x = E` → `var x: T` (a C++ `const` needs its value where it is declared), then E assigning `x`. */
+    private fun declareThenAssign(
+        property: KtProperty,
+        construct: KtExpression,
+    ) {
+        val name = property.nameIdentifier?.text ?: return
+        val typeText = property.typeReference?.text ?: KtoxAnalysis.expressionTypeText(construct) ?: return
+        val block = property.parent as KtBlockExpression
+        val constructNode = construct.node
+        property.node.removeChild(constructNode)
+        property.equalsToken?.let { property.node.removeChild(it.node) }
+        if (property.typeReference == null) property.setTypeReference(factory.createType(typeText))
+        if (!property.isVar) property.valOrVarKeyword.replace(factory.createVarKeyword())
+        val anchor = property.node.treeNext
+        block.node.addChild(factory.createNewLine().node, anchor)
+        block.node.addChild(constructNode, anchor)
+        deliverTails(construct) {
+            val assignment = factory.createExpression("$name = __ktox_value") as KtBinaryExpression
+            assignment to checkNotNull(assignment.right)
+        }
+    }
+
+    /** `return@l E` → E returning `@l` from each branch; the returns keep the original's recorded target. */
+    private fun returnFromBranches(
+        ret: org.jetbrains.kotlin.psi.KtReturnExpression,
+        construct: KtExpression,
+    ) {
+        val label = ret.getLabelName()
+        val target = ret.getUserData(RETURN_TARGET)
+        val constructNode = construct.node
+        ret.node.removeChild(constructNode)
+        ret.node.treeParent.replaceChild(ret.node, constructNode)
+        deliverTails(construct) {
+            val branchReturn =
+                factory.createExpression(if (label != null) "return@$label __ktox_value" else "return __ktox_value")
+                    as org.jetbrains.kotlin.psi.KtReturnExpression
+            target?.let { branchReturn.putUserData(RETURN_TARGET, it) }
+            branchReturn to checkNotNull(branchReturn.returnedExpression)
+        }
+    }
+
+    /**
+     * A lambda's result: each branch returns it from the lambda, the returns recorded as leaving [literal].
+     * A lambda the frontend typed `Unit` has no result to return — its last statement just stops being a value.
+     */
+    private fun lambdaResultFromBranches(
+        literal: org.jetbrains.kotlin.psi.KtFunctionLiteral,
+        construct: KtExpression,
+    ) {
+        when (KtoxAnalysis.returnsUnit(literal)) {
+            true -> construct.putUserData(STATEMENTIZED, true)
+            false ->
+                deliverTails(construct) {
+                    val branchReturn = factory.createExpression("return __ktox_value") as org.jetbrains.kotlin.psi.KtReturnExpression
+                    branchReturn.putUserData(RETURN_TARGET, literal)
+                    branchReturn to checkNotNull(branchReturn.returnedExpression)
+                }
+            null -> Unit
+        }
+    }
+
+    /**
+     * Delivers each value [construct] produces where a branch ends through [skeleton] — a fresh expression
+     * and the slot the value moves into. Jumps, declarations and other statements that end a branch stay.
+     */
+    private fun deliverTails(
+        construct: KtExpression,
+        skeleton: () -> Pair<KtExpression, KtExpression>,
+    ) {
+        construct.putUserData(STATEMENTIZED, true)
+        when (construct) {
+            is org.jetbrains.kotlin.psi.KtIfExpression -> {
+                construct.then?.let { deliverTail(it, skeleton) }
+                construct.`else`?.let { deliverTail(it, skeleton) }
+            }
+            is org.jetbrains.kotlin.psi.KtWhenExpression ->
+                construct.entries.forEach { entry -> entry.expression?.let { deliverTail(it, skeleton) } }
+            is org.jetbrains.kotlin.psi.KtTryExpression -> {
+                deliverTail(construct.tryBlock, skeleton)
+                construct.catchClauses.forEach { clause -> clause.catchBody?.let { deliverTail(it, skeleton) } }
+            }
+        }
+    }
+
+    private fun deliverTail(
+        branch: KtExpression,
+        skeleton: () -> Pair<KtExpression, KtExpression>,
+    ) {
+        val tail = (if (branch is KtBlockExpression) branch.statements.lastOrNull() else branch) ?: return
+        val value = org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(tail)
+        if (value is org.jetbrains.kotlin.psi.KtIfExpression ||
+            value is org.jetbrains.kotlin.psi.KtWhenExpression ||
+            value is org.jetbrains.kotlin.psi.KtTryExpression
+        ) {
+            if (value !== tail) {
+                val valueNode = value.node
+                valueNode.treeParent.removeChild(valueNode)
+                tail.node.treeParent.replaceChild(tail.node, valueNode)
+            }
+            deliverTails(value, skeleton)
+            return
+        }
+        // A `Nothing` tail (`error("…")`) never completes, so there is no value to deliver.
+        if (!value.isValueTail() || KtoxAnalysis.isNothing(value)) return
+        val (expression, slot) = skeleton()
+        tail.node.treeParent.replaceChild(tail.node, expression.node)
+        val valueNode = value.node
+        valueNode.treeParent?.removeChild(valueNode)
+        slot.node.treeParent.replaceChild(slot.node, valueNode)
     }
 
     /** Whether `return@[label]` names [literal]'s lambda: by its own label, or else by the call it is passed to. */

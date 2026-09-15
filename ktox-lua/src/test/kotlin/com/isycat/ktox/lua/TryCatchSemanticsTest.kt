@@ -122,8 +122,7 @@ class TryCatchSemanticsTest {
                 fun risky(): Int = 1
 
                 fun b(): Int {
-                    val x = try { risky() } catch (e: Exception) { -1 }
-                    return x
+                    return 1 + try { risky() } catch (e: Exception) { -1 }
                 }
                 """,
             )

@@ -140,10 +140,11 @@ fun KtReturnExpression.isDirectStatementOfContinuingLoop(): Boolean {
 }
 
 /**
- * Whether a labelled `return` leaves this lambda, from its own body or from a lambda nested in it. The
- * frontend's answer ([KtoxLoweringPass.RETURN_TARGET]) decides; an unresolved return counts when its
- * label is one this lambda answers to (its own label, or the name of the call it is passed to), so a
- * doubt keeps the lambda a function of its own.
+ * Whether a `return` leaves this lambda, from its own body or from a lambda nested in it. A recorded
+ * target ([KtoxLoweringPass.RETURN_TARGET]) decides: the frontend's answer for a labelled return, the
+ * lowering's for a return it wrote to deliver the lambda's result. An unresolved labelled return counts
+ * when its label is one this lambda answers to (its own label, or the name of the call it is passed to),
+ * so a doubt keeps the lambda a function of its own.
  */
 fun KtLambdaExpression.isReturnTarget(): Boolean {
     val literal = functionLiteral
@@ -157,11 +158,9 @@ fun KtLambdaExpression.isReturnTarget(): Boolean {
             }
         }
     return PsiTreeUtil.findChildrenOfType(bodyExpression, KtReturnExpression::class.java).any { ret ->
+        ret.getUserData(KtoxLoweringPass.RETURN_TARGET)?.let { return@any it === literal }
         val label = ret.getLabelName() ?: return@any false
-        when (val target = ret.getUserData(KtoxLoweringPass.RETURN_TARGET)) {
-            null -> label in names
-            else -> target === literal
-        }
+        label in names
     }
 }
 

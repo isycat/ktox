@@ -46,16 +46,21 @@ class JsFailOnUnsupportedTest {
 
     @Test
     fun `error message contains location and suppress hint`() {
-        // A construct that genuinely remains unsupported: `try` in EXPRESSION position (the JS
-        // dispatch only routes statement-position try). `Foo::class` — the previous specimen —
-        // is supported now: it lowers to the class reference (see JsClassLiteralArgumentTest).
+        // A refusal by design: a dotted `@NativeName` flattens a nested native path. Valid Kotlin makes
+        // no lasting specimen — every earlier one (`Foo::class`, a `try` used as a value) became supported.
         val ex =
             assertFailsWith<KtoxUnsupportedException> {
                 transpileSource(
                     """
-                    fun pick(): Int {
-                        val x = try { 1 } catch (e: Exception) { 2 }
-                        return x
+                    import com.isycat.ktox.annotations.NativeName
+
+                    class Widget {
+                        @NativeName("style.clip")
+                        var styleClip: String = ""
+                    }
+
+                    fun sweep(w: Widget, v: String) {
+                        w.styleClip = v
                     }
                     """.trimIndent(),
                 )

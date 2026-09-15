@@ -617,6 +617,24 @@ object KtoxAnalysis {
         }
 
     /**
+     * The type the frontend gave [expression], as the simple-named source text a declaration spells it
+     * with; null for `Unit` or `Nothing`, for a node it never analyzed, or without analysis.
+     */
+    fun expressionTypeText(expression: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.expressionTypeText") {
+            val context = contextOf(expression) ?: return@count null
+            val type = context.getType(expression) ?: return@count null
+            if (KotlinBuiltIns.isUnit(type) || KotlinBuiltIns.isNothing(type)) null else renderType(type)
+        }
+
+    /** Whether the frontend typed [expression] `Nothing`: it never completes. False without analysis. */
+    fun isNothing(expression: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isNothing") {
+            val type = contextOf(expression)?.getType(expression) ?: return@count false
+            KotlinBuiltIns.isNothing(type)
+        }
+
+    /**
      * What the labelled jump [jump] (`return@label`, `break@label`, `continue@label`) leaves, as the
      * frontend resolved its label: a lambda, a function or a loop. Null for an unlabelled jump, a node it
      * never analyzed, or without analysis.
