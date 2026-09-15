@@ -213,9 +213,76 @@ function ktox_entriesDedupeBy(entries, eq) {
     return r;
 }
 
+// ─── Grouping ──────────────────────────────────────────────────────────────────────────────
+// Kotlin's Grouping, `groupingBy`'s answer: the source and its key selector. Nothing is grouped until an operation
+// aggregates it, and each operation is aggregateTo with its own operation, as Kotlin defines them. `eq` is the KEY
+// comparer for a key that compares structurally: a JS Map keys on SameValueZero.
+function ktox_groupingBy(source, keyOf) {
+    return { source: source, keyOf: keyOf };
+}
+
+// Each element in order hands the operation (key, accumulator, element, first), and its answer becomes the key's entry
+// in dest; `first` is whether dest held no entry for the key yet.
+function ktox_grouping_aggregateTo(g, dest, op, eq) {
+    for (var e of g.source) {
+        var k = g.keyOf(e);
+        var entry = eq ? ktox_entryBy(dest, k, eq) : (dest.has(k) ? [k, dest.get(k)] : undefined);
+        if (entry !== undefined) k = entry[0];
+        dest.set(k, op(k, entry === undefined ? null : entry[1], e, entry === undefined));
+    }
+    return dest;
+}
+
+function ktox_grouping_aggregate(g, op, eq) {
+    return ktox_grouping_aggregateTo(g, new Map(), op, eq);
+}
+
+function ktox_grouping_foldTo(g, dest, initial, op, eq) {
+    return ktox_grouping_aggregateTo(g, dest, function (k, acc, e, first) { return op(first ? initial : acc, e); }, eq);
+}
+
+function ktox_grouping_fold(g, initial, op, eq) {
+    return ktox_grouping_foldTo(g, new Map(), initial, op, eq);
+}
+
+function ktox_grouping_foldBySelectorTo(g, dest, initialOf, op, eq) {
+    return ktox_grouping_aggregateTo(g, dest, function (k, acc, e, first) { return op(k, first ? initialOf(k, e) : acc, e); }, eq);
+}
+
+function ktox_grouping_foldBySelector(g, initialOf, op, eq) {
+    return ktox_grouping_foldBySelectorTo(g, new Map(), initialOf, op, eq);
+}
+
+function ktox_grouping_reduceTo(g, dest, op, eq) {
+    return ktox_grouping_aggregateTo(g, dest, function (k, acc, e, first) { return first ? e : op(k, acc, e); }, eq);
+}
+
+function ktox_grouping_reduce(g, op, eq) {
+    return ktox_grouping_reduceTo(g, new Map(), op, eq);
+}
+
+function ktox_grouping_eachCountTo(g, dest, eq) {
+    return ktox_grouping_foldTo(g, dest, 0, function (acc) { return acc + 1; }, eq);
+}
+
+function ktox_grouping_eachCount(g, eq) {
+    return ktox_grouping_eachCountTo(g, new Map(), eq);
+}
+
 // The globals the emitters render. Assigned rather than exported so the emitted call site needs no
 // import and no namespace — see the note at the top.
 if (typeof globalThis !== "undefined") {
+    globalThis.ktox_groupingBy = ktox_groupingBy;
+    globalThis.ktox_grouping_aggregateTo = ktox_grouping_aggregateTo;
+    globalThis.ktox_grouping_aggregate = ktox_grouping_aggregate;
+    globalThis.ktox_grouping_foldTo = ktox_grouping_foldTo;
+    globalThis.ktox_grouping_fold = ktox_grouping_fold;
+    globalThis.ktox_grouping_foldBySelectorTo = ktox_grouping_foldBySelectorTo;
+    globalThis.ktox_grouping_foldBySelector = ktox_grouping_foldBySelector;
+    globalThis.ktox_grouping_reduceTo = ktox_grouping_reduceTo;
+    globalThis.ktox_grouping_reduce = ktox_grouping_reduce;
+    globalThis.ktox_grouping_eachCountTo = ktox_grouping_eachCountTo;
+    globalThis.ktox_grouping_eachCount = ktox_grouping_eachCount;
     globalThis.ktox_rangeTo = ktox_rangeTo;
     globalThis.ktox_rangeUntil = ktox_rangeUntil;
     globalThis.ktox_rangeDownTo = ktox_rangeDownTo;

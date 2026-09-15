@@ -1819,6 +1819,23 @@ class LuaExpressionTranspiler(
         )
     }
 
+    /**
+     * A Grouping operation core classified ([com.isycat.ktox.core.KtoxGrouping]): its runtime helper, handed the grouping,
+     * the call's arguments and, for a key that compares structurally, the key comparer. A To form's result is its
+     * destination, whose key type names the comparer. [args] are the call's arguments, already rendered: a caller that
+     * rendered them once must not render them again, or whatever they hoist is emitted twice.
+     */
+    internal fun groupingCall(
+        op: com.isycat.ktox.core.KtoxGrouping.Op,
+        receiver: String,
+        call: KtCallExpression,
+        args: String,
+    ): String {
+        val keyed = if (op.hasDestination) call.valueArguments.firstOrNull()?.getArgumentExpression() else callResultNode(call)
+        val eq = keyComparerExpression(keyed, fileTranspiler?.resolution)
+        return "ktox_grouping_${op.helper}(" + listOfNotNull(receiver, args.ifEmpty { null }, eq).joinToString(", ") + ")"
+    }
+
     /** A `ktox_` helper call's chosen helper NAME and the receiver expression it is handed. */
     private data class HelperRoute(
         val name: String,
@@ -3411,6 +3428,10 @@ class LuaExpressionTranspiler(
                 tupleComponentIndex(funcName, selector, e.receiverExpression)?.let { index ->
                     return "$receiver[$index]"
                 }
+                // A Grouping operation core classified: before the collection helpers, which share its names.
+                selector.getUserData(com.isycat.ktox.core.KtoxGrouping.GROUPING_OP)?.let { op ->
+                    return groupingCall(op, receiver, selector, transpileArgs(selector, context))
+                }
                 if (isKtoxLibFunction(funcName) &&
                     selector.isStdlibEligibleCall() &&
                     // A stdlib MODULE receiver shares names with the collection mutators —
@@ -3823,6 +3844,10 @@ class LuaExpressionTranspiler(
                         val call = "(function(${rebindingAliasInside(lambda)})\n$body\n${outerIndent}end)($receiver)"
                         return "$receiver ~= nil and $call or nil"
                     }
+                }
+                // A Grouping operation core classified, as on the plain-dot branch. Its answer is a map, never false.
+                selector.getUserData(com.isycat.ktox.core.KtoxGrouping.GROUPING_OP)?.let { op ->
+                    return "$receiver ~= nil and ${groupingCall(op, receiver, selector, transpileArgs(selector, context))} or nil"
                 }
                 if (isKtoxLibFunction(funcName) &&
                     selector.isStdlibEligibleCall() &&

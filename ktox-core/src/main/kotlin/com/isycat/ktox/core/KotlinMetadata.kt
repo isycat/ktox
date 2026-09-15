@@ -841,6 +841,14 @@ object KotlinMetadata {
     val SET_ALGEBRA_FUNCTIONS: Set<String> = setOf("union", "intersect", "subtract")
 
     /**
+     * The operations on a Kotlin `Grouping` (`groupingBy`'s answer), which [KtoxGrouping] classifies by the receiver's
+     * type. `fold` and `reduce` share their names with Iterable ops; the rest were in no registry, so a call was never
+     * classified at all and went out as a member call on a grouping that has no such method.
+     */
+    val GROUPING_FUNCTIONS: Set<String> =
+        setOf("eachCount", "eachCountTo", "fold", "foldTo", "reduce", "reduceTo", "aggregate", "aggregateTo")
+
+    /**
      * Kotlin `Pair`/`Triple` CONSTRUCTOR calls, mapped to the tuple arity their literal carries.
      *
      * The infix `to` lowers to a literal (`[a, b]` / `{a, b}`) but `Pair(a, b)` was treated as an

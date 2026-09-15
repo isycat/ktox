@@ -2769,15 +2769,71 @@ function ktox_groupByTo(t, dst, fn)
     return dst
 end
 
--- groupingBy: groups elements by key and returns an aggregate map {key → count}.
--- In Kotlin this returns a Grouping object; here it eagerly counts occurrences.
-function ktox_groupingBy(t, fn)
-    local m = ktox_mapOf()
-    for i = 1, #t do
-        local k = fn(t[i])
-        m[k] = (m[k] or 0) + 1
+-- groupingBy: Kotlin's Grouping, the source and its key selector. Nothing is grouped until an operation on it
+-- aggregates, and each operation is aggregateTo with its own operation, as Kotlin defines them. This answered the
+-- COUNTS eagerly, so `eachCount()` on it called a method nothing defines and `fold` reached the list fold.
+function ktox_groupingBy(t, keyOf)
+    return { __ktox_grouping_source = t, __ktox_grouping_keyOf = keyOf }
+end
+
+-- aggregateTo: each element in order hands the operation (key, accumulator, element, first), and its answer becomes the
+-- key's entry in dest; `first` is whether dest held no entry for the key (a map never holds nil). `eq` is the KEY
+-- comparer for a key that compares structurally.
+function ktox_grouping_aggregateTo(g, dest, op, eq)
+    local src, keyOf = g.__ktox_grouping_source, g.__ktox_grouping_keyOf
+    for i = 1, #src do
+        local e = src[i]
+        local k = keyOf(e)
+        if eq ~= nil then k = ktox_entryBy(dest, k, eq) or k end
+        local acc = dest[k]
+        dest[k] = op(k, acc, e, acc == nil)
     end
-    return m
+    return dest
+end
+
+function ktox_grouping_aggregate(g, op, eq)
+    return ktox_grouping_aggregateTo(g, ktox_mapOf(), op, eq)
+end
+
+function ktox_grouping_foldTo(g, dest, initial, op, eq)
+    return ktox_grouping_aggregateTo(g, dest, function(_, acc, e, first)
+        if first then acc = initial end
+        return op(acc, e)
+    end, eq)
+end
+
+function ktox_grouping_fold(g, initial, op, eq)
+    return ktox_grouping_foldTo(g, ktox_mapOf(), initial, op, eq)
+end
+
+function ktox_grouping_foldBySelectorTo(g, dest, initialOf, op, eq)
+    return ktox_grouping_aggregateTo(g, dest, function(k, acc, e, first)
+        if first then acc = initialOf(k, e) end
+        return op(k, acc, e)
+    end, eq)
+end
+
+function ktox_grouping_foldBySelector(g, initialOf, op, eq)
+    return ktox_grouping_foldBySelectorTo(g, ktox_mapOf(), initialOf, op, eq)
+end
+
+function ktox_grouping_reduceTo(g, dest, op, eq)
+    return ktox_grouping_aggregateTo(g, dest, function(k, acc, e, first)
+        if first then return e end
+        return op(k, acc, e)
+    end, eq)
+end
+
+function ktox_grouping_reduce(g, op, eq)
+    return ktox_grouping_reduceTo(g, ktox_mapOf(), op, eq)
+end
+
+function ktox_grouping_eachCountTo(g, dest, eq)
+    return ktox_grouping_foldTo(g, dest, 0, function(acc) return acc + 1 end, eq)
+end
+
+function ktox_grouping_eachCount(g, eq)
+    return ktox_grouping_eachCountTo(g, ktox_mapOf(), eq)
 end
 
 -- -------------------------------------------------------------------------

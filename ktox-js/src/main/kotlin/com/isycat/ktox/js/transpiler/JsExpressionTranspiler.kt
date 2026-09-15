@@ -35,6 +35,7 @@ import com.isycat.ktox.core.NonLocalExitTarget
 import com.isycat.ktox.core.engineMember
 import com.isycat.ktox.core.stdlibArgument
 import com.isycat.ktox.core.stdlibVarargArguments
+import com.isycat.ktox.core.groupingOp
 import com.isycat.ktox.core.stringElementOp
 import com.isycat.ktox.core.stringSurfaceRejection
 import com.isycat.ktox.core.suppliesStdlibParameter
@@ -2555,6 +2556,15 @@ class JsExpressionTranspiler(
         }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
+        // A Grouping operation core classified (`groupingBy { }.eachCount()` and the rest): its runtime helper, handed the
+        // grouping, the call's arguments and, for a key that compares structurally, the key comparer. A To form's result is
+        // its destination, whose key type names the comparer.
+        call.groupingOp()?.let { op ->
+            val keyed = if (op.hasDestination) call.valueArguments.firstOrNull()?.getArgumentExpression() else callResultNode(call)
+            val eq = keyComparer(keyed)?.let { "$it.__ktox_eq" }
+            return "ktox_grouping_${op.helper}(" + listOfNotNull(receiver, callArguments().ifEmpty { null }, eq).joinToString(", ") + ")"
+        }
+
         // Core resolved the OVERLOAD and found no rendering for it. This has to fire BEFORE the
         // name-keyed lowerings below, not in their fall-through: `contains`, `replace`, `replaceFirst`
         // and `split` all HAVE a lowering for their plain-String overload, so their Regex overload
@@ -3123,6 +3133,13 @@ class JsExpressionTranspiler(
                 val entries = "$listReceiver.map((__x) => [__x, (${funcExpr("it")})(__x)])"
                 callResultKeyComparer(call)?.let { eq -> "new Map(ktox_entriesDedupeBy($entries, $eq.__ktox_eq))" }
                     ?: "new Map($entries)"
+            }
+
+            // A Grouping: the source and its key selector, which the Grouping operations aggregate (KtoxGrouping). It was
+            // refused as a member a JS array lacks.
+            "groupingBy" -> {
+                val source = if (receiverIsSequence) "$receiver.toArray()" else listReceiver
+                "ktox_groupingBy($source, ${paramArg("keySelector", 0) ?: funcExpr("it")})"
             }
 
             "groupBy" -> {

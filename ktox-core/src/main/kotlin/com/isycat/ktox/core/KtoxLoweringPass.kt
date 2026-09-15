@@ -698,6 +698,7 @@ class KtoxLoweringPass(
                 // member call on a JS Map / lua table that has no such method.
                 KotlinMetadata.MAP_MEMBERS +
                 KotlinMetadata.SET_ALGEBRA_FUNCTIONS +
+                KotlinMetadata.GROUPING_FUNCTIONS +
                 KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS.keys +
                 KotlinMetadata.STRING_FUNCTIONS +
                 // The Char surface was in NO dispatch set, so `c.isDigit()` was never classified at
@@ -3783,6 +3784,7 @@ class KtoxLoweringPass(
     ) {
         call.putUserData(STDLIB_ELIGIBLE, true)
         KtoxStringSurface.classify(call, source, receiverExpr)
+        KtoxGrouping.classify(call, source, receiverExpr)
     }
 
     /**

@@ -782,8 +782,12 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                     // at all, and transpiling it twice would double whatever its body hoists.
                     val scopeLua = scopeFunctionStep(step, prev, context)
                     val args = if (scopeLua != null) "" else transpileArgs(step, context)
+                    val groupingOp = step.getUserData(com.isycat.ktox.core.KtoxGrouping.GROUPING_OP)
                     if (scopeLua != null) {
                         guardStep(prev, scopeLua, step)
+                    } else if (groupingOp != null) {
+                        // A Grouping operation: its own helper, ahead of the collection helpers that share its names.
+                        guardStep(prev, groupingCall(groupingOp, prev, step, args), step)
                     } else if (isKtoxLibFunction(name) && step.isStdlibEligibleCall() && routeToHelper) {
                         // Set/Map-aware naming, on exactly `routeToHelper`'s terms and through the
                         // same renderer the direct and flat-safe paths use: the FIRST step's
