@@ -1796,17 +1796,20 @@ _patch("ktox_flatMapIndexedTo",     "flatMapIndexedTo")
 
 -- ktox_indexOf and ktox_lastIndexOf are overloaded for both strings and
 -- collections; guard with a KtoxSequence metatable check before dispatching.
+-- Every argument after the needle goes on to the original, as _patch passes
+-- them: a String search takes startIndex and ignoreCase there, and a list
+-- search the element comparer, and dropping any of them changes the answer.
 local _orig_indexOf = _G.ktox_indexOf
 if _orig_indexOf then
-    _G.ktox_indexOf = function(t, sub, startIndex)
+    _G.ktox_indexOf = function(t, sub, ...)
         if getmetatable(t) == KtoxSequence then return t:indexOf(sub) end
-        return _orig_indexOf(t, sub, startIndex)
+        return _orig_indexOf(t, sub, ...)
     end
 end
 local _orig_lastIndexOf = _G.ktox_lastIndexOf
 if _orig_lastIndexOf then
-    _G.ktox_lastIndexOf = function(t, sub)
+    _G.ktox_lastIndexOf = function(t, sub, ...)
         if getmetatable(t) == KtoxSequence then return t:lastIndexOf(sub) end
-        return _orig_lastIndexOf(t, sub)
+        return _orig_lastIndexOf(t, sub, ...)
     end
 end
