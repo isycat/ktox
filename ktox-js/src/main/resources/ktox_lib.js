@@ -269,9 +269,31 @@ function ktox_grouping_eachCount(g, eq) {
     return ktox_grouping_eachCountTo(g, new Map(), eq);
 }
 
+// Kotlin's String.replace(oldValue, newValue, ignoreCase): every occurrence of oldValue from the start,
+// each stepped past by its length and by at least one character, so an empty oldValue occurs before
+// every character and once at the end ("abc" becomes "-a-b-c-"). ignoreCase searches lowercased copies
+// and keeps the original text. Inside the loop the search never starts past the length, where JS's
+// indexOf would still find an empty needle and Kotlin's would not.
+function ktox_replace(s, oldValue, newValue, ignoreCase) {
+    var hay = ignoreCase ? s.toLowerCase() : s;
+    var needle = ignoreCase ? oldValue.toLowerCase() : oldValue;
+    var at = hay.indexOf(needle);
+    if (at < 0) return s;
+    var out = "";
+    var from = 0;
+    do {
+        out += s.substring(from, at) + newValue;
+        from = at + oldValue.length;
+        if (at >= s.length) break;
+        at = hay.indexOf(needle, at + Math.max(oldValue.length, 1));
+    } while (at > 0);
+    return out + s.substring(from);
+}
+
 // The globals the emitters render. Assigned rather than exported so the emitted call site needs no
 // import and no namespace — see the note at the top.
 if (typeof globalThis !== "undefined") {
+    globalThis.ktox_replace = ktox_replace;
     globalThis.ktox_groupingBy = ktox_groupingBy;
     globalThis.ktox_grouping_aggregateTo = ktox_grouping_aggregateTo;
     globalThis.ktox_grouping_aggregate = ktox_grouping_aggregate;

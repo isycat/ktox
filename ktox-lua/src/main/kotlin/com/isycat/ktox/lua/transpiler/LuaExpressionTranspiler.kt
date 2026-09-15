@@ -536,7 +536,7 @@ class LuaExpressionTranspiler(
             "endsWith" to listOf("suffix|char", "ignoreCase"),
             "contains" to listOf("other|char", "ignoreCase"),
             "replace" to listOf("oldValue|oldChar", "newValue|newChar", "ignoreCase"),
-            "replaceFirst" to listOf("oldValue", "newValue", "ignoreCase"),
+            "replaceFirst" to listOf("oldValue|oldChar", "newValue|newChar", "ignoreCase"),
             "split" to listOf("*delimiters", "ignoreCase", "limit"),
             "equals" to listOf("other", "ignoreCase"),
             "compareTo" to listOf("other", "ignoreCase"),

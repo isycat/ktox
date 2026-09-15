@@ -51,7 +51,9 @@ class JsStringAndParamTest {
                 fun f(s: String, from: String, to: String) = s.replace(from, to)
                 """.trimIndent(),
             )
-        assertContains(js, ".split(from).join(to)")
+        // A non-literal oldValue may be empty at run time, where split/join answers differently from Kotlin, so it
+        // goes to the runtime's ktox_replace with both slots and a case-sensitive search.
+        assertContains(js, "ktox_replace(s, from, to, false)")
     }
 
     // --- `_` placeholder parameters -----------------------------------------------

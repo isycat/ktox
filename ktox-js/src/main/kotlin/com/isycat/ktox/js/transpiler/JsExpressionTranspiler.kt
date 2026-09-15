@@ -2214,6 +2214,19 @@ class JsExpressionTranspiler(
      * A literal `ignoreCase = false` is the default spelled out, and needs no lowering at all.
      */
     /**
+     * True when this argument is a literal that cannot be empty: a Char constant, or a string with at least one entry and
+     * no interpolation. JS's own split and join agree with Kotlin only for a non-empty needle, and this is the one case
+     * the emitter can see without evaluating anything.
+     */
+    private fun KtExpression.isNonEmptyLiteral(): Boolean =
+        this is KtConstantExpression ||
+            (
+                this is KtStringTemplateExpression &&
+                    entries.isNotEmpty() &&
+                    entries.none { it is KtSimpleNameStringTemplateEntry || it is KtBlockStringTemplateEntry }
+            )
+
+    /**
      * Kotlin's findAnyOf, or findLastAnyOf when [last], as one JS expression over [receiver]: the first (or last) index at
      * which any of [strings] occurs, paired with the string that occurs there ([index, string], a Pair), or null. At one
      * index the string listed first wins. One needle compared case-sensitively takes Kotlin's own indexOf / lastIndexOf
@@ -4068,21 +4081,23 @@ class JsExpressionTranspiler(
                 // replaces only the FIRST. split/join is the all-occurrences lowering — and unlike a
                 // RegExp-based global replace it needs no escaping of the search string.
                 //
-                // `ignoreCase = true` cannot go through split/join at all (the SEARCH is
-                // case-insensitive while the KEPT text is not), so it scans instead.
+                // split/join answers as Kotlin does only for a NON-EMPTY old value searched case-sensitively:
+                // `"abc".split("")` puts the new value between characters, where Kotlin puts it before every
+                // character and once at the end. Anything else goes to the runtime's ktox_replace, which walks
+                // the occurrences the way Kotlin does and reads `ignoreCase` at run time (the SEARCH is
+                // case-insensitive while the KEPT text is not).
                 val old = call.stdlibArgument("oldValue") ?: call.stdlibArgument("oldChar")
                 val new = call.stdlibArgument("newValue") ?: call.stdlibArgument("newChar")
                 val oldJs = old?.let { asExpression(it, context) } ?: "\"\""
                 val newJs = new?.let { asExpression(it, context) } ?: "\"\""
-                if (!ignoresCase(call)) {
+                val ignoreCase =
+                    call.stdlibArgument("ignoreCase")
+                        ?.takeIf { it.text.trim() != "false" }
+                        ?.let { asExpression(it, context) }
+                if (ignoreCase == null && old?.isNonEmptyLiteral() == true) {
                     "$receiver.split($oldJs).join($newJs)"
                 } else {
-                    "((__s, __o, __n) => { if (__o.length === 0) return __s; " +
-                        "const __l = __s.toLowerCase(); const __q = __o.toLowerCase(); " +
-                        "let __r = \"\"; let __i = 0; " +
-                        "for (let __j = __l.indexOf(__q); __j !== -1; __j = __l.indexOf(__q, __i)) { " +
-                        "__r += __s.substring(__i, __j) + __n; __i = __j + __o.length; } " +
-                        "return __r + __s.substring(__i); })($receiver, $oldJs, $newJs)"
+                    "ktox_replace($receiver, $oldJs, $newJs, ${ignoreCase ?: "false"})"
                 }
             }
 
@@ -4244,9 +4259,18 @@ class JsExpressionTranspiler(
                 if (call.isFirstArgRegex) {
                     plainDotCall()
                 } else {
-                    "((__s, __o, __n) => { const __i = __s.indexOf(__o); return __i === -1 ? __s : " +
+                    // Read by parameter, not by position: `replaceFirst(newValue = "b", oldValue = "a")` is the
+                    // same call, and the Char overload names its parameters oldChar and newChar. `ignoreCase`
+                    // is read at run time.
+                    val old = call.stdlibArgument("oldValue") ?: call.stdlibArgument("oldChar")
+                    val new = call.stdlibArgument("newValue") ?: call.stdlibArgument("newChar")
+                    val oldJs = old?.let { asExpression(it, context) } ?: "\"\""
+                    val newJs = new?.let { asExpression(it, context) } ?: "\"\""
+                    val ignoreCase = call.stdlibArgument("ignoreCase")?.let { asExpression(it, context) } ?: "false"
+                    "((__s, __o, __n, __c) => { const __i = __c ? __s.toLowerCase().indexOf(__o.toLowerCase()) : " +
+                        "__s.indexOf(__o); return __i === -1 ? __s : " +
                         "__s.substring(0, __i) + __n + __s.substring(__i + __o.length); })" +
-                        "($receiver, ${argAt(0, "\"\"")}, ${argAt(1, "\"\"")})"
+                        "($receiver, $oldJs, $newJs, $ignoreCase)"
                 }
             }
 

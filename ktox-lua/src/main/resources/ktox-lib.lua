@@ -3777,29 +3777,29 @@ function ktox_endsWith(s, suffix, ignoreCase)
     return window == suffix
 end
 
--- replace: replaces all plain-text occurrences of old with new in s.
--- Corresponds to Kotlin's String.replace(old: String, new: String).
+-- replace: every plain-text occurrence of old in s replaced with new_val, Kotlin's
+-- String.replace(oldValue, newValue, ignoreCase). It walks the occurrences from the start the way
+-- Kotlin does, stepping past each by the old value's length and by at least one character, so an
+-- empty old value occurs before every character and once at the end: "abc" becomes "-a-b-c-".
 --
--- `ignoreCase` cannot go through gsub at all — the SEARCH is case-blind while the kept text is not —
--- so it scans. Rendered positionally the flag used to land in gsub's COUNT slot.
+-- `ignoreCase` searches lowercased copies and keeps the original text. Rendered positionally the flag
+-- used to land in gsub's COUNT slot; a plain find needs no pattern escaping at all.
 function ktox_replace(s, old, new_val, ignoreCase)
-    if #old == 0 then return s end
-    if ignoreCase then
-        local haystack, needle = string.lower(s), string.lower(old)
-        local out, at = {}, 1
-        while true do
-            local found = haystack:find(needle, at, true)
-            if found == nil then break end
-            out[#out + 1] = s:sub(at, found - 1)
-            out[#out + 1] = new_val
-            at = found + #old
-        end
-        out[#out + 1] = s:sub(at)
-        return table.concat(out)
+    local haystack, needle = s, old
+    if ignoreCase then haystack, needle = string.lower(s), string.lower(old) end
+    local out, at, from = {}, 1, 1
+    -- The walk never starts past #s + 1, where string.find clamps its start and would find an empty
+    -- old value at the end forever.
+    while from <= #s + 1 do
+        local found = haystack:find(needle, from, true)
+        if found == nil then break end
+        out[#out + 1] = s:sub(at, found - 1)
+        out[#out + 1] = new_val
+        at = found + #old
+        from = found + math.max(#old, 1)
     end
-    local escaped_old = old:gsub("([%(%)%.%%%+%-%*%?%[%^%$])", "%%%1")
-    local escaped_new = new_val:gsub("%%", "%%%%")
-    return (s:gsub(escaped_old, escaped_new))
+    out[#out + 1] = s:sub(at)
+    return table.concat(out)
 end
 
 -- replaceRegex: replaces all pattern matches of pattern with replacement in s.
@@ -3809,13 +3809,13 @@ function ktox_replaceRegex(s, pattern, replacement)
     return (s:gsub(pattern, escaped_repl))
 end
 
--- replaceFirst: replaces the first plain-text occurrence of old with new in s.
--- Corresponds to Kotlin's String.replaceFirst(old: String, new: String).
-function ktox_replaceFirst(s, old, new_val)
-    if #old == 0 then return s end
-    local escaped_old = old:gsub("([%(%)%.%%%+%-%*%?%[%^%$])", "%%%1")
-    local escaped_new = new_val:gsub("%%", "%%%%")
-    return (s:gsub(escaped_old, escaped_new, 1))
+-- replaceFirst: the first plain-text occurrence of old in s replaced with new_val, or s unchanged when
+-- there is none: Kotlin's String.replaceFirst(oldValue, newValue, ignoreCase). An empty old value
+-- occurs at 0, so "abc" becomes "-abc".
+function ktox_replaceFirst(s, old, new_val, ignoreCase)
+    local at = ktox_indexOf(s, old, nil, ignoreCase)
+    if at < 0 then return s end
+    return s:sub(1, at) .. new_val .. s:sub(at + #old + 1)
 end
 
 -- split: splits s by EVERY given delimiter, honouring Kotlin's `limit`.

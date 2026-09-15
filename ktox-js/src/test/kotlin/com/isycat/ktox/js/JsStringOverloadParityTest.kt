@@ -89,8 +89,10 @@ class JsStringOverloadParityTest {
         expr: String,
         expected: Any?,
     ): String? {
+        // The runtime first, as every JS target loads it: a lowering may call one of its helpers.
         val script =
-            js + "\n\n" + HARNESS + "\nchk(${jsString(expr)}, probe, ${jsLiteral(expected)});\n" +
+            KtoxJsRuntime.all + "\n\n" + js + "\n\n" + HARNESS +
+                "\nchk(${jsString(expr)}, probe, ${jsLiteral(expected)});\n" +
                 "if (F.length) console.log(F.join(\"\\n\"));\n"
         val result = V8TestEngine.run(script)
         val output = result.output.trim()
