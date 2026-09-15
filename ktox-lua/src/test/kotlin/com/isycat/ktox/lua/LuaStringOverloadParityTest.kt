@@ -28,12 +28,15 @@ class LuaStringOverloadParityTest {
     private lateinit var transpiler: KotlinToLuaTranspiler
     private lateinit var tempDir: File
     private lateinit var globals: Globals
+    private lateinit var timeLimit: LuaTimeLimit
 
     @Before
     fun setUp() {
         transpiler = KotlinToLuaTranspiler()
         tempDir = Files.createTempDirectory("ktox-lua-string-overload").toFile()
         globals = JsePlatform.standardGlobals()
+        // Restarted for each probe, so a probe that loops forever fails on its own instead of hanging the suite.
+        timeLimit = LuaTimeLimit().also { globals.load(it) }
         val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }
         globals.load(lib.readText(), "ktox-lib.lua").call()
     }
@@ -79,6 +82,7 @@ class LuaStringOverloadParityTest {
             val chunk = lua.lineSequence().filterNot { it.startsWith("require(") }.joinToString("\n")
             val actual =
                 runCatching {
+                    timeLimit.restart()
                     globals.load(chunk, "Test.lua").call()
                     globals.load("return tostring(probe$index())", "probe.lua").call().tojstring()
                 }.getOrElse { "!! ${it.message?.lineSequence()?.first()}" }

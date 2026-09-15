@@ -3939,16 +3939,26 @@ function ktox_substringBefore(s, delimiter, missingDelimiterValue)
     return s:sub(1, pos - 1)
 end
 
+-- The 1-based position of the first plain occurrence of needle in s (the last one when `last`), or nil. Kotlin's
+-- lastIndexOf searches back from lastIndex, not from the length, so an empty needle occurs first at 1 but last at #s,
+-- and not at all in an empty string.
+local function _ktox_plain_find(s, needle, last)
+    if not last then return s:find(needle, 1, true) end
+    if #needle == 0 then
+        if #s == 0 then return nil end
+        return #s
+    end
+    local found, pos = nil, 1
+    while true do
+        local start = s:find(needle, pos, true)
+        if start == nil then return found end
+        found, pos = start, start + 1
+    end
+end
+
 -- substringBeforeLast: everything before the LAST occurrence; same missing-delimiter rule.
 function ktox_substringBeforeLast(s, delimiter, missingDelimiterValue)
-    local found = nil
-    local pos = 1
-    while true do
-        local start = s:find(delimiter, pos, true)
-        if start == nil then break end
-        found = start
-        pos = start + 1
-    end
+    local found = _ktox_plain_find(s, delimiter, true)
     if found == nil then
         if missingDelimiterValue == nil then return s end
         return missingDelimiterValue
@@ -3969,36 +3979,12 @@ end
 
 -- substringAfterLast: everything after the LAST occurrence; same missing-delimiter rule.
 function ktox_substringAfterLast(s, delimiter, missingDelimiterValue)
-    local found = nil
-    local pos = 1
-    while true do
-        local start = s:find(delimiter, pos, true)
-        if start == nil then break end
-        found = start
-        pos = start + 1
-    end
+    local found = _ktox_plain_find(s, delimiter, true)
     if found == nil then
         if missingDelimiterValue == nil then return s end
         return missingDelimiterValue
     end
     return s:sub(found + #delimiter)
-end
-
--- The 1-based position of the first plain occurrence of needle in s (the last one when `last`), or nil. Kotlin's
--- lastIndexOf searches back from lastIndex, not from the length, so an empty needle occurs first at 1 but last at #s,
--- and not at all in an empty string.
-local function _ktox_plain_find(s, needle, last)
-    if not last then return s:find(needle, 1, true) end
-    if #needle == 0 then
-        if #s == 0 then return nil end
-        return #s
-    end
-    local found, pos = nil, 1
-    while true do
-        local start = s:find(needle, pos, true)
-        if start == nil then return found end
-        found, pos = start, start + 1
-    end
 end
 
 -- replaceAfter / replaceAfterLast: the text after the first (or last) delimiter, replaced. No delimiter answers

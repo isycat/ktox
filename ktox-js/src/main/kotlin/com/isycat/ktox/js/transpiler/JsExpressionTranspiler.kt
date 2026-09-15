@@ -4067,7 +4067,14 @@ class JsExpressionTranspiler(
             // `__d.length` serves BOTH delimiter overloads: a Kotlin Char lowers to a one-char JS
             // string, so `__i + __d.length` IS the Char rule (index + 1) without a separate branch.
             "substringBefore", "substringBeforeLast", "substringAfter", "substringAfterLast" -> {
-                val probe = if (funcName.endsWith("Last")) "lastIndexOf" else "indexOf"
+                // Kotlin's lastIndexOf searches back from lastIndex, not from the length: an empty delimiter's last
+                // occurrence is at length - 1, and an empty receiver has none.
+                val probe =
+                    if (funcName.endsWith("Last")) {
+                        "(__s.length === 0 ? -1 : __s.lastIndexOf(__d, __s.length - 1))"
+                    } else {
+                        "__s.indexOf(__d)"
+                    }
                 val slice =
                     if (funcName.startsWith("substringBefore")) {
                         "__s.substring(0, __i)"
@@ -4077,10 +4084,10 @@ class JsExpressionTranspiler(
                 val delimiter = paramArg("delimiter", 0) ?: "\"\""
                 val missing = paramArg("missingDelimiterValue", 1)
                 if (missing == null) {
-                    "((__s, __d) => { const __i = __s.$probe(__d); " +
+                    "((__s, __d) => { const __i = $probe; " +
                         "return __i === -1 ? __s : $slice; })($receiver, $delimiter)"
                 } else {
-                    "((__s, __d, __m) => { const __i = __s.$probe(__d); " +
+                    "((__s, __d, __m) => { const __i = $probe; " +
                         "return __i === -1 ? __m : $slice; })($receiver, $delimiter, $missing)"
                 }
             }

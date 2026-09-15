@@ -129,6 +129,10 @@ class JsStringLoweringRuntimeTest {
                 """"$s".substringBeforeLast("zzz")""" to s.substringBeforeLast("zzz"),
                 """"$s".substringBeforeLast("zzz", "none")""" to s.substringBeforeLast("zzz", "none"),
                 """"$s".substringBeforeLast('z', "none")""" to s.substringBeforeLast('z', "none"),
+                // Kotlin's lastIndexOf searches back from lastIndex: an empty delimiter last occurs at length - 1, and
+                // not at all in an empty receiver.
+                """"$s".substringBeforeLast("")""" to s.substringBeforeLast(""),
+                """"".substringBeforeLast("", "none")""" to "".substringBeforeLast("", "none"),
             ),
         )
     }
@@ -166,6 +170,10 @@ class JsStringLoweringRuntimeTest {
                 """"$s".substringAfterLast("zzz")""" to s.substringAfterLast("zzz"),
                 """"$s".substringAfterLast("zzz", "none")""" to s.substringAfterLast("zzz", "none"),
                 """"$s".substringAfterLast('z', "none")""" to s.substringAfterLast('z', "none"),
+                // Kotlin's lastIndexOf searches back from lastIndex: an empty delimiter last occurs at length - 1, and
+                // not at all in an empty receiver.
+                """"$s".substringAfterLast("")""" to s.substringAfterLast(""),
+                """"".substringAfterLast("", "none")""" to "".substringAfterLast("", "none"),
             ),
         )
     }

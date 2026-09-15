@@ -10,7 +10,8 @@ package com.isycat.ktox.cpp
  * oracle instead of an assertion the author invented, and it is why every entry is a self-contained
  * expression over literals.
  *
- * The table is grouped by the DEFECT it pins, all six from pocket2 KTOX-ISSUES #235.
+ * The table is grouped by the DEFECT it pins. Groups (1) to (6) are the six from pocket2 KTOX-ISSUES #235; (7) is the
+ * Last forms searching from the length where Kotlin searches from lastIndex.
  */
 internal val STRING_SURFACE_PROBES: List<Pair<String, Any?>> =
     listOf(
@@ -194,4 +195,12 @@ internal val STRING_SURFACE_PROBES: List<Pair<String, Any?>> =
         """"a_b".substringAfter('_')""" to "a_b".substringAfter('_'),
         """"a_b_c".substringBeforeLast('_')""" to "a_b_c".substringBeforeLast('_'),
         """"a_b_c".substringAfterLast('_')""" to "a_b_c".substringAfterLast('_'),
+
+        // ── (7) the Last forms search back from lastIndex, not from the length ──────────────────
+        // Kotlin's lastIndexOf starts at length - 1, so an empty delimiter last occurs there, and not at all in an empty
+        // receiver. Searching from the length, `"abc".substringBeforeLast("")` answered "abc" where Kotlin answers "ab".
+        """"abc".substringBeforeLast("")""" to "abc".substringBeforeLast(""),
+        """"abc".substringAfterLast("")""" to "abc".substringAfterLast(""),
+        """"".substringBeforeLast("", "none")""" to "".substringBeforeLast("", "none"),
+        """"".substringAfterLast("", "none")""" to "".substringAfterLast("", "none"),
     )

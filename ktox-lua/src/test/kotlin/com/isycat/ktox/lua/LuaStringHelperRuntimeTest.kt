@@ -17,6 +17,8 @@ import kotlin.test.assertEquals
 class LuaStringHelperRuntimeTest {
     private fun eval(expr: String): String {
         val globals = JsePlatform.standardGlobals()
+        // A helper that loops forever fails its case instead of hanging the suite.
+        globals.load(LuaTimeLimit())
         val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }
         globals.load(lib.readText(), "ktox-lib.lua").call()
         return globals.load("return tostring($expr)", "string-helper-check.lua").call().tojstring()
@@ -68,6 +70,14 @@ class LuaStringHelperRuntimeTest {
                     """ktox_substringBeforeLast($q, "zzz", "none")""",
                     s.substringBeforeLast("zzz", "none"),
                 ),
+                // Kotlin's lastIndexOf searches back from lastIndex: an empty delimiter last occurs at length - 1, and
+                // not at all in an empty receiver.
+                Triple("last, empty delimiter", """ktox_substringBeforeLast($q, "")""", s.substringBeforeLast("")),
+                Triple(
+                    "last, empty delimiter and receiver",
+                    """ktox_substringBeforeLast("", "", "none")""",
+                    "".substringBeforeLast("", "none"),
+                ),
                 // A lua pattern metacharacter is a PLAIN delimiter in Kotlin.
                 Triple("pattern char", """ktox_substringBefore("a.b.c", ".")""", "a.b.c".substringBefore(".")),
             ),
@@ -95,6 +105,14 @@ class LuaStringHelperRuntimeTest {
                     "last, missing explicit",
                     """ktox_substringAfterLast($q, "zzz", "none")""",
                     s.substringAfterLast("zzz", "none"),
+                ),
+                // Kotlin's lastIndexOf searches back from lastIndex: an empty delimiter last occurs at length - 1, and
+                // not at all in an empty receiver.
+                Triple("last, empty delimiter", """ktox_substringAfterLast($q, "")""", s.substringAfterLast("")),
+                Triple(
+                    "last, empty delimiter and receiver",
+                    """ktox_substringAfterLast("", "", "none")""",
+                    "".substringAfterLast("", "none"),
                 ),
                 Triple("pattern char", """ktox_substringAfterLast("a.b.c", ".")""", "a.b.c".substringAfterLast(".")),
             ),
