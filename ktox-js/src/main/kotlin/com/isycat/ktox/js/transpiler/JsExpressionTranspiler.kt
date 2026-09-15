@@ -38,7 +38,6 @@ import com.isycat.ktox.core.stdlibVarargArguments
 import com.isycat.ktox.core.groupingOp
 import com.isycat.ktox.core.stringElementOp
 import com.isycat.ktox.core.stringSurfaceRejection
-import com.isycat.ktox.core.suppliesStdlibParameter
 import com.isycat.ktox.core.implementedSourceInterfaceNames
 import com.isycat.ktox.core.inheritsAnything
 import com.isycat.ktox.core.isDefinitionSuppressed
@@ -2239,9 +2238,33 @@ class JsExpressionTranspiler(
         ignoreCase: String,
     ): String = "ktox_findAnyOf($receiver, $strings, $start, $ignoreCase, $last)"
 
-    private fun ignoresCase(call: KtCallExpression): Boolean =
-        call.suppliesStdlibParameter("ignoreCase") &&
-            call.stdlibArgument("ignoreCase")?.text?.trim() != "false"
+    /** How a String member's `ignoreCase` argument reads: absent or `false`, `true`, or a value known only at run time. */
+    private sealed interface CaseFlag {
+        data object Off : CaseFlag
+
+        data object On : CaseFlag
+
+        /** A non-literal flag, rendered as [js] and read when the call runs. */
+        data class Dynamic(
+            val js: String,
+        ) : CaseFlag
+    }
+
+    /**
+     * The call's `ignoreCase`. A literal decides the lowering here; anything else is read at run time, because taking every
+     * non-literal flag as true searched case-blind exactly when the value held false.
+     */
+    private fun caseFlag(
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): CaseFlag {
+        val arg = call.stdlibArgument("ignoreCase") ?: return CaseFlag.Off
+        return when (arg.text.trim()) {
+            "false" -> CaseFlag.Off
+            "true" -> CaseFlag.On
+            else -> CaseFlag.Dynamic(asExpression(arg, context))
+        }
+    }
 
     /** A rendered operand, lowercased — the case-insensitive comparison both sides go through. */
     private fun String.lowered(): String = "$this.toLowerCase()"
@@ -3289,7 +3312,8 @@ class JsExpressionTranspiler(
                 // value equal to one it holds. ktox_hasBy iterates whatever shape the receiver
                 // renders as (Array, Set, keys view), with the native `has` kept as its fast path;
                 // a Map's `contains` IS `containsKey`, so it goes through the entry lookup instead.
-                if (!ignoresCase(call)) {
+                val flag = caseFlag(call, context)
+                if (flag == CaseFlag.Off) {
                     if (receiverIsMap) {
                         keyComparer(receiverExpr)?.let { eq ->
                             return "(ktox_entryBy($receiver, $args, $eq.__ktox_eq) !== undefined)"
@@ -3309,7 +3333,7 @@ class JsExpressionTranspiler(
                 // `contains(x, ignoreCase = true)` rendered positionally as `includes(x, true)`, whose
                 // second parameter is a search POSITION: the flag was ignored and the search skipped a
                 // character. Lowercasing both sides is the substring test the flag asks for.
-                if (ignoresCase(call)) {
+                if (flag != CaseFlag.Off) {
                     // `char` for the same reason startsWith needs it: `contains(char: Char, ignoreCase)`
                     // names its parameter `char`, and an empty-string default is `includes("")` — true
                     // for every input.
@@ -3320,7 +3344,12 @@ class JsExpressionTranspiler(
                                 "ktox: `contains` has no resolvable other/char argument in " +
                                     "`${call.text}` — an overload the String surface does not know.",
                             )
-                    "$receiver.toLowerCase().includes(${other.lowered()})"
+                    if (flag is CaseFlag.Dynamic) {
+                        "((__s, __x, __c) => __c ? __s.toLowerCase().includes(__x.toLowerCase()) : __s.includes(__x))" +
+                            "($receiver, $other, ${flag.js})"
+                    } else {
+                        "$receiver.toLowerCase().includes(${other.lowered()})"
+                    }
                 } else {
                     "$receiver.$method($args)"
                 }
@@ -3384,7 +3413,8 @@ class JsExpressionTranspiler(
             // on every character JS's toLowerCase touches one-to-one) while making the match
             // case-blind.
             "indexOf", "lastIndexOf" -> {
-                val elementEq = if (ignoresCase(call)) null else elementComparer(receiverExpr)
+                val flag = caseFlag(call, context)
+                val elementEq = if (flag != CaseFlag.Off) null else elementComparer(receiverExpr)
                 if (elementEq != null) {
                     val other = call.valueArguments.firstOrNull()?.getArgumentExpression()
                     val finder = if (funcName == "lastIndexOf") "findLastIndex" else "findIndex"
@@ -3399,8 +3429,20 @@ class JsExpressionTranspiler(
                 if (needleArg == null) return "$listReceiver.$funcName($args)"
                 val needle = asExpression(needleArg, context)
                 val start = call.stdlibArgument("startIndex")?.let { asExpression(it, context) }
-                val ignoreCase = ignoresCase(call)
+                val ignoreCase = flag == CaseFlag.On
+                val dynamic = (flag as? CaseFlag.Dynamic)?.js
                 when {
+                    // A flag held in a value is read when the call runs, choosing between the two searches below.
+                    dynamic != null && funcName == "indexOf" ->
+                        "((__s, __x, __f, __c) => { if (!__c) return __s.indexOf(__x, __f); " +
+                            "const __i = __f === undefined || __f < 0 ? 0 : __f; " +
+                            "return __i > __s.length ? -1 : __s.toLowerCase().indexOf(__x.toLowerCase(), __i); })" +
+                            "($receiver, $needle, ${start ?: "undefined"}, $dynamic)"
+                    dynamic != null ->
+                        "((__s, __x, __f, __c) => { const __i = Math.min(__f === undefined ? __s.length - 1 : __f, " +
+                            "__c ? __s.length - 1 : __s.length - __x.length); return __i < 0 ? -1 : " +
+                            "(__c ? __s.toLowerCase().lastIndexOf(__x.toLowerCase(), __i) : __s.lastIndexOf(__x, __i)); })" +
+                            "($receiver, $needle, ${start ?: "undefined"}, $dynamic)"
                     // A case-sensitive indexOf is the JVM's String.indexOf, which JS's indexOf matches at both ends.
                     funcName == "indexOf" && !ignoreCase ->
                         "$receiver.indexOf($needle${start?.let { ", $it" } ?: ""})"
@@ -4042,9 +4084,19 @@ class JsExpressionTranspiler(
                 val affixJs = asExpression(affix, context)
                 val fromIndex = call.stdlibArgument("startIndex")?.let { asExpression(it, context) }
                 val op = if (funcName == "startsWith") "startsWith" else "endsWith"
+                val flag = caseFlag(call, context)
                 when {
-                    !ignoresCase(call) && fromIndex == null -> "$receiver.$op($affixJs)"
-                    !ignoresCase(call) -> "$receiver.startsWith($affixJs, $fromIndex)"
+                    // A flag held in a value is read when the call runs; each operand is still evaluated once.
+                    flag is CaseFlag.Dynamic && op == "startsWith" ->
+                        "((__s, __p, __f, __c) => { const __h = __c ? __s.toLowerCase() : __s; " +
+                            "const __q = __c ? __p.toLowerCase() : __p; " +
+                            "return __f === undefined ? __h.startsWith(__q) : __h.startsWith(__q, __f); })" +
+                            "($receiver, $affixJs, ${fromIndex ?: "undefined"}, ${flag.js})"
+                    flag is CaseFlag.Dynamic ->
+                        "((__s, __p, __c) => __c ? __s.toLowerCase().endsWith(__p.toLowerCase()) : __s.endsWith(__p))" +
+                            "($receiver, $affixJs, ${flag.js})"
+                    flag == CaseFlag.Off && fromIndex == null -> "$receiver.$op($affixJs)"
+                    flag == CaseFlag.Off -> "$receiver.startsWith($affixJs, $fromIndex)"
                     fromIndex == null -> "$receiver.toLowerCase().$op(${affixJs.lowered()})"
                     else -> "$receiver.toLowerCase().startsWith(${affixJs.lowered()}, $fromIndex)"
                 }
@@ -4259,17 +4311,31 @@ class JsExpressionTranspiler(
             // comparator built on it sorts by — the SIGN alone is not the contract.
             "equals" -> {
                 val other = call.stdlibArgument("other")?.let { asExpression(it, context) } ?: "null"
-                if (ignoresCase(call)) "($receiver.toLowerCase() === ${other.lowered()})" else "($receiver === $other)"
+                when (val flag = caseFlag(call, context)) {
+                    CaseFlag.Off -> "($receiver === $other)"
+                    CaseFlag.On -> "($receiver.toLowerCase() === ${other.lowered()})"
+                    // A flag held in a value is read when the call runs; a null other is never equal.
+                    is CaseFlag.Dynamic ->
+                        "((__a, __b, __c) => __c ? __b != null && __a.toLowerCase() === __b.toLowerCase() : __a === __b)" +
+                            "($receiver, $other, ${flag.js})"
+                }
             }
 
             "compareTo" -> {
                 val other = call.stdlibArgument("other")?.let { asExpression(it, context) } ?: "\"\""
-                val a = if (ignoresCase(call)) "$receiver.toLowerCase()" else receiver
-                val b = if (ignoresCase(call)) other.lowered() else other
-                "((__a, __b) => { const __m = Math.min(__a.length, __b.length); " +
-                    "for (let __i = 0; __i < __m; __i++) { " +
-                    "if (__a[__i] !== __b[__i]) return __a.charCodeAt(__i) - __b.charCodeAt(__i); } " +
-                    "return __a.length - __b.length; })($a, $b)"
+                val compare =
+                    "const __m = Math.min(__a.length, __b.length); " +
+                        "for (let __i = 0; __i < __m; __i++) { " +
+                        "if (__a[__i] !== __b[__i]) return __a.charCodeAt(__i) - __b.charCodeAt(__i); } " +
+                        "return __a.length - __b.length;"
+                when (val flag = caseFlag(call, context)) {
+                    CaseFlag.Off -> "((__a, __b) => { $compare })($receiver, $other)"
+                    CaseFlag.On -> "((__a, __b) => { $compare })($receiver.toLowerCase(), ${other.lowered()})"
+                    // A flag held in a value is read when the call runs, lowering both operands inside.
+                    is CaseFlag.Dynamic ->
+                        "((__x, __y, __c) => { const __a = __c ? __x.toLowerCase() : __x; " +
+                            "const __b = __c ? __y.toLowerCase() : __y; $compare })($receiver, $other, ${flag.js})"
+                }
             }
 
             // A Kotlin CharSequence IS a JS string, so subSequence is a substring — the name just does
