@@ -467,13 +467,13 @@ private fun isLuaPrefixExpression(rendered: String): Boolean {
     if (text.first().let { it == '"' || it == '\'' || it == '{' || it.isDigit() || it == '-' }) return false
     if (text.startsWith("[[") || text.startsWith("function")) return false
     var depth = 0
-    var quote = ' '
+    var quote: Char? = null
     var index = 0
     while (index < text.length) {
         val c = text[index]
         when {
-            quote != ' ' -> {
-                if (c == '\\') index++ else if (c == quote) quote = ' '
+            quote != null -> {
+                if (c == '\\') index++ else if (c == quote) quote = null
             }
             c == '"' || c == '\'' -> quote = c
             c == '(' || c == '[' || c == '{' -> depth++
