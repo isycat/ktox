@@ -2227,11 +2227,9 @@ class JsExpressionTranspiler(
             )
 
     /**
-     * Kotlin's findAnyOf, or findLastAnyOf when [last], as one JS expression over [receiver]: the first (or last) index at
-     * which any of [strings] occurs, paired with the string that occurs there ([index, string], a Pair), or null. At one
-     * index the string listed first wins. One needle compared case-sensitively takes Kotlin's own indexOf / lastIndexOf
-     * path, whose clamping differs at the edges. [start] is `undefined` for Kotlin's default, and [ignoreCase] is read at
-     * run time. Kotlin defines indexOfAny and lastIndexOfAny as this call's index.
+     * Kotlin's findAnyOf, or findLastAnyOf when [last], over [receiver]: the runtime's ktox_findAnyOf, which its
+     * ktox_split searches through as well. [start] is `undefined` for Kotlin's default, and [ignoreCase] is read at run
+     * time. Kotlin defines indexOfAny and lastIndexOfAny as this call's index.
      */
     private fun findAnyOfCall(
         last: Boolean,
@@ -2239,31 +2237,7 @@ class JsExpressionTranspiler(
         strings: String,
         start: String,
         ignoreCase: String,
-    ): String {
-        val at =
-            "const __at = (__i) => __xs.find((__x) => __i >= 0 && __i <= __s.length - __x.length && " +
-                "(__c ? __s.substring(__i, __i + __x.length).toLowerCase() === __x.toLowerCase() " +
-                ": __s.startsWith(__x, __i))); "
-        return if (!last) {
-            "((__s, __n, __f, __c) => { const __xs = [...__n]; const __from = __f === undefined ? 0 : __f; " +
-                "if (!__c && __xs.length === 1) { const __i = __s.indexOf(__xs[0], __from); " +
-                "return __i < 0 ? null : [__i, __xs[0]]; } " +
-                at +
-                "for (let __i = Math.max(__from, 0); __i <= __s.length; __i++) { const __h = __at(__i); " +
-                "if (__h !== undefined) return [__i, __h]; } return null; })" +
-                "($receiver, $strings, $start, $ignoreCase)"
-        } else {
-            "((__s, __n, __f, __c) => { const __xs = [...__n]; " +
-                "const __from = __f === undefined ? __s.length - 1 : __f; " +
-                "if (!__c && __xs.length === 1) { if (__from < 0) return null; " +
-                "const __i = __s.lastIndexOf(__xs[0], Math.min(__from, __s.length - __xs[0].length)); " +
-                "return __i < 0 || __s.length < __xs[0].length ? null : [__i, __xs[0]]; } " +
-                at +
-                "for (let __i = Math.min(__from, __s.length - 1); __i >= 0; __i--) { const __h = __at(__i); " +
-                "if (__h !== undefined) return [__i, __h]; } return null; })" +
-                "($receiver, $strings, $start, $ignoreCase)"
-        }
-    }
+    ): String = "ktox_findAnyOf($receiver, $strings, $start, $ignoreCase, $last)"
 
     private fun ignoresCase(call: KtCallExpression): Boolean =
         call.suppliesStdlibParameter("ignoreCase") &&
@@ -4105,23 +4079,22 @@ class JsExpressionTranspiler(
             // Kotlin keeps the unsplit REMAINDER in the last part, JS truncates it. Rendering the
             // argument list positionally read delimiter #2 as JS's limit ("a1b2c".split("1","2") →
             // ["a","b2c"]) and handed a Kotlin limit straight to the truncating one.
+            //
+            // JS's own split agrees with Kotlin only for ONE non-empty literal delimiter with neither a
+            // limit nor ignoreCase: `"abc".split("")` has no empty ends in JS. Everything else goes to
+            // the runtime's ktox_split, which walks the delimiters the way Kotlin does.
             "split" -> {
-                val delimiters = call.stdlibVarargArguments("delimiters").map { asExpression(it, context) }
+                val delimiterArgs = call.stdlibVarargArguments("delimiters")
+                val delimiters = delimiterArgs.map { asExpression(it, context) }
                 val limit = call.stdlibArgument("limit")?.let { asExpression(it, context) }
-                val single = delimiters.singleOrNull()
-                if (limit == null && single != null) {
-                    "$receiver.split($single)"
+                val ignoreCase =
+                    call.stdlibArgument("ignoreCase")
+                        ?.takeIf { it.text.trim() != "false" }
+                        ?.let { asExpression(it, context) }
+                if (limit == null && ignoreCase == null && delimiterArgs.singleOrNull()?.isNonEmptyLiteral() == true) {
+                    "$receiver.split(${delimiters.single()})"
                 } else {
-                    // `limit = 0` is Kotlin's "no limit", and the last part keeps everything left
-                    // unsplit — which is why the scan stops at limit - 1 splits and pushes the tail.
-                    "((__s, __d, __k) => { const __m = __k <= 0 ? Infinity : __k; " +
-                        "const __o = []; let __i = 0; " +
-                        "while (__o.length < __m - 1) { let __j = -1; let __w = 0; " +
-                        "for (const __x of __d) { const __p = __s.indexOf(__x, __i); " +
-                        "if (__p !== -1 && (__j === -1 || __p < __j)) { __j = __p; __w = __x.length; } } " +
-                        "if (__j === -1) break; __o.push(__s.substring(__i, __j)); __i = __j + __w; } " +
-                        "__o.push(__s.substring(__i)); return __o; })" +
-                        "($receiver, [${delimiters.joinToString(", ")}], ${limit ?: "0"})"
+                    "ktox_split($receiver, [${delimiters.joinToString(", ")}], ${ignoreCase ?: "false"}, ${limit ?: "0"})"
                 }
             }
 

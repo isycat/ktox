@@ -3850,35 +3850,53 @@ function ktox_orEmptyString(s)
     return s
 end
 
+-- ktox_split searches through _ktox_find_any_of, which is defined further down. Declaring the local
+-- here is what lets this function see it; a name no local declares yet reads a global, and there is
+-- none.
+local _ktox_find_any_of
+
+-- split, as Kotlin does it. `delimiters` is one string or a table of them, and `limit` a maximum part
+-- count whose last part keeps everything left unsplit (0 means none); a negative limit throws. One
+-- non-empty delimiter walks indexOf. Any other delimiters, several or an empty one, walk findAnyOf and
+-- step one character past an empty match, so "abc" split on "" is ["", "a", "b", "c", ""]: an empty
+-- delimiter matches at every position including both ends.
 function ktox_split(s, delimiters, ignoreCase, limit)
     local list = delimiters
     if list == nil then list = { " " } elseif type(list) == "string" then list = { list } end
+    limit = limit or 0
+    if limit < 0 then
+        ktox_throw("IllegalArgumentException", "Limit must be non-negative, but was " .. tostring(limit))
+    end
     local r, n = {}, 0
-    if #list == 1 and #list[1] == 0 then
-        -- An empty delimiter matches at every position INCLUDING both ends, so Kotlin's answer for
-        -- "abc" is ["", "a", "b", "c", ""] — five entries, not three. The bounding empties are what
-        -- a caller joining the result back together depends on.
-        n = 1; r[1] = ""
-        for i = 1, #s do n = n + 1; r[n] = s:sub(i, i) end
-        n = n + 1; r[n] = ""
+    if #list == 1 and #list[1] > 0 then
+        local delimiter = list[1]
+        local nextIndex = ktox_indexOf(s, delimiter, 0, ignoreCase)
+        if nextIndex == -1 or limit == 1 then return { s } end
+        local current = 0
+        repeat
+            n = n + 1; r[n] = s:sub(current + 1, nextIndex)
+            current = nextIndex + #delimiter
+            if limit > 0 and n == limit - 1 then break end
+            nextIndex = ktox_indexOf(s, delimiter, current, ignoreCase)
+        until nextIndex == -1
+        n = n + 1; r[n] = s:sub(current + 1)
         return r
     end
-    local max = (limit == nil or limit <= 0) and math.huge or limit
-    local search_pos = 1
-    while n < max - 1 do
-        local best_start, best_len = nil, 0
-        for i = 1, #list do
-            local found = s:find(list[i], search_pos, true)
-            if found ~= nil and (best_start == nil or found < best_start) then
-                best_start, best_len = found, #list[i]
-            end
+    local current, searchFrom, counter = 0, 0, 0
+    while true do
+        counter = counter + 1
+        local hit = nil
+        if not ((limit > 0 and counter >= limit) or searchFrom > #s) then
+            hit = _ktox_find_any_of(s, list, searchFrom, ignoreCase, false)
         end
-        if best_start == nil then break end
-        n = n + 1; r[n] = s:sub(search_pos, best_start - 1)
-        search_pos = best_start + best_len
+        if hit == nil then
+            n = n + 1; r[n] = s:sub(current + 1)
+            return r
+        end
+        n = n + 1; r[n] = s:sub(current + 1, hit[1])
+        current = hit[1] + #hit[2]
+        searchFrom = current + ((#hit[2] == 0) and 1 or 0)
     end
-    n = n + 1; r[n] = s:sub(search_pos)
-    return r
 end
 
 -- lines: splits s into a list of lines (splitting on \n).
@@ -4064,7 +4082,8 @@ end
 -- string that occurs there ({index, string}, a Pair), or nil. At one index the string listed first wins. startIndex
 -- defaults to 0 (to the last index for findLastAnyOf); one needle compared case-sensitively takes Kotlin's own
 -- indexOf / lastIndexOf path, whose clamping differs at the edges.
-local function _ktox_find_any_of(s, strings, startIndex, ignoreCase, last)
+-- Assigns the local declared above ktox_split, which calls it.
+function _ktox_find_any_of(s, strings, startIndex, ignoreCase, last)
     local count = #strings
     if not ignoreCase and count == 1 then
         local needle = strings[1]

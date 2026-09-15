@@ -51,13 +51,12 @@ object KtoxStringSurface {
      * statement of what used to be dropped. A supplied parameter named here fails the build.
      *
      * `range` and `indices` are the IntRange overloads: a range is not a value either target carries,
-     * and the two-Int spelling of every one of them IS lowered. `split`'s `ignoreCase` has no lowering
-     * in either target yet. indexOfAny and lastIndexOfAny take theirs: both targets answer them through
-     * their findAnyOf lowering, which compares every needle case-blind.
+     * and the two-Int spelling of every one of them IS lowered. `ignoreCase` is rendered wherever Kotlin
+     * takes it: split, indexOfAny and lastIndexOfAny search their needles through a findAnyOf lowering
+     * that compares case-blind.
      */
     private val STRING_UNRENDERED_PARAMETERS: Map<String, Set<String>> =
         mapOf(
-            "split" to setOf("ignoreCase"),
             "substring" to setOf("range"),
             "slice" to setOf("indices"),
             "replaceRange" to setOf("range"),
@@ -358,9 +357,6 @@ object KtoxStringSurface {
             "format" ->
                 "Java's format spec is not lua's string.format and is nothing at all in JS. Use " +
                     "string templates or explicit concatenation"
-            "ignoreCase" ->
-                "case-insensitive matching over a pattern has no lowering here — lowercase both " +
-                    "sides explicitly if a case-insensitive comparison is what you want"
             "range", "indices" ->
                 "an IntRange is not a value either target carries. The two-Int spelling of this " +
                     "member is lowered — pass `from` and `toExclusive`"

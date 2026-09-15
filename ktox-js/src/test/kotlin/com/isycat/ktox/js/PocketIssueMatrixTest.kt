@@ -1054,7 +1054,10 @@ class PocketIssueMatrixTest {
         js: String,
         checks: String,
     ) {
-        val script = "\"use strict\";\nconst assert = require(\"node:assert/strict\");\n\n$js\n\n$checks\n"
+        // The runtime first, as every JS target loads it: a lowering may call one of its helpers.
+        val script =
+            "\"use strict\";\nconst assert = require(\"node:assert/strict\");\n\n" + KtoxJsRuntime.all +
+                "\n\n$js\n\n$checks\n"
         val result = V8TestEngine.run(script)
         assertEquals(0, result.exitCode, "the emitted JS did not satisfy the Kotlin contract:\n${result.output}\n\n$script")
     }

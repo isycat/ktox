@@ -290,9 +290,94 @@ function ktox_replace(s, oldValue, newValue, ignoreCase) {
     return out + s.substring(from);
 }
 
+// Kotlin's findAnyOf, or findLastAnyOf when `last`: the first (or last) index at which any of `strings`
+// occurs, paired with the string that occurs there ([index, string], a Pair), or null. At one index the
+// string listed first wins. One needle compared case-sensitively takes Kotlin's own indexOf / lastIndexOf
+// path, whose clamping differs at the edges. A `startIndex` of undefined is Kotlin's default: 0, or the
+// last index when `last`. Kotlin defines indexOfAny and lastIndexOfAny as this call's index.
+function ktox_findAnyOf(s, strings, startIndex, ignoreCase, last) {
+    var xs = Array.from(strings);
+    var at = function (i) {
+        for (var j = 0; j < xs.length; j++) {
+            var x = xs[j];
+            if (i >= 0 && i <= s.length - x.length &&
+                (ignoreCase ? s.substring(i, i + x.length).toLowerCase() === x.toLowerCase() : s.startsWith(x, i))) {
+                return x;
+            }
+        }
+        return undefined;
+    };
+    if (!last) {
+        var from = startIndex === undefined ? 0 : startIndex;
+        if (!ignoreCase && xs.length === 1) {
+            var first = s.indexOf(xs[0], from);
+            return first < 0 ? null : [first, xs[0]];
+        }
+        for (var i = Math.max(from, 0); i <= s.length; i++) {
+            var hit = at(i);
+            if (hit !== undefined) return [i, hit];
+        }
+        return null;
+    }
+    var fromLast = startIndex === undefined ? s.length - 1 : startIndex;
+    if (!ignoreCase && xs.length === 1) {
+        if (fromLast < 0) return null;
+        var lastAt = s.lastIndexOf(xs[0], Math.min(fromLast, s.length - xs[0].length));
+        return lastAt < 0 || s.length < xs[0].length ? null : [lastAt, xs[0]];
+    }
+    for (var k = Math.min(fromLast, s.length - 1); k >= 0; k--) {
+        var lastHit = at(k);
+        if (lastHit !== undefined) return [k, lastHit];
+    }
+    return null;
+}
+
+// Kotlin's split over one or more plain delimiters, with ignoreCase and limit. `limit` is a maximum part
+// count whose last part keeps everything left unsplit (0 means none), and a negative one throws, as
+// Kotlin's does. One non-empty delimiter walks indexOf; several, or an empty one, walk findAnyOf, where
+// an empty match moves the next search on by one character. JS's own String.split differs on both
+// counts: "abc".split("") has no empty ends, and its limit truncates.
+function ktox_split(s, delimiters, ignoreCase, limit) {
+    var k = limit === undefined ? 0 : limit;
+    if (k < 0) throw new Error("IllegalArgumentException: Limit must be non-negative, but was " + k);
+    var ds = Array.from(delimiters);
+    var parts = [];
+    if (ds.length === 1 && ds[0].length > 0) {
+        var hay = ignoreCase ? s.toLowerCase() : s;
+        var d = ignoreCase ? ds[0].toLowerCase() : ds[0];
+        var next = hay.indexOf(d, 0);
+        if (next === -1 || k === 1) return [s];
+        var cur = 0;
+        do {
+            parts.push(s.substring(cur, next));
+            cur = next + d.length;
+            if (k > 0 && parts.length === k - 1) break;
+            next = hay.indexOf(d, cur);
+        } while (next !== -1);
+        parts.push(s.substring(cur));
+        return parts;
+    }
+    var start = 0;
+    var searchFrom = 0;
+    var counter = 0;
+    for (;;) {
+        counter++;
+        var match = (k > 0 && counter >= k) || searchFrom > s.length ? null : ktox_findAnyOf(s, ds, searchFrom, ignoreCase, false);
+        if (match === null) {
+            parts.push(s.substring(start));
+            return parts;
+        }
+        parts.push(s.substring(start, match[0]));
+        start = match[0] + match[1].length;
+        searchFrom = start + (match[1].length === 0 ? 1 : 0);
+    }
+}
+
 // The globals the emitters render. Assigned rather than exported so the emitted call site needs no
 // import and no namespace — see the note at the top.
 if (typeof globalThis !== "undefined") {
+    globalThis.ktox_findAnyOf = ktox_findAnyOf;
+    globalThis.ktox_split = ktox_split;
     globalThis.ktox_replace = ktox_replace;
     globalThis.ktox_groupingBy = ktox_groupingBy;
     globalThis.ktox_grouping_aggregateTo = ktox_grouping_aggregateTo;
