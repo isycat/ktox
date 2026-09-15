@@ -584,6 +584,16 @@ private:
 template<typename K, typename V>
 LinkedMap(std::initializer_list<std::pair<K, V>>) -> LinkedMap<K, V>;
 
+// Kotlin's `m[k]` and `m.get(k)`: the value under the key, or null when the map does not hold it. operator[] PUTS a
+// default under a missing key and answers that (std::unordered_map's does the same), which is a read that changes
+// the map and answers 0 where Kotlin answers null. The WRITE faces (`m[k] = v`, `m[k] += 1`) keep operator[].
+template<typename K, typename V, typename Key>
+std::optional<V> get(const LinkedMap<K, V>& map, const Key& key) {
+    auto it = map.find(key);
+    if (it == map.end()) return std::nullopt;
+    return it->second;
+}
+
 // Kotlin </<=/>/>= on objects dereference: a declared compareTo (its emitted face takes the
 // reference) decides, else the pointee's operator<. There is NO identity fallback — ordering
 // by address is never Kotlin, so a class without compareTo fails the C++ compile loudly here.

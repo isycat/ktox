@@ -53,6 +53,9 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     val args = access.indexExpressions.joinToString(", ") { expr.asExpression(it, context) }
                     return "$target->set($args, $right)"
                 }
+                // A WRITE keeps `operator[]`, which is what puts the key; the READ face of `m[k]` answers an
+                // optional (ktox::get), and assigning to that would write to a temporary.
+                return "${expr.arrayAccessTarget(access, context)} = $right"
             }
         }
 

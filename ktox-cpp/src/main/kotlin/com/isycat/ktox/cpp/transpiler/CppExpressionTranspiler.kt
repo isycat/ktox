@@ -27,6 +27,7 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
+import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
@@ -1317,6 +1318,27 @@ class CppExpressionTranspiler(
             val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
             return "$array->get($args)"
         }
+        // Reading a MAP answers the value or null, and puts nothing. C++'s operator[] puts a default value under a
+        // key the map does not hold and answers that, which is a read that grows the map and answers 0 where Kotlin
+        // answers null. The WRITE face keeps operator[] — see [arrayAccessTarget].
+        if (e.arrayExpression?.resolvesToMapType() == true) {
+            val key = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
+            return "ktox::get($array, $key)"
+        }
+        val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
+        return "$array[$indices]"
+    }
+
+    /**
+     * The WRITE face of `a[k]`: the slot itself, which for a map is the putting `operator[]`. A READ of a map
+     * answers an optional (ktox::get), and an optional is a value — assigning to one would write to a temporary
+     * and leave the map as it was.
+     */
+    internal fun arrayAccessTarget(
+        e: KtArrayAccessExpression,
+        context: TranspilerContext,
+    ): String {
+        val array = asExpression(e.arrayExpression, context)
         val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
         return "$array[$indices]"
     }
@@ -1765,7 +1787,12 @@ class CppExpressionTranspiler(
             }
 
             "get" -> {
-                if (regularArgs.isNotEmpty()) "$receiver[$args]" else "$receiver.get()"
+                when {
+                    regularArgs.isEmpty() -> "$receiver.get()"
+                    // Kotlin's Map.get answers the value or null, and puts nothing — the same face as `m[k]`.
+                    receiverExpr?.resolvesToMapType() == true -> "ktox::get($receiver, $args)"
+                    else -> "$receiver[$args]"
+                }
             }
 
             "set" -> {
