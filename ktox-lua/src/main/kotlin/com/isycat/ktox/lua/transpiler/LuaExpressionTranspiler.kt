@@ -1510,9 +1510,8 @@ class LuaExpressionTranspiler(
      * function twice.  `ktox_safe_call` passes `X` once as a Lua argument and the Lua VM
      * evaluates it exactly once.
      *
-     * Only triggers when the expression is a direct child of a [KtBlockExpression]
-     * (i.e. a standalone statement), so expression-context uses such as
-     * `val result = x?.let { ... }` are unaffected.
+     * Only triggers when the expression is a statement of the body holding it (see [isStatementOfItsBody]), so
+     * expression-context uses such as `val result = x?.let { ... }` are unaffected.
      */
     override fun transpile(
         element: KtExpression,
@@ -1522,7 +1521,7 @@ class LuaExpressionTranspiler(
         // emit, and a bare name is not a lua STATEMENT — it emitted as one and the module failed
         // to load with a bare "syntax error" (pocket2 KTOX-ISSUES #261).
         if ((element as? KtNameReferenceExpression)?.getReferencedName() == "Unit") return
-        if (element is KtSafeQualifiedExpression && element.parent is KtBlockExpression) {
+        if (element is KtSafeQualifiedExpression && element.isStatementOfItsBody()) {
             getTranspilerWriter().sourceLineHint = element.kotlinLine()
             if (transpileSafeDotAsStatement(element, context)) return
         }
@@ -1555,6 +1554,21 @@ class LuaExpressionTranspiler(
         }
         super<KtExpressionTranspiler>.transpile(element, context)
     }
+
+    /**
+     * Whether this expression stands as a statement of the body holding it: a block's, a braceless `if`, `else` or
+     * loop body's, or a `when` branch's. Only a block's used to count, so `if (sig != "") raiseSignal?.invoke(sig)`
+     * wrote the value form `x ~= nil and x(sig) or nil` where Lua needs a statement: a syntax error that kept the whole
+     * file from loading (roshandatingsim's DialogEngine).
+     */
+    private fun KtExpression.isStatementOfItsBody(): Boolean =
+        when (parent) {
+            is KtBlockExpression,
+            is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody,
+            is org.jetbrains.kotlin.psi.KtWhenEntry,
+            -> true
+            else -> false
+        }
 
     /**
      * Emits a statement-level null-safe call using `ktox_safe_call`.
