@@ -23,6 +23,7 @@ import com.isycat.ktox.core.isBooleanResultCall
 import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
+import com.isycat.ktox.core.isUnloweredStandardLibraryCall
 import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.KtArgumentReorderer
@@ -1668,6 +1669,7 @@ class LuaExpressionTranspiler(
                     // up a method named after the PROPERTY and die.
                     "$receiver.$funcName($args)"
                 } else {
+                    rejectUnloweredStandardLibraryCall(selectorCall, funcName)
                     luaMethodCall(receiver, funcName, args)
                 }
             writer.line("if $receiver ~= nil then $call end")
@@ -1816,6 +1818,23 @@ class LuaExpressionTranspiler(
                 "`${call.text.take(120)}` at ${call.containingKtFile.name} line ${call.kotlinLine()}. " +
                 "Emitting it would load fine and be a nil method the first time it runs. Add a " +
                 "ktox_$name helper, or rewrite the call (build a NEW list rather than mutating in place).",
+        )
+    }
+
+    /**
+     * Refuses a call the frontend bound to a Kotlin standard library function that core classified for no lowering
+     * ([isUnloweredStandardLibraryCall]), at the point it would be written out verbatim: a colon call or a global no lua
+     * runtime defines, which loads fine and is a nil call the first time it runs (#234).
+     */
+    private fun rejectUnloweredStandardLibraryCall(
+        call: KtCallExpression,
+        name: String,
+    ) {
+        if (!call.isUnloweredStandardLibraryCall()) return
+        throw KtoxUnsupportedException(
+            "ktox: '$name' is a Kotlin standard library function with no lua lowering â€” `${call.text.take(120)}` at " +
+                "${call.containingKtFile.name} line ${call.kotlinLine()}. Emitting it would load fine and be a nil call " +
+                "the first time it runs. Add a lowering for it, or write the call another way.",
         )
     }
 
@@ -3506,6 +3525,7 @@ class LuaExpressionTranspiler(
                     // the rejection belongs here and not before the dot-syntax branches above —
                     // `Random.shuffle(xs)` is a stdlib MODULE call that shares a mutator's name.
                     rejectUnloweredCollectionMember(selector, funcName)
+                    rejectUnloweredStandardLibraryCall(selector, funcName)
                     luaMethodCall(luaPrefixExpression(receiver), nativeName, args)
                 }
             }
@@ -3917,6 +3937,7 @@ class LuaExpressionTranspiler(
                         "$receiver ~= nil and $receiver.$nativeName($args) or nil"
                     }
                 } else {
+                    rejectUnloweredStandardLibraryCall(selector, funcName)
                     "$receiver and ${luaMethodCall(receiver, nativeName, args)}"
                 }
             }
@@ -4322,6 +4343,7 @@ class LuaExpressionTranspiler(
         val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, resolvedCallee, e.calleeExpression)
         if (invokeOverload != null) return "$resolvedCallee:invoke($args)"
 
+        rejectUnloweredStandardLibraryCall(e, calleeName ?: resolvedCallee)
         return "${implicitReceiverCallee(e, calleeRef, calleeName, resolvedCallee) ?: resolvedCallee}($args)"
     }
 

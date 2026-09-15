@@ -331,6 +331,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.functionValueInvoke")
 
         /**
+         * Stamped, on the pristine tree, on EVERY call that invokes a function value
+         * ([KtoxAnalysis.invokesFunctionValue]) in any spelling: `fn(x)`, `x.fn()`, `fn.invoke(x)` and a call on another
+         * call's result, `make()(x)`. The frontend binds such a call to the function type's own `invoke`, a standard
+         * library member, and a plain call is exactly what it is in every target.
+         */
+        val INVOKES_FUNCTION_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.invokesFunctionValue")
+
+        /**
          * Stamped on `value.fn(args)` where `fn` is a function VALUE typed with a receiver
          * (`fn: T.() -> R`): the qualifier is the function's FIRST ARGUMENT, not a method
          * receiver — `fn(value, args)` in every emitter. The frontend decides
@@ -708,6 +717,7 @@ class KtoxLoweringPass(
                 KotlinMetadata.MAP_MEMBERS +
                 KotlinMetadata.SET_ALGEBRA_FUNCTIONS +
                 KotlinMetadata.GROUPING_FUNCTIONS +
+                KotlinMetadata.COMPARATOR_MEMBER_FUNCTIONS +
                 KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS.keys +
                 KotlinMetadata.STRING_FUNCTIONS +
                 // The Char surface was in NO dispatch set, so `c.isDigit()` was never classified at
@@ -1534,6 +1544,7 @@ class KtoxLoweringPass(
                 KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
                 KtoxAnalysis.implicitReceiverBindingOf(call)?.let { call.putUserData(IMPLICIT_RECEIVER_BINDING, it) }
                 if (KtoxAnalysis.resolvesToStandardLibrary(call)) call.putUserData(STANDARD_LIBRARY_CALLEE, true)
+                if (KtoxAnalysis.invokesFunctionValue(call)) call.putUserData(INVOKES_FUNCTION_VALUE, true)
                 if (KtoxAnalysis.invokesReceiverFunctionValue(call)) call.putUserData(RECEIVER_FUNCTION_VALUE_CALL, true)
                 packLeadingVararg(call)
                 // A program class's implicit `invoke` is a MEMBER call — its transpiled table

@@ -46,6 +46,7 @@ import com.isycat.ktox.core.boundClasspathExtension
 import com.isycat.ktox.core.boundToStandardLibrary
 import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isStdlibEligibleCall
+import com.isycat.ktox.core.isUnloweredStandardLibraryCall
 import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.memberAliases
 import com.isycat.ktox.core.objectExpressionMemberName
@@ -2554,7 +2555,10 @@ class JsExpressionTranspiler(
         if (call.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
             return if (args.isEmpty()) "$receiver.$funcName.invoke()" else "$receiver.$funcName.invoke($args)"
         }
-        if (!call.isStdlibEligibleCall()) return plainDotCall()
+        if (!call.isStdlibEligibleCall()) {
+            rejectUnloweredStandardLibraryCall(call, funcName)
+            return plainDotCall()
+        }
 
         // A Grouping operation core classified (`groupingBy { }.eachCount()` and the rest): its runtime helper, handed the
         // grouping, the call's arguments and, for a key that compares structurally, the key comparer. A To form's result is
@@ -4892,7 +4896,26 @@ class JsExpressionTranspiler(
             }
         }
 
+        rejectUnloweredStandardLibraryCall(e, calleeName ?: resolvedCallee)
         return if (args.isEmpty()) "$resolvedCallee()" else "$resolvedCallee($args)"
+    }
+
+    /**
+     * Refuses a call the frontend bound to a Kotlin standard library function that core classified for no lowering
+     * ([isUnloweredStandardLibraryCall]), at the point it would be written out verbatim: a method or a global no JS
+     * runtime defines, which parses fine and throws the first time it runs, and in panorama skips the rest of the
+     * script (#234).
+     */
+    private fun rejectUnloweredStandardLibraryCall(
+        call: KtCallExpression,
+        name: String,
+    ) {
+        if (!call.isUnloweredStandardLibraryCall()) return
+        throw KtoxUnsupportedException(
+            "ktox: '$name' is a Kotlin standard library function with no JS lowering â€” `${call.text.take(120)}` at " +
+                "${call.containingKtFile.name} line ${call.kotlinLine()}. Emitting it would parse fine and throw the first " +
+                "time it runs. Add a lowering to JsExpressionTranspiler, or write the call another way.",
+        )
     }
 
     // An inherited member property (e.g. a view class's `visible`) is qualified with the implicit

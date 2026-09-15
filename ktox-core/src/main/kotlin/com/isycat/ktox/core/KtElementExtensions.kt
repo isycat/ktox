@@ -3024,6 +3024,18 @@ fun KtCallExpression.isStdlibEligibleCall(): Boolean {
 }
 
 /**
+ * True when the frontend bound this call to the standard library's own function ([boundToStandardLibrary]) and core
+ * classified it for no stdlib lowering ([KtoxLoweringPass.STDLIB_ELIGIBLE]). An emitter about to write such a call out
+ * verbatim, as a method on the receiver or as a global, reaches nothing in either runtime (#234): `"a.b".replaceAfter(…)`
+ * built clean and failed the first time it ran. The emitter asks this first and refuses loudly instead.
+ */
+fun KtCallExpression.isUnloweredStandardLibraryCall(): Boolean =
+    boundToStandardLibrary() &&
+        getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) != true &&
+        // A call through a function value binds to the function type's own `invoke`: a plain call, in every target.
+        getUserData(KtoxLoweringPass.INVOKES_FUNCTION_VALUE) != true
+
+/**
  * True when the frontend bound this call — or named-infix operation — to the STANDARD LIBRARY's
  * own function ([KtoxLoweringPass.STANDARD_LIBRARY_CALLEE]). A lowering that IS a stdlib function
  * (`a.to(b)` as the Pair, `x.pow(y)` as `Math.pow`) applies to such a call and to nothing that
