@@ -6,7 +6,9 @@ import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtEnumEntry
+import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
@@ -2829,18 +2831,28 @@ private fun useSiteMatches(
 }
 
 /**
- * Returns the value of a string argument from the annotation entry at the given index.
+ * The String value of [entry]'s argument at [index]: a literal's own text with its escapes decoded, or else the
+ * constant the frontend evaluated (a `const val`, or a template of constants). Only the first literal piece used to
+ * be read, so a constant argument answered nothing (`@ReplaceReferencesWithLiteral(EVENT)` replaced no reference and
+ * each one emitted as an undefined global) and an escape cut the value short. An argument that is neither is refused,
+ * never read as absent.
  */
 fun stringArgument(
     entry: KtAnnotationEntry,
     index: Int,
 ): String? {
     val arg = entry.valueArguments.getOrNull(index) ?: return null
-    val expression = arg.getArgumentExpression()
-    if (expression is KtStringTemplateExpression) {
-        return expression.entries.firstOrNull()?.text
+    val expression = arg.getArgumentExpression() ?: return null
+    if (expression is KtStringTemplateExpression &&
+        expression.entries.all { it is KtLiteralStringTemplateEntry || it is KtEscapeStringTemplateEntry }
+    ) {
+        return expression.entries.joinToString("") { (it as? KtEscapeStringTemplateEntry)?.unescapedValue ?: it.text }
     }
-    return null
+    return KtoxAnalysis.constantStringOf(expression)
+        ?: throw KtoxUnsupportedException(
+            "ktox: @${entry.shortName} needs a compile-time String argument, and `${expression.text}` could not be " +
+                "evaluated.\n  At: ${KtoxUnsupportedException.locationOf(entry)}",
+        )
 }
 
 /**

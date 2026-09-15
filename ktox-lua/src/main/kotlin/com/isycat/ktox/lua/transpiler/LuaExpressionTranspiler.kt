@@ -278,10 +278,11 @@ class LuaExpressionTranspiler(
     // lives in core's KtExpressionTranspiler; LuaBinaryExpressionTranspiler consumes it.
 
     /**
-     * Formats a `@ReplaceReferencesWithLiteral` value as a Lua string literal by
-     * wrapping it in double quotes.  For example, `"demo_stop"` becomes `"\"demo_stop\""`.
+     * Formats a `@ReplaceReferencesWithLiteral` value as a Lua string literal: escaped, then wrapped in double quotes.
+     * For example, `demo_stop` becomes `"demo_stop"`, and `say "hi"` becomes `"say \"hi\""` rather than a quote that
+     * ends the literal early.
      */
-    override fun renderReplacementLiteral(literal: String): String = "\"$literal\""
+    override fun renderReplacementLiteral(literal: String): String = "\"${literal.escapeLua()}\""
 
     /**
      * Lua-specific name rendering after core has resolved `@NativeName`.

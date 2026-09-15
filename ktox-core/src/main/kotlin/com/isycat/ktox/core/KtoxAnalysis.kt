@@ -635,6 +635,18 @@ object KtoxAnalysis {
         }
 
     /**
+     * The String the frontend evaluated [expression] to as a compile-time constant (a `const val`, or a template of
+     * constants, which is what an annotation argument may be), or null when it is no constant String, was never
+     * analyzed, or analysis is unavailable.
+     */
+    fun constantStringOf(expression: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.constantStringOf") {
+            val context = contextOf(expression) ?: return@count null
+            context[BindingContext.COMPILE_TIME_VALUE, expression]
+                ?.getValue(org.jetbrains.kotlin.types.TypeUtils.NO_EXPECTED_TYPE) as? String
+        }
+
+    /**
      * What the labelled jump [jump] (`return@label`, `break@label`, `continue@label`) leaves, as the
      * frontend resolved its label: a lambda, a function or a loop. Null for an unlabelled jump, a node it
      * never analyzed, or without analysis.
