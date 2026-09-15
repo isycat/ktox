@@ -556,6 +556,14 @@ class LuaExpressionTranspiler(
             "removeRange" to listOf("startIndex", "endIndex"),
             "indexOfAny" to listOf("*chars|strings", "startIndex"),
             "lastIndexOfAny" to listOf("*chars|strings", "startIndex"),
+            // The Char overloads of the replace family name their delimiter `delimiter` too.
+            "replaceAfter" to listOf("delimiter", "replacement", "missingDelimiterValue"),
+            "replaceAfterLast" to listOf("delimiter", "replacement", "missingDelimiterValue"),
+            "replaceBefore" to listOf("delimiter", "replacement", "missingDelimiterValue"),
+            "replaceBeforeLast" to listOf("delimiter", "replacement", "missingDelimiterValue"),
+            "regionMatches" to listOf("thisOffset", "other", "otherOffset", "length", "ignoreCase"),
+            "findAnyOf" to listOf("strings", "startIndex", "ignoreCase"),
+            "findLastAnyOf" to listOf("strings", "startIndex", "ignoreCase"),
         )
 
     /** The Kotlin parameter names a slot spec accepts, in preference order (`"chars|strings"`). */

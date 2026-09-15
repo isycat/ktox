@@ -3984,6 +3984,135 @@ function ktox_substringAfterLast(s, delimiter, missingDelimiterValue)
     return s:sub(found + #delimiter)
 end
 
+-- The 1-based position of the first plain occurrence of needle in s (the last one when `last`), or nil. Kotlin's
+-- lastIndexOf searches back from lastIndex, not from the length, so an empty needle occurs first at 1 but last at #s,
+-- and not at all in an empty string.
+local function _ktox_plain_find(s, needle, last)
+    if not last then return s:find(needle, 1, true) end
+    if #needle == 0 then
+        if #s == 0 then return nil end
+        return #s
+    end
+    local found, pos = nil, 1
+    while true do
+        local start = s:find(needle, pos, true)
+        if start == nil then return found end
+        found, pos = start, start + 1
+    end
+end
+
+-- replaceAfter / replaceAfterLast: the text after the first (or last) delimiter, replaced. No delimiter answers
+-- missingDelimiterValue, which defaults to the receiver itself. A Char delimiter is a one-character string here.
+function ktox_replaceAfter(s, delimiter, replacement, missingDelimiterValue)
+    local pos = _ktox_plain_find(s, delimiter, false)
+    if pos == nil then
+        if missingDelimiterValue == nil then return s end
+        return missingDelimiterValue
+    end
+    return s:sub(1, pos + #delimiter - 1) .. replacement
+end
+
+function ktox_replaceAfterLast(s, delimiter, replacement, missingDelimiterValue)
+    local pos = _ktox_plain_find(s, delimiter, true)
+    if pos == nil then
+        if missingDelimiterValue == nil then return s end
+        return missingDelimiterValue
+    end
+    return s:sub(1, pos + #delimiter - 1) .. replacement
+end
+
+-- replaceBefore / replaceBeforeLast: the text before the first (or last) delimiter, replaced; same missing rule.
+function ktox_replaceBefore(s, delimiter, replacement, missingDelimiterValue)
+    local pos = _ktox_plain_find(s, delimiter, false)
+    if pos == nil then
+        if missingDelimiterValue == nil then return s end
+        return missingDelimiterValue
+    end
+    return replacement .. s:sub(pos)
+end
+
+function ktox_replaceBeforeLast(s, delimiter, replacement, missingDelimiterValue)
+    local pos = _ktox_plain_find(s, delimiter, true)
+    if pos == nil then
+        if missingDelimiterValue == nil then return s end
+        return missingDelimiterValue
+    end
+    return replacement .. s:sub(pos)
+end
+
+-- regionMatches: `length` characters of s from thisOffset (0-based) against other from otherOffset. A region that
+-- falls outside its string answers false, and a non-positive length inside both answers true, as Kotlin does.
+function ktox_regionMatches(s, thisOffset, other, otherOffset, length, ignoreCase)
+    if otherOffset < 0 or thisOffset < 0 or thisOffset > #s - length or otherOffset > #other - length then
+        return false
+    end
+    if length <= 0 then return true end
+    local a = s:sub(thisOffset + 1, thisOffset + length)
+    local b = other:sub(otherOffset + 1, otherOffset + length)
+    if ignoreCase then return string.lower(a) == string.lower(b) end
+    return a == b
+end
+
+-- findAnyOf / findLastAnyOf: the first (or last) 0-based index at which any of `strings` occurs, paired with the
+-- string that occurs there ({index, string}, a Pair), or nil. At one index the string listed first wins. startIndex
+-- defaults to 0 (to the last index for findLastAnyOf); one needle compared case-sensitively takes Kotlin's own
+-- indexOf / lastIndexOf path, whose clamping differs at the edges.
+local function _ktox_find_any_of(s, strings, startIndex, ignoreCase, last)
+    local count = #strings
+    if not ignoreCase and count == 1 then
+        local needle = strings[1]
+        if last then
+            local from = startIndex
+            if from == nil then from = #s - 1 end
+            if from < 0 then return nil end
+            local limit = math.min(from, #s - #needle)
+            if limit < 0 then return nil end
+            local found, pos = nil, 1
+            while true do
+                local start = s:find(needle, pos, true)
+                if start == nil or start - 1 > limit then break end
+                found, pos = start - 1, start + 1
+            end
+            if found == nil then return nil end
+            return {found, needle}
+        end
+        local from = math.max(startIndex or 0, 0)
+        if from > #s then from = #s end
+        local start = s:find(needle, from + 1, true)
+        if start == nil then return nil end
+        return {start - 1, needle}
+    end
+    local function needleAt(index)
+        for i = 1, count do
+            local needle = strings[i]
+            if ktox_regionMatches(needle, 0, s, index, #needle, ignoreCase) then return needle end
+        end
+        return nil
+    end
+    if last then
+        local from = startIndex
+        if from == nil or from > #s - 1 then from = #s - 1 end
+        for index = from, 0, -1 do
+            local hit = needleAt(index)
+            if hit ~= nil then return {index, hit} end
+        end
+        return nil
+    end
+    for index = math.max(startIndex or 0, 0), #s do
+        local hit = needleAt(index)
+        if hit ~= nil then return {index, hit} end
+    end
+    return nil
+end
+
+function ktox_findAnyOf(s, strings, startIndex, ignoreCase)
+    return _ktox_find_any_of(s, strings, startIndex, ignoreCase, false)
+end
+
+function ktox_findLastAnyOf(s, strings, startIndex, ignoreCase)
+    return _ktox_find_any_of(s, strings, startIndex, ignoreCase, true)
+end
+
 -- commonPrefixWith: the longest prefix s and other share.
 function ktox_commonPrefixWith(s, other)
     local shortest = math.min(#s, #other)

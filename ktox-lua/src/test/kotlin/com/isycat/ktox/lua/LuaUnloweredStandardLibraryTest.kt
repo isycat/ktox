@@ -41,10 +41,6 @@ class LuaUnloweredStandardLibraryTest {
         /** Each call with the function the refusal must name. */
         val UNLOWERED_STANDARD_LIBRARY_CALLS: List<Pair<String, String>> =
             listOf(
-                "\"a.b\".replaceAfter(\".\", \"x\")" to "replaceAfter",
-                "\"a.b\".replaceBefore(\".\", \"x\")" to "replaceBefore",
-                "\"abc\".regionMatches(0, \"abd\", 0, 2)" to "regionMatches",
-                "\"ab\".findAnyOf(listOf(\"b\"))" to "findAnyOf",
                 "\"a,b\".splitToSequence(\",\")" to "splitToSequence",
                 "\"abcd\".windowedSequence(2)" to "windowedSequence",
                 "listOf(1, 2, 3).binarySearch(2)" to "binarySearch",
