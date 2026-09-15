@@ -2213,6 +2213,45 @@ class JsExpressionTranspiler(
      *
      * A literal `ignoreCase = false` is the default spelled out, and needs no lowering at all.
      */
+    /**
+     * Kotlin's findAnyOf, or findLastAnyOf when [last], as one JS expression over [receiver]: the first (or last) index at
+     * which any of [strings] occurs, paired with the string that occurs there ([index, string], a Pair), or null. At one
+     * index the string listed first wins. One needle compared case-sensitively takes Kotlin's own indexOf / lastIndexOf
+     * path, whose clamping differs at the edges. [start] is `undefined` for Kotlin's default, and [ignoreCase] is read at
+     * run time. Kotlin defines indexOfAny and lastIndexOfAny as this call's index.
+     */
+    private fun findAnyOfCall(
+        last: Boolean,
+        receiver: String,
+        strings: String,
+        start: String,
+        ignoreCase: String,
+    ): String {
+        val at =
+            "const __at = (__i) => __xs.find((__x) => __i >= 0 && __i <= __s.length - __x.length && " +
+                "(__c ? __s.substring(__i, __i + __x.length).toLowerCase() === __x.toLowerCase() " +
+                ": __s.startsWith(__x, __i))); "
+        return if (!last) {
+            "((__s, __n, __f, __c) => { const __xs = [...__n]; const __from = __f === undefined ? 0 : __f; " +
+                "if (!__c && __xs.length === 1) { const __i = __s.indexOf(__xs[0], __from); " +
+                "return __i < 0 ? null : [__i, __xs[0]]; } " +
+                at +
+                "for (let __i = Math.max(__from, 0); __i <= __s.length; __i++) { const __h = __at(__i); " +
+                "if (__h !== undefined) return [__i, __h]; } return null; })" +
+                "($receiver, $strings, $start, $ignoreCase)"
+        } else {
+            "((__s, __n, __f, __c) => { const __xs = [...__n]; " +
+                "const __from = __f === undefined ? __s.length - 1 : __f; " +
+                "if (!__c && __xs.length === 1) { if (__from < 0) return null; " +
+                "const __i = __s.lastIndexOf(__xs[0], Math.min(__from, __s.length - __xs[0].length)); " +
+                "return __i < 0 || __s.length < __xs[0].length ? null : [__i, __xs[0]]; } " +
+                at +
+                "for (let __i = Math.min(__from, __s.length - 1); __i >= 0; __i--) { const __h = __at(__i); " +
+                "if (__h !== undefined) return [__i, __h]; } return null; })" +
+                "($receiver, $strings, $start, $ignoreCase)"
+        }
+    }
+
     private fun ignoresCase(call: KtCallExpression): Boolean =
         call.suppliesStdlibParameter("ignoreCase") &&
             call.stdlibArgument("ignoreCase")?.text?.trim() != "false"
@@ -4159,35 +4198,12 @@ class JsExpressionTranspiler(
             }
 
             // findAnyOf / findLastAnyOf: the first (or last) index at which any of `strings` occurs, paired with the string
-            // that occurs there ([index, string], a Pair), or null. At one index the string listed first wins. One needle
-            // compared case-sensitively takes Kotlin's own indexOf / lastIndexOf path, whose clamping differs at the edges.
+            // that occurs there, or null ([findAnyOfCall]).
             "findAnyOf", "findLastAnyOf" -> {
                 val strings = call.stdlibArgument("strings")?.let { asExpression(it, context) } ?: "[]"
                 val start = call.stdlibArgument("startIndex")?.let { asExpression(it, context) } ?: "undefined"
                 val ignoreCase = call.stdlibArgument("ignoreCase")?.let { asExpression(it, context) } ?: "false"
-                val at =
-                    "const __at = (__i) => __xs.find((__x) => __i >= 0 && __i <= __s.length - __x.length && " +
-                        "(__c ? __s.substring(__i, __i + __x.length).toLowerCase() === __x.toLowerCase() " +
-                        ": __s.startsWith(__x, __i))); "
-                if (funcName == "findAnyOf") {
-                    "((__s, __n, __f, __c) => { const __xs = [...__n]; const __from = __f === undefined ? 0 : __f; " +
-                        "if (!__c && __xs.length === 1) { const __i = __s.indexOf(__xs[0], __from); " +
-                        "return __i < 0 ? null : [__i, __xs[0]]; } " +
-                        at +
-                        "for (let __i = Math.max(__from, 0); __i <= __s.length; __i++) { const __h = __at(__i); " +
-                        "if (__h !== undefined) return [__i, __h]; } return null; })" +
-                        "($receiver, $strings, $start, $ignoreCase)"
-                } else {
-                    "((__s, __n, __f, __c) => { const __xs = [...__n]; " +
-                        "const __from = __f === undefined ? __s.length - 1 : __f; " +
-                        "if (!__c && __xs.length === 1) { if (__from < 0) return null; " +
-                        "const __i = __s.lastIndexOf(__xs[0], Math.min(__from, __s.length - __xs[0].length)); " +
-                        "return __i < 0 || __s.length < __xs[0].length ? null : [__i, __xs[0]]; } " +
-                        at +
-                        "for (let __i = Math.min(__from, __s.length - 1); __i >= 0; __i--) { const __h = __at(__i); " +
-                        "if (__h !== undefined) return [__i, __h]; } return null; })" +
-                        "($receiver, $strings, $start, $ignoreCase)"
-                }
+                findAnyOfCall(funcName == "findLastAnyOf", receiver, strings, start, ignoreCase)
             }
 
             // removePrefix/removeSuffix answer the receiver UNCHANGED when the affix is absent, so
@@ -4306,6 +4322,8 @@ class JsExpressionTranspiler(
 
             // indexOfAny/lastIndexOfAny answer the FIRST (or last) position at which ANY of the
             // needles occurs — not the first needle's position, which a fold over indexOf would give.
+            // Kotlin defines them as findAnyOf's (or findLastAnyOf's) index, or -1, so they share its
+            // clamping, its answers for an empty needle, and its ignoreCase.
             "indexOfAny", "lastIndexOfAny" -> {
                 val needles =
                     (call.stdlibVarargArguments("chars").takeIf { it.isNotEmpty() }
@@ -4313,13 +4331,10 @@ class JsExpressionTranspiler(
                         ?: call.stdlibArgument("chars")?.let { listOf(it) }
                         ?: emptyList()).map { asExpression(it, context) }
                 val list = if (needles.size == 1) needles.single() else "[${needles.joinToString(", ")}]"
-                val probe = if (funcName == "indexOfAny") "indexOf" else "lastIndexOf"
-                val better = if (funcName == "indexOfAny") "__p < __best" else "__p > __best"
                 val start = call.stdlibArgument("startIndex")?.let { asExpression(it, context) } ?: "undefined"
-                "((__s, __n, __f) => { let __best = -1; " +
-                    "for (const __x of __n) { const __p = __s.$probe(__x, __f); " +
-                    "if (__p !== -1 && (__best === -1 || $better)) __best = __p; } return __best; })" +
-                    "($receiver, $list, $start)"
+                val ignoreCase = call.stdlibArgument("ignoreCase")?.let { asExpression(it, context) } ?: "false"
+                "((__h) => __h === null ? -1 : __h[0])(" +
+                    findAnyOfCall(funcName == "lastIndexOfAny", receiver, list, start, ignoreCase) + ")"
             }
 
             "concatToString" -> "$receiver.join(\"\")"

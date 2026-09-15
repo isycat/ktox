@@ -51,9 +51,9 @@ object KtoxStringSurface {
      * statement of what used to be dropped. A supplied parameter named here fails the build.
      *
      * `range` and `indices` are the IntRange overloads: a range is not a value either target carries,
-     * and the two-Int spelling of every one of them IS lowered. `ignoreCase` survives only where the
-     * member's answer cannot be made case-blind by lowercasing both operands — a set of NEEDLES has
-     * no single pair to lower.
+     * and the two-Int spelling of every one of them IS lowered. `split`'s `ignoreCase` has no lowering
+     * in either target yet. indexOfAny and lastIndexOfAny take theirs: both targets answer them through
+     * their findAnyOf lowering, which compares every needle case-blind.
      */
     private val STRING_UNRENDERED_PARAMETERS: Map<String, Set<String>> =
         mapOf(
@@ -62,8 +62,6 @@ object KtoxStringSurface {
             "slice" to setOf("indices"),
             "replaceRange" to setOf("range"),
             "removeRange" to setOf("range"),
-            "indexOfAny" to setOf("ignoreCase"),
-            "lastIndexOfAny" to setOf("ignoreCase"),
         )
 
     /** The String members that need a runtime ENGINE — a pattern matcher, or a printf formatter. */

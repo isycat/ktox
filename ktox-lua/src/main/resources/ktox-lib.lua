@@ -4487,26 +4487,23 @@ end
 
 -- indexOfAny / lastIndexOfAny: the first (or last) position at which ANY needle occurs — not the
 -- first needle's position, which a fold over indexOf would give.
-local function _ktox_index_of_any(s, needles, startIndex, last)
+-- Kotlin defines both as findAnyOf's (or findLastAnyOf's) index, or -1, so they share its clamping, its answers for an
+-- empty needle, and its ignoreCase. The CharArray overloads give the same answers: a one-character needle cannot match
+-- past the last index.
+local function _ktox_index_of_any(s, needles, startIndex, ignoreCase, last)
     local list = needles
     if type(needles) == "string" then list = { needles } end
-    local best = -1
-    for i = 1, #list do
-        local at
-        if last then at = ktox_lastIndexOf(s, list[i]) else at = ktox_indexOf(s, list[i], startIndex) end
-        if at ~= -1 and (best == -1 or (last and at > best) or (not last and at < best)) then
-            best = at
-        end
-    end
-    return best
+    local hit = _ktox_find_any_of(s, list, startIndex, ignoreCase, last)
+    if hit == nil then return -1 end
+    return hit[1]
 end
 
-function ktox_indexOfAny(s, needles, startIndex)
-    return _ktox_index_of_any(s, needles, startIndex, false)
+function ktox_indexOfAny(s, needles, startIndex, ignoreCase)
+    return _ktox_index_of_any(s, needles, startIndex, ignoreCase, false)
 end
 
-function ktox_lastIndexOfAny(s, needles, startIndex)
-    return _ktox_index_of_any(s, needles, startIndex, true)
+function ktox_lastIndexOfAny(s, needles, startIndex, ignoreCase)
+    return _ktox_index_of_any(s, needles, startIndex, ignoreCase, true)
 end
 
 -- The strict Boolean parser: exactly "true" or "false", no case folding. The lenient `toBoolean` is a

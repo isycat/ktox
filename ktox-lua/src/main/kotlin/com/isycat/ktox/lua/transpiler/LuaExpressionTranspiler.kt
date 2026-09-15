@@ -554,8 +554,8 @@ class LuaExpressionTranspiler(
             "subSequence" to listOf("startIndex", "endIndex"),
             "replaceRange" to listOf("startIndex", "endIndex", "replacement"),
             "removeRange" to listOf("startIndex", "endIndex"),
-            "indexOfAny" to listOf("*chars|strings", "startIndex"),
-            "lastIndexOfAny" to listOf("*chars|strings", "startIndex"),
+            "indexOfAny" to listOf("*chars|strings", "startIndex", "ignoreCase"),
+            "lastIndexOfAny" to listOf("*chars|strings", "startIndex", "ignoreCase"),
             // The Char overloads of the replace family name their delimiter `delimiter` too.
             "replaceAfter" to listOf("delimiter", "replacement", "missingDelimiterValue"),
             "replaceAfterLast" to listOf("delimiter", "replacement", "missingDelimiterValue"),
