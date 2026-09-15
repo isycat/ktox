@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
+import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.declaredNativeName
@@ -12,6 +13,7 @@ import com.isycat.ktox.core.resolvesToMapType
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 
 class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
@@ -78,7 +80,7 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 // Kotlin overloads `+`/`-` on List and Map, but `std::vector`/`std::unordered_map`
                 // define no such operators — a raw `a + b` is a COMPILE error, so these must route
                 // to the ktox helpers (mirroring the Lua backend's ktox_plus/ktox_minus, #79).
-                collectionOperator(e, op, left, right) ?: "$left $op $right"
+                collectionOperator(e, op, left, right) ?: stringPlus(e, op, left, right) ?: "$left $op $right"
             }
 
             "*", "/", "%" -> {
@@ -104,6 +106,7 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
             "+=", "-=" -> {
                 collectionOperator(e, op.dropLast(1), left, right)?.let { "$left = $it" }
+                    ?: stringPlus(e, op.dropLast(1), left, right)?.let { "$left = $it" }
                     ?: "$left $op $right"
             }
 
@@ -258,5 +261,25 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 else -> "minus"
             }
         return "ktox::$helper($left, $right)"
+    }
+
+    /**
+     * Kotlin's `String.plus(Any?)`: the right operand joins as its string, whatever its type. A raw `+` added an Int
+     * or a Char to the literal's POINTER (`"v=" + 3` answered ""), `+=` appended the character with that code, and
+     * two literals did not compile. Two String values, not both literals, keep the native `+`.
+     */
+    private fun stringPlus(
+        e: KtBinaryExpression,
+        op: String,
+        left: String,
+        right: String,
+    ): String? {
+        if (op != "+") return null
+        val leftType = e.left?.let { KtoxAnalysis.typeFqnOf(it) } ?: return null
+        if (leftType.trimEnd('?') != "kotlin.String") return null
+        val rightType = e.right?.let { KtoxAnalysis.typeFqnOf(it) }
+        val bothLiterals = e.left is KtStringTemplateExpression && e.right is KtStringTemplateExpression
+        if (leftType == "kotlin.String" && rightType == "kotlin.String" && !bothLiterals) return null
+        return "ktox::toString($left) + ktox::toString($right)"
     }
 }
