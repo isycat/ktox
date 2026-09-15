@@ -280,6 +280,12 @@ object KtSymbolResolver {
         // cannot do it — `parent.addNewModifier(...)` matches the engine's native member AND a
         // KClass-typed extension of that name, and it takes whichever the module index yields.
         call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.let { return it.valueParameters }
+        // A call THROUGH a function value takes the function type's parameters, which declare no defaults, and has no
+        // declaration to find by name: the `invoke` a name lookup found was whichever program class declares one, and
+        // its defaulted parameters padded the call with nils (`cb(sig, nil, nil, nil)`), a trailing lambda after them.
+        if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true || KtoxAnalysis.invokesFunctionValue(call)) {
+            return emptyList()
+        }
         // Resolve the function/constructor to get its parameter list.
         val resolved =
             when (val callee = call.calleeExpression) {
