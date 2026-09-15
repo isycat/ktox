@@ -4942,6 +4942,15 @@ class JsExpressionTranspiler(
                 calleeName in KotlinMetadata.NOT_NULL_LIST_CONSTRUCTORS ->
                     return if (args.isEmpty()) "[]" else "[$args].filter((it) => it != null)"
 
+                // setOfNotNull: the nulls filtered out, then the Set built as setOf builds it, deduped through
+                // the element comparer first when the element compares structurally.
+                calleeName in KotlinMetadata.NOT_NULL_SET_CONSTRUCTORS -> {
+                    if (args.isEmpty()) return "new Set()"
+                    val present = "[$args].filter((it) => it != null)"
+                    elementComparer(e)?.let { eq -> return "new Set(ktox_dedupeBy($present, $eq.__ktox_eq))" }
+                    return "new Set($present)"
+                }
+
                 // println / print — map to the target-specific output function
                 calleeName == "println" -> return emitPrintCall(fileTranspiler.printlnFunctionName, args)
                 calleeName == "print" -> return emitPrintCall(fileTranspiler.printFunctionName, args)

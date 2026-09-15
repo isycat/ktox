@@ -1986,8 +1986,8 @@ private fun unwrapThisQualifier(e: KtExpression?): KtExpression? =
         e
     }
 
-private val SET_FACTORY_NAMES =
-    setOf("setOf", "mutableSetOf", "hashSetOf", "linkedSetOf", "sortedSetOf", "linkedHashSetOf", "emptySet")
+/** Every Set factory, read from the registries the emitters build Sets from. */
+private val SET_FACTORY_NAMES = KotlinMetadata.SET_CONSTRUCTORS + KotlinMetadata.NOT_NULL_SET_CONSTRUCTORS
 
 /** `.toX()` conversions that produce a Set. */
 private val SET_CONVERSION_NAMES = setOf("toSet", "toMutableSet", "toHashSet", "toSortedSet")

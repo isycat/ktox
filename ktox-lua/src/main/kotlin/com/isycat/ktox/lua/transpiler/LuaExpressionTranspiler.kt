@@ -4229,6 +4229,21 @@ class LuaExpressionTranspiler(
             return if (args.isEmpty()) "{}" else "ktox_listOfNotNull($args)"
         }
 
+        // setOfNotNull: the nulls dropped through ktox_listOfNotNull, whose varargs count a nil a table
+        // literal would lose, then the set built as setOf builds it, deduped through the element comparer
+        // when the element compares structurally.
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.NOT_NULL_SET_CONSTRUCTORS &&
+            e.isStdlibEligibleCall()
+        ) {
+            if (args.isEmpty()) return "{}"
+            val eq = elementComparerExpression(callResultNode(e), fileTranspiler?.resolution)
+            return if (eq != null) {
+                "ktox_setOf(ktox_listOfNotNull($args), $eq)"
+            } else {
+                "ktox_setOf(ktox_listOfNotNull($args))"
+            }
+        }
+
         // The comparator FACTORIES. `xs.sortedWith(compareBy { it.n })` emitted the bare name, and
         // NOTHING defined it in any runtime — `attempt to call a nil value` — while `sortedWith`
         // itself was lowered and correct, so the sort was unreachable by its only idiomatic argument.

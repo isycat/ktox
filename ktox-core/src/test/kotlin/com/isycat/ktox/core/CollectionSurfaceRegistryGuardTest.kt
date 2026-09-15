@@ -43,6 +43,7 @@ class CollectionSurfaceRegistryGuardTest {
             KotlinMetadata.MAP_CONSTRUCTORS +
             KotlinMetadata.SEQUENCE_CONSTRUCTORS +
             KotlinMetadata.NOT_NULL_LIST_CONSTRUCTORS +
+            KotlinMetadata.NOT_NULL_SET_CONSTRUCTORS +
             KotlinMetadata.SIZED_COLLECTION_FACTORIES.keys +
             setOf(KotlinMetadata.ARRAY_OF_NULLS) +
             // Property-shaped members: each emitter's property-read branch handles them, so they never

@@ -626,6 +626,13 @@ object KotlinMetadata {
     val NOT_NULL_LIST_CONSTRUCTORS: Set<String> = setOf("listOfNotNull")
 
     /**
+     * Kotlin set factories that DROP nulls. Kept out of [SET_CONSTRUCTORS] for the reason
+     * [NOT_NULL_LIST_CONSTRUCTORS] is kept out of the list factories: an element list with a nil
+     * in it has no defined length in Lua, and dropping the nulls is the factory's whole contract.
+     */
+    val NOT_NULL_SET_CONSTRUCTORS: Set<String> = setOf("setOfNotNull")
+
+    /**
      * Kotlin stdlib collection CLASS constructors (`HashSet()`, `ArrayList(other)`, …), mapped to
      * the factory-function family whose emission they must share. Without this, `HashSet<T>()`
      * emits a constructor call on a class that exists in no target (`HashSet:new()` — nil crash).
@@ -733,6 +740,9 @@ object KotlinMetadata {
             "mapOf",
             "mutableMapOf",
             "linkedMapOf",
+            // A HashMap's iteration order is unspecified in Kotlin, so the insertion-ordered map both
+            // runtimes build for mutableMapOf is a faithful one, as `HashMap()` already lowers.
+            "hashMapOf",
             "emptyMap",
         )
 

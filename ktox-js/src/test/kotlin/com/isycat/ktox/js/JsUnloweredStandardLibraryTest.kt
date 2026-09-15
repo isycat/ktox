@@ -46,9 +46,7 @@ class JsUnloweredStandardLibraryTest {
                 "\"abcd\".windowedSequence(2)" to "windowedSequence",
                 "listOf(1, 2, 3).binarySearch(2)" to "binarySearch",
                 "arrayOf(1, 2).reversedArray()" to "reversedArray",
-                "hashMapOf(1 to 2)" to "hashMapOf",
                 "sortedMapOf(2 to \"b\", 1 to \"a\")" to "sortedMapOf",
-                "setOfNotNull(1, null)" to "setOfNotNull",
             )
     }
 }

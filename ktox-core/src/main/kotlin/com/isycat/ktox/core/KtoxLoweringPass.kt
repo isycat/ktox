@@ -761,6 +761,7 @@ class KtoxLoweringPass(
                 KotlinMetadata.KOTLIN_MATH_FUNCTIONS +
                 KotlinMetadata.LIST_CONSTRUCTORS +
                 KotlinMetadata.NOT_NULL_LIST_CONSTRUCTORS +
+                KotlinMetadata.NOT_NULL_SET_CONSTRUCTORS +
                 KotlinMetadata.SEQUENCE_CONSTRUCTORS +
                 KotlinMetadata.MAP_CONSTRUCTORS +
                 KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS.keys +
