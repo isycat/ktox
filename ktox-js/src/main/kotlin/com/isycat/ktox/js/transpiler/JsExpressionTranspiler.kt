@@ -2476,12 +2476,10 @@ class JsExpressionTranspiler(
                 "(__e, __i) => ($args)(__i, __e)"
             }
 
-        // The plain method call — the `else` of the stdlib `when`, and the ONLY path when core
-        // classified this call as NOT stdlib-eligible (a user symbol claims the name).
-        fun plainDotCall(): String {
-            // The FINAL callee name, already resolved by CORE and passed in (null only when this
-            // emitter is reached without core resolution — then funcName IS the final name).
-            val nativeName = funcName
+        // Every argument as the callee takes it: the list [plainDotCall] renders. A call through a function VALUE
+        // takes the same list. It rendered the non-lambda arguments alone, so its trailing block went nowhere and
+        // `twice.invoke(1) { 2 }` emitted `twice(1)`.
+        fun callArguments(): String {
             // Render EVERY parenthesized argument IN PLACE — a lambda literal in the middle of
             // the list must survive (KTOX-ISSUES #41: `regularArgs` filtered ALL lambdas out and
             // only the trailing one was re-appended, so mid-list callbacks silently vanished and
@@ -2526,21 +2524,24 @@ class JsExpressionTranspiler(
             // The trailing block renders as any lambda argument does ([transpileLambda]): a receiver
             // lambda (`T.() -> R`) binds its receiver as the leading `self` there, which the hand-built
             // stdlib shape ([lambdaStr]) never declared — `h.through { n }` read `self` off nothing.
-            val callArgs =
-                if (call.lambdaArguments.isNotEmpty()) {
-                    val lambda =
-                        call.lambdaArguments.firstOrNull()?.getLambdaExpression()?.let { transpileLambda(it, context) }
-                            ?: lambdaStr(implicitReturn = true)
-                    if (positional.isEmpty()) lambda else "$positional, $lambda"
-                } else {
-                    positional
-                }
-            return if (callArgs.isEmpty()) "$receiver.$nativeName()" else "$receiver.$nativeName($callArgs)"
+            if (call.lambdaArguments.isEmpty()) return positional
+            val lambda =
+                call.lambdaArguments.firstOrNull()?.getLambdaExpression()?.let { transpileLambda(it, context) }
+                    ?: lambdaStr(implicitReturn = true)
+            return if (positional.isEmpty()) lambda else "$positional, $lambda"
+        }
+
+        // The plain method call — the `else` of the stdlib `when`, and the ONLY path when core
+        // classified this call as NOT stdlib-eligible (a user symbol claims the name). [funcName] is the
+        // FINAL callee name, already resolved by CORE and passed in.
+        fun plainDotCall(): String {
+            val callArgs = callArguments()
+            return if (callArgs.isEmpty()) "$receiver.$funcName()" else "$receiver.$funcName($callArgs)"
         }
         // A FUNCTION VALUE's explicit `.invoke(...)` is a CALL — core classified it as one, and a JS
         // function has no `.invoke` member, so the method form was a TypeError. Before the stdlib gate:
         // the receiver is a user's own property, so nothing below this claims the name.
-        if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) return "$receiver($args)"
+        if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) return "$receiver(${callArguments()})"
         // `value.fn(args)` on a function VALUE typed `T.() -> R`: the qualifier is the function's
         // first argument — the method form was `fn is not a function` on the value.
         if (call.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
@@ -3648,7 +3649,7 @@ class JsExpressionTranspiler(
             // an operator-invoke class (untagged) keeps its method dispatch.
             "invoke" -> {
                 if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
-                    "$receiver($args)"
+                    "$receiver(${callArguments()})"
                 } else {
                     plainDotCall()
                 }
