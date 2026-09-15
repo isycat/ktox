@@ -166,7 +166,7 @@ class CppFileTranspiler(
     /**
      * Emits a `typealias` as a C++ `using` declaration.
      *
-     * Example: `typealias StringList = List<String>` → `using StringList = std::vector<std::string>;`
+     * Example: `typealias StringList = List<String>` → `using StringList = ktox::List<std::string>;`
      */
     private fun transpileTypeAlias(alias: KtTypeAlias) {
         val name = alias.name ?: return
@@ -289,7 +289,7 @@ class CppFileTranspiler(
 
     /**
      * Maps a Kotlin type reference to its C++ spelling. POINTER-classified user classes wrap to
-     * `std::shared_ptr<T>` at EVERY nesting level (`List<Dog>` → `std::vector<std::shared_ptr<Dog>>`;
+     * `std::shared_ptr<T>` at EVERY nesting level (`List<Dog>` → `ktox::List<std::shared_ptr<Dog>>`;
      * `Dog?` → `std::optional<std::shared_ptr<Dog>>`, so all existing nullable machinery keeps
      * working unchanged). [wrapPointer] = false skips the wrap at the TOP level only — base-class
      * lists, catch clauses and cast targets take the pointee type.
@@ -492,9 +492,10 @@ class CppFileTranspiler(
 
         val KOTLIN_COLLECTION_TO_CPP: Map<String, String> =
             mapOf(
-                "List" to "std::vector",
-                "MutableList" to "std::vector",
-                "ArrayList" to "std::vector",
+                // A Kotlin list is a reference: ktox::List shares one list between every name that holds it (ktox-lib.hpp).
+                "List" to "ktox::List",
+                "MutableList" to "ktox::List",
+                "ArrayList" to "ktox::List",
                 // Kotlin's Set keeps one of each element, in insertion order: ktox::LinkedSet (ktox-lib.hpp).
                 "Set" to "ktox::LinkedSet",
                 "MutableSet" to "ktox::LinkedSet",
@@ -504,7 +505,7 @@ class CppFileTranspiler(
                 "MutableMap" to "std::unordered_map",
                 "HashMap" to "std::unordered_map",
                 "LinkedHashMap" to "std::unordered_map",
-                "Array" to "std::vector",
+                "Array" to "ktox::List",
                 "Pair" to "std::pair",
                 "Triple" to "std::tuple",
             )

@@ -17,7 +17,7 @@ import kotlin.test.assertFalse
  * - Subsequent operations (filter, map, take, …) are overloaded in `ktox-lib.hpp`
  *   to accept `KtoxSequence<T>` and delegate lazily.
  * - `toList()` emits `ktox::toList($receiver)` which works for both
- *   `KtoxSequence<T>` and `std::vector<T>` via overloaded functions.
+ *   `KtoxSequence<T>` and `ktox::List<T>` via overloaded functions.
  * - Files without `.asSequence()` must NOT introduce sequence-related output.
  */
 class TranspilerCppSequenceTest {
@@ -56,7 +56,7 @@ class TranspilerCppSequenceTest {
         assertContains(
             cpp,
             """
-            auto test(std::vector<int32_t> t) {
+            auto test(ktox::List<int32_t> t) {
                 return ktox::asSequence(t);
             }
             """.trimIndent()
@@ -88,7 +88,7 @@ class TranspilerCppSequenceTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> test(std::vector<int32_t> t) {
+            ktox::List<int32_t> test(ktox::List<int32_t> t) {
                 return ktox::toList(ktox::filter(ktox::asSequence(t), [&](auto& it) {
                 return it > 2;
             }));
@@ -108,7 +108,7 @@ class TranspilerCppSequenceTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> test(std::vector<int32_t> t) {
+            ktox::List<int32_t> test(ktox::List<int32_t> t) {
                 return ktox::toList(ktox::map(ktox::asSequence(t), [&](auto& it) {
                 return it * 2;
             }));
@@ -128,7 +128,7 @@ class TranspilerCppSequenceTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> test(std::vector<int32_t> t) {
+            ktox::List<int32_t> test(ktox::List<int32_t> t) {
                 return ktox::toList(ktox::map(ktox::filter(ktox::asSequence(t), [&](auto& it) {
                 return it % 2 == 0;
             }), [&](auto& it) {
@@ -150,7 +150,7 @@ class TranspilerCppSequenceTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> test(std::vector<int32_t> t) {
+            ktox::List<int32_t> test(ktox::List<int32_t> t) {
                 return ktox::toList(ktox::take(ktox::asSequence(t), 3));
             }
             """.trimIndent()
@@ -168,7 +168,7 @@ class TranspilerCppSequenceTest {
         assertContains(
             cpp,
             """
-            bool test(std::vector<int32_t> t) {
+            bool test(ktox::List<int32_t> t) {
                 return ktox::any(ktox::asSequence(t), [&](auto& it) {
                 return it > 0;
             });

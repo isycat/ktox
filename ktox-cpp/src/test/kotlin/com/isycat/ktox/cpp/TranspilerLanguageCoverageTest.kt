@@ -396,7 +396,7 @@ class TranspilerLanguageCoverageTest {
         assertContains(
             cpp,
             """
-            std::optional<int32_t> findFirst(std::vector<int32_t> items, int32_t target) {
+            std::optional<int32_t> findFirst(ktox::List<int32_t> items, int32_t target) {
             """.trimIndent(),
         )
         assertContains(

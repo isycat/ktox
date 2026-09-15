@@ -211,7 +211,7 @@ class TranspilerStringMethodsTest {
         assertContains(
             cpp,
             """
-            std::vector<std::string> tokenize(std::string s) {
+            ktox::List<std::string> tokenize(std::string s) {
                 return ktox::split(s, ",");
             }
             """.trimIndent(),

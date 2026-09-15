@@ -117,7 +117,7 @@ class TranspilerDestructuringAndTypeAliasTest {
         assertContains(
             cpp,
             """
-            using StringList = std::vector<std::string>;
+            using StringList = ktox::List<std::string>;
             """.trimIndent(),
         )
     }

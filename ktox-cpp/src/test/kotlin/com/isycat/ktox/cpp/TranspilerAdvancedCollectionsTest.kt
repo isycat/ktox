@@ -69,7 +69,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> test(std::vector<std::vector<int32_t>> nested) {
+            ktox::List<int32_t> test(ktox::List<ktox::List<int32_t>> nested) {
                 return ktox::flatMap(nested, [&](auto& it) {
                 return it;
             });
@@ -114,7 +114,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> first3(std::vector<int32_t> items) {
+            ktox::List<int32_t> first3(ktox::List<int32_t> items) {
                 return ktox::take(items, 3);
             }
             """.trimIndent(),
@@ -133,7 +133,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> skipFirst2(std::vector<int32_t> items) {
+            ktox::List<int32_t> skipFirst2(ktox::List<int32_t> items) {
                 return ktox::drop(items, 2);
             }
             """.trimIndent(),
@@ -156,7 +156,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> small(std::vector<int32_t> items) {
+            ktox::List<int32_t> small(ktox::List<int32_t> items) {
                 return ktox::take_while(items, [&](auto& it) {
                 return it < 5;
             });
@@ -176,7 +176,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> skipSmall(std::vector<int32_t> items) {
+            ktox::List<int32_t> skipSmall(ktox::List<int32_t> items) {
                 return ktox::drop_while(items, [&](auto& it) {
                 return it < 5;
             });
@@ -200,7 +200,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> unique(std::vector<int32_t> items) {
+            ktox::List<int32_t> unique(ktox::List<int32_t> items) {
                 return ktox::distinct(items);
             }
             """.trimIndent(),
@@ -223,7 +223,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            int32_t total(std::vector<int32_t> items) {
+            int32_t total(ktox::List<int32_t> items) {
                 return ktox::sum(items);
             }
             """.trimIndent(),
@@ -242,7 +242,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            int32_t totalLength(std::vector<std::string> words) {
+            int32_t totalLength(ktox::List<std::string> words) {
                 return ktox::sumOf(words, [&](auto& it) {
                 return it.size();
             });
@@ -267,7 +267,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            int32_t sumFold(std::vector<int32_t> items) {
+            int32_t sumFold(ktox::List<int32_t> items) {
                 return ktox::fold(items, 0, [&](auto acc, auto it) {
                 return acc + it;
             });
@@ -287,7 +287,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            int32_t product(std::vector<int32_t> items) {
+            int32_t product(ktox::List<int32_t> items) {
                 return ktox::reduce(items, [&](auto acc, auto it) {
                 return acc * it;
             });
@@ -311,7 +311,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            auto printWithIndex(std::vector<std::string> items) {
+            auto printWithIndex(ktox::List<std::string> items) {
                 ktox::forEachIndexed(items, [&](auto index, auto item) {
                 println(item);
             });
@@ -331,7 +331,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> withIndices(std::vector<std::string> items) {
+            ktox::List<int32_t> withIndices(ktox::List<std::string> items) {
                 return ktox::mapIndexed(items, [&](auto index, auto __1) {
                 return index * 2;
             });
@@ -351,7 +351,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> evenIndexed(std::vector<int32_t> items) {
+            ktox::List<int32_t> evenIndexed(ktox::List<int32_t> items) {
                 return ktox::filterIndexed(items, [&](auto index, auto __1) {
                 return index % 2 == 0;
             });
@@ -415,7 +415,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<std::string> sortByLength(std::vector<std::string> words) {
+            ktox::List<std::string> sortByLength(ktox::List<std::string> words) {
                 return ktox::sortedBy(words, [&](auto& it) {
                 return it.size();
             });
@@ -436,7 +436,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<std::string> sortByLengthDesc(std::vector<std::string> words) {
+            ktox::List<std::string> sortByLengthDesc(ktox::List<std::string> words) {
                 return ktox::sortedByDescending(words, [&](auto& it) {
                 return it.size();
             });
@@ -460,7 +460,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::optional<std::string> shortest(std::vector<std::string> words) {
+            std::optional<std::string> shortest(ktox::List<std::string> words) {
                 return ktox::minByOrNull(words, [&](auto& it) {
                 return it.size();
             });
@@ -480,7 +480,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::optional<std::string> longest(std::vector<std::string> words) {
+            std::optional<std::string> longest(ktox::List<std::string> words) {
                 return ktox::maxByOrNull(words, [&](auto& it) {
                 return it.size();
             });
@@ -504,7 +504,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> flat(std::vector<std::vector<int32_t>> nested) {
+            ktox::List<int32_t> flat(ktox::List<ktox::List<int32_t>> nested) {
                 return ktox::flatten(nested);
             }
             """.trimIndent(),
@@ -527,7 +527,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> merge(std::vector<int32_t> a, std::vector<int32_t> b) {
+            ktox::List<int32_t> merge(ktox::List<int32_t> a, ktox::List<int32_t> b) {
                 return ktox::concat(a, b);
             }
             """.trimIndent(),
@@ -649,7 +649,7 @@ class TranspilerAdvancedCollectionsTest {
     }
 
     // ------------------------------------------------------------------
-    // Collection + / - : std::vector and std::unordered_map define no such
+    // Collection + / - : ktox::List and std::unordered_map define no such
     // operators, so a raw `a + b` is a COMPILE error.
     // ------------------------------------------------------------------
 

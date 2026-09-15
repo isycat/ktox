@@ -245,7 +245,7 @@ class TranspilerScopeFunctionsTest {
         assertContains(
             cpp,
             """
-            auto test(std::vector<int32_t> items) {
+            auto test(ktox::List<int32_t> items) {
                 ktox::forEach(items, [&](auto item) {
                 println(item);
             });

@@ -55,7 +55,7 @@ void let(T self, F block) {
 
 ### Collections & Standard Library
 
-`ktox-cpp` provides a runtime library (`ktox-lib.hpp`) that maps Kotlin's standard library functions to C++ using `std::vector` and `std::unordered_map`.
+`ktox-cpp` provides a runtime library (`ktox-lib.hpp`) that maps Kotlin's standard library functions to C++ over `ktox::List` (a reference to one shared `std::vector`) and `std::unordered_map`.
 
 **Kotlin:**
 ```kotlin
@@ -66,7 +66,7 @@ val evens = list.filter { it % 2 == 0 }
 
 **C++:**
 ```cpp
-const auto list = std::vector<int32_t>{1, 2, 3};
+const auto list = ktox::List<int32_t>{1, 2, 3};
 const auto doubled = ktox::map(list, [&](auto it) { return it * 2; });
 const auto evens = ktox::filter(list, [&](auto it) { return it % 2 == 0; });
 ```
@@ -159,7 +159,7 @@ typealias StringList = List<String>
 
 **C++:**
 ```cpp
-using StringList = std::vector<std::string>;
+using StringList = ktox::List<std::string>;
 ```
 
 #### Noreturn Functions

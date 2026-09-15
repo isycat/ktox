@@ -212,7 +212,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            std::vector<std::string> getKeys(std::unordered_map<std::string, int32_t> m) {
+            ktox::List<std::string> getKeys(std::unordered_map<std::string, int32_t> m) {
                 return ktox::keys(m);
             }
             """.trimIndent(),
@@ -231,7 +231,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> getValues(std::unordered_map<std::string, int32_t> m) {
+            ktox::List<int32_t> getValues(std::unordered_map<std::string, int32_t> m) {
                 return ktox::values(m);
             }
             """.trimIndent(),
@@ -485,7 +485,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-            std::vector<std::string> getLines(std::string s) {
+            ktox::List<std::string> getLines(std::string s) {
                 return ktox::split(s, "\n");
             }
             """.trimIndent(),

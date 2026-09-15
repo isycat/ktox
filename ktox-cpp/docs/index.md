@@ -16,7 +16,7 @@ ktox-cpp allows you to write Kotlin code and transpile it to idiomatic C++ heade
 ### Key Features
 
 *   **Classes and Inheritance:** Full support for Kotlin classes, constructors, `init` blocks, and interfaces.
-*   **Modern C++ output:** Generates idiomatic C++ using `std::optional`, `std::vector`, `std::unordered_map`, and structured bindings.
+*   **Modern C++ output:** Generates idiomatic C++ using `std::optional`, `std::unordered_map`, structured bindings, and references (`std::shared_ptr`, `ktox::List`) wherever Kotlin shares an object.
 *   **Null Safety:** Transpiles Kotlin's null-safety operators (`?.`, `?:`, `!!`) and smart casts (`is`, `!is`) into robust C++ checks.
 *   **Comprehensive Standard Library:** Includes C++ implementations for dozens of Kotlin standard library functions:
     *   **Collections:** `map`, `filter`, `fold`, `reduce`, `groupBy`, `associateBy`, `zip`, `flatten`, and more.

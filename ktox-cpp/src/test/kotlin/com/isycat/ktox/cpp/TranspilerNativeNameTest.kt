@@ -423,7 +423,7 @@ class TranspilerNativeNameTest {
         assertContains(
             cpp,
             """
-            auto test(std::vector<Base> items) {
+            auto test(ktox::List<Base> items) {
                 ktox::forEach(items, [&](Base b) {
                 const auto h = b.GetHealth();
             });

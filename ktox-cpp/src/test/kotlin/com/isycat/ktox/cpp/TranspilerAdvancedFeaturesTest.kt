@@ -214,7 +214,7 @@ class TranspilerAdvancedFeaturesTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> test(std::vector<int32_t> items) {
+            ktox::List<int32_t> test(ktox::List<int32_t> items) {
                 return ktox::map(items, [&](auto& it) {
                 return it * 3;
             });
@@ -451,7 +451,7 @@ class TranspilerAdvancedFeaturesTest {
         assertContains(
             cpp,
             """
-            auto findFirst(std::vector<int32_t> items, int32_t target) {
+            auto findFirst(ktox::List<int32_t> items, int32_t target) {
                 for (auto& item : items) {
                     if (item == target) {
                         break;
@@ -479,8 +479,8 @@ class TranspilerAdvancedFeaturesTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> skipNeg(std::vector<int32_t> items) {
-                const auto result = std::vector<int32_t>{};
+            ktox::List<int32_t> skipNeg(ktox::List<int32_t> items) {
+                const auto result = ktox::List<int32_t>{};
                 for (auto& item : items) {
                     if (item < 0) {
                         continue;

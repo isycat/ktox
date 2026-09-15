@@ -63,7 +63,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            auto printAll(std::vector<int32_t> items) {
+            auto printAll(ktox::List<int32_t> items) {
                 ktox::forEach(items, [&](auto& it) {
                 println(it);
             });
@@ -83,7 +83,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            auto printAll(std::vector<std::string> items) {
+            auto printAll(ktox::List<std::string> items) {
                 ktox::forEach(items, [&](auto s) {
                 println(s);
             });
@@ -107,7 +107,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> doubled(std::vector<int32_t> items) {
+            ktox::List<int32_t> doubled(ktox::List<int32_t> items) {
                 return ktox::map(items, [&](auto& it) {
                 return it * 2;
             });
@@ -131,7 +131,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> positives(std::vector<int32_t> items) {
+            ktox::List<int32_t> positives(ktox::List<int32_t> items) {
                 return ktox::filter(items, [&](auto& it) {
                 return it > 0;
             });
@@ -179,7 +179,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            bool hasPositive(std::vector<int32_t> items) {
+            bool hasPositive(ktox::List<int32_t> items) {
                 return ktox::any(items, [&](auto& it) {
                 return it > 0;
             });
@@ -199,7 +199,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            bool allPositive(std::vector<int32_t> items) {
+            bool allPositive(ktox::List<int32_t> items) {
                 return ktox::all(items, [&](auto& it) {
                 return it > 0;
             });
@@ -219,7 +219,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            bool noneNegative(std::vector<int32_t> items) {
+            bool noneNegative(ktox::List<int32_t> items) {
                 return ktox::none(items, [&](auto& it) {
                 return it < 0;
             });
@@ -243,7 +243,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            int32_t getFirst(std::vector<int32_t> items) {
+            int32_t getFirst(ktox::List<int32_t> items) {
                 return items.front();
             }
             """.trimIndent(),
@@ -262,7 +262,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            int32_t getLast(std::vector<int32_t> items) {
+            int32_t getLast(ktox::List<int32_t> items) {
                 return items.back();
             }
             """.trimIndent(),
@@ -285,7 +285,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            bool checkEmpty(std::vector<int32_t> items) {
+            bool checkEmpty(ktox::List<int32_t> items) {
                 return items.empty();
             }
             """.trimIndent(),
@@ -304,7 +304,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            bool checkNotEmpty(std::vector<int32_t> items) {
+            bool checkNotEmpty(ktox::List<int32_t> items) {
                 return !items.empty();
             }
             """.trimIndent(),
@@ -327,7 +327,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> sort(std::vector<int32_t> items) {
+            ktox::List<int32_t> sort(ktox::List<int32_t> items) {
                 return ktox::sorted(items);
             }
             """.trimIndent(),
@@ -346,7 +346,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> reverse(std::vector<int32_t> items) {
+            ktox::List<int32_t> reverse(ktox::List<int32_t> items) {
                 return ktox::reversed(items);
             }
             """.trimIndent(),
@@ -369,7 +369,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            std::string joined(std::vector<std::string> items) {
+            std::string joined(ktox::List<std::string> items) {
                 return ktox::joinToString(items, ", ");
             }
             """.trimIndent(),
@@ -392,7 +392,7 @@ class TranspilerCollectionOperationsTest {
         assertContains(
             cpp,
             """
-            int32_t count(std::vector<int32_t> items) {
+            int32_t count(ktox::List<int32_t> items) {
                 return items.size();
             }
             """.trimIndent(),

@@ -56,7 +56,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            std::optional<int32_t> last(std::vector<int32_t> items) {
+            std::optional<int32_t> last(ktox::List<int32_t> items) {
                 return items.empty() ? std::nullopt : std::optional{items.back()};
             }
             """.trimIndent(),
@@ -74,7 +74,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            std::optional<int32_t> lastEven(std::vector<int32_t> items) {
+            std::optional<int32_t> lastEven(ktox::List<int32_t> items) {
             """.trimIndent(),
         )
         assertContains(
@@ -222,7 +222,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> reverseList(std::vector<int32_t> items) {
+            ktox::List<int32_t> reverseList(ktox::List<int32_t> items) {
                 return ktox::reversed(items);
             }
             """.trimIndent(),
@@ -445,7 +445,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> sortDesc(std::vector<int32_t> items) {
+            ktox::List<int32_t> sortDesc(ktox::List<int32_t> items) {
                 return ktox::sortedWith(items, [&](auto a, auto b) {
                 return b - a;
             });
@@ -468,7 +468,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            std::vector<int32_t> sortAsc(std::vector<int32_t> items) {
+            ktox::List<int32_t> sortAsc(ktox::List<int32_t> items) {
                 return ktox::sorted(items);
             }
             """.trimIndent(),

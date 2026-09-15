@@ -2305,9 +2305,9 @@ class CppExpressionTranspiler(
         }
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)
-            if (typeArgs.isNotEmpty()) return "std::vector<$typeArgs>{$args}"
+            if (typeArgs.isNotEmpty()) return "ktox::List<$typeArgs>{$args}"
             // If no explicit type args, check if all args are string templates to avoid
-            // const char* deduction (e.g., listOf("a", "b") → std::vector<std::string>{...})
+            // const char* deduction (e.g., listOf("a", "b") → ktox::List<std::string>{...})
             val nonLambdaArgExprs =
                 e.valueArguments
                     .filter { it.getArgumentExpression() !is KtLambdaExpression }
@@ -2318,7 +2318,7 @@ class CppExpressionTranspiler(
                     nonLambdaArgExprs.all { it is KtStringTemplateExpression } -> "<std::string>"
                     else -> ""
                 }
-            return "std::vector$inferredType{$args}"
+            return "ktox::List$inferredType{$args}"
         }
         if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)

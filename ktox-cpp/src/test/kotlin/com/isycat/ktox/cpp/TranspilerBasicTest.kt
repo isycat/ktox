@@ -224,7 +224,7 @@ class TranspilerBasicTest {
         assertContains(
             cpp,
             """
-            auto printItems(std::vector<std::string> items) {
+            auto printItems(ktox::List<std::string> items) {
                 for (auto& item : items) {
                     println(item);
                 }
@@ -270,7 +270,7 @@ class TranspilerBasicTest {
         assertContains(
             cpp,
             """
-            std::vector<std::string> foo(std::vector<int32_t> items) {
+            ktox::List<std::string> foo(ktox::List<int32_t> items) {
             """.trimIndent(),
         )
     }

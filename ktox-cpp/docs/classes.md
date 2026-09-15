@@ -52,6 +52,13 @@ fine: `ktox::LinkedSet` finds its elements through `ktox::eq`, so equal values a
 Only a *positively classified* user class changes emission: an unresolved type keeps the value
 shapes, and any mismatch fails the C++ compile loudly rather than emitting silently wrong code.
 
+A Kotlin list is a reference too. `List`, `MutableList`, `ArrayList` and `Array` emit as
+`ktox::List<T>`, a handle to one shared `std::vector`: passing, assigning, storing or returning a
+list shares it, so a list a function fills is the caller's list. As with `std::shared_ptr`, a
+`const` handle still lets the list change, which is Kotlin's `val` holding a mutable list. `==`
+compares the elements with Kotlin's equality, and an operation that answers a new list (`plus`,
+`sorted`, `toMutableList`, …) builds a new one.
+
 ### Classes
 
 Kotlin classes are transpiled to C++ `class` declarations. Primary constructor parameters with `val` or `var` become public fields.
