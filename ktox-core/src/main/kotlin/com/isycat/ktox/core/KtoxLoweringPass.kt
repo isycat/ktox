@@ -884,6 +884,9 @@ class KtoxLoweringPass(
         // moves keep the frontend's bindings.
         flattenPackageQualifiers(file)
         stampResolvedTargets(file)
+        // Which same-file declarations each top-level declaration's load-time code reads: only the pristine tree has the
+        // bindings that answer it.
+        KtoxLoadOrder.stamp(file)
         stampReturnTargets(file)
         stampMemberEmissions(file)
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for

@@ -199,7 +199,9 @@ open class JsFileTranspiler(
 
         emitImports()
 
-        for (declaration in file.declarations) {
+        // Core's load order: a declaration whose load-time code reads one declared after it follows what it reads, since a
+        // class read before its declaration is a ReferenceError (KtoxLoadOrder).
+        for (declaration in com.isycat.ktox.core.KtoxLoadOrder.order(file.declarations)) {
             transpileElement(declaration)
         }
 

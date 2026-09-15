@@ -1278,6 +1278,34 @@ object KtoxAnalysis {
             owner !is KtClassOrObject && owner === innermostThisOwnerOf(ref, context)
         }
 
+    /** Where a reference in analyzed code points: the target's own source, and the top-level declaration it belongs to. */
+    data class SourceReferenceTarget(
+        val topLevel: org.jetbrains.kotlin.psi.KtDeclaration,
+        val source: org.jetbrains.kotlin.com.intellij.psi.PsiElement?,
+    )
+
+    /**
+     * The source declarations the references in [code] resolve to, as the frontend bound them, each with the top-level
+     * declaration it belongs to. Empty outside the analyzed tree; a classpath target has no source and is left out.
+     */
+    fun referenceTargetsIn(code: KtElement): List<SourceReferenceTarget> =
+        KtoxTiming.count("KtoxAnalysis.referenceTargetsIn") {
+            val context = providers[code.project]?.get()?.invoke(code) ?: return@count emptyList()
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .collectElementsOfType(code, org.jetbrains.kotlin.psi.KtReferenceExpression::class.java)
+                .mapNotNull { reference ->
+                    val descriptor = context[BindingContext.REFERENCE_TARGET, reference] ?: return@mapNotNull null
+                    val topLevel = topLevelDeclarationOf(descriptor) ?: return@mapNotNull null
+                    val topLevelSource =
+                        org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(topLevel)
+                            as? org.jetbrains.kotlin.psi.KtDeclaration ?: return@mapNotNull null
+                    SourceReferenceTarget(
+                        topLevelSource,
+                        org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor.original),
+                    )
+                }
+        }
+
     /**
      * The accessor faces of the CLASSPATH program property [ref] reads or writes — see
      * [BoundProperty] — or null when the reference is not one: a SOURCE declaration's (its own

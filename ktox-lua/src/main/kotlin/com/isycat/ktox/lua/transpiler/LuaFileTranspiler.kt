@@ -353,12 +353,16 @@ class LuaFileTranspiler(
         val declarations = file.declarations
         val firstPropIdx = declarations.indexOfFirst { it is KtProperty }
         val lastFunIdx = declarations.indexOfLast { it is KtNamedFunction }
+        // Then core's load order over that: a declaration whose load-time code reads one declared after it follows what it
+        // reads, since an object initializer indexing an enum further down read nil at load (KtoxLoadOrder).
         val orderedDeclarations =
-            if (firstPropIdx in 0 until lastFunIdx) {
-                declarations.sortedBy { if (it is KtNamedFunction) 0 else 1 }
-            } else {
-                declarations
-            }
+            com.isycat.ktox.core.KtoxLoadOrder.order(
+                if (firstPropIdx in 0 until lastFunIdx) {
+                    declarations.sortedBy { if (it is KtNamedFunction) 0 else 1 }
+                } else {
+                    declarations
+                },
+            )
         for (declaration in orderedDeclarations) {
             val name = (declaration as? KtNamedDeclaration)?.name ?: declaration::class.simpleName ?: "?"
             t = System.currentTimeMillis()
