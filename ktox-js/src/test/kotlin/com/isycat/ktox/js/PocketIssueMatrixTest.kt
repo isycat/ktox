@@ -659,12 +659,12 @@ class PocketIssueMatrixTest {
 
     @Test
     fun `issue 198 - a collection function neither Array nor KtoxSequence carries is REJECTED`() {
-        // The guard that makes #198 unrepeatable. `runningFoldIndexed` is in core's list, has no
-        // JS branch, and is on neither prototype — exactly the shape that shipped.
+        // The guard that makes #198 unrepeatable. `groupByTo` is in core's list, has no JS branch,
+        // and is on neither prototype — exactly the shape that shipped.
         assertFailsWith<KtoxUnsupportedException> {
             transpileSource(
                 """
-                fun sums(xs: List<Int>): List<Int> = xs.runningFoldIndexed(0) { i, acc, x -> acc + x + i }
+                fun groups(xs: List<Int>): Map<Boolean, MutableList<Int>> = xs.groupByTo(mutableMapOf()) { it > 1 }
                 """,
             )
         }

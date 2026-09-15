@@ -134,6 +134,58 @@ private val arrayMethods: Set<String> =
         "slice", "some", "sort", "splice", "toString", "unshift", "values",
     )
 
+/** The fold/reduce members KtoxSequence carries under their Kotlin names, with Kotlin's parameter order. */
+private val sequenceFolds: Set<String> = setOf("fold", "reduce", "reduceOrNull", "runningFold", "scan", "runningReduce")
+
+/**
+ * A member of the fold/reduce family over the JS array [elements], as an arrow IIFE that takes the array, the [seed]
+ * (for the seeded members) and the [operation] once each, in that order. The operation is called in Kotlin's parameter
+ * order: the index first when there is one, and on a right fold the element BEFORE the accumulator.
+ */
+private fun foldFamily(
+    name: String,
+    elements: String,
+    seed: String?,
+    operation: String,
+): String {
+    val indexed = "Indexed" in name
+    val right = name.startsWith("foldRight") || name.startsWith("reduceRight")
+    val running = name.startsWith("running") || name.startsWith("scan")
+    val step =
+        when {
+            right && indexed -> "__f(__i, __a[__i], __acc)"
+            right -> "__f(__a[__i], __acc)"
+            indexed -> "__f(__i, __acc, __a[__i])"
+            else -> "__f(__acc, __a[__i])"
+        }
+    val first = if (right) "__a.length - 1" else "0"
+    val afterFirst = if (right) "__a.length - 2" else "1"
+    val onEmpty =
+        when {
+            running -> "return [];"
+            name.endsWith("OrNull") -> "return null;"
+            else -> "throw new Error(\"Empty collection can't be reduced.\");"
+        }
+    val start =
+        if (seed != null) {
+            "let __acc = __s; const __from = $first;"
+        } else {
+            "if (__a.length === 0) $onEmpty let __acc = __a[$first]; const __from = $afterFirst;"
+        }
+    val loop = if (right) "for (let __i = __from; __i >= 0; __i--)" else "for (let __i = __from; __i < __a.length; __i++)"
+    val body =
+        if (running) {
+            "$start const __r = [__acc]; $loop __r.push(__acc = $step); return __r;"
+        } else {
+            "$start $loop __acc = $step; return __acc;"
+        }
+    return if (seed != null) {
+        "((__a, __s, __f) => { $body })($elements, $seed, $operation)"
+    } else {
+        "((__a, __f) => { $body })($elements, $operation)"
+    }
+}
+
 /**
  * What `Set.prototype` and `Map.prototype` actually carry.
  *
@@ -2908,6 +2960,32 @@ class JsExpressionTranspiler(
                 } else {
                     "((__a, __k, __t) => [...__a].sort((a, b) => __t(__k(a), __k(b))))" +
                         "($listReceiver, $key, $JS_THREE_WAY)"
+                }
+            }
+
+            // The fold/reduce family. A JS array's own `reduceRight` hands its callback (accumulator, element), the
+            // reverse of Kotlin's (element, acc), so it answered the wrong result for any operation that is not
+            // symmetric; the rest have no JS counterpart and were refused, `String.fold` among them.
+            "fold", "foldIndexed", "foldRight", "foldRightIndexed",
+            "runningFold", "runningFoldIndexed", "scan", "scanIndexed",
+            "reduce", "reduceIndexed", "reduceOrNull", "reduceIndexedOrNull",
+            "reduceRight", "reduceRightIndexed", "reduceRightOrNull", "reduceRightIndexedOrNull",
+            "runningReduce", "runningReduceIndexed",
+            -> {
+                if (receiverIsSequence && funcName in sequenceFolds) {
+                    plainDotCall()
+                } else {
+                    val seeded = funcName.startsWith("fold") || funcName.startsWith("runningFold") || funcName.startsWith("scan")
+                    val operation =
+                        if (trailingLambda != null) {
+                            lambdaStr(implicitReturn = true)
+                        } else {
+                            paramArg("operation", if (seeded) 1 else 0)
+                                ?: throw KtoxUnsupportedException("ktox: `$funcName` has no operation to render: ${call.text.take(80)}")
+                        }
+                    val seed = if (seeded) paramArg("initial", 0) else null
+                    val elements = if (receiverIsSequence) "$receiver.toArray()" else listReceiver
+                    foldFamily(funcName, elements, seed, operation)
                 }
             }
 

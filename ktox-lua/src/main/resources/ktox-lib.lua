@@ -2040,6 +2040,11 @@ function ktox_reduceRightIndexed(t, fn)
     return acc
 end
 
+function ktox_reduceRightIndexedOrNull(t, fn)
+    if #t == 0 then return nil end
+    return ktox_reduceRightIndexed(t, fn)
+end
+
 -- random / randomOrNull: one element, uniformly. Kotlin throws on an empty collection.
 function ktox_random(t)
     local n = #t

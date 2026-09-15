@@ -245,6 +245,7 @@ object KotlinMetadata {
             "reduceRight",
             "reduceRightOrNull",
             "reduceRightIndexed",
+            "reduceRightIndexedOrNull",
             "random",
             "randomOrNull",
             "reduce",
