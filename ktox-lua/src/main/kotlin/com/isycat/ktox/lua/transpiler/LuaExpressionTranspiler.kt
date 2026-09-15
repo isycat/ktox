@@ -1840,7 +1840,7 @@ class LuaExpressionTranspiler(
     ) {
         if (!call.isUnloweredStandardLibraryCall()) return
         throw KtoxUnsupportedException(
-            "ktox: '$name' is a Kotlin standard library function with no lua lowering â€” `${call.text.take(120)}` at " +
+            "ktox: '$name' is a Kotlin standard library function with no lua lowering — `${call.text.take(120)}` at " +
                 "${call.containingKtFile.name} line ${call.kotlinLine()}. Emitting it would load fine and be a nil call " +
                 "the first time it runs. Add a lowering for it, or write the call another way.",
         )

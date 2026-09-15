@@ -4987,7 +4987,7 @@ class JsExpressionTranspiler(
     ) {
         if (!call.isUnloweredStandardLibraryCall()) return
         throw KtoxUnsupportedException(
-            "ktox: '$name' is a Kotlin standard library function with no JS lowering â€” `${call.text.take(120)}` at " +
+            "ktox: '$name' is a Kotlin standard library function with no JS lowering — `${call.text.take(120)}` at " +
                 "${call.containingKtFile.name} line ${call.kotlinLine()}. Emitting it would parse fine and throw the first " +
                 "time it runs. Add a lowering to JsExpressionTranspiler, or write the call another way.",
         )

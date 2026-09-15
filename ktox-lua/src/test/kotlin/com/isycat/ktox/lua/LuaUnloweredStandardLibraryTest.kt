@@ -31,7 +31,8 @@ class LuaUnloweredStandardLibraryTest {
         for ((snippet, name) in UNLOWERED_STANDARD_LIBRARY_CALLS) {
             val refusal = assertFailsWith<KtoxUnsupportedException>("`$snippet` must be refused") { transpile(snippet) }
             assertTrue(
-                "'$name' is a Kotlin standard library function with no lua lowering" in refusal.message.orEmpty(),
+                // Up to the backtick that opens the quoted call, so the dash itself is part of what must match.
+                "'$name' is a Kotlin standard library function with no lua lowering — `" in refusal.message.orEmpty(),
                 "`$snippet` was refused for another reason: ${refusal.message}",
             )
         }
