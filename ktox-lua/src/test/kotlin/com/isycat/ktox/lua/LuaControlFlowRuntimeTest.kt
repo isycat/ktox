@@ -491,6 +491,43 @@ class LuaControlFlowRuntimeTest {
             "abc1d2e3f4gh5i",
         )
     }
+
+    @Test
+    fun `a try used as a value in an operand, argument or template yields its value`() {
+        assertProbe(
+            """
+            class Trail {
+                var text: String = ""
+            }
+
+            fun risky(k: Int): Int {
+                if (k < 0) throw IllegalStateException("neg")
+                return k
+            }
+
+            fun sum(a: Int, b: Int): Int =
+                1 + try { risky(a) } catch (e: IllegalStateException) { 0 } + try { risky(b) } catch (e: IllegalStateException) { 10 }
+
+            fun first(k: Int): Int = listOf(try { risky(k) } catch (e: IllegalStateException) { 0 }).first()
+
+            fun traced(k: Int, trail: Trail): Int =
+                maxOf(-5, try { risky(k) } catch (e: IllegalStateException) { -1 } finally { trail.text += "f" })
+
+            fun label(k: Int): String = "v=" + try { risky(k).toString() } catch (e: IllegalStateException) { "x" }
+
+            fun probe(): String {
+                val trail = Trail()
+                val a = "${'$'}{sum(1, -1)}${'$'}{sum(0, 0) + 1}"
+                val b = "${'$'}{first(-3)}"
+                val c = "${'$'}{traced(7, trail)}:${'$'}{traced(-7, trail)}"
+                val d = trail.text
+                val e = label(-1)
+                return "${'$'}a|${'$'}b|${'$'}c|${'$'}d|${'$'}e"
+            }
+            """,
+            "122|0|7:-1|ff|v=x",
+        )
+    }
 }
 
 internal const val VALUE_JUMPS_ANSWER = "2,-5|11,22,31|10|4|7,-5|1|100,-100,4|-1,4|2,0,6|1,-7,4|10,21"

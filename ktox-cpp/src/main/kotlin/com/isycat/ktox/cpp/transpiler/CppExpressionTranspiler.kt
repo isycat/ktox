@@ -295,6 +295,7 @@ class CppExpressionTranspiler(
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
             is KtReturnExpression -> transpileReturn(e, context)
+            is KtTryExpression -> transpileTryAsExpression(e, context)
             is KtThrowExpression -> transpileThrow(e, context)
             is KtIsExpression -> transpileIs(e, context)
             is KtBinaryExpressionWithTypeRHS -> transpileBinaryWithTypeRHS(e, context)
@@ -542,6 +543,22 @@ class CppExpressionTranspiler(
         val statements = (body as? KtBlockExpression)?.statements ?: listOf(body)
         statements.dropLast(1).forEach { transpile(it, context) }
         statements.lastOrNull()?.let { transpileStatementAsImplicitReturn(it, context) }
+    }
+
+    /**
+     * A try whose value an operand, an argument or a template uses, where the lowering leaves it an expression: a
+     * lambda called in place, the body and each catch returning their last expression. (Refused before.) The
+     * frontend's type pins the lambda's return type, which its returns alone may deduce apart.
+     */
+    override fun transpileTryAsExpression(
+        e: KtTryExpression,
+        context: TranspilerContext,
+    ): String {
+        val innerWriter = writer.createInnerWriter()
+        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
+        innerExpr.transpileTryAsImplicitReturn(e, context.makeInner(innerWriter, innerExpr))
+        val arrow = com.isycat.ktox.core.KtoxAnalysis.expressionTypeText(e)?.let { " -> ${fileTranspiler.mapType(it)}" } ?: ""
+        return "[&]()$arrow {\n$innerWriter}()"
     }
 
     /** A try statement whose body and catch blocks are each rendered by [branch]. */

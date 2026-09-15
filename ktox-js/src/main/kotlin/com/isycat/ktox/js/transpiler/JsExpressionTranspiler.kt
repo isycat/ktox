@@ -732,6 +732,7 @@ class JsExpressionTranspiler(
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
             is KtReturnExpression -> transpileReturn(e, context)
+            is KtTryExpression -> transpileTryAsExpression(e, context)
             // JS has no throw expression: where a value is expected, the throw runs in an arrow function
             // called in place (`c ? 3 : throw …` was a SyntaxError).
             is KtThrowExpression ->
@@ -955,6 +956,21 @@ class JsExpressionTranspiler(
         val statements = (body as? KtBlockExpression)?.statements ?: listOf(body)
         statements.dropLast(1).forEach { transpile(it, context) }
         statements.lastOrNull()?.let { transpileStatementAsImplicitReturn(it, context) }
+    }
+
+    /**
+     * A try whose value an operand, an argument or a template uses, where the lowering leaves it an expression: an
+     * arrow function called in place, the body and each catch returning their last expression. (Refused before.)
+     */
+    override fun transpileTryAsExpression(
+        e: KtTryExpression,
+        context: TranspilerContext,
+    ): String {
+        val innerWriter = writer.createInnerWriter().also { it.indent() }
+        val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+        innerExpr.transpileTryAsImplicitReturn(e, context.makeInner(innerWriter, innerExpr))
+        val closingIndent = writer.indentOf(writer.currentIndent)
+        return "(() => {\n$innerWriter$closingIndent})()"
     }
 
     /** A try statement whose body and catch blocks are each rendered by [branch]. */
