@@ -717,7 +717,7 @@ class KtoxLoweringPass(
                 KotlinMetadata.MAP_MEMBERS +
                 KotlinMetadata.SET_ALGEBRA_FUNCTIONS +
                 KotlinMetadata.GROUPING_FUNCTIONS +
-                KotlinMetadata.COMPARATOR_MEMBER_FUNCTIONS +
+                KotlinMetadata.COMPARATOR_MEMBERS +
                 KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS.keys +
                 KotlinMetadata.STRING_FUNCTIONS +
                 // The Char surface was in NO dispatch set, so `c.isDigit()` was never classified at

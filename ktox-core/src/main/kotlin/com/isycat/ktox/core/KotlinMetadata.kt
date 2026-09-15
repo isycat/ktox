@@ -611,13 +611,6 @@ object KotlinMetadata {
         )
 
     /**
-     * The functions on a Comparator VALUE that chain it into another: `compareBy { â€¦ }.thenBy { â€¦ }`. Both runtimes build
-     * a comparator that carries them as members (ktox-lib.lua's KtoxComparator, JS's jsComparator), so the member call
-     * on the produced value is the lowering. `reversed` is one of them too, and is already an Iterable name.
-     */
-    val COMPARATOR_MEMBER_FUNCTIONS: Set<String> = setOf("thenBy", "thenByDescending", "thenComparator")
-
-    /**
      * `Comparator` MEMBERS. `compareBy { … }.thenBy { … }` is a member call on the produced
      * comparator, so the emitted comparator has to be a value that CARRIES these — a callable object,
      * not a bare two-argument function.
