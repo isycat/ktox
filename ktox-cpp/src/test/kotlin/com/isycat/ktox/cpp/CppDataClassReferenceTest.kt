@@ -157,7 +157,26 @@ class CppDataClassReferenceTest {
     }
 
     @Test
-    fun `a data class key in a hashed container is rejected loudly`() {
+    fun `a set of data classes keeps one of each value`() {
+        // ktox::LinkedSet finds its elements through Kotlin's equality, so two equal data-class values are one
+        // element; a Set is no longer a hashed container, and no longer refused.
+        CppExecutionHarness.assertProbe(
+            """
+            data class Point(val x: Int, val y: Int)
+            fun probe(): String {
+                var seen: MutableSet<Point> = mutableSetOf()
+                seen.add(Point(1, 2))
+                val again = seen.add(Point(1, 2))
+                seen.add(Point(3, 4))
+                return "${'$'}{seen.size},${'$'}again,${'$'}{Point(3, 4) in seen}"
+            }
+            """,
+            "2,false,true",
+        )
+    }
+
+    @Test
+    fun `a data class key in a hashed map is rejected loudly`() {
         // Identity hashing on a structural type would answer wrong membership with exit 0 —
         // the transpiler refuses the shape instead (the value model failed the C++ compile on
         // the missing std::hash here, so nothing that worked regresses).
@@ -171,7 +190,7 @@ class CppDataClassReferenceTest {
                             """
                             data class Point(val x: Int, val y: Int)
                             fun probe(): Int {
-                                val seen: MutableSet<Point> = mutableSetOf()
+                                val seen: MutableMap<Point, Int> = mutableMapOf()
                                 return seen.size
                             }
                             """.trimIndent(),

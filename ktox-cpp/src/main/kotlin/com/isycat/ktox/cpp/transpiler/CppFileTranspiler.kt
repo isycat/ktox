@@ -478,13 +478,12 @@ class CppFileTranspiler(
                 "Error" to "std::runtime_error",
             )
 
-        /** Containers that HASH their key (first type argument). */
+        /**
+         * Containers that HASH their key (first type argument). A Set is not one: ktox::LinkedSet finds its elements
+         * through Kotlin's equality, so a data-class element compares by value.
+         */
         val HASHED_KEY_CONTAINERS: Set<String> =
             setOf(
-                "Set",
-                "MutableSet",
-                "HashSet",
-                "LinkedHashSet",
                 "Map",
                 "MutableMap",
                 "HashMap",
@@ -496,10 +495,11 @@ class CppFileTranspiler(
                 "List" to "std::vector",
                 "MutableList" to "std::vector",
                 "ArrayList" to "std::vector",
-                "Set" to "std::unordered_set",
-                "MutableSet" to "std::unordered_set",
-                "HashSet" to "std::unordered_set",
-                "LinkedHashSet" to "std::unordered_set",
+                // Kotlin's Set keeps one of each element, in insertion order: ktox::LinkedSet (ktox-lib.hpp).
+                "Set" to "ktox::LinkedSet",
+                "MutableSet" to "ktox::LinkedSet",
+                "HashSet" to "ktox::LinkedSet",
+                "LinkedHashSet" to "ktox::LinkedSet",
                 "Map" to "std::unordered_map",
                 "MutableMap" to "std::unordered_map",
                 "HashMap" to "std::unordered_map",

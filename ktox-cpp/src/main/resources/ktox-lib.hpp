@@ -254,6 +254,122 @@ bool neq(const A& a, const B& b) {
     return !eq(a, b);
 }
 
+// ---------------------------------------------------------------------------
+// Kotlin's Set: one of each element, iterated in the order each was first added. setOf, mutableSetOf and
+// linkedSetOf build a LinkedHashSet, and a HashSet's iteration order is unspecified, so insertion order is
+// a faithful answer for every Kotlin Set. Membership is Kotlin's `==`, through eq: a data class compares by
+// value and any other class by identity, as Kotlin's Set does. That is a linear search, correct for every
+// element type; a hashed index for types whose std::hash agrees with eq is an optimisation for later.
+//
+// push_back is add under the name the container helpers append with (filter, plus, minus), so what they
+// build from a set stays a set.
+// ---------------------------------------------------------------------------
+template<typename T>
+class LinkedSet {
+public:
+    using value_type = T;
+    using const_iterator = typename std::vector<T>::const_iterator;
+    using iterator = const_iterator;
+    using size_type = std::size_t;
+
+    LinkedSet() = default;
+
+    LinkedSet(std::initializer_list<T> elements) {
+        for (const auto& element : elements) push_back(element);
+    }
+
+    template<typename It>
+    LinkedSet(It first, It last) {
+        for (; first != last; ++first) push_back(*first);
+    }
+
+    // Kotlin's add: false, and no change, when an equal element is already there.
+    bool add(const T& element) { return push_back(element); }
+
+    // Kotlin's addAll: true when any element was new.
+    template<typename C>
+    bool addAll(const C& elements) {
+        bool changed = false;
+        for (const auto& element : elements) changed = push_back(element) || changed;
+        return changed;
+    }
+
+    bool push_back(const T& element) {
+        if (contains(element)) return false;
+        items_.push_back(element);
+        return true;
+    }
+
+    bool remove(const T& element) {
+        for (auto it = items_.begin(); it != items_.end(); ++it) {
+            if (eq(*it, element)) {
+                items_.erase(it);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool contains(const T& element) const {
+        for (const auto& item : items_) {
+            if (eq(item, element)) return true;
+        }
+        return false;
+    }
+
+    size_type size() const { return items_.size(); }
+    bool empty() const { return items_.empty(); }
+    void clear() { items_.clear(); }
+    const_iterator begin() const { return items_.begin(); }
+    const_iterator end() const { return items_.end(); }
+    const T& front() const { return items_.front(); }
+    const T& back() const { return items_.back(); }
+
+    // Kotlin's Set equality: the same elements, in any order.
+    friend bool operator==(const LinkedSet& a, const LinkedSet& b) {
+        if (a.size() != b.size()) return false;
+        for (const auto& item : a) {
+            if (!b.contains(item)) return false;
+        }
+        return true;
+    }
+
+private:
+    std::vector<T> items_;
+};
+
+template<typename It>
+LinkedSet(It, It) -> LinkedSet<std::remove_cvref_t<decltype(*std::declval<It>())>>;
+
+template<typename T, typename U>
+bool contains(const LinkedSet<T>& set, const U& element) {
+    return set.contains(element);
+}
+
+// Kotlin's sorted and sortedWith on a Set answer a List.
+template<typename T>
+std::vector<T> sorted(const LinkedSet<T>& set) {
+    std::vector<T> items(set.begin(), set.end());
+    std::sort(items.begin(), items.end());
+    return items;
+}
+
+template<typename T, typename F>
+std::vector<T> sortedWith(const LinkedSet<T>& set, F comparator) {
+    std::vector<T> items(set.begin(), set.end());
+    std::sort(items.begin(), items.end(), comparator);
+    return items;
+}
+
+// Kotlin's toSet, toMutableSet and toHashSet: the first of each element, in encounter order. The container
+// arrives once. An emitted `LinkedSet(receiver.begin(), receiver.end())` spelled a temporary receiver twice,
+// which built two containers and walked from the first one's begin to the second one's end.
+template<typename C>
+auto toSet(const C& elements) {
+    using T = std::remove_cvref_t<decltype(*elements.begin())>;
+    return LinkedSet<T>(elements.begin(), elements.end());
+}
+
 // Kotlin </<=/>/>= on objects dereference: a declared compareTo (its emitted face takes the
 // reference) decides, else the pointee's operator<. There is NO identity fallback — ordering
 // by address is never Kotlin, so a class without compareTo fails the C++ compile loudly here.

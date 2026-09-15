@@ -45,8 +45,9 @@ visible. It carries no `equals`, so `==` is identity — exactly Kotlin's interf
 parameter is visible to the caller), but keep their value-level faces: `==` stays structural
 (`ktox::eq` dereferences into the member `operator==`, field-wise through `ktox::eq` so
 reference-typed fields compare Kotlin's way), `copy()` answers a fresh independent reference,
-`componentN`/destructuring deref the pointee. A data class keying a HASHED container is rejected
-loudly — identity hashing would silently break structural membership.
+`componentN`/destructuring deref the pointee. A data class keying a HASHED map is rejected
+loudly — identity hashing would silently break structural membership. A Set of data classes is
+fine: `ktox::LinkedSet` finds its elements through `ktox::eq`, so equal values are one element.
 
 Only a *positively classified* user class changes emission: an unresolved type keeps the value
 shapes, and any mismatch fails the C++ compile loudly rather than emitting silently wrong code.

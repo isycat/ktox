@@ -10,6 +10,7 @@ import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
+import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
@@ -250,8 +251,11 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
     ): String? {
         val leftIsMap = e.left.isMapConstructor || e.left?.resolvesToMapType() == true
         val leftIsList = e.left.isListConstructor || e.left?.resolvesToListType() == true
+        // A Set held in a value: without this `s + x` stayed a raw `+` on a ktox::LinkedSet. The list helpers append
+        // through push_back, which a LinkedSet dedupes, so the answer stays a set.
+        val leftIsSet = e.left?.resolvesToSetType() == true
         val rightIsList = e.right.isListConstructor || e.right?.resolvesToListType() == true
-        if (!leftIsMap && !leftIsList && !rightIsList) return null
+        if (!leftIsMap && !leftIsList && !leftIsSet && !rightIsList) return null
 
         val helper =
             when {

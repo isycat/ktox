@@ -26,6 +26,7 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
+import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -1708,8 +1709,10 @@ class CppExpressionTranspiler(
                 "ktox::toList($receiver)"
             }
 
-            "toSet", "toMutableSet" -> {
-                "std::unordered_set($receiver.begin(), $receiver.end())"
+            "toSet", "toMutableSet", "toHashSet" -> {
+                // Kotlin's toSet keeps the first of each element, in encounter order: a ktox::LinkedSet. The receiver
+                // is passed once; spelling it for both begin() and end() evaluated a temporary receiver twice.
+                "ktox::toSet($receiver)"
             }
 
             "toMap" -> {
@@ -1736,10 +1739,17 @@ class CppExpressionTranspiler(
             }
 
             "addAll" -> {
-                "$receiver.insert($receiver.end(), $args.begin(), $args.end())"
+                if (receiverExpr?.resolvesToSetType() == true) {
+                    // A Set adds each element it does not already hold, and answers whether any was new.
+                    "$receiver.addAll($args)"
+                } else {
+                    "$receiver.insert($receiver.end(), $args.begin(), $args.end())"
+                }
             }
 
             "remove" -> {
+                // A Set removes the element equal to the argument, and answers whether it held one.
+                if (receiverExpr?.resolvesToSetType() == true) return "$receiver.remove($args)"
                 // A REFERENCE element removes by Kotlin equality (first occurrence) — std::remove's
                 // shared_ptr == would silently match identity only.
                 if (exprIsPointerish(regularArgs.firstOrNull()?.getArgumentExpression())) {
@@ -2270,6 +2280,29 @@ class CppExpressionTranspiler(
             return if (e.valueArguments.size > 2) "std::$op({$args})" else "std::$op($args)"
         }
 
+        // A Set factory builds a Set: one of each element, in insertion order (ktox::LinkedSet). Every one of them is
+        // in LIST_CONSTRUCTORS as well, so it is taken first; built as a std::vector, `setOf(1, 1, 2).size` answered 3.
+        if (callee in KotlinMetadata.SET_CONSTRUCTORS && e.isStdlibEligibleCall()) {
+            if (callee in KotlinMetadata.SORTED_SET_CONSTRUCTORS) {
+                throw KtoxUnsupportedException(
+                    "ktox-cpp: `$callee` has no C++ rendering: a sorted set keeps its elements sorted on every insert, " +
+                        "which the insertion-ordered set does not (${e.containingKtFile.name} line ${e.kotlinLine()}).",
+                )
+            }
+            val setTypeArgs = buildTypeArgString(e)
+            if (setTypeArgs.isNotEmpty()) return "ktox::LinkedSet<$setTypeArgs>{$args}"
+            val elements =
+                e.valueArguments
+                    .filter { it.getArgumentExpression() !is KtLambdaExpression }
+                    .mapNotNull { it.getArgumentExpression() }
+            return when {
+                // No element and no type argument: the declared type this initializes names the element type.
+                elements.isEmpty() -> "{}"
+                // String literals alone would deduce const char*.
+                elements.all { it is KtStringTemplateExpression } -> "ktox::LinkedSet<std::string>{$args}"
+                else -> "ktox::LinkedSet{$args}"
+            }
+        }
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)
             if (typeArgs.isNotEmpty()) return "std::vector<$typeArgs>{$args}"
