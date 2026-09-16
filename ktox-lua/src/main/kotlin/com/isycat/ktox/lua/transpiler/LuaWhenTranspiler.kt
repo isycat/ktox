@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.psi.KtExpression
 import com.isycat.ktox.core.whenSubjectComparer
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.lua.transpiler.LuaExpressionTranspiler.Companion.KOTLIN_TYPE_TO_LUA_TYPE
@@ -175,13 +176,22 @@ object LuaWhenTranspiler : KtWhenTranspiler {
             writer.dedent()
             writer.line("else")
             writer.indent()
-            writer.line(
+            // Kotlin throws NoWhenBranchMatchedException, a RuntimeException — so a clause naming either takes it.
+            // A plain STRING error is no clause's exception here: ktox_exception_matches answers false for a
+            // non-table unless the clause names Exception or Throwable, so `catch (e: RuntimeException)` let this
+            // through and a broader clause took it instead. Every other throw this backend makes is typed; this one
+            // it spells itself was the exception.
+            val supers =
+                KotlinMetadata.EXCEPTION_SUPERTYPES["NoWhenBranchMatchedException"]
+                    .orEmpty()
+                    .joinToString(", ") { "$it = true" }
+            val message =
                 if (subject != null) {
-                    "error(\"NoWhenBranchMatched: \" .. ktox_tostring($subject))"
+                    "\"NoWhenBranchMatched: \" .. ktox_tostring($subject)"
                 } else {
-                    "error(\"NoWhenBranchMatched\")"
-                },
-            )
+                    "\"NoWhenBranchMatched\""
+                }
+            writer.line("error(ktox_exception(\"NoWhenBranchMatchedException\", $message, {$supers}))")
         }
         writer.endBlock()
     }
