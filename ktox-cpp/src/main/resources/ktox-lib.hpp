@@ -830,6 +830,37 @@ int32_t lastIndexOfElement(const C& container, const U& value) {
     return found;
 }
 
+// The STRING faces of the same call: Kotlin's `"abcde".indexOf("cde")` searches for a SUBSTRING, where the generic
+// form above walks elements and compares each char with the whole needle. Overloads rather than a receiver test in
+// the emitter, which is how `contains` already splits the two — one emitted name, the right body chosen here.
+inline int32_t indexOfElement(const std::string& s, const std::string& sub) {
+    const auto at = s.find(sub);
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
+
+inline int32_t indexOfElement(const std::string& s, const char* sub) {
+    return indexOfElement(s, std::string(sub));
+}
+
+inline int32_t indexOfElement(const std::string& s, char c) {
+    const auto at = s.find(c);
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
+
+inline int32_t lastIndexOfElement(const std::string& s, const std::string& sub) {
+    const auto at = s.rfind(sub);
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
+
+inline int32_t lastIndexOfElement(const std::string& s, const char* sub) {
+    return lastIndexOfElement(s, std::string(sub));
+}
+
+inline int32_t lastIndexOfElement(const std::string& s, char c) {
+    const auto at = s.rfind(c);
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
+
 // Kotlin MutableList.remove(element): erase the FIRST element equal to it, and answer whether it was there. The
 // emission this replaces, `erase(std::remove(begin, end, value), end)`, removed EVERY equal element and answered an
 // iterator. Equality is Kotlin's, through eq, so a data-class element compares by value and any other class by
