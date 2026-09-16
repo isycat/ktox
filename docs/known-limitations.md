@@ -161,14 +161,32 @@ Kotlin's `subList` is a VIEW onto the backing list: a write through it reaches t
 change to the receiver is seen through it. Every ktox backend answers a fresh list instead, so a
 write through the result reaches nothing, and the two drift apart with no signal — the slice is
 correct the moment it is taken, which is what makes this easy to miss. The lua runtime documents the
-deviation in its own helper; cpp builds a new list, and js emits `Array.prototype.slice`.
+deviation in its own helper, and every backend's `subList` helper builds a new list.
 
 The BOUNDS are a separate question and are not deviations: Kotlin reports a range the list does not
-hold, lua and cpp throw, and js still clamps (see below).
+hold, and all three backends throw what Kotlin throws.
 
 - **Backends:** all three.
 - **Workaround:** treat the result as a snapshot. To change the backing list, index it directly
   (`xs[1] = 99`); re-take the slice after a change to the receiver.
+
+### Lua: a null array slot reads `false`
+
+```kotlin
+val slots = arrayOfNulls<String>(2)
+slots[0] == null                 // Kotlin: true; lua: false
+arrayOf("a").copyOf(3)[2] == null // Kotlin: true; lua: false
+```
+
+A lua table cannot end in `nil` and keep its length: `#` on a table with trailing nils is undefined.
+So where Kotlin makes an array whose slots start out null — `arrayOfNulls<T>(n)`, and the padding
+`copyOf(n)` adds to an `Array<T>` — lua fills them with the `false` placeholder instead. The length is
+right and a slot written later reads back what was written, but an unwritten slot compares unequal to
+`null` and reads falsy rather than null.
+
+- **Backend:** Lua. JS and C++ hold a real null.
+- **Workaround:** write every slot before reading it. A lua list cannot hold a null element in any
+  form, so a `List<T?>` of nulls is no way round it.
 
 ---
 
