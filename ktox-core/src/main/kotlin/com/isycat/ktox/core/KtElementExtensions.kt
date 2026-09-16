@@ -2455,6 +2455,31 @@ fun KtExpression.resolvesToMutableMapType(): Boolean {
     return base in MUTABLE_MAP_TYPE_BASES || base in MUTABLE_MAP_FACTORY_NAMES
 }
 
+/** List type bases and factories that produce a MUTABLE list. */
+private val MUTABLE_LIST_TYPE_BASES =
+    setOf("MutableList", "ArrayList")
+
+private val MUTABLE_LIST_FACTORY_NAMES =
+    setOf("mutableListOf", "arrayListOf")
+
+/**
+ * Whether [this] expression is statically known to be a **MUTABLE** List — the [resolvesToMutableMapType] and
+ * [resolvesToMutableSetType] twin, answering the same question for `xs += x` / `xs -= x`.
+ *
+ * On a `MutableList` receiver Kotlin resolves those to `MutableCollection.plusAssign`/`minusAssign`, which add and
+ * remove IN PLACE, so every name holding the list sees the change. On a read-only `var xs: List<T>` it resolves to
+ * `plus`/`minus` and an assignment, which really does rebind that one name. The operator token cannot tell them
+ * apart, so it is decided here.
+ *
+ * Conservative: false when the type is unknown, which keeps the rebinding behaviour.
+ */
+fun KtExpression.resolvesToMutableListType(): Boolean {
+    val e = unwrapThisQualifier(stripNotNullAssertions(this)) ?: return false
+    if (e is KtCallExpression && e.calleeExpression?.text in MUTABLE_LIST_FACTORY_NAMES) return true
+    val base = collectionTypeBase(e, this) ?: return false
+    return base in MUTABLE_LIST_TYPE_BASES || base in MUTABLE_LIST_FACTORY_NAMES
+}
+
 private val LIST_FACTORY_NAMES =
     setOf("listOf", "mutableListOf", "arrayListOf", "emptyList", "listOfNotNull", "arrayOf", "emptyArray")
 

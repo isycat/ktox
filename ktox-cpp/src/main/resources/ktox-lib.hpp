@@ -1181,6 +1181,63 @@ C minus(const C& a, const T& element) {
     return result;
 }
 
+// ---------------------------------------------------------------------------
+// Kotlin's `+=` and `-=` on a MUTABLE collection: plusAssign and minusAssign, which add to and remove from THAT
+// collection, so every name holding it sees the change. (A read-only receiver binds `plus`/`minus` and an
+// assignment instead, which the emitter still renders that way.)
+// ---------------------------------------------------------------------------
+
+template<typename T, typename U>
+void plusAssign(const List<T>& target, const List<U>& elements) {
+    target.addAll(elements);
+}
+
+template<typename T, typename U>
+void plusAssign(const List<T>& target, const U& element) {
+    target.push_back(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const List<T>& target, const List<U>& elements) {
+    std::vector<U> outgoing(elements.begin(), elements.end());
+    for (const auto& element : outgoing) removeElement(target, element);
+}
+
+template<typename T, typename U>
+void minusAssign(const List<T>& target, const U& element) {
+    removeElement(target, element);
+}
+
+template<typename T, typename U>
+void plusAssign(const LinkedSet<T>& target, const LinkedSet<U>& elements) {
+    target.addAll(elements);
+}
+
+template<typename T, typename U>
+void plusAssign(const LinkedSet<T>& target, const U& element) {
+    target.add(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const LinkedSet<T>& target, const U& element) {
+    target.remove(element);
+}
+
+template<typename K, typename V, typename K2, typename V2>
+void plusAssign(const LinkedMap<K, V>& target, const LinkedMap<K2, V2>& entries) {
+    target.putAll(entries);
+}
+
+template<typename K, typename V, typename K2, typename V2>
+void plusAssign(const LinkedMap<K, V>& target, const std::pair<K2, V2>& entry) {
+    target[entry.first] = entry.second;
+}
+
+template<typename K, typename V, typename Key>
+void minusAssign(const LinkedMap<K, V>& target, const Key& key) {
+    target.erase(key);
+}
+
 // mapPlus: Kotlin's `+` on a Map. A duplicate key from the right-hand side WINS, matching
 // Kotlin — hence the assignment rather than `insert` (which keeps the existing entry).
 // Each builds a NEW map: a ktox::LinkedMap argument shares the caller's map, so putting into it would change the

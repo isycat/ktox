@@ -10,6 +10,9 @@ import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
+import com.isycat.ktox.core.resolvesToMutableListType
+import com.isycat.ktox.core.resolvesToMutableMapType
+import com.isycat.ktox.core.resolvesToMutableSetType
 import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -109,9 +112,21 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
 
             "+=", "-=" -> {
-                collectionOperator(e, op.dropLast(1), left, right)?.let { "$left = $it" }
-                    ?: stringPlus(e, op.dropLast(1), left, right)?.let { "$left = $it" }
-                    ?: "$left $op $right"
+                // On a MUTABLE collection Kotlin binds plusAssign/minusAssign, which add to and remove from THAT
+                // collection: every name holding it sees the change. Rebinding the name instead does not compile for
+                // a val, and for a var it moves that one name to a fresh collection and leaves the others behind.
+                val mutableReceiver =
+                    e.left?.let {
+                        it.resolvesToMutableListType() || it.resolvesToMutableSetType() || it.resolvesToMutableMapType()
+                    } == true
+                if (mutableReceiver) {
+                    val helper = if (op == "+=") "plusAssign" else "minusAssign"
+                    "ktox::$helper($left, $right)"
+                } else {
+                    collectionOperator(e, op.dropLast(1), left, right)?.let { "$left = $it" }
+                        ?: stringPlus(e, op.dropLast(1), left, right)?.let { "$left = $it" }
+                        ?: "$left $op $right"
+                }
             }
 
             "=", "*=", "/=", "%=" -> {
