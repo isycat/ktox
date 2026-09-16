@@ -1762,12 +1762,11 @@ class CppExpressionTranspiler(
             }
 
             "addAll" -> {
-                if (receiverExpr?.resolvesToSetType() == true) {
-                    // A Set adds each element it does not already hold, and answers whether any was new.
-                    "$receiver.addAll($args)"
-                } else {
-                    "$receiver.insert($receiver.end(), $args.begin(), $args.end())"
-                }
+                // Both faces are a member that reads the argument ONCE. Spelling it twice — `$args.begin()` and
+                // `$args.end()` — built one container per spelling for a temporary argument, and ran the range from
+                // one container's begin to another's end. A Set adds each element it does not already hold and
+                // answers whether any was new; a List appends them all.
+                "$receiver.addAll($args)"
             }
 
             "remove" -> {
@@ -1954,7 +1953,9 @@ class CppExpressionTranspiler(
             }
 
             "putAll" -> {
-                "$receiver.insert($args.begin(), $args.end())"
+                // A member that reads the argument once and REPLACES the value of a key the map already holds, as
+                // Kotlin's putAll does; `insert(b, e)` spelled a temporary argument twice and kept existing values.
+                "$receiver.putAll($args)"
             }
 
             // ---- String methods ----

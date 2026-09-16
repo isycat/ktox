@@ -311,6 +311,15 @@ public:
 
     void push_back(const T& element) const { items_->push_back(element); }
 
+    // Kotlin's addAll: appends every element. The range is read ONCE, and copied out first so that appending a list
+    // to itself is defined; the emitted call used to spell its argument twice, which for a temporary built one list
+    // per spelling and ran the range from one list's begin to another's end.
+    template<typename C>
+    void addAll(const C& elements) const {
+        std::vector<T> incoming(elements.begin(), elements.end());
+        items_->insert(items_->end(), incoming.begin(), incoming.end());
+    }
+
     template<typename... Args>
     reference emplace_back(Args&&... args) const { return items_->emplace_back(std::forward<Args>(args)...); }
 
@@ -546,6 +555,15 @@ public:
         for (const auto& entry : incoming) {
             if (find(entry.first) == end()) entries_->push_back(entry);
         }
+    }
+
+    // Kotlin's putAll: puts every entry, REPLACING the value of a key the map already holds (and keeping that key's
+    // place). std::unordered_map's insert keeps the existing value instead, which is the answer this used to give.
+    // The entries are read ONCE, copied out first, since they may be this map's own.
+    template<typename M>
+    void putAll(const M& entries) const {
+        std::vector<value_type> incoming(entries.begin(), entries.end());
+        for (const auto& entry : incoming) push_back(entry);
     }
 
     // Puts the entry, replacing the value of a key already there: how the container helpers add to a map.
