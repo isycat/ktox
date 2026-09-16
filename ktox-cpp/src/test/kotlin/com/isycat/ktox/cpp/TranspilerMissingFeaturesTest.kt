@@ -492,7 +492,7 @@ class TranspilerMissingFeaturesTest {
             cpp,
             """
             [[noreturn]] void fail(std::string msg) {
-                throw std::runtime_error(msg);
+                throw ktox::RuntimeException(msg);
             }
             """.trimIndent(),
         )
@@ -516,7 +516,7 @@ class TranspilerMissingFeaturesTest {
             public:
 
                 [[noreturn]] virtual void error(std::string msg) {
-                    throw std::runtime_error(msg);
+                    throw ktox::RuntimeException(msg);
                 }
 
                 virtual ~Base() = default;

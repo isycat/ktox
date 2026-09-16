@@ -122,7 +122,7 @@ object CppWhenTranspiler : KtWhenTranspiler {
         // (Kotlin throws NoWhenBranchMatchedException), never fall off the lambda (#150).
         if (asReturn && entries.none { it.isElse }) {
             writer.beginBlock("else")
-            writer.line("throw std::runtime_error(\"NoWhenBranchMatched\");")
+            writer.line("throw ktox::NoWhenBranchMatchedException(\"NoWhenBranchMatched\");")
             writer.endBlock()
         }
     }

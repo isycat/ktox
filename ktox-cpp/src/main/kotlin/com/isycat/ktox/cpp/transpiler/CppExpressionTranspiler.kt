@@ -1073,7 +1073,7 @@ class CppExpressionTranspiler(
         ) {
             "throw ${asExpression(thrown, context)}"
         } else {
-            "throw std::runtime_error(\"exception\")"
+            "throw ktox::RuntimeException(\"exception\")"
         }
     }
 
@@ -2543,11 +2543,11 @@ class CppExpressionTranspiler(
         // `Triple(a, b, c)` → `std::make_tuple(a, b, c)`
         if (callee == "Triple") return "std::make_tuple($args)"
 
-        // Map Kotlin exception constructors to C++ exception types
-        CppFileTranspiler.KOTLIN_TYPE_TO_CPP[callee]?.let { cppType ->
-            if (cppType.startsWith("std::") && !cppType.contains("<")) {
-                return "$cppType($args)"
-            }
+        // Map Kotlin exception constructors to the runtime's exception classes. Keyed on the EXCEPTION map rather
+        // than on the target's spelling: the general table also maps `Any` to a ktox type, and a prefix test would
+        // newly route `Any()` through here.
+        CppFileTranspiler.KOTLIN_EXCEPTION_TO_CPP[callee]?.let { cppType ->
+            return "$cppType($args)"
         }
 
         val typeArgsStr = buildTypeArgString(e)

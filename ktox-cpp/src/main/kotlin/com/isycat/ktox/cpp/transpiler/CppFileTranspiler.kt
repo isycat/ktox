@@ -431,6 +431,44 @@ class CppFileTranspiler(
                 "com.isycat.ktox.annotations",
             )
 
+        /**
+         * Kotlin's exception hierarchy → the ktox runtime's own classes (ktox-lib.hpp), which derive along the same
+         * chains core keeps in `KotlinMetadata.EXCEPTION_SUPERTYPES`.
+         *
+         * These used to map onto C++ STANDARD exceptions, several onto the same one: RuntimeException,
+         * NullPointerException, ArithmeticException and Error all became `std::runtime_error`. Two Kotlin types that
+         * collapse onto one C++ type are ONE catch clause, so `catch (e: NullPointerException)` took a thrown
+         * ArithmeticException — output that compiled, ran, and answered the wrong branch. Five types
+         * (NoSuchElementException, ClassCastException, ConcurrentModificationException and the two IndexOutOfBounds
+         * siblings) mapped to nothing, so naming one in a catch clause emitted an undeclared type.
+         *
+         * The ONE list of the exception names, which [CppTypeModel.EXCEPTION_BASES] reads: it used to keep its own
+         * copy, and that copy is how the five names came to be missing from one list and not the other.
+         */
+        val KOTLIN_EXCEPTION_TO_CPP: Map<String, String> =
+            mapOf(
+                "Throwable" to "ktox::Throwable",
+                "Exception" to "ktox::Exception",
+                "Error" to "ktox::Error",
+                "RuntimeException" to "ktox::RuntimeException",
+                "IllegalArgumentException" to "ktox::IllegalArgumentException",
+                "NumberFormatException" to "ktox::NumberFormatException",
+                "IllegalStateException" to "ktox::IllegalStateException",
+                "UnsupportedOperationException" to "ktox::UnsupportedOperationException",
+                "IndexOutOfBoundsException" to "ktox::IndexOutOfBoundsException",
+                "ArrayIndexOutOfBoundsException" to "ktox::ArrayIndexOutOfBoundsException",
+                "StringIndexOutOfBoundsException" to "ktox::StringIndexOutOfBoundsException",
+                "NullPointerException" to "ktox::NullPointerException",
+                "ArithmeticException" to "ktox::ArithmeticException",
+                "ClassCastException" to "ktox::ClassCastException",
+                "ConcurrentModificationException" to "ktox::ConcurrentModificationException",
+                "NoSuchElementException" to "ktox::NoSuchElementException",
+                // Kotlin's own throw for an unmatched when-EXPRESSION, which the when emission names directly.
+                "NoWhenBranchMatchedException" to "ktox::NoWhenBranchMatchedException",
+            )
+
+        // Declared AFTER the exception map it reads: an object's properties initialise in declaration order, so
+        // naming the map above this point would compose with one that is still null.
         val KOTLIN_TYPE_TO_CPP: Map<String, String> =
             mapOf(
                 "Int" to "int32_t",
@@ -450,19 +488,7 @@ class CppFileTranspiler(
                 "Any" to "ktox::Any",
                 "Nothing" to "void",
                 "Number" to "double",
-                // Kotlin exception hierarchy → C++ standard exceptions
-                "Throwable" to "std::exception",
-                "Exception" to "std::exception",
-                "RuntimeException" to "std::runtime_error",
-                "IllegalArgumentException" to "std::invalid_argument",
-                "IllegalStateException" to "std::logic_error",
-                "UnsupportedOperationException" to "std::logic_error",
-                "IndexOutOfBoundsException" to "std::out_of_range",
-                "NullPointerException" to "std::runtime_error",
-                "ArithmeticException" to "std::runtime_error",
-                "NumberFormatException" to "std::invalid_argument",
-                "Error" to "std::runtime_error",
-            )
+            ) + KOTLIN_EXCEPTION_TO_CPP
 
         val KOTLIN_COLLECTION_TO_CPP: Map<String, String> =
             mapOf(

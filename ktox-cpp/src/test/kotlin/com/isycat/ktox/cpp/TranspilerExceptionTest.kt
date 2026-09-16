@@ -42,7 +42,7 @@ class TranspilerExceptionTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `throw RuntimeException maps to throw std-runtime-error`() {
+    fun `throw RuntimeException maps to the runtime's RuntimeException`() {
         val cpp = transpileSource(
             """
             fun fail(msg: String): Nothing {
@@ -54,14 +54,14 @@ class TranspilerExceptionTest {
             cpp,
             """
             [[noreturn]] void fail(std::string msg) {
-                throw std::runtime_error(msg);
+                throw ktox::RuntimeException(msg);
             }
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `throw IllegalArgumentException maps to throw std-invalid-argument`() {
+    fun `throw IllegalArgumentException maps to the runtime's IllegalArgumentException`() {
         val cpp = transpileSource(
             """
             fun fail(msg: String): Nothing {
@@ -73,14 +73,14 @@ class TranspilerExceptionTest {
             cpp,
             """
             [[noreturn]] void fail(std::string msg) {
-                throw std::invalid_argument(msg);
+                throw ktox::IllegalArgumentException(msg);
             }
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `throw IllegalStateException maps to throw std-logic-error`() {
+    fun `throw IllegalStateException maps to the runtime's IllegalStateException`() {
         val cpp = transpileSource(
             """
             fun fail(): Nothing {
@@ -92,14 +92,14 @@ class TranspilerExceptionTest {
             cpp,
             """
             [[noreturn]] void fail() {
-                throw std::logic_error("bad state");
+                throw ktox::IllegalStateException("bad state");
             }
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `throw IndexOutOfBoundsException maps to throw std-out-of-range`() {
+    fun `throw IndexOutOfBoundsException maps to the runtime's IndexOutOfBoundsException`() {
         val cpp = transpileSource(
             """
             fun fail(): Nothing {
@@ -111,7 +111,7 @@ class TranspilerExceptionTest {
             cpp,
             """
             [[noreturn]] void fail() {
-                throw std::out_of_range("out of range");
+                throw ktox::IndexOutOfBoundsException("out of range");
             }
             """.trimIndent(),
         )
@@ -140,9 +140,9 @@ class TranspilerExceptionTest {
             """
             std::string test() {
                 try {
-                    throw std::runtime_error("error");
+                    throw ktox::RuntimeException("error");
                 }
-                catch (std::runtime_error& e) {
+                catch (ktox::RuntimeException& e) {
                     return "caught";
                 }
                 return "no exception";
@@ -152,7 +152,7 @@ class TranspilerExceptionTest {
     }
 
     @Test
-    fun `catch Exception maps to catch std-exception`() {
+    fun `catch Exception maps to the runtime's Exception`() {
         val cpp = transpileSource(
             """
             fun test(): String {
@@ -170,9 +170,9 @@ class TranspilerExceptionTest {
             """
             std::string test() {
                 try {
-                    throw std::runtime_error("error");
+                    throw ktox::RuntimeException("error");
                 }
-                catch (std::exception& e) {
+                catch (ktox::Exception& e) {
                     return "caught";
                 }
                 return "no exception";
@@ -202,12 +202,12 @@ class TranspilerExceptionTest {
             """
             std::string test() {
                 try {
-                    throw std::invalid_argument("bad arg");
+                    throw ktox::IllegalArgumentException("bad arg");
                 }
-                catch (std::invalid_argument& e) {
+                catch (ktox::IllegalArgumentException& e) {
                     return "illegal";
                 }
-                catch (std::exception& e) {
+                catch (ktox::Exception& e) {
                     return "other";
                 }
                 return "none";
@@ -238,9 +238,9 @@ class TranspilerExceptionTest {
             """
             auto test() {
                 try {
-                    throw std::runtime_error("test error");
+                    throw ktox::RuntimeException("test error");
                 }
-                catch (std::exception& e) {
+                catch (ktox::Exception& e) {
                     const auto msg = e.what();
                 }
             }
@@ -280,7 +280,7 @@ class TranspilerExceptionTest {
                     try {
                         x = 1;
                     }
-                    catch (std::exception& e) {
+                    catch (ktox::Exception& e) {
                         x = 2;
                     }
                 }
@@ -318,9 +318,9 @@ class TranspilerExceptionTest {
                         const auto cleanup = 42;
                     });
                     try {
-                        throw std::runtime_error("boom");
+                        throw ktox::RuntimeException("boom");
                     }
-                    catch (std::exception& e) {
+                    catch (ktox::Exception& e) {
                         return "caught";
                     }
                 }
@@ -395,8 +395,8 @@ class TranspilerExceptionTest {
             """.trimIndent(),
         )
         // Both outer and inner try/catch blocks should be present
-        val outerCatch = cpp.indexOf("catch (std::exception& e)")
-        val innerCatch = cpp.indexOf("catch (std::exception& e)", outerCatch + 1)
+        val outerCatch = cpp.indexOf("catch (ktox::Exception& e)")
+        val innerCatch = cpp.indexOf("catch (ktox::Exception& e)", outerCatch + 1)
         assert(outerCatch >= 0) { "outer catch block must be present" }
         assert(innerCatch >= 0) { "inner catch block must be present" }
     }
@@ -406,7 +406,7 @@ class TranspilerExceptionTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `class extending RuntimeException generates valid C++ class extending std-runtime-error`() {
+    fun `class extending RuntimeException extends the runtime's RuntimeException`() {
         val cpp = transpileSource(
             """
             class NetworkException(message: String) : RuntimeException(message)
@@ -415,10 +415,10 @@ class TranspilerExceptionTest {
         assertContains(
             cpp,
             """
-            class NetworkException : public std::runtime_error {
+            class NetworkException : public ktox::RuntimeException {
             public:
 
-                NetworkException(std::string message) : std::runtime_error(message) {}
+                NetworkException(std::string message) : ktox::RuntimeException(message) {}
 
             };
             """.trimIndent(),
@@ -426,29 +426,30 @@ class TranspilerExceptionTest {
     }
 
     @Test
-    fun `class extending Exception generates C++ class with what() override`() {
+    fun `class extending Exception takes its message through the base constructor`() {
         val cpp = transpileSource(
             """
             class AppException(message: String) : Exception(message)
             """.trimIndent(),
         )
+        // ktox::Exception carries the message std::exception had no constructor for, so the private `_what`
+        // field and the `what()` override this used to need are gone: the base takes the message.
         assertContains(
             cpp,
             """
-            class AppException : public std::exception {
-                std::string _what;
+            class AppException : public ktox::Exception {
             public:
 
-                AppException(std::string message) : _what(message) {}
+                AppException(std::string message) : ktox::Exception(message) {}
 
-                const char* what() const noexcept override { return _what.c_str(); }
             };
             """.trimIndent(),
         )
+        assertFalse(cpp.contains("_what"), "the message is the base's now, not a field:\n$cpp")
     }
 
     @Test
-    fun `class extending IllegalArgumentException generates valid C++ class extending std-invalid-argument`() {
+    fun `class extending IllegalArgumentException extends the runtime's IllegalArgumentException`() {
         val cpp = transpileSource(
             """
             class ValidationException(message: String) : IllegalArgumentException(message)
@@ -457,10 +458,10 @@ class TranspilerExceptionTest {
         assertContains(
             cpp,
             """
-            class ValidationException : public std::invalid_argument {
+            class ValidationException : public ktox::IllegalArgumentException {
             public:
 
-                ValidationException(std::string message) : std::invalid_argument(message) {}
+                ValidationException(std::string message) : ktox::IllegalArgumentException(message) {}
 
             };
             """.trimIndent(),
@@ -483,7 +484,7 @@ class TranspilerExceptionTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "class DomainException : public std::runtime_error {")
+        assertContains(cpp, "class DomainException : public ktox::RuntimeException {")
         assertContains(cpp, "throw DomainException(\"domain error\");")
         assertContains(cpp, "catch (DomainException& e)")
         assertContains(cpp, "e.what()")

@@ -108,6 +108,11 @@ class CppStdlibParityTest {
                 """,
             )
         assertTrue(cpp.contains("NoWhenBranchMatched"), "#150: the fallback must be loud:\n$cpp")
-        assertTrue(cpp.contains("throw std::runtime_error"), "#150: the fallback must throw:\n$cpp")
+        // A RuntimeException, so `catch (e: Exception)` takes it: a std::runtime_error would slip past every
+        // clause a program writes, now that the clauses name the runtime's own types.
+        assertTrue(
+            cpp.contains("throw ktox::NoWhenBranchMatchedException"),
+            "#150: the fallback must throw, as one of Kotlin's exceptions:\n$cpp",
+        )
     }
 }

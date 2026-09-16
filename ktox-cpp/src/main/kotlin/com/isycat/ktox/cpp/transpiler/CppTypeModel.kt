@@ -172,20 +172,14 @@ class CppTypeModel(allFiles: List<KtFile>) {
                     this == CppClassKind.DATA ||
                     this == CppClassKind.AGGREGATE
 
-        /** The Kotlin exception names [CppFileTranspiler.KOTLIN_TYPE_TO_CPP] maps to C++ exceptions. */
-        val EXCEPTION_BASES: Set<String> =
-            setOf(
-                "Throwable",
-                "Exception",
-                "RuntimeException",
-                "IllegalArgumentException",
-                "IllegalStateException",
-                "UnsupportedOperationException",
-                "IndexOutOfBoundsException",
-                "NullPointerException",
-                "ArithmeticException",
-                "NumberFormatException",
-                "Error",
-            )
+        /**
+         * The Kotlin exception names [CppFileTranspiler.KOTLIN_EXCEPTION_TO_CPP] maps, READ from that map rather
+         * than copied. The copy this replaces had drifted: five names the mapping knows nothing of
+         * (NoSuchElementException, ClassCastException, ConcurrentModificationException and the two IndexOutOfBounds
+         * siblings) were missing from both, and a class extending one of them was classified a REFERENCE rather than
+         * an exception, silently taking the wrong value model.
+         */
+        val EXCEPTION_BASES: Set<String>
+            get() = CppFileTranspiler.KOTLIN_EXCEPTION_TO_CPP.keys
     }
 }

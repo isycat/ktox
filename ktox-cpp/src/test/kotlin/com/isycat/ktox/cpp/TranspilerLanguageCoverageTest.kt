@@ -232,7 +232,7 @@ class TranspilerLanguageCoverageTest {
                         return "blue";
                     }
                     else {
-                        throw std::runtime_error("NoWhenBranchMatched");
+                        throw ktox::NoWhenBranchMatchedException("NoWhenBranchMatched");
                     }
                 }();
             }

@@ -67,6 +67,49 @@ struct NonLocalExit {
     std::any value;
 };
 
+// Kotlin's stdlib exception hierarchy, spelled as C++ classes.
+//
+// Each Kotlin exception used to map onto a C++ STANDARD one, and several mapped onto the SAME target:
+// RuntimeException, NullPointerException, ArithmeticException and Error all became std::runtime_error. Two Kotlin
+// types that collapse onto one C++ type are one catch clause, so `catch (e: NullPointerException)` took a thrown
+// ArithmeticException — output that compiles, runs, and answers the wrong branch. Five more
+// (NoSuchElementException, ClassCastException, ConcurrentModificationException and the two IndexOutOfBounds
+// siblings) mapped to nothing at all, so naming one in a catch clause emitted an undeclared type.
+//
+// C++ inheritance models Kotlin's hierarchy directly: each class derives from its Kotlin supertype — the chains
+// core keeps in KotlinMetadata.EXCEPTION_SUPERTYPES — so catch-by-reference takes exactly what Kotlin says. A
+// supertype clause still takes a subtype (`catch (e: IllegalArgumentException)` takes a NumberFormatException), and
+// siblings no longer take each other. Throwable derives std::exception, so these stay catchable as one, and carries
+// the message std::exception has no constructor for.
+class Throwable : public std::exception {
+public:
+    explicit Throwable(std::string message = "") : message_(std::move(message)) {}
+    const char* what() const noexcept override { return message_.c_str(); }
+
+private:
+    std::string message_;
+};
+
+class Exception : public Throwable { public: using Throwable::Throwable; };
+class Error : public Throwable { public: using Throwable::Throwable; };
+class RuntimeException : public Exception { public: using Exception::Exception; };
+class IllegalArgumentException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class NumberFormatException : public IllegalArgumentException { public: using IllegalArgumentException::IllegalArgumentException; };
+class IllegalStateException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class UnsupportedOperationException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class IndexOutOfBoundsException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class ArrayIndexOutOfBoundsException : public IndexOutOfBoundsException { public: using IndexOutOfBoundsException::IndexOutOfBoundsException; };
+class StringIndexOutOfBoundsException : public IndexOutOfBoundsException { public: using IndexOutOfBoundsException::IndexOutOfBoundsException; };
+class NullPointerException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class ArithmeticException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class ClassCastException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class ConcurrentModificationException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class NoSuchElementException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+// Kotlin's own throw for a when-EXPRESSION whose subject matches no branch. A RuntimeException there too, so
+// `catch (e: Exception)` takes it — the emitted `throw` used to name std::runtime_error, which is not one of these
+// at all and would slip past every clause a program writes.
+class NoWhenBranchMatchedException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+
 // Range support for Kotlin's .., ..< and downTo operators. A range walks UP by default and DOWN when it was built
 // descending (`5 downTo 1`), so every helper that walks one — map, sumOf, contains — answers for either direction.
 template<typename T>
@@ -711,7 +754,7 @@ std::optional<V> putIfAbsent(const LinkedMap<K, V>& map, const Key& key, const V
 template<typename K, typename V, typename Key>
 V getValue(const LinkedMap<K, V>& map, const Key& key) {
     auto it = map.find(key);
-    if (it == map.end()) throw std::out_of_range("NoSuchElementException: the map holds no such key");
+    if (it == map.end()) throw NoSuchElementException("Key is missing in the map.");
     return it->second;
 }
 
@@ -803,9 +846,9 @@ bool isInstance(const std::shared_ptr<U>& p) {
 // exit 0 — the checked form is the only sound rendering.)
 template<typename T, typename U>
 std::shared_ptr<T> cast(const std::shared_ptr<U>& p) {
-    if (!p) throw std::runtime_error("NullPointerException: null cannot be cast");
+    if (!p) throw NullPointerException("null cannot be cast to a non-null type");
     auto r = std::dynamic_pointer_cast<T>(p);
-    if (!r) throw std::runtime_error("ClassCastException");
+    if (!r) throw ClassCastException("the value is not of the requested type");
     return r;
 }
 
@@ -873,7 +916,7 @@ List<std::shared_ptr<T>> minus(
 template<typename T>
 T removeAt(const List<T>& c, int32_t index) {
     if (index < 0 || index >= static_cast<int32_t>(c.size())) {
-        throw std::out_of_range("Index out of bounds: " + std::to_string(index));
+        throw IndexOutOfBoundsException("Index out of bounds: " + std::to_string(index));
     }
     auto it = c.begin() + index;
     T removed = *it;
@@ -966,7 +1009,7 @@ bool isInstance(const std::optional<U>& p) {
 
 template<typename T, typename U>
 std::shared_ptr<T> cast(const std::optional<U>& p) {
-    if (!p.has_value()) throw std::runtime_error("NullPointerException: null cannot be cast");
+    if (!p.has_value()) throw NullPointerException("null cannot be cast to a non-null type");
     return cast<T>(*p);
 }
 
@@ -1483,7 +1526,7 @@ R fold(const C& container, R initial, F operation) {
 // reduce: accumulate without initial value (uses first element)
 template<typename C, typename F>
 typename C::value_type reduce(const C& container, F operation) {
-    if (container.empty()) throw std::runtime_error("reduce on empty collection");
+    if (container.empty()) throw UnsupportedOperationException("Empty collection can't be reduced.");
     auto it = container.begin();
     typename C::value_type acc = *it++;
     while (it != container.end()) { acc = operation(acc, *it++); }
@@ -1948,7 +1991,7 @@ public:
     T reduce(Op operation) const {
         auto gen = _factory();
         auto first = gen();
-        if (!first.has_value()) throw std::runtime_error("Sequence is empty.");
+        if (!first.has_value()) throw UnsupportedOperationException("Empty sequence can't be reduced.");
         T acc = *first;
         for (auto v = gen(); v.has_value(); v = gen()) acc = operation(acc, *v);
         return acc;
@@ -1995,14 +2038,14 @@ public:
 
     T first() const {
         auto v = _factory()();
-        if (!v.has_value()) throw std::runtime_error("Sequence is empty.");
+        if (!v.has_value()) throw NoSuchElementException("Sequence is empty.");
         return *v;
     }
 
     template<typename Pred>
     T first(Pred pred) const {
         auto v = find(pred);
-        if (!v.has_value()) throw std::runtime_error("No element matching predicate.");
+        if (!v.has_value()) throw NoSuchElementException("No element matching predicate.");
         return *v;
     }
 
@@ -2015,7 +2058,7 @@ public:
 
     T last() const {
         auto v = toVector();
-        if (v.empty()) throw std::runtime_error("Sequence is empty.");
+        if (v.empty()) throw NoSuchElementException("Sequence is empty.");
         return v.back();
     }
 

@@ -79,12 +79,6 @@ object CppClassTranspiler : KtClassTranspiler {
         // Base-class lists take the POINTEE type — a base is a class, never a shared_ptr.
         val mappedSuperClass = superClass?.let { fileTranspiler.mapType(it, wrapPointer = false) }
 
-        // std::exception has no message-accepting constructor. When a Kotlin class extends
-        // Exception/Throwable (→ std::exception) with a message argument, we store the
-        // message in a private `_what` field and provide a `what()` override instead of
-        // attempting to pass the message to the base constructor (which would not compile).
-        val isExceptionBaseWithMsg = mappedSuperClass == "std::exception" && superCtorArgs.isNotEmpty()
-
         // A ROOT reference-model class (no superclass call entry) derives ktox::KtObject: the
         // enable_shared_from_this face `this`-as-value needs, and the virtual Any-shaped
         // toString a subclass override dispatches through. Non-root classes inherit it.
@@ -102,10 +96,6 @@ object CppClassTranspiler : KtClassTranspiler {
                 "class $name"
             }
         writer.beginBlock(classHeader)
-        // Private backing field for the exception message, emitted before `public:`.
-        if (isExceptionBaseWithMsg) {
-            writer.line("std::string _what;")
-        }
         writer.dedent()
         writer.line("public:")
         writer.indent()
@@ -201,10 +191,8 @@ object CppClassTranspiler : KtClassTranspiler {
                 }
             val superInit =
                 when {
-                    // std::exception base: store message in `_what` instead of calling a non-existent
-                    // message constructor on std::exception.
-                    isExceptionBaseWithMsg -> "_what($superCtorArgs)"
-
+                    // An exception base takes its message through its constructor: ktox::Throwable carries the
+                    // message std::exception had none, so the `_what` field this used to emit instead is gone.
                     mappedSuperClass != null && superCtorArgs.isNotEmpty() -> "$mappedSuperClass($superCtorArgs)"
 
                     superClass != null && superCtorArgs.isNotEmpty() -> "$superClass($superCtorArgs)"
@@ -347,12 +335,6 @@ object CppClassTranspiler : KtClassTranspiler {
                     }
                 }
             }
-        }
-
-        // what() override for exception classes extending std::exception with a message.
-        // std::exception has no message storage, so we override what() to return _what.
-        if (isExceptionBaseWithMsg) {
-            writer.line("const char* what() const noexcept override { return _what.c_str(); }")
         }
 
         // Virtual destructor for open/abstract/sealed classes
