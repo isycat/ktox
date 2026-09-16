@@ -12,9 +12,9 @@ namespace com {
 
             std::string demoThrowAndCatch() {
                 try {
-                    throw std::runtime_error("something went wrong");
+                    throw ktox::RuntimeException("something went wrong");
                 }
-                catch (std::runtime_error& e) {
+                catch (ktox::RuntimeException& e) {
                     return "caught";
                 }
                 return "no exception";
@@ -22,9 +22,9 @@ namespace com {
 
             std::string demoCatchWithMessage() {
                 try {
-                    throw std::runtime_error("test error");
+                    throw ktox::RuntimeException("test error");
                 }
-                catch (std::exception& e) {
+                catch (ktox::Exception& e) {
                     return "error";
                 }
                 return "no exception";
@@ -32,9 +32,9 @@ namespace com {
 
             std::string demoExceptionMessage() {
                 try {
-                    throw std::invalid_argument("bad input");
+                    throw ktox::IllegalArgumentException("bad input");
                 }
-                catch (std::invalid_argument& e) {
+                catch (ktox::IllegalArgumentException& e) {
                     const auto msg = e.what();
                     return "caught: " + ktox::toString(msg) + "";
                 }
@@ -48,12 +48,12 @@ namespace com {
                     try {
                         result += 2;
                     }
-                    catch (std::exception& e) {
+                    catch (ktox::Exception& e) {
                         result += 10;
                     }
                     result += 4;
                 }
-                catch (std::exception& e) {
+                catch (ktox::Exception& e) {
                     result += 100;
                 }
                 return result;
@@ -68,12 +68,12 @@ namespace com {
 
             std::string demoMultipleCatches() {
                 try {
-                    throw std::invalid_argument("bad arg");
+                    throw ktox::IllegalArgumentException("bad arg");
                 }
-                catch (std::invalid_argument& e) {
+                catch (ktox::IllegalArgumentException& e) {
                     return "illegal";
                 }
-                catch (std::exception& e) {
+                catch (ktox::Exception& e) {
                     return "other";
                 }
                 return "none";
@@ -98,9 +98,9 @@ namespace com {
                     });
                     try {
                         status = "try";
-                        throw std::runtime_error("oops");
+                        throw ktox::RuntimeException("oops");
                     }
-                    catch (std::runtime_error& e) {
+                    catch (ktox::RuntimeException& e) {
                         status = "caught";
                     }
                 }

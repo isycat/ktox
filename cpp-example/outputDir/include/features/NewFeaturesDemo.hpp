@@ -196,7 +196,7 @@ namespace com {
             }
 
             [[noreturn]] void panic(std::string msg) {
-                throw std::runtime_error(msg);
+                throw ktox::RuntimeException(msg);
             }
 
         } // namespace features
