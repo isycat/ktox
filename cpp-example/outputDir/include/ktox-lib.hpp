@@ -105,6 +105,7 @@ class NullPointerException : public RuntimeException { public: using RuntimeExce
 class ArithmeticException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 class ClassCastException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 class ConcurrentModificationException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class NegativeArraySizeException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 class NoSuchElementException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 // Kotlin's own throw for a when-EXPRESSION whose subject matches no branch. A RuntimeException there too, so
 // `catch (e: Exception)` takes it — the emitted `throw` used to name std::runtime_error, which is not one of these
@@ -1031,6 +1032,13 @@ List<std::shared_ptr<T>> sorted(const List<std::shared_ptr<T>>& c) {
     return result;
 }
 
+template<typename T>
+List<std::shared_ptr<T>> sortedDescending(const List<std::shared_ptr<T>>& c) {
+    List<std::shared_ptr<T>> result(c.begin(), c.end());
+    std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return lt(b, a); });
+    return result;
+}
+
 // The NULLABLE-reference faces (optional<shared_ptr<U>>): Kotlin's null is never an instance,
 // `as` on null throws (NullPointerException shape), `as?` answers null.
 template<typename T, typename U>
@@ -1163,6 +1171,15 @@ template<typename C>
 ListResult<C> sorted(const C& container) {
     ListResult<C> result(container.begin(), container.end());
     std::stable_sort(result.begin(), result.end());
+    return result;
+}
+
+// sortedDescending (and sortedArrayDescending): Kotlin sorts with the reversed natural order, stably, so equal
+// elements keep the order they had.
+template<typename C>
+ListResult<C> sortedDescending(const C& container) {
+    ListResult<C> result(container.begin(), container.end());
+    std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return b < a; });
     return result;
 }
 
@@ -1332,6 +1349,75 @@ ListResult<C> subList(const C& container, int32_t from, int32_t to) {
     }
     ListResult<C> result;
     for (int32_t i = from; i < to; ++i) result.push_back(container[i]);
+    return result;
+}
+
+// Kotlin's array copies. An array is a ktox::List, so each answers a NEW list: a write to the copy must not reach the
+// array it was copied from.
+//
+// copyOf(newSize): the first newSize elements, the rest filled with the element type's default — 0, false, '\0', or
+// null in the nullable array an `Array<T>` copies into. R is the array type Kotlin gives the result, which the call
+// site names. A negative size is the NegativeArraySizeException Kotlin/JVM throws.
+template<typename R, typename C>
+R copyOf(const C& source, int32_t newSize) {
+    if (newSize < 0) throw NegativeArraySizeException(std::to_string(newSize));
+    using E = typename R::value_type;
+    const auto n = static_cast<int32_t>(source.size());
+    R result;
+    result.reserve(static_cast<std::size_t>(newSize));
+    for (int32_t i = 0; i < newSize; ++i) result.push_back(i < n ? E(source[i]) : E{});
+    return result;
+}
+
+// copyOfRange(from, to). Kotlin/JVM checks the END first (IndexOutOfBoundsException), then the ORDER
+// (IllegalArgumentException), and only then a negative START, as an ArrayIndexOutOfBoundsException. That is neither
+// subList's order nor its type, so `copyOfRange(-1, -2)` is the IllegalArgumentException here, not the other one.
+template<typename C>
+ListResult<C> copyOfRange(const C& source, int32_t from, int32_t to) {
+    const auto n = static_cast<int32_t>(source.size());
+    if (to > n) {
+        throw IndexOutOfBoundsException(
+            "toIndex (" + std::to_string(to) + ") is greater than size (" + std::to_string(n) + ").");
+    }
+    if (from > to) {
+        throw IllegalArgumentException(std::to_string(from) + " > " + std::to_string(to));
+    }
+    if (from < 0) {
+        throw ArrayIndexOutOfBoundsException(
+            "Index " + std::to_string(from) + " out of bounds for length " + std::to_string(n));
+    }
+    ListResult<C> result;
+    for (int32_t i = from; i < to; ++i) result.push_back(source[i]);
+    return result;
+}
+
+// The exception a negative size raises, with the message Kotlin/JVM gives it.
+template<typename X>
+[[noreturn]] void throwNegativeSize(int32_t n) {
+    if (std::is_same_v<X, IllegalArgumentException>) throw X("Illegal Capacity: " + std::to_string(n));
+    throw X(std::to_string(n));
+}
+
+// Kotlin's sized factories: `IntArray(n)`, `IntArray(n) { … }`, `Array(n) { … }`, `List(n) { … }`,
+// `MutableList(n) { … }` and `arrayOfNulls<T>(n)`. R is the list type Kotlin gives the result, which the call site
+// names. Without an initializer every element is R's element default (0, false, null); with one, the initializer is
+// called with each index in order. X is the exception a negative size raises, which the call site also names, because
+// it is not the same for every factory.
+template<typename R, typename X>
+R sizedList(int32_t n) {
+    if (n < 0) throwNegativeSize<X>(n);
+    R result;
+    result.reserve(static_cast<std::size_t>(n));
+    for (int32_t i = 0; i < n; ++i) result.push_back(typename R::value_type{});
+    return result;
+}
+
+template<typename R, typename X, typename F>
+R sizedList(int32_t n, F init) {
+    if (n < 0) throwNegativeSize<X>(n);
+    R result;
+    result.reserve(static_cast<std::size_t>(n));
+    for (int32_t i = 0; i < n; ++i) result.push_back(typename R::value_type(init(i)));
     return result;
 }
 
