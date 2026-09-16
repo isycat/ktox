@@ -795,6 +795,41 @@ List<std::shared_ptr<T>> minus(
     return result;
 }
 
+// Kotlin MutableList.removeAt(index): take the element at that index out, and answer IT. erase() answers the
+// iterator that followed it, which is not a value any Kotlin program reads.
+template<typename T>
+T removeAt(const List<T>& c, int32_t index) {
+    if (index < 0 || index >= static_cast<int32_t>(c.size())) {
+        throw std::out_of_range("Index out of bounds: " + std::to_string(index));
+    }
+    auto it = c.begin() + index;
+    T removed = *it;
+    c.erase(it);
+    return removed;
+}
+
+// Kotlin's indexOf / lastIndexOf on a list: where the element is, or -1. Equality is Kotlin's, through eq, so a
+// data-class element is found by value; `.find(x)` (the emission this replaces) is not a member a list has at all.
+template<typename C, typename U>
+int32_t indexOfElement(const C& container, const U& value) {
+    int32_t index = 0;
+    for (const auto& item : container) {
+        if (eq(item, value)) return index;
+        ++index;
+    }
+    return -1;
+}
+
+template<typename C, typename U>
+int32_t lastIndexOfElement(const C& container, const U& value) {
+    int32_t index = 0, found = -1;
+    for (const auto& item : container) {
+        if (eq(item, value)) found = index;
+        ++index;
+    }
+    return found;
+}
+
 // Kotlin MutableList.remove(element): erase the FIRST element equal to it, and answer whether it was there. The
 // emission this replaces, `erase(std::remove(begin, end, value), end)`, removed EVERY equal element and answered an
 // iterator. Equality is Kotlin's, through eq, so a data-class element compares by value and any other class by

@@ -1724,8 +1724,14 @@ class CppExpressionTranspiler(
                 if (args.isNotEmpty()) "ktox::contains($receiver, $args)" else "$receiver.count($args)"
             }
 
+            // Where an element is, or -1. `.find(x)` is not a member a list has, and the comparison is Kotlin's
+            // equality, so a data-class element is found by value rather than by address.
             "indexOf" -> {
-                "$receiver.find($args)"
+                "ktox::indexOfElement($receiver, $args)"
+            }
+
+            "lastIndexOf" -> {
+                "ktox::lastIndexOfElement($receiver, $args)"
             }
 
             "toList", "toMutableList" -> {
@@ -1783,7 +1789,8 @@ class CppExpressionTranspiler(
             }
 
             "removeAt" -> {
-                "$receiver.erase($receiver.begin() + $args)"
+                // Kotlin answers the element it took out; erase() answers the iterator that followed it.
+                "ktox::removeAt($receiver, $args)"
             }
 
             "get" -> {
