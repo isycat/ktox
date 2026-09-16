@@ -58,6 +58,7 @@ import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtIsExpression
 import org.jetbrains.kotlin.psi.KtLabeledExpression
+import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
@@ -2486,6 +2487,8 @@ class CppExpressionTranspiler(
             return if (e.valueArguments.size > 2) "std::$op({$args})" else "std::$op($args)"
         }
 
+        sizedFactoryCall(e, callee, context)?.let { return it }
+
         // A Set factory builds a Set: one of each element, in insertion order (ktox::LinkedSet). Every one of them is
         // in LIST_CONSTRUCTORS as well, so it is taken first; built as a std::vector, `setOf(1, 1, 2).size` answered 3.
         if (callee in KotlinMetadata.SET_CONSTRUCTORS && e.isStdlibEligibleCall()) {
@@ -2691,6 +2694,44 @@ class CppExpressionTranspiler(
     }
 
     /**
+     * Kotlin's SIZED factories — core's registry, and `arrayOfNulls` — which look like constructors and are not. With
+     * no rendering here, `IntArray(3)` named a C++ function nothing declares, and `IntArray(3) { it }` went out without
+     * its size. The result type is the frontend's (an `arrayOfNulls<String>` is an `Array<String?>`), and the exception
+     * a negative size raises is core's to name. Null when [callee] is no sized factory.
+     *
+     * No stdlib-eligibility gate on the capitalized names, as in lua and js: they are Kotlin built-ins, and the
+     * classification a member call gets does not reach a constructor-shaped call.
+     */
+    private fun sizedFactoryCall(
+        e: KtCallExpression,
+        callee: String?,
+        context: TranspilerContext,
+    ): String? {
+        val name = callee ?: return null
+        val negative = KotlinMetadata.NEGATIVE_SIZE_EXCEPTIONS[name] ?: return null
+        if (name == KotlinMetadata.ARRAY_OF_NULLS && !e.isStdlibEligibleCall()) return null
+        val resultType =
+            KtoxAnalysis.expressionTypeText(e)?.removeSuffix("?")?.let { fileTranspiler.mapType(it) }
+                ?: throw KtoxUnsupportedException(
+                    "ktox-cpp: `$name(…)` has no result type to build (${e.containingKtFile.name} line ${e.kotlinLine()}).",
+                )
+        val exception = CppFileTranspiler.KOTLIN_EXCEPTION_TO_CPP.getValue(negative)
+        val size =
+            e.valueArguments
+                .firstOrNull { it !is KtLambdaArgument && it.getArgumentExpression() !is KtLambdaExpression }
+                ?.getArgumentExpression()
+                ?.let { asExpression(it, context) } ?: "0"
+        val init =
+            e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                ?: e.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression
+        return if (init != null) {
+            "ktox::sizedList<$resultType, $exception>($size, ${asExpression(init, context)})"
+        } else {
+            "ktox::sizedList<$resultType, $exception>($size)"
+        }
+    }
+
+    /**
      * The frontend's type for what [call] ANSWERS, read off the whole `recv.f(…)` when the call is its selector. A
      * safe call's own nullability is dropped: it belongs to the `?.`, not to the value the call builds.
      */
@@ -2739,6 +2780,7 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
+        sizedFactoryCall(e, callee, context)?.let { return it }
         // A generated C++ constructor carries no default parameter values (unlike a function), so
         // every omitted defaulted slot — trailing included — must be materialized at the call site.
         val args = buildArgList(e, context, materializeAllDefaults = true)

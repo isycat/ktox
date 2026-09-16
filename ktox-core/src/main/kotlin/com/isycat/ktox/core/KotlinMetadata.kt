@@ -610,6 +610,16 @@ object KotlinMetadata {
     const val ARRAY_OF_NULLS: String = "arrayOfNulls"
 
     /**
+     * The exception Kotlin/JVM throws when a sized factory ([SIZED_COLLECTION_FACTORIES], [ARRAY_OF_NULLS]) is given a
+     * NEGATIVE size. It is not one type: an array of negative size is a NegativeArraySizeException, but `List(n) { … }`
+     * and `MutableList(n) { … }` build an ArrayList, whose capacity check is an IllegalArgumentException.
+     */
+    val NEGATIVE_SIZE_EXCEPTIONS: Map<String, String> =
+        SIZED_COLLECTION_FACTORIES.keys.associateWith { factory ->
+            if (factory == "List" || factory == "MutableList") "IllegalArgumentException" else "NegativeArraySizeException"
+        } + (ARRAY_OF_NULLS to "NegativeArraySizeException")
+
+    /**
      * `kotlin.comparisons` comparator FACTORIES, called bare.
      *
      * NOTHING in ktox handled any of these, in any target — `xs.sortedWith(compareBy { it.n })`

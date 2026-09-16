@@ -1391,6 +1391,36 @@ ListResult<C> copyOfRange(const C& source, int32_t from, int32_t to) {
     return result;
 }
 
+// The exception a negative size raises, with the message Kotlin/JVM gives it.
+template<typename X>
+[[noreturn]] void throwNegativeSize(int32_t n) {
+    if (std::is_same_v<X, IllegalArgumentException>) throw X("Illegal Capacity: " + std::to_string(n));
+    throw X(std::to_string(n));
+}
+
+// Kotlin's sized factories: `IntArray(n)`, `IntArray(n) { … }`, `Array(n) { … }`, `List(n) { … }`,
+// `MutableList(n) { … }` and `arrayOfNulls<T>(n)`. R is the list type Kotlin gives the result, which the call site
+// names. Without an initializer every element is R's element default (0, false, null); with one, the initializer is
+// called with each index in order. X is the exception a negative size raises, which the call site also names, because
+// it is not the same for every factory.
+template<typename R, typename X>
+R sizedList(int32_t n) {
+    if (n < 0) throwNegativeSize<X>(n);
+    R result;
+    result.reserve(static_cast<std::size_t>(n));
+    for (int32_t i = 0; i < n; ++i) result.push_back(typename R::value_type{});
+    return result;
+}
+
+template<typename R, typename X, typename F>
+R sizedList(int32_t n, F init) {
+    if (n < 0) throwNegativeSize<X>(n);
+    R result;
+    result.reserve(static_cast<std::size_t>(n));
+    for (int32_t i = 0; i < n; ++i) result.push_back(typename R::value_type(init(i)));
+    return result;
+}
+
 // plus: Kotlin's `+` on a collection. The container overload appends every element (and is the
 // same operation as `concat`); the element overload appends one. Both build a NEW collection, since Kotlin's
 // `plus` changes neither operand.
