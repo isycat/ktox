@@ -4267,7 +4267,8 @@ class LuaExpressionTranspiler(
         // A lua table of nils has an UNDEFINED `#`, so the honest representation is a table sized with
         // `false` placeholders: the length is meaningful and every slot reads falsy until written.
         if (calleeRef != null && resolvedCallee == KotlinMetadata.ARRAY_OF_NULLS && e.isStdlibEligibleCall()) {
-            return "ktox_filledList($args, false)"
+            val negative = KotlinMetadata.NEGATIVE_SIZE_EXCEPTIONS.getValue(KotlinMetadata.ARRAY_OF_NULLS)
+            return "ktox_filledList($args, false, \"$negative\")"
         }
 
         // Kotlin collection / array constructors → Lua table literal {args}.
@@ -4560,10 +4561,12 @@ class LuaExpressionTranspiler(
                     .lastOrNull()
                     ?.getArgumentExpression()
                     ?.takeIf { it is KtLambdaExpression }
-        if (init != null) return "ktox_initList($sizeArg, ${transpileExpression(init, context)})"
+        // A negative size throws what Kotlin/JVM throws for THIS factory, which core names.
+        val negative = KotlinMetadata.NEGATIVE_SIZE_EXCEPTIONS.getValue(callee)
+        if (init != null) return "ktox_initList($sizeArg, ${transpileExpression(init, context)}, \"$negative\")"
         // No initializer: only the primitive array kinds have that form, and the fill is the
         // element type's ZERO — a table of nils has an undefined `#`.
-        return zero?.let { "ktox_filledList($sizeArg, $it)" }
+        return zero?.let { "ktox_filledList($sizeArg, $it, \"$negative\")" }
     }
 
     /**

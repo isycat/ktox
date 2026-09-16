@@ -80,10 +80,14 @@ class JsListRuntimeTest {
             cases.mapIndexed { i, (expr, expected) ->
                 "assert.deepStrictEqual(case$i(), ${jsLiteral(expected)}, ${jsString(expr)});"
             }.joinToString("\n")
+        // The runtime every emitted program carries — a module imports it, panorama loads it first. The probe
+        // used to leave it out, which held only while every lowering it ran happened to be inline.
         runNode(
             """
             "use strict";
             const assert = require("node:assert/strict");
+
+            ${KtoxJsRuntime.lib}
 
             $sequenceLib
 

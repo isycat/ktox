@@ -1734,10 +1734,15 @@ function ktox_asReversed(t)
 end
 
 -- copyOf: a copy, optionally resized. Kotlin PADS a longer copy with the element type's zero value
--- (0 / false / null) — not nil, which would make the lua list's length undefined.
+-- (0 / false / null) — not nil, which would make the lua list's length undefined. Only the
+-- receiver's type knows which, so the call site passes it. A negative size is Kotlin/JVM's
+-- NegativeArraySizeException, where the loops below silently answered an empty copy.
 function ktox_copyOf(t, n, zero)
     local len = #t
     if n == nil then n = len end
+    if n < 0 then
+        ktox_throw("NegativeArraySizeException", tostring(n))
+    end
     if zero == nil then zero = 0 end
     local r = {}
     for i = 1, math.min(n, len) do r[i] = t[i] end
@@ -1769,12 +1774,23 @@ function ktox_copyOfRange(t, from, to)
     return r
 end
 
+-- A sized factory given a negative size throws what Kotlin/JVM throws for THAT factory, which the call
+-- site names (core's NEGATIVE_SIZE_EXCEPTIONS): NegativeArraySizeException for an array,
+-- IllegalArgumentException for `List(n) { … }`, whose ArrayList checks its capacity. Every one used to
+-- throw the latter.
+function ktox_throwNegativeSize(n, negativeType)
+    if negativeType == "NegativeArraySizeException" then
+        ktox_throw(negativeType, tostring(n))
+    end
+    ktox_throw("IllegalArgumentException", "Illegal Capacity: " .. tostring(n))
+end
+
 -- initList: `List(n) { init }` / `MutableList(n) { … }` / `Array(n) { … }`. `init` receives the
 -- KOTLIN 0-based index, matching every *Indexed helper here. These are FACTORY functions, not class
 -- constructors — they used to emit `Array:new(3, fn)`, indexing a nil global.
-function ktox_initList(n, fn)
+function ktox_initList(n, fn, negativeType)
     if n < 0 then
-        ktox_throw("IllegalArgumentException", "Negative array size: " .. tostring(n))
+        ktox_throwNegativeSize(n, negativeType)
     end
     local r = {}
     for i = 1, n do r[i] = fn(i - 1) end
@@ -1783,9 +1799,9 @@ end
 
 -- filledList: the no-initializer `IntArray(n)` / `BooleanArray(n)` forms, filled with the element
 -- type's zero value. A table of nils has an UNDEFINED `#`, so nil is never an acceptable fill.
-function ktox_filledList(n, zero)
+function ktox_filledList(n, zero, negativeType)
     if n < 0 then
-        ktox_throw("IllegalArgumentException", "Negative array size: " .. tostring(n))
+        ktox_throwNegativeSize(n, negativeType)
     end
     local r = {}
     for i = 1, n do r[i] = zero end

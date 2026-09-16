@@ -13,6 +13,7 @@ import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
+import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.resolveElementComparerClass
 import com.isycat.ktox.core.resolveElementDeepEqualityHelper
 import com.isycat.ktox.core.resolveKeyComparerClass
@@ -319,9 +320,28 @@ fun keyComparerExpression(
 ): String? = receiverExpr?.resolveKeyComparerClass(resolution)?.let { "$it.__ktox_eq" }
 
 /**
- * The TRAILING comparer argument the gated `ktox_` helper call named [helperName] carries, or null
- * when identity already agrees with Kotlin — in which case the argument is omitted and the emitted
- * call stays byte-identical to the ungated form.
+ * The value `copyOf(n)` pads an array with, which only the receiver's type knows: the element default core names for
+ * a primitive array, and for an `Array<T>` — whose copy Kotlin pads with null — the `false` placeholder lua's
+ * `arrayOfNulls` already uses, because a table cannot end in nil and keep its length. The pad used to be the runtime's
+ * default of 0 whatever the array held, so a BooleanArray padded with 0. A receiver analysis cannot type is refused
+ * rather than padded with a guess.
+ */
+fun arrayPaddingArg(call: KtCallExpression): String {
+    val type = callReceiver(call)?.let { com.isycat.ktox.core.KtoxAnalysis.expressionTypeText(it) }?.removeSuffix("?")
+    return when {
+        type != null && type.startsWith("Array<") -> "false"
+        type != null -> KotlinMetadata.SIZED_COLLECTION_FACTORIES[type]
+        else -> null
+    } ?: throw com.isycat.ktox.core.KtoxUnsupportedException(
+        "ktox-lua: `copyOf` with a size on a receiver of no known array type (${type ?: "unanalyzed"}), so there is " +
+            "no element default to pad with (${call.containingKtFile.name} line ${call.kotlinLine()}).",
+    )
+}
+
+/**
+ * The TRAILING argument the gated `ktox_` helper call named [helperName] carries, or null when it carries none — in
+ * which case the argument is omitted and the emitted call stays byte-identical to the ungated form. Mostly a comparer,
+ * for the helpers whose answer depends on Kotlin's `==`; for `copyOf` with a size, the value it pads with.
  */
 fun helperComparerArg(
     call: KtCallExpression,
@@ -340,6 +360,7 @@ fun helperComparerArg(
         // helper picks its branch — by the receiver's static kind.
         helperName == "minus" ->
             keyComparerExpression(receiver, resolution) ?: elementComparerExpression(receiver, resolution)
+        helperName == "copyOf" && call.valueArguments.size == 1 -> arrayPaddingArg(call)
         else -> null
     }
 }

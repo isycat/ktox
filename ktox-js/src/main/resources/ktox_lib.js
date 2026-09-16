@@ -137,6 +137,32 @@ function ktox_copyOfRange(t, from, to) {
     return t.slice(from, to);
 }
 
+// Kotlin copyOf(newSize): the first newSize elements, the rest filled with the ELEMENT's default -- 0, false, or null
+// in the nullable array an Array<T> copies into. Only the receiver's type knows which, so the call site passes it; the
+// pad used to be 0 whatever the array held. A negative size is Kotlin/JVM's NegativeArraySizeException, where
+// `slice(0, n)` silently dropped elements from the END.
+function ktox_copyOf(t, n, fill) {
+    if (n < 0) throw ktox_exception("NegativeArraySizeException", String(n), _KTOX_RUNTIME_SUPERTYPES);
+    var r = t.slice(0, n);
+    while (r.length < n) r.push(fill);
+    return r;
+}
+
+// Kotlin's sized factories: `IntArray(n)`, `IntArray(n) { ... }`, `Array(n) { ... }`, `List(n) { ... }`,
+// `MutableList(n) { ... }` and `arrayOfNulls<T>(n)`. With an initializer, it is called with each index in order;
+// without one, every element is `fill`. A negative size throws what Kotlin/JVM throws for that factory, which the
+// call site names (core's NEGATIVE_SIZE_EXCEPTIONS): `new Array(-1)` raised a RangeError no Kotlin clause names, and
+// `Array.from({ length: -1 })` silently answered [].
+function ktox_sizedList(n, fill, init, negativeType) {
+    if (n < 0) {
+        var message = negativeType === "IllegalArgumentException" ? "Illegal Capacity: " + n : String(n);
+        throw ktox_exception(negativeType, message, _KTOX_RUNTIME_SUPERTYPES);
+    }
+    var r = new Array(n);
+    for (var i = 0; i < n; i++) r[i] = init ? init(i) : fill;
+    return r;
+}
+
 // Kotlin Map.getValue -- LOUD on a missing key (Kotlin throws NoSuchElementException).
 function ktox_getValue(m, key) {
     var v = m.get(key);
@@ -507,6 +533,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_getValue = ktox_getValue;
     globalThis.ktox_subList = ktox_subList;
     globalThis.ktox_copyOfRange = ktox_copyOfRange;
+    globalThis.ktox_copyOf = ktox_copyOf;
+    globalThis.ktox_sizedList = ktox_sizedList;
     globalThis.ktox_exception = ktox_exception;
     globalThis.ktox_exception_matches = ktox_exception_matches;
     globalThis.ktox_deepEquals = ktox_deepEquals;

@@ -3783,13 +3783,14 @@ class JsExpressionTranspiler(
             // silently-wrong defect waiting to be filed.
             "asReversed" -> "[...$listReceiver].reverse()"
 
-            // copyOf(n) PADS with the element type's zero value where n is longer, not `undefined`.
+            // copyOf(n) PADS where n is longer, and with the ELEMENT's default — 0, false, or null in the
+            // Array<T?> an Array<T> copies into — which only the receiver's type knows. It padded with 0
+            // whatever the array held, and a negative n silently dropped elements from the end.
             "copyOf" ->
                 if (args.isEmpty()) {
                     "$listReceiver.slice()"
                 } else {
-                    "((__a, __n) => { const __r = __a.slice(0, __n); " +
-                        "while (__r.length < __n) __r.push(0); return __r; })($listReceiver, $args)"
+                    "ktox_copyOf($listReceiver, $args, ${arrayPadding(receiverExpr, call)})"
                 }
 
             // subList's bounds contract on an array — the inline slice arrow CLAMPED the same way.
@@ -5006,7 +5007,10 @@ class JsExpressionTranspiler(
 
                 // `arrayOfNulls<T>(n)` is LENGTH-driven, which the element-list rendering above cannot
                 // express — it emitted the bare name, a ReferenceError.
-                calleeName == KotlinMetadata.ARRAY_OF_NULLS -> return "new Array($args).fill(null)"
+                calleeName == KotlinMetadata.ARRAY_OF_NULLS -> {
+                    val negative = KotlinMetadata.NEGATIVE_SIZE_EXCEPTIONS.getValue(calleeName)
+                    return "ktox_sizedList($args, null, null, \"$negative\")"
+                }
 
                 // The comparator FACTORIES. `xs.sortedWith(compareBy { it.n })` emitted `compareBy(fn)`
                 // — a ReferenceError, while `sortedWith` itself was lowered and correct, so the sort
@@ -5564,11 +5568,32 @@ class JsExpressionTranspiler(
                     .lastOrNull()
                     ?.getArgumentExpression()
                     ?.takeIf { it is KtLambdaExpression } as? KtLambdaExpression
+        // A negative size throws what Kotlin/JVM throws for THIS factory, which core names.
+        val negative = KotlinMetadata.NEGATIVE_SIZE_EXCEPTIONS.getValue(calleeName)
         if (init != null) {
-            return "Array.from({ length: $sizeExpr }, (__u, __i) => (${transpileLambda(init, context)})(__i))"
+            return "ktox_sizedList($sizeExpr, null, ${transpileLambda(init, context)}, \"$negative\")"
         }
         val fill = zero ?: return null
-        return "new Array($sizeExpr).fill($fill)"
+        return "ktox_sizedList($sizeExpr, $fill, null, \"$negative\")"
+    }
+
+    /**
+     * The value `copyOf(n)` pads an array with: the element default core names for a primitive array, and null in the
+     * Array<T?> an `Array<T>` copies into. A receiver analysis cannot type is refused rather than padded with a guess.
+     */
+    private fun arrayPadding(
+        receiverExpr: KtExpression?,
+        call: KtCallExpression,
+    ): String {
+        val type = receiverExpr?.let { KtoxAnalysis.expressionTypeText(it) }?.removeSuffix("?")
+        return when {
+            type != null && type.startsWith("Array<") -> "null"
+            type != null -> KotlinMetadata.SIZED_COLLECTION_FACTORIES[type]
+            else -> null
+        } ?: throw KtoxUnsupportedException(
+            "ktox-js: `copyOf` with a size on a receiver of no known array type (${type ?: "unanalyzed"}), so there " +
+                "is no element default to pad with (${call.containingKtFile.name} line ${call.kotlinLine()}).",
+        )
     }
 
     /**
