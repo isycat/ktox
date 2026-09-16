@@ -1745,9 +1745,28 @@ function ktox_copyOf(t, n, zero)
     return r
 end
 
--- copyOfRange: subList's bounds contract on an array.
+-- copyOfRange: NOT subList's contract, though it reads like one. Kotlin/JVM checks the END first
+-- (IndexOutOfBoundsException), then the ORDER (IllegalArgumentException), and only then a negative
+-- START, which it reports as an ArrayIndexOutOfBoundsException -- so `copyOfRange(-1, -2)` is the
+-- IllegalArgumentException, and only a clause naming ArrayIndexOutOfBoundsException (or its
+-- supertypes) takes `copyOfRange(-1, 2)`.
 function ktox_copyOfRange(t, from, to)
-    return ktox_subList(t, from, to)
+    local len = #t
+    if to > len then
+        ktox_throw("IndexOutOfBoundsException",
+            "toIndex (" .. tostring(to) .. ") is greater than size (" .. tostring(len) .. ").")
+    end
+    if from > to then
+        ktox_throw("IllegalArgumentException", tostring(from) .. " > " .. tostring(to))
+    end
+    if from < 0 then
+        local supertypes = {IndexOutOfBoundsException = true, RuntimeException = true, Exception = true, Throwable = true}
+        error(ktox_exception("ArrayIndexOutOfBoundsException",
+            "Index " .. tostring(from) .. " out of bounds for length " .. tostring(len), supertypes), 2)
+    end
+    local r, j = {}, 0
+    for i = from + 1, to do j = j + 1; r[j] = t[i] end
+    return r
 end
 
 -- initList: `List(n) { init }` / `MutableList(n) { … }` / `Array(n) { … }`. `init` receives the

@@ -111,9 +111,30 @@ function ktox_subList(t, from, to) {
     return t.slice(from, to);
 }
 
-// copyOfRange: subList's bounds contract on an array, as lua's ktox_copyOfRange also delegates.
+// Kotlin copyOfRange -- NOT subList's contract, though it reads like one. Kotlin/JVM checks the END first
+// (IndexOutOfBoundsException), then the ORDER (IllegalArgumentException), and only then a negative START, which it
+// reports as an ArrayIndexOutOfBoundsException -- so `copyOfRange(-1, -2)` is the IllegalArgumentException, and only a
+// clause naming ArrayIndexOutOfBoundsException (or its supertypes) takes `copyOfRange(-1, 2)`.
 function ktox_copyOfRange(t, from, to) {
-    return ktox_subList(t, from, to);
+    var len = t.length;
+    if (to > len) {
+        throw ktox_exception(
+            "IndexOutOfBoundsException",
+            "toIndex (" + to + ") is greater than size (" + len + ").",
+            _KTOX_RUNTIME_SUPERTYPES,
+        );
+    }
+    if (from > to) {
+        throw ktox_exception("IllegalArgumentException", from + " > " + to, _KTOX_RUNTIME_SUPERTYPES);
+    }
+    if (from < 0) {
+        throw ktox_exception(
+            "ArrayIndexOutOfBoundsException",
+            "Index " + from + " out of bounds for length " + len,
+            { IndexOutOfBoundsException: true, RuntimeException: true, Exception: true, Throwable: true },
+        );
+    }
+    return t.slice(from, to);
 }
 
 // Kotlin Map.getValue -- LOUD on a missing key (Kotlin throws NoSuchElementException).

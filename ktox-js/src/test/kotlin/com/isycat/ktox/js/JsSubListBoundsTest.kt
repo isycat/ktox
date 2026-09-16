@@ -14,11 +14,15 @@ import kotlin.test.assertEquals
  * slice where Kotlin reports the bad bound. In panorama that is a silently short array rather than a failure.
  *
  * The other two backends already report it, and this test holds js to the same contract:
- *   - lua's `ktox_subList` (ktox-lib.lua) throws, and `ktox_copyOfRange` delegates to it;
+ *   - lua's `ktox_subList` (ktox-lib.lua) throws;
  *   - cpp's `ktox::subList` throws, pinned by CppSubListBoundsTest.
  *
- * Kotlin's two faces differ and the chain below names them in a fixed order on BOTH sides: an endpoint outside the
- * list is an IndexOutOfBoundsException, but `from > to` is an IllegalArgumentException.
+ * Kotlin's faces differ and the chain below names them in a fixed order on BOTH sides: for `subList` an endpoint
+ * outside the list is an IndexOutOfBoundsException and `from > to` an IllegalArgumentException. `copyOfRange` is NOT
+ * the same contract, although it looked like one: Kotlin/JVM checks its end first, then its order, then a negative
+ * start, which it reports as an ArrayIndexOutOfBoundsException — so `copyOfRange(-1, -2)` is the
+ * IllegalArgumentException, and `copyOfRange(-1, 2)` is caught by a clause naming the ArrayIndexOutOfBoundsException.
+ * The subtype is named first in the chain so the two halves agree on which one was thrown.
  *
  * Each expected value is what the same Kotlin answers in this JVM.
  *
@@ -66,6 +70,8 @@ class JsSubListBoundsTest {
                 try {
                     block()
                     "no throw"
+                } catch (e: ArrayIndexOutOfBoundsException) {
+                    "ArrayIndexOutOfBoundsException"
                 } catch (e: IllegalArgumentException) {
                     "IllegalArgumentException"
                 } catch (e: IndexOutOfBoundsException) {
@@ -85,7 +91,7 @@ class JsSubListBoundsTest {
     }
 
     @Test
-    fun `copyOfRange carries subLists bounds contract on an array`() {
+    fun `copyOfRange checks its end, then its order, then a negative start`() {
         val kotlin = buildString {
             append(boundsFace { intArrayOf(1, 2, 3).copyOfRange(1, 3) })
             append("/")
@@ -94,6 +100,8 @@ class JsSubListBoundsTest {
             append(boundsFace { intArrayOf(1, 2, 3).copyOfRange(3, 1) })
             append("/")
             append(boundsFace { intArrayOf(1, 2, 3).copyOfRange(-1, 2) })
+            append("/")
+            append(boundsFace { intArrayOf(1, 2, 3).copyOfRange(-1, -2) })
         }
         assertProbe(
             """
@@ -101,6 +109,8 @@ class JsSubListBoundsTest {
                 try {
                     block()
                     "no throw"
+                } catch (e: ArrayIndexOutOfBoundsException) {
+                    "ArrayIndexOutOfBoundsException"
                 } catch (e: IllegalArgumentException) {
                     "IllegalArgumentException"
                 } catch (e: IndexOutOfBoundsException) {
@@ -113,7 +123,8 @@ class JsSubListBoundsTest {
                 boundsFace { intArrayOf(1, 2, 3).copyOfRange(1, 3) } + "/" +
                     boundsFace { intArrayOf(1, 2, 3).copyOfRange(0, 9) } + "/" +
                     boundsFace { intArrayOf(1, 2, 3).copyOfRange(3, 1) } + "/" +
-                    boundsFace { intArrayOf(1, 2, 3).copyOfRange(-1, 2) }
+                    boundsFace { intArrayOf(1, 2, 3).copyOfRange(-1, 2) } + "/" +
+                    boundsFace { intArrayOf(1, 2, 3).copyOfRange(-1, -2) }
             """,
             kotlin,
         )
@@ -139,6 +150,8 @@ class JsSubListBoundsTest {
         try {
             block()
             "no throw"
+        } catch (e: ArrayIndexOutOfBoundsException) {
+            "ArrayIndexOutOfBoundsException"
         } catch (e: IllegalArgumentException) {
             "IllegalArgumentException"
         } catch (e: IndexOutOfBoundsException) {
