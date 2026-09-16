@@ -2413,8 +2413,15 @@ class CppExpressionTranspiler(
                     .filter { it.getArgumentExpression() !is KtLambdaExpression }
                     .mapNotNull { it.getArgumentExpression() }
             // No element and no type argument: the declared type this initializes names the element type, and an
-            // empty `ktox::List{}` deduces none. The Set and Map factories answer `{}` the same way.
-            if (nonLambdaArgExprs.isEmpty()) return "{}"
+            // empty `ktox::List{}` deduces none. The Set and Map factories answer `{}` the same way. A primitive array
+            // factory is the exception, since it names its own type: `val xs = intArrayOf()` has no declared type to
+            // lean on, and `const auto xs = {}` does not build.
+            if (nonLambdaArgExprs.isEmpty()) {
+                return KtoxAnalysis
+                    .expressionTypeText(e)
+                    ?.takeIf { it in KotlinMetadata.PRIMITIVE_ARRAY_ELEMENT_TYPES }
+                    ?.let { "${fileTranspiler.mapType(it)}{}" } ?: "{}"
+            }
             return "${literalCppType(e) ?: literalCppTypeByShape("ktox::List", nonLambdaArgExprs)}{$args}"
         }
         if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
@@ -2589,10 +2596,14 @@ class CppExpressionTranspiler(
      * class template, C++ prefers the COPY deduction candidate, so `listOf(listOf(1, 2))` built the INNER list and
      * answered size 2 where Kotlin answers 1. Null when analysis cannot name the type (or names one with no type
      * argument at all), and the caller keeps its guess from the elements' spelling.
+     *
+     * A PRIMITIVE array's type carries no type argument and is still complete: `IntArray` names its element as
+     * surely as `List<Int>` does. Left to the guess, `longArrayOf(2L, 3L)` deduced a list of `int` from literals
+     * that had lost their suffix, and `longArrayOf(3000000000L, 1L)` deduced nothing at all.
      */
     private fun literalCppType(e: KtCallExpression): String? =
         KtoxAnalysis.expressionTypeText(e)
-            ?.takeIf { it.contains('<') }
+            ?.takeIf { it.contains('<') || it in KotlinMetadata.PRIMITIVE_ARRAY_ELEMENT_TYPES }
             ?.let { fileTranspiler.mapType(it) }
 
     /**

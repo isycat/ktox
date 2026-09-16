@@ -496,6 +496,23 @@ object KotlinMetadata {
         )
 
     /**
+     * Each Kotlin PRIMITIVE array type and the element type it holds. A fact about Kotlin, so a backend that
+     * renders an array as a collection of its element — ktox-cpp's `ktox::List<int32_t>` for an IntArray — reads
+     * the pairing here rather than keeping a copy of its own.
+     */
+    val PRIMITIVE_ARRAY_ELEMENT_TYPES: Map<String, String> =
+        mapOf(
+            "IntArray" to "Int",
+            "LongArray" to "Long",
+            "ShortArray" to "Short",
+            "ByteArray" to "Byte",
+            "FloatArray" to "Float",
+            "DoubleArray" to "Double",
+            "BooleanArray" to "Boolean",
+            "CharArray" to "Char",
+        )
+
+    /**
      * Kotlin SET factory functions. A subset of [LIST_CONSTRUCTORS] for gating purposes, but
      * languages must check this set FIRST and build through a set-semantics factory: a plain
      * array literal silently loses Set dedupe (`setOf("a", "b", "a")` must have 2 elements).

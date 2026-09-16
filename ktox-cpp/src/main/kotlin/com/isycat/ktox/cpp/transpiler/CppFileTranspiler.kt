@@ -9,6 +9,7 @@ import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
@@ -470,25 +471,36 @@ class CppFileTranspiler(
         // Declared AFTER the exception map it reads: an object's properties initialise in declaration order, so
         // naming the map above this point would compose with one that is still null.
         val KOTLIN_TYPE_TO_CPP: Map<String, String> =
-            mapOf(
-                "Int" to "int32_t",
-                "Long" to "int64_t",
-                "Short" to "int16_t",
-                "Byte" to "int8_t",
-                "UInt" to "uint32_t",
-                "ULong" to "uint64_t",
-                "UShort" to "uint16_t",
-                "UByte" to "uint8_t",
-                "Float" to "float",
-                "Double" to "double",
-                "Boolean" to "bool",
-                "Char" to "char",
-                "String" to "std::string",
-                "Unit" to "void",
-                "Any" to "ktox::Any",
-                "Nothing" to "void",
-                "Number" to "double",
-            ) + KOTLIN_EXCEPTION_TO_CPP
+            run {
+                val scalars =
+                    mapOf(
+                        "Int" to "int32_t",
+                        "Long" to "int64_t",
+                        "Short" to "int16_t",
+                        "Byte" to "int8_t",
+                        "UInt" to "uint32_t",
+                        "ULong" to "uint64_t",
+                        "UShort" to "uint16_t",
+                        "UByte" to "uint8_t",
+                        "Float" to "float",
+                        "Double" to "double",
+                        "Boolean" to "bool",
+                        "Char" to "char",
+                        "String" to "std::string",
+                        "Unit" to "void",
+                        "Any" to "ktox::Any",
+                        "Nothing" to "void",
+                        "Number" to "double",
+                    )
+                // A primitive array is a ktox::List of its element type, as `Array<T>` is: Kotlin arrays are
+                // references, and ktox::List is one. With no entry, `IntArray` went out under its Kotlin name, which
+                // names no C++ type, so no function taking or answering one could be built.
+                val primitiveArrays =
+                    KotlinMetadata.PRIMITIVE_ARRAY_ELEMENT_TYPES.mapValues { (_, element) ->
+                        "ktox::List<${scalars.getValue(element)}>"
+                    }
+                scalars + primitiveArrays + KOTLIN_EXCEPTION_TO_CPP
+            }
 
         val KOTLIN_COLLECTION_TO_CPP: Map<String, String> =
             mapOf(
