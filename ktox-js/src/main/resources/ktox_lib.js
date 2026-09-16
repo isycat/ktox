@@ -149,6 +149,18 @@ function ktox_deepEqualsUnordered(a, b) {
  * @param {function(*, *): boolean} eq
  * @returns {boolean}
  */
+/**
+ * Where an element EQUAL to v sits in an array, or -1 — the indexOf face of ktox_hasBy, for the callers that must
+ * change the element they found (a list's `-=` splices it out). indexOf alone compares with SameValueZero, which
+ * never finds a structural equal.
+ */
+function ktox_indexOfBy(a, v, eq) {
+    for (var i = 0; i < a.length; i++) {
+        if (eq(a[i], v)) return i;
+    }
+    return -1;
+}
+
 function ktox_hasBy(c, v, eq) {
     if (typeof c.has === "function" && c.has(v)) return true;
     for (var e of c) {
@@ -401,6 +413,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_deepEquals = ktox_deepEquals;
     globalThis.ktox_deepEqualsUnordered = ktox_deepEqualsUnordered;
     globalThis.ktox_hasBy = ktox_hasBy;
+    globalThis.ktox_indexOfBy = ktox_indexOfBy;
     globalThis.ktox_entryBy = ktox_entryBy;
     globalThis.ktox_dedupeBy = ktox_dedupeBy;
     globalThis.ktox_entriesDedupeBy = ktox_entriesDedupeBy;

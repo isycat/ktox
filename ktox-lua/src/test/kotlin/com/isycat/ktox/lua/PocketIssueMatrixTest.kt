@@ -2892,8 +2892,11 @@ class PocketIssueMatrixTest {
             }
             """,
         )
-        assertContains(lua, "ktox_listAppend(Coordinator.battles, battle)", message = "#168: element append is static:\n$lua")
-        assertContains(lua, "ktox_plus(Coordinator.battles, more)", message = "#168: collection concat stays concat:\n$lua")
+        // The append and the concat are both IN PLACE now: `battles` is a field of an object, and the rebinding
+        // form these lines used to pin (`battles = ktox_listAppend(battles, battle)`) only ever reached the name it
+        // was written on, which for this very shape is the field nobody else reads through.
+        assertContains(lua, "ktox_add(Coordinator.battles, battle)", message = "#168: element append is static:\n$lua")
+        assertContains(lua, "ktox_addAll(Coordinator.battles, more)", message = "#168: collection concat stays concat:\n$lua")
         assertFalse(
             lua.contains("ktox_plusAssign(Coordinator.battles"),
             "#168: no runtime kind-sniffing for a statically-typed list:\n$lua",

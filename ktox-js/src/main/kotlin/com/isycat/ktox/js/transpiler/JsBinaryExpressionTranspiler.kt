@@ -14,6 +14,7 @@ import com.isycat.ktox.core.isMapViewRead
 import com.isycat.ktox.core.resolvesToCollectionType
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
+import com.isycat.ktox.core.resolvesToMutableListType
 import com.isycat.ktox.core.resolvesToMutableMapType
 import com.isycat.ktox.core.resolvesToMutableSetType
 import com.isycat.ktox.core.resolvesToSetType
@@ -335,6 +336,24 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     adding -> "((__m, __o) => { for (const [__k, __v] of __o) __m.set(__k, __v); })($left, $right)"
                     rightIsList -> "((__m, __ks) => { for (const __k of __ks) __m.delete(__k); })($left, $right)"
                     else -> "((__m, __k) => { __m.delete(__k); })($left, $right)"
+                }
+            }
+            // A MUTABLE list adds and removes IN PLACE, as the map and set faces below and above do. `xs.concat(v)`
+            // answers a NEW array, so the write reached the name it was written on and no other — a list held by a
+            // second name, a field or the caller behind a MutableList parameter never saw it — and on a `val` local,
+            // emitted `const`, the assignment threw `TypeError: Assignment to constant variable`.
+            if (e.left?.resolvesToMutableListType() == true) {
+                val operandIsCollection = e.right?.resolvesToCollectionType() == true
+                val eq = e.left?.resolveElementComparerClass(expr.resolution())
+                val dropOne =
+                    eq?.let { "const __i = ktox_indexOfBy(__a, __v, $it.__ktox_eq); if (__i >= 0) __a.splice(__i, 1);" }
+                        ?: "const __i = __a.indexOf(__v); if (__i >= 0) __a.splice(__i, 1);"
+                return when {
+                    adding && operandIsCollection -> "((__a, __xs) => { __a.push(...__xs); })($left, $right)"
+                    adding -> "((__a, __v) => { __a.push(__v); })($left, $right)"
+                    operandIsCollection ->
+                        "((__a, __xs) => { for (const __v of __xs) { $dropOne } })($left, $right)"
+                    else -> "((__a, __v) => { $dropOne })($left, $right)"
                 }
             }
             if (e.left?.resolvesToMutableSetType() == true) {

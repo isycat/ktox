@@ -13,6 +13,7 @@ import com.isycat.ktox.core.resolvesToCollectionType
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToSequenceType
 import com.isycat.ktox.core.resolvesToMapType
+import com.isycat.ktox.core.resolvesToMutableListType
 import com.isycat.ktox.core.resolvesToMutableMapType
 import com.isycat.ktox.core.resolvesToMutableSetType
 import com.isycat.ktox.core.resolvesToSetType
@@ -419,6 +420,18 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             "$left = ktox_plus($left, $right)"
                         }
 
+                        // A MUTABLE list's `+=` is `add`/`addAll` and its `-=` is `remove`, IN PLACE, as the map
+                        // and set faces above are. The rebinding legs below answer a table ktox_listAppend and
+                        // ktox_plus COPY, so the write reached the name it was written on and no other: a list held
+                        // by a second name, a field or the caller behind a MutableList parameter never saw it.
+                        e.left?.resolvesToMutableListType() == true -> {
+                            if (rhs != null && rhs.resolvesToCollectionType()) {
+                                "ktox_addAll($left, $right)"
+                            } else {
+                                "ktox_add($left, $right)"
+                            }
+                        }
+
                         // Statically-typed LIST receiver: classify element-append vs concat at
                         // COMPILE time. The runtime kind-sniffing helper MAP-MERGED a
                         // class-instance element into an EMPTY list - `battles += battle`
@@ -463,6 +476,17 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         if (e.left?.resolvesToMutableSetType() == true) {
                             val eq = elementComparerExpression(e.left, resolution)?.let { ", $it" } ?: ""
                             return "ktox_remove($left, $right$eq)"
+                        }
+                        // A MUTABLE list's `-=` removes IN PLACE too, as its `+=` adds: the rebinding form below
+                        // answers a table ktox_minus COPIES, so the removal reached the name it was written on and
+                        // no other. A collection on the right drops every element it names, as Kotlin's does.
+                        if (e.left?.resolvesToMutableListType() == true) {
+                            val eq = elementComparerExpression(e.left, resolution)?.let { ", $it" } ?: ""
+                            return if (e.right?.resolvesToCollectionType() == true) {
+                                "ktox_removeAll($left, $right$eq)"
+                            } else {
+                                "ktox_remove($left, $right$eq)"
+                            }
                         }
                     }
                     return when (e.operationToken) {

@@ -1021,14 +1021,15 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        // Full re-assignment via the STATICALLY-classified element append (#168):
-        // variable = ktox_listAppend(variable, scalar).
+        // The STATICALLY-classified element append (#168), IN PLACE: Kotlin's `+=` on a MutableList is plusAssign,
+        // so every name holding the list sees the element. The rebinding form this used to pin
+        // (`list = ktox_listAppend(list, 3)`) answered a COPY and left every other name behind.
         assertContains(
             lua,
             """
             function test()
                 local list = {1, 2}
-                list = ktox_listAppend(list, 3)
+                ktox_add(list, 3)
             end
             """.trimIndent(),
         )
@@ -1047,13 +1048,15 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        // Full re-assignment: variable = ktox_minusAssign(variable, scalar)
+        // IN PLACE, as the `+=` face above: Kotlin's `-=` on a MutableList is minusAssign, which removes the first
+        // equal element from THAT list. The rebinding form this used to pin (`list = ktox_minusAssign(list, 2)`)
+        // answered a copy ktox_minus built.
         assertContains(
             lua,
             """
             function test()
                 local list = {1, 2, 3}
-                list = ktox_minusAssign(list, 2)
+                ktox_remove(list, 2)
             end
             """.trimIndent(),
         )
