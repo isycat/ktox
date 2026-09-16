@@ -455,14 +455,14 @@ bool contains(const LinkedSet<T>& set, const U& element) {
 template<typename T>
 List<T> sorted(const LinkedSet<T>& set) {
     List<T> items(set.begin(), set.end());
-    std::sort(items.begin(), items.end());
+    std::stable_sort(items.begin(), items.end());
     return items;
 }
 
 template<typename T, typename F>
 List<T> sortedWith(const LinkedSet<T>& set, F comparator) {
     List<T> items(set.begin(), set.end());
-    std::sort(items.begin(), items.end(), comparator);
+    std::stable_sort(items.begin(), items.end(), comparator);
     return items;
 }
 
@@ -721,7 +721,7 @@ bool removeElement(const List<std::shared_ptr<T>>& c, const U& value) {
 template<typename T>
 List<std::shared_ptr<T>> sorted(const List<std::shared_ptr<T>>& c) {
     List<std::shared_ptr<T>> result(c.begin(), c.end());
-    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return lt(a, b); });
+    std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return lt(a, b); });
     return result;
 }
 
@@ -834,14 +834,14 @@ bool none(const C& container, F predicate) {
 template<typename C>
 C sorted(const C& container) {
     C result(container.begin(), container.end());
-    std::sort(result.begin(), result.end());
+    std::stable_sort(result.begin(), result.end());
     return result;
 }
 
 template<typename C, typename F>
 C sortedWith(const C& container, F comparator) {
     C result(container.begin(), container.end());
-    std::sort(result.begin(), result.end(), comparator);
+    std::stable_sort(result.begin(), result.end(), comparator);
     return result;
 }
 
@@ -1255,7 +1255,7 @@ auto associateBy(const C& container, F keySelector) {
 template<typename C, typename F>
 C sortedBy(const C& container, F selector) {
     C result(container.begin(), container.end());
-    std::sort(result.begin(), result.end(),
+    std::stable_sort(result.begin(), result.end(),
               [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
     return result;
 }
@@ -1263,7 +1263,7 @@ C sortedBy(const C& container, F selector) {
 template<typename C, typename F>
 C sortedByDescending(const C& container, F selector) {
     C result(container.begin(), container.end());
-    std::sort(result.begin(), result.end(),
+    std::stable_sort(result.begin(), result.end(),
               [&](const auto& a, const auto& b) { return selector(a) > selector(b); });
     return result;
 }
@@ -1592,14 +1592,14 @@ public:
 
     KtoxSequence<T> sorted() const {
         auto v = toVector();
-        std::sort(v.begin(), v.end());
+        std::stable_sort(v.begin(), v.end());
         return KtoxSequence<T>::of(v);
     }
 
     template<typename Key>
     KtoxSequence<T> sortedBy(Key keySelector) const {
         auto v = toVector();
-        std::sort(v.begin(), v.end(), [keySelector](const T& a, const T& b) {
+        std::stable_sort(v.begin(), v.end(), [keySelector](const T& a, const T& b) {
             return keySelector(a) < keySelector(b);
         });
         return KtoxSequence<T>::of(v);
