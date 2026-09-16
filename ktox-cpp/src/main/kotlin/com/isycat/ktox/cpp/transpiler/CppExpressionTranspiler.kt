@@ -1297,6 +1297,16 @@ class CppExpressionTranspiler(
         inline: Inline,
     ): String = fileTranspiler.getTranspiler(KtWhenTranspiler::class)?.transpile(e, context, inline) ?: ""
 
+    /**
+     * Whether Kotlin gave [lambda], which declares no parameter, its implicit `it`. The FRONTEND knows, from the
+     * function type the lambda is passed as; the body's text does not. Read as text, a nested `{ it }` put `it` on a
+     * lambda that takes nothing, and `{ 7 }` passed where `(Int) -> Int` is expected took nothing at all — and C++
+     * converts neither lambda to the other's function type. The text is consulted only for a lambda analysis never saw.
+     */
+    private fun takesImplicitIt(lambda: KtLambdaExpression): Boolean =
+        KtoxAnalysis.lambdaParameterCount(lambda)?.let { it == 1 }
+            ?: (lambda.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true)
+
     override fun transpileLambda(
         e: KtLambdaExpression,
         context: TranspilerContext,
@@ -1309,7 +1319,7 @@ class CppExpressionTranspiler(
                         val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                         "$pType ${cppParamName(param.name, i)}"
                     }.joinToString(", ")
-            } else if (e.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true) {
+            } else if (takesImplicitIt(e)) {
                 // Implicit `it` single-parameter lambda. A forwarding reference: it binds the
                 // temporary a `std::function` parameter hands over as well as a container's element.
                 "auto&& it"
@@ -1521,7 +1531,7 @@ class CppExpressionTranspiler(
                         paramOverride
                     }
 
-                    lambdaBody?.text?.contains(Regex("\\bit\\b")) == true -> {
+                    takesImplicitIt(trailingLambda) -> {
                         "auto&& it"
                     }
 

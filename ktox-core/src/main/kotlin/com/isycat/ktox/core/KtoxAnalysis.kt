@@ -590,6 +590,17 @@ object KtoxAnalysis {
         }
 
     /**
+     * How many value parameters the frontend gave a LAMBDA literal, counting Kotlin's implicit `it` — so a lambda that
+     * declares none takes 1 where it is passed as `(T) -> R` and 0 where it is passed as `() -> R`, whatever its body
+     * says. A receiver is not a value parameter. Null for a literal it never analyzed, or without analysis.
+     */
+    fun lambdaParameterCount(lambda: org.jetbrains.kotlin.psi.KtLambdaExpression): Int? =
+        KtoxTiming.count("KtoxAnalysis.lambdaParameterCount") {
+            val context = contextOf(lambda) ?: return@count null
+            context[BindingContext.FUNCTION, lambda.functionLiteral]?.valueParameters?.size
+        }
+
+    /**
      * Whether the frontend typed [function] — a lambda literal, or a named or anonymous function — as
      * returning `Unit`; null for a node it never analyzed (a lowering-synthesized one) or without analysis.
      */
