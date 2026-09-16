@@ -797,6 +797,9 @@ object KotlinMetadata {
             // throw THEMSELVES, and it belongs in this table for the same reason the rest do: a clause naming it —
             // or naming RuntimeException, which it is one of — has to take it.
             "NoWhenBranchMatchedException" to runtime,
+            // What Kotlin/JVM throws for an array of negative size — `IntArray(-1)`, `xs.copyOf(-1)`. A
+            // RuntimeException, and NOT an IllegalArgumentException, so a clause naming the latter does not take it.
+            "NegativeArraySizeException" to runtime,
             "NumberFormatException" to listOf("IllegalArgumentException") + runtime,
             "ArrayIndexOutOfBoundsException" to listOf("IndexOutOfBoundsException") + runtime,
             "StringIndexOutOfBoundsException" to listOf("IndexOutOfBoundsException") + runtime,

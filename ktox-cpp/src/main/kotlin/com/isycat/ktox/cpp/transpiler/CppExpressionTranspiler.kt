@@ -27,6 +27,7 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
+import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.KtNodeTypes
@@ -2166,6 +2167,54 @@ class CppExpressionTranspiler(
                 "ktox::reversed($receiver)"
             }
 
+            // ---- Arrays ----
+            // Core registers the whole family, and no arm here claimed any of it, so each went out as a member call on
+            // a ktox::List that declares none of them. An array IS a ktox::List, so these are list operations. Every
+            // conversion answers a NEW list; asList is the exception, because Kotlin makes it a VIEW of the array, and
+            // the same handle is exactly that.
+            "copyOf" -> {
+                if (args.isEmpty()) {
+                    "ktox::toList($receiver)"
+                } else {
+                    // Kotlin decides the result's element type — an Array<String> copies into an Array<String?> — so
+                    // the frontend's type names it. Without one there is nothing sound to name: refuse.
+                    val resultType =
+                        callResultType(call)?.let { fileTranspiler.mapType(it) }
+                            ?: throw KtoxUnsupportedException(
+                                "ktox-cpp: `copyOf($args)` has no result type to build " +
+                                    "(${call.containingKtFile.name} line ${call.kotlinLine()}).",
+                            )
+                    "ktox::copyOf<$resultType>($receiver, $args)"
+                }
+            }
+
+            "copyOfRange" -> {
+                "ktox::copyOfRange($receiver, $args)"
+            }
+
+            "asList" -> {
+                receiver
+            }
+
+            "toTypedArray", "toIntArray", "toLongArray", "toShortArray", "toFloatArray", "toDoubleArray",
+            "toBooleanArray",
+            -> {
+                "ktox::toList($receiver)"
+            }
+
+            // A String has these two as well, and a String is no list.
+            "toByteArray", "toCharArray" -> {
+                if (receiverExpr?.resolvesToListType() == true) "ktox::toList($receiver)" else plainDotCall()
+            }
+
+            "sortedArray" -> {
+                "ktox::sorted($receiver)"
+            }
+
+            "sortedArrayDescending", "sortedDescending" -> {
+                "ktox::sortedDescending($receiver)"
+            }
+
             else -> plainDotCall()
         }
     }
@@ -2629,6 +2678,16 @@ class CppExpressionTranspiler(
             return true
         }
         return element.children.any { referencesBareName(it, names) }
+    }
+
+    /**
+     * The frontend's type for what [call] ANSWERS, read off the whole `recv.f(…)` when the call is its selector. A
+     * safe call's own nullability is dropped: it belongs to the `?.`, not to the value the call builds.
+     */
+    private fun callResultType(call: KtCallExpression): String? {
+        val parent = call.parent
+        val node = if (parent is KtQualifiedExpression && parent.selectorExpression == call) parent else call
+        return KtoxAnalysis.expressionTypeText(node)?.removeSuffix("?")
     }
 
     /**

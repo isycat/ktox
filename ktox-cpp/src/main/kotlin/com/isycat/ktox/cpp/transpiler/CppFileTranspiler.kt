@@ -464,6 +464,7 @@ class CppFileTranspiler(
                 "ClassCastException" to "ktox::ClassCastException",
                 "ConcurrentModificationException" to "ktox::ConcurrentModificationException",
                 "NoSuchElementException" to "ktox::NoSuchElementException",
+                "NegativeArraySizeException" to "ktox::NegativeArraySizeException",
                 // Kotlin's own throw for an unmatched when-EXPRESSION, which the when emission names directly.
                 "NoWhenBranchMatchedException" to "ktox::NoWhenBranchMatchedException",
             )
