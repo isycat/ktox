@@ -2,12 +2,16 @@ package com.example.features
 
 /**
  * Demonstrates exception handling transpiled to C++:
- *   `throw RuntimeException(msg)` → `throw std::runtime_error(msg)`
- *   `try { } catch (e: Exception) { }` → `try { } catch (std::exception& e) { }`
- *   `try { } catch (e: RuntimeException) { }` → `try { } catch (std::runtime_error& e) { }`
+ *   `throw RuntimeException(msg)` → `throw ktox::RuntimeException(msg)`
+ *   `try { } catch (e: Exception) { }` → `try { } catch (ktox::Exception& e) { }`
+ *   `try { } catch (e: RuntimeException) { }` → `try { } catch (ktox::RuntimeException& e) { }`
  *   `e.message` → `e.what()`  (via normal dot access)
  *   `try { } finally { }` → RAII ktox::ScopeGuard wrapping the body
  *   `try { } catch { } finally { }` → RAII ktox::ScopeGuard wrapping the try/catch
+ *
+ * Kotlin's exceptions are classes of ktox's own, deriving along Kotlin's hierarchy, rather than the C++ standard
+ * exceptions they used to map onto: two Kotlin types that share one C++ type are ONE catch clause, so a clause took
+ * exceptions it must not.
  */
 
 fun demoThrowAndCatch(): String {
