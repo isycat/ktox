@@ -673,6 +673,17 @@ std::optional<V> get(const LinkedMap<K, V>& map, const Key& key) {
     return it->second;
 }
 
+// Kotlin's MutableMap.remove(key): takes the entry out and answers the value it held, or null when the map held no
+// such key. erase() alone answers how many entries went, which is not what the call reads.
+template<typename K, typename V, typename Key>
+std::optional<V> removeKey(const LinkedMap<K, V>& map, const Key& key) {
+    auto it = map.find(key);
+    if (it == map.end()) return std::nullopt;
+    V held = it->second;
+    map.erase(key);
+    return held;
+}
+
 // Kotlin </<=/>/>= on objects dereference: a declared compareTo (its emitted face takes the
 // reference) decides, else the pointee's operator<. There is NO identity fallback — ordering
 // by address is never Kotlin, so a class without compareTo fails the C++ compile loudly here.
@@ -784,9 +795,12 @@ List<std::shared_ptr<T>> minus(
     return result;
 }
 
-// Kotlin MutableList.remove(element): erase the FIRST occurrence matching equality.
+// Kotlin MutableList.remove(element): erase the FIRST element equal to it, and answer whether it was there. The
+// emission this replaces, `erase(std::remove(begin, end, value), end)`, removed EVERY equal element and answered an
+// iterator. Equality is Kotlin's, through eq, so a data-class element compares by value and any other class by
+// identity.
 template<typename T, typename U>
-bool removeElement(const List<std::shared_ptr<T>>& c, const U& value) {
+bool removeElement(const List<T>& c, const U& value) {
     for (auto it = c.begin(); it != c.end(); ++it) {
         if (eq(*it, value)) {
             c.erase(it);

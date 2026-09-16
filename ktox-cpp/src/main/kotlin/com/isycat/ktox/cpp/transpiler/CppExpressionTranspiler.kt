@@ -1770,15 +1770,16 @@ class CppExpressionTranspiler(
             }
 
             "remove" -> {
+                // A Map removes the entry under the KEY and answers the value it held, or null. The erase below is
+                // the LIST shape — the elements equal to the argument — and a map holds pairs, so comparing one with
+                // a key does not even compile.
+                if (receiverExpr?.resolvesToMapType() == true) return "ktox::removeKey($receiver, $args)"
                 // A Set removes the element equal to the argument, and answers whether it held one.
                 if (receiverExpr?.resolvesToSetType() == true) return "$receiver.remove($args)"
-                // A REFERENCE element removes by Kotlin equality (first occurrence) — std::remove's
-                // shared_ptr == would silently match identity only.
-                if (exprIsPointerish(regularArgs.firstOrNull()?.getArgumentExpression())) {
-                    "ktox::removeElement($receiver, $args)"
-                } else {
-                    "$receiver.erase(std::remove($receiver.begin(), $receiver.end(), $args), $receiver.end())"
-                }
+                // A List removes the FIRST element equal to the argument and answers whether it was there.
+                // `erase(std::remove(…), end())` removed EVERY equal element, answered an iterator rather than a
+                // Boolean, and compared references by address.
+                "ktox::removeElement($receiver, $args)"
             }
 
             "removeAt" -> {
