@@ -89,7 +89,7 @@ class TranspilerCppSequenceTest {
             cpp,
             """
             ktox::List<int32_t> test(ktox::List<int32_t> t) {
-                return ktox::toList(ktox::filter(ktox::asSequence(t), [&](auto& it) {
+                return ktox::toList(ktox::filter(ktox::asSequence(t), [&](auto&& it) {
                 return it > 2;
             }));
             }
@@ -109,7 +109,7 @@ class TranspilerCppSequenceTest {
             cpp,
             """
             ktox::List<int32_t> test(ktox::List<int32_t> t) {
-                return ktox::toList(ktox::map(ktox::asSequence(t), [&](auto& it) {
+                return ktox::toList(ktox::map(ktox::asSequence(t), [&](auto&& it) {
                 return it * 2;
             }));
             }
@@ -129,9 +129,9 @@ class TranspilerCppSequenceTest {
             cpp,
             """
             ktox::List<int32_t> test(ktox::List<int32_t> t) {
-                return ktox::toList(ktox::map(ktox::filter(ktox::asSequence(t), [&](auto& it) {
+                return ktox::toList(ktox::map(ktox::filter(ktox::asSequence(t), [&](auto&& it) {
                 return it % 2 == 0;
-            }), [&](auto& it) {
+            }), [&](auto&& it) {
                 return it * 10;
             }));
             }
@@ -169,7 +169,7 @@ class TranspilerCppSequenceTest {
             cpp,
             """
             bool test(ktox::List<int32_t> t) {
-                return ktox::any(ktox::asSequence(t), [&](auto& it) {
+                return ktox::any(ktox::asSequence(t), [&](auto&& it) {
                 return it > 0;
             });
             }

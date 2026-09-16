@@ -215,7 +215,7 @@ class TranspilerAdvancedFeaturesTest {
             cpp,
             """
             ktox::List<int32_t> test(ktox::List<int32_t> items) {
-                return ktox::map(items, [&](auto& it) {
+                return ktox::map(items, [&](auto&& it) {
                 return it * 3;
             });
             }

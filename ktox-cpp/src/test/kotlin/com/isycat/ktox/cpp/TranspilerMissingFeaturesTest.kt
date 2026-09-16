@@ -111,7 +111,7 @@ class TranspilerMissingFeaturesTest {
             cpp,
             """
             std::optional<int32_t> smallOnly(int32_t n) {
-                return ktox::takeUnless(n, [&](auto& it) {
+                return ktox::takeUnless(n, [&](auto&& it) {
                 return it > 100;
             });
             }

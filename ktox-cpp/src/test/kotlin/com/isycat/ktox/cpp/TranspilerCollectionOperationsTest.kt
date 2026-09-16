@@ -11,12 +11,12 @@ import kotlin.test.assertContains
  * Tests for C++ transpilation of Kotlin collection operations.
  *
  * Kotlin → C++ mappings tested here:
- *   `forEach { }` → `ktox::forEach(c, [&](auto& it) { ... })`
- *   `map { }`     → `ktox::map(c, [&](auto& it) { return ...; })`
- *   `filter { }`  → `ktox::filter(c, [&](auto& it) { return ...; })`
- *   `any { }`     → `ktox::any(c, [&](auto& it) { return ...; })`
- *   `all { }`     → `ktox::all(c, [&](auto& it) { return ...; })`
- *   `none { }`    → `ktox::none(c, [&](auto& it) { return ...; })`
+ *   `forEach { }` → `ktox::forEach(c, [&](auto&& it) { ... })`
+ *   `map { }`     → `ktox::map(c, [&](auto&& it) { return ...; })`
+ *   `filter { }`  → `ktox::filter(c, [&](auto&& it) { return ...; })`
+ *   `any { }`     → `ktox::any(c, [&](auto&& it) { return ...; })`
+ *   `all { }`     → `ktox::all(c, [&](auto&& it) { return ...; })`
+ *   `none { }`    → `ktox::none(c, [&](auto&& it) { return ...; })`
  *   `.first()`    → `.front()`
  *   `.last()`     → `.back()`
  *   `.isEmpty()`  → `.empty()`
@@ -64,7 +64,7 @@ class TranspilerCollectionOperationsTest {
             cpp,
             """
             auto printAll(ktox::List<int32_t> items) {
-                ktox::forEach(items, [&](auto& it) {
+                ktox::forEach(items, [&](auto&& it) {
                 println(it);
             });
             """.trimIndent(),
@@ -108,7 +108,7 @@ class TranspilerCollectionOperationsTest {
             cpp,
             """
             ktox::List<int32_t> doubled(ktox::List<int32_t> items) {
-                return ktox::map(items, [&](auto& it) {
+                return ktox::map(items, [&](auto&& it) {
                 return it * 2;
             });
             """.trimIndent(),
@@ -132,7 +132,7 @@ class TranspilerCollectionOperationsTest {
             cpp,
             """
             ktox::List<int32_t> positives(ktox::List<int32_t> items) {
-                return ktox::filter(items, [&](auto& it) {
+                return ktox::filter(items, [&](auto&& it) {
                 return it > 0;
             });
             """.trimIndent(),
@@ -160,7 +160,7 @@ class TranspilerCollectionOperationsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "ktox::mapNotNull(items, [&](auto& it) {")
+        assertContains(cpp, "ktox::mapNotNull(items, [&](auto&& it) {")
     }
 
     // ------------------------------------------------------------------
@@ -180,7 +180,7 @@ class TranspilerCollectionOperationsTest {
             cpp,
             """
             bool hasPositive(ktox::List<int32_t> items) {
-                return ktox::any(items, [&](auto& it) {
+                return ktox::any(items, [&](auto&& it) {
                 return it > 0;
             });
             """.trimIndent(),
@@ -200,7 +200,7 @@ class TranspilerCollectionOperationsTest {
             cpp,
             """
             bool allPositive(ktox::List<int32_t> items) {
-                return ktox::all(items, [&](auto& it) {
+                return ktox::all(items, [&](auto&& it) {
                 return it > 0;
             });
             """.trimIndent(),
@@ -220,7 +220,7 @@ class TranspilerCollectionOperationsTest {
             cpp,
             """
             bool noneNegative(ktox::List<int32_t> items) {
-                return ktox::none(items, [&](auto& it) {
+                return ktox::none(items, [&](auto&& it) {
                 return it < 0;
             });
             """.trimIndent(),

@@ -80,6 +80,15 @@ struct Range {
         return val >= start && (inclusive ? val <= end_val : val < end_val);
     }
 
+    // How many values the range yields — Kotlin's count() over it, and what the container helpers reserve by. A
+    // range whose end is before its start yields none, as Kotlin's does.
+    std::size_t size() const {
+        const T last = inclusive ? end_val : static_cast<T>(end_val - 1);
+        return last < start ? 0 : static_cast<std::size_t>(last - start) + 1;
+    }
+
+    bool empty() const { return size() == 0; }
+
     struct Iterator {
         T current;
         T end_val;

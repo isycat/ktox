@@ -70,7 +70,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             ktox::List<int32_t> test(ktox::List<ktox::List<int32_t>> nested) {
-                return ktox::flatMap(nested, [&](auto& it) {
+                return ktox::flatMap(nested, [&](auto&& it) {
                 return it;
             });
             """.trimIndent(),
@@ -157,7 +157,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             ktox::List<int32_t> small(ktox::List<int32_t> items) {
-                return ktox::take_while(items, [&](auto& it) {
+                return ktox::take_while(items, [&](auto&& it) {
                 return it < 5;
             });
             """.trimIndent(),
@@ -177,7 +177,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             ktox::List<int32_t> skipSmall(ktox::List<int32_t> items) {
-                return ktox::drop_while(items, [&](auto& it) {
+                return ktox::drop_while(items, [&](auto&& it) {
                 return it < 5;
             });
             """.trimIndent(),
@@ -243,7 +243,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             int32_t totalLength(ktox::List<std::string> words) {
-                return ktox::sumOf(words, [&](auto& it) {
+                return ktox::sumOf(words, [&](auto&& it) {
                 return it.size();
             });
             """.trimIndent(),
@@ -375,7 +375,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-                const auto grouped = ktox::groupBy(items, [&](auto& it) {
+                const auto grouped = ktox::groupBy(items, [&](auto&& it) {
                 return it % 2;
             });
             """.trimIndent(),
@@ -394,7 +394,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-                const auto map = ktox::associateBy(words, [&](auto& it) {
+                const auto map = ktox::associateBy(words, [&](auto&& it) {
             """.trimIndent(),
         )
     }
@@ -416,7 +416,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             ktox::List<std::string> sortByLength(ktox::List<std::string> words) {
-                return ktox::sortedBy(words, [&](auto& it) {
+                return ktox::sortedBy(words, [&](auto&& it) {
                 return it.size();
             });
             """.trimIndent(),
@@ -437,7 +437,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             ktox::List<std::string> sortByLengthDesc(ktox::List<std::string> words) {
-                return ktox::sortedByDescending(words, [&](auto& it) {
+                return ktox::sortedByDescending(words, [&](auto&& it) {
                 return it.size();
             });
             """.trimIndent(),
@@ -461,7 +461,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             std::optional<std::string> shortest(ktox::List<std::string> words) {
-                return ktox::minByOrNull(words, [&](auto& it) {
+                return ktox::minByOrNull(words, [&](auto&& it) {
                 return it.size();
             });
             """.trimIndent(),
@@ -481,7 +481,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             std::optional<std::string> longest(ktox::List<std::string> words) {
-                return ktox::maxByOrNull(words, [&](auto& it) {
+                return ktox::maxByOrNull(words, [&](auto&& it) {
                 return it.size();
             });
             """.trimIndent(),
@@ -628,7 +628,7 @@ class TranspilerAdvancedCollectionsTest {
     @Test
     fun `indexOfFirst maps to ktox-indexOfFirst with implicit return`() {
         val cpp = transpileSource("fun test(xs: List<Int>): Int = xs.indexOfFirst { it > 2 }")
-        assertContains(cpp, "ktox::indexOfFirst(xs, [&](auto& it) {")
+        assertContains(cpp, "ktox::indexOfFirst(xs, [&](auto&& it) {")
         // A bare member call also loses the lambda's implicit return, so the predicate is void.
         assertContains(cpp, "return it > 2;")
         assertFalse(cpp.contains("xs.indexOfFirst("), "must not emit a bare member call:\n$cpp")
@@ -637,7 +637,7 @@ class TranspilerAdvancedCollectionsTest {
     @Test
     fun `indexOfLast maps to ktox-indexOfLast`() {
         val cpp = transpileSource("fun test(xs: List<Int>): Int = xs.indexOfLast { it > 2 }")
-        assertContains(cpp, "ktox::indexOfLast(xs, [&](auto& it) {")
+        assertContains(cpp, "ktox::indexOfLast(xs, [&](auto&& it) {")
         assertFalse(cpp.contains("xs.indexOfLast("), "must not emit a bare member call:\n$cpp")
     }
 

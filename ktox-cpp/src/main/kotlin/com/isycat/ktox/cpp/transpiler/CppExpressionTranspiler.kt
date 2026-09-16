@@ -1478,7 +1478,7 @@ class CppExpressionTranspiler(
                     }
 
                     lambdaBody?.text?.contains(Regex("\\bit\\b")) == true -> {
-                        "auto& it"
+                        "auto&& it"
                     }
 
                     lambdaBody?.text?.contains(Regex("\\bself\\b")) == true -> {
@@ -1545,12 +1545,12 @@ class CppExpressionTranspiler(
         return when (funcName) {
             // ---- Scope functions ----
             "let" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::let($receiver, $lambda)"
             }
 
             "also" -> {
-                val lambda = lambdaStr("auto& it")
+                val lambda = lambdaStr("auto&& it")
                 "ktox::also($receiver, $lambda)"
             }
 
@@ -1570,28 +1570,28 @@ class CppExpressionTranspiler(
             }
 
             "takeIf" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::takeIf($receiver, $lambda)"
             }
 
             "takeUnless" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::takeUnless($receiver, $lambda)"
             }
 
             // ---- Collection operations ----
             "forEach" -> {
-                val lambda = lambdaStr("auto& it")
+                val lambda = lambdaStr("auto&& it")
                 "ktox::forEach($receiver, $lambda)"
             }
 
             "map" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::map($receiver, $lambda)"
             }
 
             "filter" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::filter($receiver, $lambda)"
             }
 
@@ -1600,22 +1600,22 @@ class CppExpressionTranspiler(
             }
 
             "mapNotNull" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::mapNotNull($receiver, $lambda)"
             }
 
             "any" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::any($receiver, $lambda)"
             }
 
             "all" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::all($receiver, $lambda)"
             }
 
             "none" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::none($receiver, $lambda)"
             }
 
@@ -1640,12 +1640,12 @@ class CppExpressionTranspiler(
             }
 
             "sortedBy" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::sortedBy($receiver, $lambda)"
             }
 
             "sortedByDescending" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::sortedByDescending($receiver, $lambda)"
             }
 
@@ -1656,7 +1656,7 @@ class CppExpressionTranspiler(
 
             "count" -> {
                 if (trailingLambda != null) {
-                    val lambda = lambdaStr("auto& it")
+                    val lambda = lambdaStr("auto&& it")
                     "std::count_if($receiver.begin(), $receiver.end(), $lambda)"
                 } else {
                     "$receiver.size()"
@@ -1673,7 +1673,7 @@ class CppExpressionTranspiler(
 
             "first" -> {
                 if (trailingLambda != null) {
-                    val lambda = lambdaStr("auto& it")
+                    val lambda = lambdaStr("auto&& it")
                     "*std::find_if($receiver.begin(), $receiver.end(), $lambda)"
                 } else {
                     "$receiver.front()"
@@ -1682,7 +1682,7 @@ class CppExpressionTranspiler(
 
             "last" -> {
                 if (trailingLambda != null) {
-                    val lambda = lambdaStr("auto& it")
+                    val lambda = lambdaStr("auto&& it")
                     "*std::find_if($receiver.rbegin(), $receiver.rend(), $lambda)"
                 } else {
                     "$receiver.back()"
@@ -1691,7 +1691,7 @@ class CppExpressionTranspiler(
 
             "firstOrNull" -> {
                 if (trailingLambda != null) {
-                    val lambda = lambdaStr("auto& it")
+                    val lambda = lambdaStr("auto&& it")
                     "([&]() -> std::optional<std::decay_t<decltype($receiver.front())>> { auto __it = std::find_if($receiver.begin(), $receiver.end(), $lambda); return __it != $receiver.end() ? std::optional{*__it} : std::nullopt; })()"
                 } else {
                     "$receiver.empty() ? std::nullopt : std::optional{$receiver.front()}"
@@ -1702,13 +1702,13 @@ class CppExpressionTranspiler(
                 if (trailingLambda == null) {
                     "$receiver.empty() ? std::nullopt : std::optional{$receiver.back()}"
                 } else {
-                    val lambda = lambdaStr("auto& it", implicitReturn = true)
+                    val lambda = lambdaStr("auto&& it", implicitReturn = true)
                     "([&]() -> std::optional<std::decay_t<decltype($receiver.back())>> { auto __it = std::find_if($receiver.rbegin(), $receiver.rend(), $lambda); return __it != $receiver.rend() ? std::optional{*__it} : std::nullopt; })()"
                 }
             }
 
             "sumOf" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::sumOf($receiver, $lambda)"
             }
 
@@ -1804,7 +1804,7 @@ class CppExpressionTranspiler(
 
             // ---- Collection operations with lambdas ----
             "flatMap" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::flatMap($receiver, $lambda)"
             }
 
@@ -1821,12 +1821,12 @@ class CppExpressionTranspiler(
             }
 
             "takeWhile" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::take_while($receiver, $lambda)"
             }
 
             "dropWhile" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::drop_while($receiver, $lambda)"
             }
 
@@ -1836,12 +1836,12 @@ class CppExpressionTranspiler(
 
             "fold" -> {
                 val seed = args
-                val lambda = lambdaStr("auto acc, auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto acc, auto&& it", implicitReturn = true)
                 "ktox::fold($receiver, $seed, $lambda)"
             }
 
             "reduce" -> {
-                val lambda = lambdaStr("auto acc, auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto acc, auto&& it", implicitReturn = true)
                 "ktox::reduce($receiver, $lambda)"
             }
 
@@ -1854,27 +1854,27 @@ class CppExpressionTranspiler(
             }
 
             "forEachIndexed" -> {
-                val lambda = lambdaStr("int32_t index, auto& it")
+                val lambda = lambdaStr("int32_t index, auto&& it")
                 "ktox::forEachIndexed($receiver, $lambda)"
             }
 
             "mapIndexed" -> {
-                val lambda = lambdaStr("int32_t index, auto& it", implicitReturn = true)
+                val lambda = lambdaStr("int32_t index, auto&& it", implicitReturn = true)
                 "ktox::mapIndexed($receiver, $lambda)"
             }
 
             "filterIndexed" -> {
-                val lambda = lambdaStr("int32_t index, auto& it", implicitReturn = true)
+                val lambda = lambdaStr("int32_t index, auto&& it", implicitReturn = true)
                 "ktox::filterIndexed($receiver, $lambda)"
             }
 
             "indexOfFirst" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::indexOfFirst($receiver, $lambda)"
             }
 
             "indexOfLast" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::indexOfLast($receiver, $lambda)"
             }
 
@@ -1883,22 +1883,22 @@ class CppExpressionTranspiler(
             }
 
             "groupBy" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::groupBy($receiver, $lambda)"
             }
 
             "associateBy" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::associateBy($receiver, $lambda)"
             }
 
             "minByOrNull" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::minByOrNull($receiver, $lambda)"
             }
 
             "maxByOrNull" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::maxByOrNull($receiver, $lambda)"
             }
 
@@ -1921,22 +1921,22 @@ class CppExpressionTranspiler(
             }
 
             "mapValues" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::mapValues($receiver, $lambda)"
             }
 
             "mapKeys" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::mapKeys($receiver, $lambda)"
             }
 
             "filterKeys" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::filterKeys($receiver, $lambda)"
             }
 
             "filterValues" -> {
-                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::filterValues($receiver, $lambda)"
             }
 
@@ -2182,18 +2182,18 @@ class CppExpressionTranspiler(
                 // Delegate to transpileDotCall so that stdlib mappings (e.g. uppercase →
                 // ktox::to_upper, let → ktox::let) are applied to the `__it` temp variable.
                 val innerResult = transpileDotCall("__it", funcName, selector, context, sep = innerSep)
-                "ktox::safe_call($receiver, [&](auto& __it) { return $innerResult; })"
+                "ktox::safe_call($receiver, [&](auto&& __it) { return $innerResult; })"
             }
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
                 val innerResult =
                     transpileDotProperty("__it", propName, innerSep, stdlibEligible = e.isStdlibEligibleMember())
-                "ktox::safe_get($receiver, [&](auto& __it) { return $innerResult; })"
+                "ktox::safe_get($receiver, [&](auto&& __it) { return $innerResult; })"
             }
 
             else -> {
-                "ktox::safe_get($receiver, [&](auto& __it) { return __it$innerSep${selector?.text ?: ""}; })"
+                "ktox::safe_get($receiver, [&](auto&& __it) { return __it$innerSep${selector?.text ?: ""}; })"
             }
         }
     }
@@ -2216,7 +2216,7 @@ class CppExpressionTranspiler(
         // such member, so the member form does not compile.
         if (access.isFreeFunction) {
             return if (qualified is KtSafeQualifiedExpression) {
-                "ktox::safe_get($receiver, [&](auto& __it) { return ${access.name}(__it); })"
+                "ktox::safe_get($receiver, [&](auto&& __it) { return ${access.name}(__it); })"
             } else {
                 "${access.name}($receiver)"
             }
@@ -2228,7 +2228,7 @@ class CppExpressionTranspiler(
             }
         return if (qualified is KtSafeQualifiedExpression) {
             val innerSep = if (exprIsPointerish(receiverExpr)) "->" else "."
-            "ktox::safe_get($receiver, [&](auto& __it) { return __it${innerSep}${access.name}(); })"
+            "ktox::safe_get($receiver, [&](auto&& __it) { return __it${innerSep}${access.name}(); })"
         } else {
             "$receiver${sep}${access.name}()"
         }
@@ -2562,7 +2562,7 @@ class CppExpressionTranspiler(
             }
         return if (qualified is KtSafeQualifiedExpression) {
             val innerSep = if (exprIsPointerish(receiverExpr)) "->" else "."
-            "ktox::safe_get($receiver, [&](auto& __it) { return __it$innerSep$name; })"
+            "ktox::safe_get($receiver, [&](auto&& __it) { return __it$innerSep$name; })"
         } else {
             "$receiver$sep$name"
         }

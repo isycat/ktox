@@ -254,7 +254,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-                return ktox::mapValues(m, [&](auto& it) {
+                return ktox::mapValues(m, [&](auto&& it) {
                 return it * 2;
             });
             """.trimIndent(),
@@ -273,7 +273,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-                return ktox::filterKeys(m, [&](auto& it) {
+                return ktox::filterKeys(m, [&](auto&& it) {
                 return ktox::starts_with(it, "a");
             });
             """.trimIndent(),
@@ -292,7 +292,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-                return ktox::filterValues(m, [&](auto& it) {
+                return ktox::filterValues(m, [&](auto&& it) {
                 return it > 0;
             });
             """.trimIndent(),

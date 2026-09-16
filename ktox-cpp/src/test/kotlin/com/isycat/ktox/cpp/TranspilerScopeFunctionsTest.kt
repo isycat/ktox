@@ -9,11 +9,11 @@ import kotlin.test.assertContains
 
 /**
  * Tests for C++ transpilation of Kotlin scope functions:
- *   - `let` → `ktox::let(receiver, [&](auto& it) { return ...; })`
- *   - `also` → `ktox::also(receiver, [&](auto& it) { ...; })`
+ *   - `let` → `ktox::let(receiver, [&](auto&& it) { return ...; })`
+ *   - `also` → `ktox::also(receiver, [&](auto&& it) { ...; })`
  *   - `apply` → `ktox::apply(receiver, [&](auto& self) { ...; })`
  *   - `run` → `ktox::run([&]() { return ...; })`
- *   - `takeIf` → `ktox::takeIf(receiver, [&](auto& it) { return ...; })`
+ *   - `takeIf` → `ktox::takeIf(receiver, [&](auto&& it) { return ...; })`
  *   - `repeat` → `ktox::repeat(n, [&](int32_t __i) { ...; })`
  */
 class TranspilerScopeFunctionsTest {
@@ -54,7 +54,7 @@ class TranspilerScopeFunctionsTest {
             cpp,
             """
             int32_t test(std::string s) {
-                return ktox::let(s, [&](auto& it) {
+                return ktox::let(s, [&](auto&& it) {
                 return it.size();
             });
             """.trimIndent(),
@@ -98,7 +98,7 @@ class TranspilerScopeFunctionsTest {
             cpp,
             """
             int32_t test(int32_t n) {
-                return ktox::also(n, [&](auto& it) {
+                return ktox::also(n, [&](auto&& it) {
                 println(it);
             });
             """.trimIndent(),
@@ -174,7 +174,7 @@ class TranspilerScopeFunctionsTest {
             cpp,
             """
             auto test(int32_t n) {
-                const auto result = ktox::takeIf(n, [&](auto& it) {
+                const auto result = ktox::takeIf(n, [&](auto&& it) {
                 return it > 0;
             });
             """.trimIndent(),
