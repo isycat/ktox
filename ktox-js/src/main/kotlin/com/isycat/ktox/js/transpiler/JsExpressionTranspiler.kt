@@ -2385,16 +2385,24 @@ class JsExpressionTranspiler(
                     if (member.endsWith("OrNull")) {
                         "null"
                     } else {
-                        "(() => { throw new Error(\"ktox: '\" + __c + \"' is not a digit\"); })()"
+                        // Kotlin's is an IllegalArgumentException, which a clause naming it has to take.
+                        val bad =
+                            ktoxExceptionValue("IllegalArgumentException", "\"ktox: '\" + __c + \"' is not a digit\"")
+                        "(() => { throw $bad; })()"
                     }
                 "((__c, __r) => { const __d = parseInt(__c, __r); " +
                     "return Number.isNaN(__d) ? $onBad : __d; })($receiver, ${args.ifEmpty { "10" }})"
             }
             // Int.digitToChar answers the digit VALUE's character, which is not `String(n)` above 9.
-            "digitToChar" ->
-                "((__n, __r) => { if (__n < 0 || __n >= __r) " +
-                    "throw new Error(\"ktox: \" + __n + \" is not a digit in radix \" + __r); " +
+            "digitToChar" -> {
+                val bad =
+                    ktoxExceptionValue(
+                        "IllegalArgumentException",
+                        "\"ktox: \" + __n + \" is not a digit in radix \" + __r",
+                    )
+                "((__n, __r) => { if (__n < 0 || __n >= __r) throw $bad; " +
                     "return __n.toString(__r).toUpperCase(); })($receiver, ${args.ifEmpty { "10" }})"
+            }
             "toChar" -> receiver
             // An INTEGRAL receiver, told apart by core: `97.toChar()` builds the character, and
             // emitting the receiver alone answered the number 97. The source spelling `97.toChar()`
@@ -3795,8 +3803,13 @@ class JsExpressionTranspiler(
                 if (receiverIsSequence) {
                     "$receiver.chunked($size, $transform)"
                 } else {
-                    "((__a, __n, __f) => { if (__n <= 0) throw new Error(\"size \" + __n + " +
-                        "\" must be greater than zero.\"); const __r = []; " +
+                    // Kotlin's `require(size > 0)`: an IllegalArgumentException a clause can take.
+                    val badSize =
+                        ktoxExceptionValue(
+                            "IllegalArgumentException",
+                            "\"size \" + __n + \" must be greater than zero.\"",
+                        )
+                    "((__a, __n, __f) => { if (__n <= 0) throw $badSize; const __r = []; " +
                         "for (let __i = 0; __i < __a.length; __i += __n) { const __c = __a.slice(__i, __i + __n); " +
                         "__r.push(__f ? __f(__c) : __c); } return __r; })($listReceiver, $size, $transform)"
                 }
@@ -3823,8 +3836,13 @@ class JsExpressionTranspiler(
                 if (receiverIsSequence) {
                     "$receiver.windowed($size, $step, $partial, $transform)"
                 } else {
-                    "((__a, __n, __st, __p, __f) => { if (__n <= 0 || __st <= 0) throw new Error(\"size \" + __n + " +
-                        "\" and step \" + __st + \" must be greater than zero.\"); const __r = []; " +
+                    // Kotlin's `require(size > 0 && step > 0)`: an IllegalArgumentException a clause can take.
+                    val badSize =
+                        ktoxExceptionValue(
+                            "IllegalArgumentException",
+                            "\"size \" + __n + \" and step \" + __st + \" must be greater than zero.\"",
+                        )
+                    "((__a, __n, __st, __p, __f) => { if (__n <= 0 || __st <= 0) throw $badSize; const __r = []; " +
                         "for (let __i = 0; __i < __a.length; __i += __st) { const __w = __a.slice(__i, __i + __n); " +
                         "if (__w.length === __n || __p) __r.push(__f ? __f(__w) : __w); } return __r; })" +
                         "($listReceiver, $size, $step, $partial, $transform)"
@@ -3938,9 +3956,15 @@ class JsExpressionTranspiler(
             // keeps the helper's message so the failure stays recognizable.
             "getValue" -> {
                 keyComparer(receiverExpr)?.let { eq ->
+                    // NoSuchElementException, as Kotlin's getValue throws — the same type ktox_getValue
+                    // carries for the plain-key form, so both spellings are caught by one clause.
+                    val missing =
+                        ktoxExceptionValue(
+                            "NoSuchElementException",
+                            "\"Key \" + __k + \" is missing in the map.\"",
+                        )
                     return "((__m, __k) => { const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
-                        "if (__e === undefined) throw new Error(\"ktox_getValue: key '\" + __k + " +
-                        "\"' is missing from the map\"); return __e[1]; })($receiver, $args)"
+                        "if (__e === undefined) throw $missing; return __e[1]; })($receiver, $args)"
                 }
                 "ktox_getValue($receiver, $args)"
             }
@@ -4460,7 +4484,13 @@ class JsExpressionTranspiler(
                     if (funcName.endsWith("OrNull")) {
                         "null"
                     } else {
-                        "(() => { throw new Error(\"ktox: '\" + __v + \"' is not a Boolean\"); })()"
+                        // Kotlin's toBooleanStrict throws IllegalArgumentException on anything else.
+                        val bad =
+                            ktoxExceptionValue(
+                                "IllegalArgumentException",
+                                "\"ktox: '\" + __v + \"' is not a Boolean\"",
+                            )
+                        "(() => { throw $bad; })()"
                     }
                 "((__v) => __v === \"true\" ? true : (__v === \"false\" ? false : $onBad))($receiver)"
             }
@@ -4571,8 +4601,11 @@ class JsExpressionTranspiler(
                         else -> "2147483647"
                     }
                 val floor = if (funcName == "toLong") "(-Number.MAX_SAFE_INTEGER - 1)" else "(-$bound - 1)"
+                // Kotlin throws NumberFormatException here, with exactly this message.
+                val badNumber =
+                    ktoxExceptionValue("NumberFormatException", "\"For input string: \\\"\" + __v + \"\\\"\"")
                 "((__v) => { const __p = ${radixParser(bound, floor)}(__v, $radix); " +
-                    "if (__p === null) throw new Error(\"For input string: \\\"\" + __v + \"\\\"\"); " +
+                    "if (__p === null) throw $badNumber; " +
                     "return __p; })($receiver)"
             }
 

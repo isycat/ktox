@@ -90,6 +90,78 @@ class JsStdlibThrowTypeTest {
         )
     }
 
+    @Test
+    fun `the parsing, size and lookup throws carry the types Kotlin throws`() {
+        // NumberFormatException is a SUBTYPE of IllegalArgumentException, so this chain names it FIRST. With the
+        // other order both halves would agree on "IllegalArgumentException" for `"abc".toInt()` and the test would
+        // prove nothing about the specific type.
+        data class K(
+            val v: Int,
+        )
+
+        val kotlin = buildString {
+            append(parseFace { 'x'.digitToInt() })
+            append("/")
+            append(parseFace { 99.digitToChar() })
+            append("/")
+            append(parseFace { listOf(1, 2).chunked(0) })
+            append("/")
+            append(parseFace { listOf(1, 2).windowed(0) })
+            append("/")
+            append(parseFace { mapOf(K(1) to "a").getValue(K(2)) })
+            append("/")
+            append(parseFace { "nope".toBooleanStrict() })
+            append("/")
+            append(parseFace { "abc".toInt() })
+        }
+        assertProbe(
+            """
+            data class K(
+                val v: Int,
+            )
+
+            fun parseFace(block: () -> Unit): String =
+                try {
+                    block()
+                    "no throw"
+                } catch (e: NumberFormatException) {
+                    "NumberFormatException"
+                } catch (e: NoSuchElementException) {
+                    "NoSuchElementException"
+                } catch (e: IllegalArgumentException) {
+                    "IllegalArgumentException"
+                } catch (e: Exception) {
+                    "Exception"
+                }
+
+            fun probe(): String =
+                parseFace { 'x'.digitToInt() } + "/" +
+                    parseFace { 99.digitToChar() } + "/" +
+                    parseFace { listOf(1, 2).chunked(0) } + "/" +
+                    parseFace { listOf(1, 2).windowed(0) } + "/" +
+                    parseFace { mapOf(K(1) to "a").getValue(K(2)) } + "/" +
+                    parseFace { "nope".toBooleanStrict() } + "/" +
+                    parseFace { "abc".toInt() }
+            """,
+            kotlin,
+        )
+    }
+
+    /** The probe's `parseFace` chain, answered by this JVM's Kotlin — NumberFormatException before its supertype. */
+    private fun parseFace(block: () -> Unit): String =
+        try {
+            block()
+            "no throw"
+        } catch (e: NumberFormatException) {
+            "NumberFormatException"
+        } catch (e: NoSuchElementException) {
+            "NoSuchElementException"
+        } catch (e: IllegalArgumentException) {
+            "IllegalArgumentException"
+        } catch (e: Exception) {
+            "Exception"
+        }
+
     /** The same faces the probe's `face` reports, answered by this JVM's Kotlin. */
     private fun face(block: () -> Unit): String =
         try {
