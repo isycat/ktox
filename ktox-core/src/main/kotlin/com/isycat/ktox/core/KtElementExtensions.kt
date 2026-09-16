@@ -62,16 +62,27 @@ import org.jetbrains.kotlin.psi.KtWhenExpression
  */
 
 /**
- * True for Kotlin expressions that are control-flow *jumps* — `return`, `throw`, `break`, `continue`.
- * These have type `Nothing` and are legal as expressions in Kotlin, but in every target language they
- * are statements, never values, so they cannot be embedded inside another expression (e.g. as the
- * argument of a runtime helper).
+ * True for Kotlin expressions that NEVER COMPLETE — the control-flow jumps `return`, `throw`, `break` and
+ * `continue`, and any expression the frontend typed `Nothing`.
+ *
+ * These are legal as expressions in Kotlin, but in every target language they are statements, never values, so they
+ * cannot be embedded inside another expression (e.g. as the argument of a runtime helper, or as the right side of an
+ * elvis the emitters render with a value-taking helper).
+ *
+ * The four jump SHAPES are not the whole set: `x ?: error("m")` never completes either, and calling a
+ * `Nothing`-returning function is how a Kotlin program most often says so. Reading only the PSI shapes left such a
+ * call to the expression form — `value_or(throw …)` in C++, where a throw-expression is `void` and ill-formed as an
+ * argument, and which would evaluate the failure branch unconditionally besides.
+ *
+ * The type query fails CLOSED: without analysis it answers false, so this recognises at least the four shapes it
+ * always did and never fewer.
  */
 fun KtExpression.isJumpExpression(): Boolean =
     this is KtReturnExpression ||
         this is KtThrowExpression ||
         this is KtBreakExpression ||
-        this is KtContinueExpression
+        this is KtContinueExpression ||
+        KtoxAnalysis.isNothing(this)
 
 /**
  * The EXTENSION RECEIVER TYPE FQN this bound `recv::member` reference resolved to, or null when the
