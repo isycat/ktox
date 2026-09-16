@@ -184,7 +184,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             """
             class Box : public ktox::KtObject {
             public:
-                std::string label;
+                std::string label = "";
 
                 void setLabel(std::string value) {
                     __label_field = ktox::trim(value);

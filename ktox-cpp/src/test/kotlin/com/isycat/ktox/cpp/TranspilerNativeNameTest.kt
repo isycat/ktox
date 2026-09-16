@@ -79,7 +79,7 @@ class TranspilerNativeNameTest {
 
             class PoTayToeHaver {
             public:
-                std::string poTayToe;
+                std::string poTayToe = "potato";
             """.trimIndent()
         )
 
@@ -502,7 +502,7 @@ class TranspilerNativeNameTest {
             """
             class Entity : public ktox::KtObject {
             public:
-                int32_t health;
+                int32_t health = 100;
 
                 auto useHealth() {
                     this->SetHealth(200);

@@ -446,7 +446,7 @@ class TranspilerClassTest {
             """
             class Foo : public ktox::KtObject {
             public:
-                std::string plainProp;
+                std::string plainProp = "hello";
 
                 auto test() {
                     const auto p = plainProp;

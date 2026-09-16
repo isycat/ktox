@@ -518,7 +518,7 @@ class TranspilerAdvancedFeaturesTest {
             """
             class Accumulator : public ktox::KtObject {
             public:
-                int32_t total;
+                int32_t total = 0;
 
                 Accumulator() {
                     this->total = 100;

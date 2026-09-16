@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
+import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.cpp.transpiler.CppTypeModel.Companion.isReference
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
@@ -133,7 +134,16 @@ object CppClassTranspiler : KtClassTranspiler {
             for (decl in body.declarations) {
                 if (decl is KtProperty) {
                     val pName = resolveNativeName(decl, decl.name ?: "") ?: decl.name ?: continue
-                    val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    // A property whose type Kotlin INFERS is a field all the same, and C++ allows `auto` for a
+                    // variable but not for a non-static data member: `val items = mutableListOf<Int>()` emitted
+                    // `auto items;` and failed the compile before anything read it. The frontend types every
+                    // initializer, so the field takes the C++ type that type maps to — the same mapping a property
+                    // that spells its type gets — and keeps `auto` only where analysis can name none.
+                    val pType =
+                        decl.typeReference?.text?.let { fileTranspiler.mapType(it) }
+                            ?: decl.initializer?.let { KtoxAnalysis.expressionTypeText(it) }
+                                ?.let { fileTranspiler.mapType(it) }
+                            ?: "auto"
                     val hasExplicitGetter = decl.getter?.bodyExpression != null
                     val isLazyDelegate = decl.isLazyDelegate()
                     // CORE settled which accessors actually touch the backing field. The regex over
@@ -148,7 +158,13 @@ object CppClassTranspiler : KtClassTranspiler {
                         }
 
                         !hasExplicitGetter -> {
-                            writer.line("$pType $pName;")
+                            // The property's INITIALIZER is the field's, as a default member initializer: it runs
+                            // before the constructor body, so an `init` block still reads the value. Without it the
+                            // field was declared and never given one — `val name = "bag"` answered the empty string
+                            // and `var total = 0` read an indeterminate int.
+                            val initialValue =
+                                decl.initializer?.let { " = ${expr.asExpression(it, context)}" } ?: ""
+                            writer.line("$pType $pName$initialValue;")
                         }
 
                         getterUsesField || setterUsesField -> {

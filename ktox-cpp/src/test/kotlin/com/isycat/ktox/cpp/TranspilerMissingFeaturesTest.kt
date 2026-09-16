@@ -419,7 +419,7 @@ class TranspilerMissingFeaturesTest {
             """
             class Counter : public ktox::KtObject {
             public:
-                int32_t count;
+                int32_t count = 0;
 
                 int32_t operator()() {
                     count++;
