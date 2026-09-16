@@ -4311,12 +4311,20 @@ class JsExpressionTranspiler(
             // comparator built on it sorts by — the SIGN alone is not the contract.
             "equals" -> {
                 val other = call.stdlibArgument("other")?.let { asExpression(it, context) } ?: "null"
+                // Kotlin's `String?.equals(other, ignoreCase)` answers `this === null ? other === null : …`, so a
+                // null operand is an ANSWER, never a failure. Lowercasing both operands first called toLowerCase on
+                // null — a TypeError, which in panorama abandons the rest of the script — for `s.equals(null,
+                // ignoreCase = true)` and for a null receiver alike. `== null` catches undefined too, which is what
+                // a missing map entry reads as.
                 when (val flag = caseFlag(call, context)) {
                     CaseFlag.Off -> "($receiver === $other)"
-                    CaseFlag.On -> "($receiver.toLowerCase() === ${other.lowered()})"
+                    CaseFlag.On ->
+                        "((__a, __b) => __a == null ? __b == null : " +
+                            "__b != null && __a.toLowerCase() === __b.toLowerCase())($receiver, $other)"
                     // A flag held in a value is read when the call runs; a null other is never equal.
                     is CaseFlag.Dynamic ->
-                        "((__a, __b, __c) => __c ? __b != null && __a.toLowerCase() === __b.toLowerCase() : __a === __b)" +
+                        "((__a, __b, __c) => __a == null ? __b == null : " +
+                            "__c ? __b != null && __a.toLowerCase() === __b.toLowerCase() : __a === __b)" +
                             "($receiver, $other, ${flag.js})"
                 }
             }
