@@ -165,7 +165,9 @@ private fun foldFamily(
         when {
             running -> "return [];"
             name.endsWith("OrNull") -> "return null;"
-            else -> "throw new Error(\"Empty collection can't be reduced.\");"
+            // Kotlin's reduce on an empty collection is an UnsupportedOperationException, not a bare Error:
+            // a clause naming it has to take it.
+            else -> "throw ${ktoxExceptionValue("UnsupportedOperationException", "\"Empty collection can't be reduced.\"")};"
         }
     val start =
         if (seed != null) {
@@ -2946,28 +2948,40 @@ class JsExpressionTranspiler(
             // A KtoxSequence has a `length` GETTER but NO index properties, so on a sequence receiver
             // `__a[0]` was undefined and `__a.length > 0` was true — the sequence had to be routed to
             // its own prototype method, which already implements the Kotlin contract.
+            // Both faces throw NoSuchElementException in Kotlin, so a clause naming it takes them. A bare Error
+            // was taken by every clause while they all tested `instanceof Error`, and by no typed one after.
             "first" -> {
+                val noMatch =
+                    ktoxExceptionValue(
+                        "NoSuchElementException",
+                        "\"Collection contains no element matching the predicate.\"",
+                    )
+                val empty = ktoxExceptionValue("NoSuchElementException", "\"List is empty.\"")
                 when {
                     receiverIsSequence -> plainDotCall()
                     trailingLambda != null || hasFuncArg ->
-                        "((__r) => { if (__r === undefined) throw new Error(" +
-                            "\"Collection contains no element matching the predicate.\"); return __r; })" +
+                        "((__r) => { if (__r === undefined) throw $noMatch; return __r; })" +
                             "($listReceiver.find(${funcExpr("it")}))"
                     else ->
-                        "((__a) => { if (__a.length === 0) throw new Error(\"List is empty.\"); return __a[0]; })" +
+                        "((__a) => { if (__a.length === 0) throw $empty; return __a[0]; })" +
                             "($listReceiver)"
                 }
             }
 
             "last" -> {
+                val noMatch =
+                    ktoxExceptionValue(
+                        "NoSuchElementException",
+                        "\"Collection contains no element matching the predicate.\"",
+                    )
+                val empty = ktoxExceptionValue("NoSuchElementException", "\"List is empty.\"")
                 when {
                     receiverIsSequence -> plainDotCall()
                     trailingLambda != null || hasFuncArg ->
-                        "((__r) => { if (__r === undefined) throw new Error(" +
-                            "\"Collection contains no element matching the predicate.\"); return __r; })" +
+                        "((__r) => { if (__r === undefined) throw $noMatch; return __r; })" +
                             "($listReceiver.findLast(${funcExpr("it")}))"
                     else ->
-                        "((__a) => { if (__a.length === 0) throw new Error(\"List is empty.\"); " +
+                        "((__a) => { if (__a.length === 0) throw $empty; " +
                             "return __a[__a.length - 1]; })($listReceiver)"
                 }
             }
@@ -3112,12 +3126,14 @@ class JsExpressionTranspiler(
             // Kotlin THROWS on empty for the non-null forms. Matching that is what stops an empty
             // collection quietly becoming Infinity and travelling somewhere else to fail.
             "minOf" -> {
-                "((__arr, __sel) => { if (__arr.length === 0) throw new Error(\"minOf on an empty collection\"); " +
+                val empty = ktoxExceptionValue("NoSuchElementException", "\"minOf on an empty collection\"")
+                "((__arr, __sel) => { if (__arr.length === 0) throw $empty; " +
                     "return Math.min(...__arr.map(__sel)); })($listReceiver, ${funcExpr("it")})"
             }
 
             "maxOf" -> {
-                "((__arr, __sel) => { if (__arr.length === 0) throw new Error(\"maxOf on an empty collection\"); " +
+                val empty = ktoxExceptionValue("NoSuchElementException", "\"maxOf on an empty collection\"")
+                "((__arr, __sel) => { if (__arr.length === 0) throw $empty; " +
                     "return Math.max(...__arr.map(__sel)); })($listReceiver, ${funcExpr("it")})"
             }
 
@@ -3133,7 +3149,8 @@ class JsExpressionTranspiler(
                     if (funcName.endsWith("OrNull")) {
                         "return null;"
                     } else {
-                        "throw new Error(\"$funcName on an empty collection\");"
+                        // NoSuchElementException, as Kotlin's selector-less min/max throw on empty.
+                        "throw ${ktoxExceptionValue("NoSuchElementException", "\"$funcName on an empty collection\"")};"
                     }
                 "((__a) => { if (__a.length === 0) $empty " +
                     "return __a.reduce((__x, __y) => (__y $keep __x ? __y : __x)); })($listReceiver)"
@@ -3659,27 +3676,49 @@ class JsExpressionTranspiler(
                 if (receiverIsSequence) {
                     plainDotCall()
                 } else {
-                    "((__a, __n) => { if (__n < 0) throw new Error(\"Requested element count \" + __n + " +
-                        "\" is less than zero.\"); return __a.slice(__n); })($listReceiver, $args)"
+                    val negative =
+                        ktoxExceptionValue(
+                            "IllegalArgumentException",
+                            "\"Requested element count \" + __n + \" is less than zero.\"",
+                        )
+                    "((__a, __n) => { if (__n < 0) throw $negative; " +
+                        "return __a.slice(__n); })($listReceiver, $args)"
                 }
             "take" ->
                 if (receiverIsSequence) {
                     plainDotCall()
                 } else {
-                    "((__a, __n) => { if (__n < 0) throw new Error(\"Requested element count \" + __n + " +
-                        "\" is less than zero.\"); return __a.slice(0, __n); })($listReceiver, $args)"
+                    val negative =
+                        ktoxExceptionValue(
+                            "IllegalArgumentException",
+                            "\"Requested element count \" + __n + \" is less than zero.\"",
+                        )
+                    "((__a, __n) => { if (__n < 0) throw $negative; " +
+                        "return __a.slice(0, __n); })($listReceiver, $args)"
                 }
 
             // The tail-anchored twins, absent from every registry and so emitted verbatim onto an
             // array that has no such method. The receiver's LENGTH is read twice, so it is bound once.
-            "takeLast" ->
-                "((__a, __n) => { if (__n < 0) throw new Error(\"Requested element count \" + __n + " +
-                    "\" is less than zero.\"); return __a.slice(Math.max(0, __a.length - __n)); })" +
+            "takeLast" -> {
+                val negative =
+                    ktoxExceptionValue(
+                        "IllegalArgumentException",
+                        "\"Requested element count \" + __n + \" is less than zero.\"",
+                    )
+                "((__a, __n) => { if (__n < 0) throw $negative; " +
+                    "return __a.slice(Math.max(0, __a.length - __n)); })" +
                     "($listReceiver, $args)"
-            "dropLast" ->
-                "((__a, __n) => { if (__n < 0) throw new Error(\"Requested element count \" + __n + " +
-                    "\" is less than zero.\"); return __a.slice(0, Math.max(0, __a.length - __n)); })" +
+            }
+            "dropLast" -> {
+                val negative =
+                    ktoxExceptionValue(
+                        "IllegalArgumentException",
+                        "\"Requested element count \" + __n + \" is less than zero.\"",
+                    )
+                "((__a, __n) => { if (__n < 0) throw $negative; " +
+                    "return __a.slice(0, Math.max(0, __a.length - __n)); })" +
                     "($listReceiver, $args)"
+            }
             "takeLastWhile" ->
                 "((__a, __p) => { let __i = __a.length; while (__i > 0 && __p(__a[__i - 1])) __i--; " +
                     "return __a.slice(__i); })($listReceiver, ${funcExpr("it")})"
@@ -3709,8 +3748,13 @@ class JsExpressionTranspiler(
                     }
                     "$receiver.get($args)"
                 } else {
-                    "((__a, __i) => { if (__i < 0 || __i >= __a.length) throw new Error(\"Index \" + __i + " +
-                        "\" out of bounds for length \" + __a.length); return __a[__i]; })($listReceiver, $args)"
+                    // The bound check IS the difference from getOrNull, so it throws what Kotlin throws:
+                    // IndexOutOfBoundsException, which a clause naming it can take.
+                    "((__a, __i) => { if (__i < 0 || __i >= __a.length) throw " +
+                        ktoxExceptionValue(
+                            "IndexOutOfBoundsException",
+                            "\"Index \" + __i + \" out of bounds for length \" + __a.length",
+                        ) + "; return __a[__i]; })($listReceiver, $args)"
                 }
 
             // Kotlin's array→list and list→array conversions are all the same copy in JS, and `asList`
