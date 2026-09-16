@@ -125,6 +125,30 @@ is not visible, and such a class stored in non-throw contexts is also a value th
 
 - **Backend:** C++ (by design; documented, not scheduled to change).
 
+### An indexed read past the end answers, where Kotlin throws
+
+```kotlin
+val xs = listOf(1)
+val v = xs[5]      // Kotlin: IndexOutOfBoundsException
+```
+
+Kotlin's `xs[i]` IS `xs.get(i)`, and the bound check is exactly what separates it from `getOrNull(i)`. No backend
+performs that check on the BRACKET spelling: js emits `xs[5]` and answers `undefined`, lua emits `xs[(5) + 1]` and
+answers `nil`, and cpp emits `xs[5]` on a `ktox::List`, which is undefined behaviour rather than an answer at all.
+The value then travels — into a field, a string, another call — and fails somewhere with no relation to the read.
+
+The `get(i)` CALL spelling is checked in js (it throws IndexOutOfBoundsException). The two spellings are the same
+Kotlin, so they should not differ.
+
+Each backend reaches its bracket emission by a different route and for different reasons — js after `@NativeName`,
+extension and member `operator get` and map/set routing; lua after its string, 0→1 list and structural-key branches;
+cpp after its reference and map branches — and core has no "plain list index read" classifier for them to share. So
+the fix is a design pass over that hook, not a check bolted onto three emitters, and it changes the hottest path in
+every emitted program.
+
+- **Backends:** all three.
+- **Workaround:** `xs.getOrNull(i)` where the index may be out of range.
+
 ### `subList` answers a copy, where Kotlin gives a write-through view
 
 ```kotlin
