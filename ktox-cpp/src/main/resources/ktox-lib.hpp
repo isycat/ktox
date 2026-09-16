@@ -715,6 +715,48 @@ V getValue(const LinkedMap<K, V>& map, const Key& key) {
     return it->second;
 }
 
+// Kotlin's set algebra: union, intersect and subtract. All three answer a SET — deduped, in the RECEIVER's encounter
+// order — so a concat would answer four elements where Kotlin answers three. LinkedSet::add already drops an element
+// equal (through eq) to one it holds, so the dedupe is the set's own. Named `setUnion` and friends because `union` is
+// a C++ keyword: spelling the emission `union(a, b)` did not even parse.
+template<typename C, typename D>
+auto setUnion(const C& a, const D& b) {
+    LinkedSet<typename C::value_type> result;
+    for (const auto& element : a) result.add(element);
+    for (const auto& element : b) result.add(element);
+    return result;
+}
+
+// The receiver's elements that the other collection also holds, each once.
+template<typename C, typename D>
+auto setIntersect(const C& a, const D& b) {
+    LinkedSet<typename C::value_type> result;
+    for (const auto& element : a) {
+        if (contains(b, element)) result.add(element);
+    }
+    return result;
+}
+
+// The receiver's elements that the other collection does NOT hold, each once.
+template<typename C, typename D>
+auto setSubtract(const C& a, const D& b) {
+    LinkedSet<typename C::value_type> result;
+    for (const auto& element : a) {
+        if (!contains(b, element)) result.add(element);
+    }
+    return result;
+}
+
+// Kotlin's containsAll: every element of the argument is present in the receiver. Equality is Kotlin's, through the
+// eq that `contains` walks with, so a data-class element is found by value rather than by address.
+template<typename C, typename D>
+bool containsAll(const C& container, const D& elements) {
+    for (const auto& element : elements) {
+        if (!contains(container, element)) return false;
+    }
+    return true;
+}
+
 // Kotlin </<=/>/>= on objects dereference: a declared compareTo (its emitted face takes the
 // reference) decides, else the pointee's operator<. There is NO identity fallback — ordering
 // by address is never Kotlin, so a class without compareTo fails the C++ compile loudly here.

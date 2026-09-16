@@ -1,5 +1,6 @@
 package com.isycat.ktox.cpp.transpiler
 
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.TranspilerContext
@@ -197,6 +198,14 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 // Elvis operator: a ?: b → value_or() for std::optional (the C++ representation
                 // of Kotlin nullable types). Non-optional pointer handling is not implemented.
                 "$left.value_or($right)"
+            }
+
+            // `a union b` / `intersect` / `subtract`. The DOT form routes in CppExpressionTranspiler; the INFIX
+            // spelling of the same call fell through to the top-level-infix fallback below as `union(a, b)` — and
+            // `union` is a C++ KEYWORD, so that emission did not even parse. All three answer a deduped SET.
+            in KotlinMetadata.SET_ALGEBRA_FUNCTIONS -> {
+                val helper = "set" + op.replaceFirstChar { it.uppercaseChar() }
+                "ktox::$helper($left, $right)"
             }
 
             else -> {

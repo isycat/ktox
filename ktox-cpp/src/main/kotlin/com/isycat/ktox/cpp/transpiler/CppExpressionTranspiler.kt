@@ -1944,6 +1944,24 @@ class CppExpressionTranspiler(
                 "ktox::getValue($receiver, $args)"
             }
 
+            // Kotlin's set algebra, in its DOT spelling (the infix one is CppBinaryExpressionTranspiler's). All three
+            // answer a deduped SET, so none of them is a concat. `union` is a C++ keyword, hence the helper names.
+            "union" -> {
+                "ktox::setUnion($receiver, $args)"
+            }
+
+            "intersect" -> {
+                "ktox::setIntersect($receiver, $args)"
+            }
+
+            "subtract" -> {
+                "ktox::setSubtract($receiver, $args)"
+            }
+
+            "containsAll" -> {
+                "ktox::containsAll($receiver, $args)"
+            }
+
             "mapValues" -> {
                 val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::mapValues($receiver, $lambda)"
