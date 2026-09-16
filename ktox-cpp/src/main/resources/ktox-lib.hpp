@@ -3,6 +3,7 @@
 
 #include <string>
 #include <vector>
+#include <deque>
 #include <unordered_map>
 #include <unordered_set>
 #include <optional>
@@ -373,27 +374,45 @@ bool neq(const A& a, const B& b) {
 // const List is a constant reference to a list that stays mutable, which is Kotlin's `val`, so the members that
 // change the list are const members, as std::shared_ptr's operator-> is. A new list comes only from a constructor:
 // the empty one, an initializer list, an iterator range, or a std::vector the list takes over.
+//
+// The elements live in a std::vector, except a Boolean list's. std::vector<bool> is the one specialization that does
+// not hold its element type: it packs the elements into bits and answers a PROXY for each, so a read was not a value.
+// `val first = flags[0]` kept a live view of the slot and changed when the slot was written, `toString(flags[0])`
+// printed 1, and `for (f in flags)` did not compile, the proxy being a temporary no reference binds to. std::deque has
+// no such specialization, so a Boolean list reads real bools and hands out a real `bool&`, as every other list does.
 // ---------------------------------------------------------------------------
 template<typename T>
+struct ListStore {
+    using type = std::vector<T>;
+};
+
+template<>
+struct ListStore<bool> {
+    using type = std::deque<bool>;
+};
+
+template<typename T>
 class List {
+    using Store = typename ListStore<T>::type;
+
 public:
     using value_type = T;
     using size_type = std::size_t;
     using difference_type = std::ptrdiff_t;
-    using reference = typename std::vector<T>::reference;
-    using const_reference = typename std::vector<T>::const_reference;
-    using iterator = typename std::vector<T>::iterator;
+    using reference = typename Store::reference;
+    using const_reference = typename Store::const_reference;
+    using iterator = typename Store::iterator;
     using const_iterator = iterator;
-    using reverse_iterator = typename std::vector<T>::reverse_iterator;
+    using reverse_iterator = typename Store::reverse_iterator;
 
-    List() : items_(std::make_shared<std::vector<T>>()) {}
+    List() : items_(std::make_shared<Store>()) {}
 
-    List(std::initializer_list<T> elements) : items_(std::make_shared<std::vector<T>>(elements)) {}
+    List(std::initializer_list<T> elements) : items_(std::make_shared<Store>(elements)) {}
 
     template<std::input_iterator It>
-    List(It first, It last) : items_(std::make_shared<std::vector<T>>(first, last)) {}
+    List(It first, It last) : items_(std::make_shared<Store>(first, last)) {}
 
-    List(std::vector<T> items) : items_(std::make_shared<std::vector<T>>(std::move(items))) {}
+    List(std::vector<T> items) : items_(adopt(std::move(items))) {}
 
     List(const List&) = default;
     List(List&& other) noexcept : items_(other.items_) {}
@@ -427,7 +446,10 @@ public:
     template<typename... Args>
     reference emplace_back(Args&&... args) const { return items_->emplace_back(std::forward<Args>(args)...); }
 
-    void reserve(size_type capacity) const { items_->reserve(capacity); }
+    // A deque reserves nothing: its storage grows in blocks and never moves an element.
+    void reserve(size_type capacity) const {
+        if constexpr (requires(Store& s) { s.reserve(capacity); }) items_->reserve(capacity);
+    }
     void clear() const { items_->clear(); }
     iterator insert(iterator position, const T& element) const { return items_->insert(position, element); }
 
@@ -456,7 +478,16 @@ public:
     }
 
 private:
-    std::shared_ptr<std::vector<T>> items_;
+    // A std::vector the list takes over: moved in when that is the store, copied element by element when it is not.
+    static std::shared_ptr<Store> adopt(std::vector<T>&& items) {
+        if constexpr (std::is_same_v<Store, std::vector<T>>) {
+            return std::make_shared<Store>(std::move(items));
+        } else {
+            return std::make_shared<Store>(items.begin(), items.end());
+        }
+    }
+
+    std::shared_ptr<Store> items_;
 };
 
 // ---------------------------------------------------------------------------
