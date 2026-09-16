@@ -4222,6 +4222,14 @@ class LuaExpressionTranspiler(
         // listOfNotNull → compacting factory. VARARGS, not a table literal (unlike every other
         // constructor here): `{a, nil, c}` has an UNDEFINED length in lua, which is precisely the
         // hazard this factory exists to remove; `select("#", ...)` counts the holes exactly.
+        // The sized factories arrive HERE. Core routes every stdlib-eligible call to the function path and
+        // stamps these eligible, so the rendering that lived only on the constructor path was unreachable:
+        // `IntArray(3)` and `List(3, function(it) … end)` went out verbatim, calls to globals no lua runtime
+        // defines. Gated on eligibility here, where a user's own `fun List(…)` would also arrive.
+        if (calleeRef != null && e.isStdlibEligibleCall()) {
+            sizedFactoryCall(e, resolvedCallee, context)?.let { return it }
+        }
+
         // Emitting the bare name was a nil global call at runtime (pocket2 KTOX-ISSUES #177).
         if (calleeRef != null && resolvedCallee in KotlinMetadata.NOT_NULL_LIST_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
@@ -4529,6 +4537,36 @@ class LuaExpressionTranspiler(
     }
 
     /**
+     * Kotlin's SIZED collection FACTORIES — `List(n) { init }`, `MutableList(n) { … }`, `Array(n) { … }` and the
+     * primitive `IntArray(n)` family ([KotlinMetadata.SIZED_COLLECTION_FACTORIES]); null for any other [callee].
+     * They LOOK like constructors and are not: the default `Array:new(3, fn)` indexes a nil global, and in JS
+     * `new Array(3, fn)` is the TWO-element array [3, fn] — no throw, wrong length AND wrong contents.
+     *
+     * `init` receives the KOTLIN 0-based index, like every *Indexed helper. Each of `n` and `init` appears exactly
+     * once in every shape.
+     */
+    private fun sizedFactoryCall(
+        e: KtCallExpression,
+        callee: String,
+        context: TranspilerContext,
+    ): String? {
+        if (!KotlinMetadata.SIZED_COLLECTION_FACTORIES.containsKey(callee)) return null
+        val zero = KotlinMetadata.SIZED_COLLECTION_FACTORIES[callee]
+        val size = e.valueArguments.firstOrNull { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }
+        val sizeArg = size?.getArgumentExpression()?.let { transpileExpression(it, context) } ?: "0"
+        val init =
+            e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                ?: e.valueArguments
+                    .lastOrNull()
+                    ?.getArgumentExpression()
+                    ?.takeIf { it is KtLambdaExpression }
+        if (init != null) return "ktox_initList($sizeArg, ${transpileExpression(init, context)})"
+        // No initializer: only the primitive array kinds have that form, and the fill is the
+        // element type's ZERO — a table of nils has an undefined `#`.
+        return zero?.let { "ktox_filledList($sizeArg, $it)" }
+    }
+
+    /**
      * Checks whether [callee] maps to a well-known Kotlin type with a Lua-specific
      * constructor representation (Regex, Pair, Random, or kotlinx.datetime types).
      * Returns the Lua output string if a mapping was found, or `null` otherwise.
@@ -4578,30 +4616,10 @@ class LuaExpressionTranspiler(
             }
         }
 
-        // Kotlin's SIZED collection FACTORIES — `List(n) { init }`, `MutableList(n) { … }`,
-        // `Array(n) { … }` and the primitive `IntArray(n)` family. They LOOK like constructors and are
-        // not: the default `Array:new(3, fn)` indexes a nil global, and in JS `new Array(3, fn)` is
-        // the TWO-element array [3, fn] — no throw, wrong length AND wrong contents.
-        //
-        // `init` receives the KOTLIN 0-based index, like every *Indexed helper. Each of `n` and `init`
-        // appears exactly once in every shape.
-        // No stdlib-eligibility gate, matching the Pair/Triple branch above: these are Kotlin BUILT-IN
-        // names, and the classification a member call gets does not reach a constructor-shaped call.
-        if (KotlinMetadata.SIZED_COLLECTION_FACTORIES.containsKey(callee)) {
-            val zero = KotlinMetadata.SIZED_COLLECTION_FACTORIES[callee]
-            val size = e.valueArguments.firstOrNull { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }
-            val sizeArg = size?.getArgumentExpression()?.let { transpileExpression(it, context) } ?: "0"
-            val init =
-                e.lambdaArguments.firstOrNull()?.getLambdaExpression()
-                    ?: e.valueArguments
-                        .lastOrNull()
-                        ?.getArgumentExpression()
-                        ?.takeIf { it is KtLambdaExpression }
-            if (init != null) return "ktox_initList($sizeArg, ${transpileExpression(init, context)})"
-            // No initializer: only the primitive array kinds have that form, and the fill is the
-            // element type's ZERO — a table of nils has an undefined `#`.
-            if (zero != null) return "ktox_filledList($sizeArg, $zero)"
-        }
+        // Kotlin's sized factories, should one arrive on this path. No stdlib-eligibility gate, matching
+        // the Pair/Triple branch above: these are Kotlin BUILT-IN names, and the classification a member
+        // call gets does not reach a constructor-shaped call.
+        sizedFactoryCall(e, callee, context)?.let { return it }
 
         // Random(seed) constructor → ktox_random_new(seed) when kotlin.random is imported.
         if (callee == "Random" && stdlibReceiverMappings["Random"] == "ktox_random") {
