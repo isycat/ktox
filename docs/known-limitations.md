@@ -125,6 +125,27 @@ is not visible, and such a class stored in non-throw contexts is also a value th
 
 - **Backend:** C++ (by design; documented, not scheduled to change).
 
+### `subList` answers a copy, where Kotlin gives a write-through view
+
+```kotlin
+val xs = mutableListOf(1, 2, 3, 4)
+val sub = xs.subList(1, 3)
+sub[0] = 99        // Kotlin: xs is now [1, 99, 3, 4]; ktox: xs is unchanged
+```
+
+Kotlin's `subList` is a VIEW onto the backing list: a write through it reaches the receiver, and a
+change to the receiver is seen through it. Every ktox backend answers a fresh list instead, so a
+write through the result reaches nothing, and the two drift apart with no signal — the slice is
+correct the moment it is taken, which is what makes this easy to miss. The lua runtime documents the
+deviation in its own helper; cpp builds a new list, and js emits `Array.prototype.slice`.
+
+The BOUNDS are a separate question and are not deviations: Kotlin reports a range the list does not
+hold, lua and cpp throw, and js still clamps (see below).
+
+- **Backends:** all three.
+- **Workaround:** treat the result as a snapshot. To change the backing list, index it directly
+  (`xs[1] = 99`); re-take the slice after a change to the receiver.
+
 ---
 
 ## 🟠 Invalid output (caught by the output check, not by the transpiler)
