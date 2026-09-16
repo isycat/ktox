@@ -2357,6 +2357,22 @@ class CppExpressionTranspiler(
             return preconditionCall(e, callee!!, context)
         }
 
+        // `error(msg)` THROWS in Kotlin, as an IllegalStateException — the same classification and the same missing
+        // branch the preconditions had, so it went out as a call to an undeclared `error`.
+        //
+        // STATEMENT position only. `error` answers `Nothing`, so Kotlin also allows it where a VALUE is wanted
+        // (`x ?: error("m")`), and there a C++ lambda whose body only throws deduces `void` and types nowhere. That
+        // shape is the jump-elvis lowering's, which this backend already implements for `?: throw` and which core
+        // decides by [isJumpExpression] — the place to answer it, not here.
+        if (callee == "error" && e.isStdlibEligibleCall()) {
+            val message =
+                e.valueArguments
+                    .firstOrNull()
+                    ?.getArgumentExpression()
+                    ?.let { asExpression(it, context) } ?: "\"Failed requirement.\""
+            return "throw ktox::IllegalStateException($message)"
+        }
+
         // Scalar minOf/maxOf(a, b, ...) -> std::min/std::max (3+ args take the initializer-list
         // form). Auto-imported (no import to key off), so mapped for the top-level no-lambda form;
         // the collection form (`receiver.minOf { ... }`) is a dot-qualified call handled elsewhere.
