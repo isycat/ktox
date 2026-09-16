@@ -1278,13 +1278,29 @@ int32_t indexOfLast(const C& container, F predicate) {
     return found;
 }
 
-// subList: the [from, to) slice, clamped to the container's bounds.
+// subList: the [from, to) slice.
+//
+// Kotlin REPORTS a range the list does not hold; this clamped to the container's bounds instead, so
+// `xs.subList(0, 9)` on a three-element list answered the whole list and `xs.subList(-1, 2)` answered from the
+// front — a plausible slice where Kotlin throws. The lua runtime already throws here, and its comment records the
+// same clamping bug being fixed there.
+//
+// The two faces are different exceptions, as Kotlin's are: an endpoint outside the list is an
+// IndexOutOfBoundsException, while a start past the end of the range is an IllegalArgumentException.
 template<typename C>
 ListResult<C> subList(const C& container, int32_t from, int32_t to) {
     const int32_t n = static_cast<int32_t>(container.size());
-    const int32_t lo = std::max(0, from), hi = std::min(n, to);
+    if (from < 0 || to > n) {
+        throw IndexOutOfBoundsException(
+            "fromIndex: " + std::to_string(from) + ", toIndex: " + std::to_string(to) +
+            ", size: " + std::to_string(n));
+    }
+    if (from > to) {
+        throw IllegalArgumentException(
+            "fromIndex: " + std::to_string(from) + " > toIndex: " + std::to_string(to));
+    }
     ListResult<C> result;
-    for (int32_t i = lo; i < hi; ++i) result.push_back(container[i]);
+    for (int32_t i = from; i < to; ++i) result.push_back(container[i]);
     return result;
 }
 
