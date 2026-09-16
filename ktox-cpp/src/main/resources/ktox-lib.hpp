@@ -71,6 +71,10 @@ struct NonLocalExit {
 // descending (`5 downTo 1`), so every helper that walks one — map, sumOf, contains — answers for either direction.
 template<typename T>
 struct Range {
+    // The element type, spelled as a container spells it: the helpers that name their element (distinct, sum,
+    // reduce, minByOrNull, groupBy, zip) read it from the container they were handed.
+    using value_type = T;
+
     T start;
     T end_val;
     bool inclusive;
@@ -98,6 +102,14 @@ struct Range {
     bool empty() const { return size() == 0; }
 
     struct Iterator {
+        // An INPUT iterator, spelled out: it answers each value by value, so the standard algorithms and any
+        // constructor that takes an iterator pair (ktox::List's, for one) accept a range as a source.
+        using iterator_category = std::input_iterator_tag;
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const T*;
+        using reference = T;
+
         T current;
         T end_val;
         bool inclusive;
@@ -108,6 +120,7 @@ struct Range {
         bool operator!=(const Iterator& other) const {
             return descending ? current > other.current : current < other.current;
         }
+        bool operator==(const Iterator& other) const { return !(*this != other); }
         T operator*() const { return current; }
         Iterator& operator++() {
             if (descending) {
@@ -116,6 +129,12 @@ struct Range {
                 ++current;
             }
             return *this;
+        }
+
+        Iterator operator++(int) {
+            Iterator before = *this;
+            ++(*this);
+            return before;
         }
     };
     Iterator begin() const { return {start, end_val, inclusive, descending}; }
@@ -865,10 +884,32 @@ auto map(const C& container, F block) -> List<std::decay_t<decltype(block(*conta
     return result;
 }
 
+// WHAT an operation that answers a Kotlin List builds, for the container it read: a list reading a list, and a list
+// reading a range or a set too — Kotlin's filter, take, drop, distinct, reversed and sorted all answer a List,
+// whatever they read. A range cannot be built empty and appended to at all, and a set would DROP an element the
+// answer is meant to keep. (`+` and `-` are not in this family: there Kotlin answers the receiver's own kind.)
+template<typename C>
+struct ListResultOf {
+    using type = C;
+};
+
+template<typename T>
+struct ListResultOf<Range<T>> {
+    using type = List<T>;
+};
+
+template<typename T>
+struct ListResultOf<LinkedSet<T>> {
+    using type = List<T>;
+};
+
+template<typename C>
+using ListResult = typename ListResultOf<C>::type;
+
 // filter helper — returns a new container with elements matching predicate
 template<typename C, typename F>
-C filter(const C& container, F predicate) {
-    C result;
+ListResult<C> filter(const C& container, F predicate) {
+    ListResult<C> result;
     std::copy_if(container.begin(), container.end(), std::back_inserter(result), predicate);
     return result;
 }
@@ -892,22 +933,22 @@ bool none(const C& container, F predicate) {
 // sorted / sortedWith / reversed answer a NEW container, copied out before it is reordered: a ktox::List taken by
 // value shares the caller's list, so reordering the parameter would reorder the list the call only reads.
 template<typename C>
-C sorted(const C& container) {
-    C result(container.begin(), container.end());
+ListResult<C> sorted(const C& container) {
+    ListResult<C> result(container.begin(), container.end());
     std::stable_sort(result.begin(), result.end());
     return result;
 }
 
 template<typename C, typename F>
-C sortedWith(const C& container, F comparator) {
-    C result(container.begin(), container.end());
+ListResult<C> sortedWith(const C& container, F comparator) {
+    ListResult<C> result(container.begin(), container.end());
     std::stable_sort(result.begin(), result.end(), comparator);
     return result;
 }
 
 template<typename C>
-C reversed(const C& container) {
-    C result(container.begin(), container.end());
+ListResult<C> reversed(const C& container) {
+    ListResult<C> result(container.begin(), container.end());
     std::reverse(result.begin(), result.end());
     return result;
 }
@@ -1043,10 +1084,10 @@ int32_t indexOfLast(const C& container, F predicate) {
 
 // subList: the [from, to) slice, clamped to the container's bounds.
 template<typename C>
-C subList(const C& container, int32_t from, int32_t to) {
+ListResult<C> subList(const C& container, int32_t from, int32_t to) {
     const int32_t n = static_cast<int32_t>(container.size());
     const int32_t lo = std::max(0, from), hi = std::min(n, to);
-    C result;
+    ListResult<C> result;
     for (int32_t i = lo; i < hi; ++i) result.push_back(container[i]);
     return result;
 }
@@ -1155,8 +1196,8 @@ auto zip(const C1& c1, const C2& c2) {
 
 // take: first n elements
 template<typename C>
-C take(const C& container, std::ptrdiff_t n) {
-    C result;
+ListResult<C> take(const C& container, std::ptrdiff_t n) {
+    ListResult<C> result;
     auto it = container.begin();
     for (std::ptrdiff_t i = 0; i < n && it != container.end(); ++i, ++it)
         result.push_back(*it);
@@ -1165,8 +1206,8 @@ C take(const C& container, std::ptrdiff_t n) {
 
 // drop: skip first n elements
 template<typename C>
-C drop(const C& container, std::ptrdiff_t n) {
-    C result;
+ListResult<C> drop(const C& container, std::ptrdiff_t n) {
+    ListResult<C> result;
     auto it = container.begin();
     std::advance(it, std::min(n, static_cast<std::ptrdiff_t>(container.size())));
     while (it != container.end()) result.push_back(*it++);
@@ -1175,8 +1216,8 @@ C drop(const C& container, std::ptrdiff_t n) {
 
 // takeWhile: take elements while predicate is true
 template<typename C, typename F>
-C take_while(const C& container, F predicate) {
-    C result;
+ListResult<C> take_while(const C& container, F predicate) {
+    ListResult<C> result;
     for (const auto& item : container) {
         if (!predicate(item)) break;
         result.push_back(item);
@@ -1186,8 +1227,8 @@ C take_while(const C& container, F predicate) {
 
 // dropWhile: drop elements while predicate is true
 template<typename C, typename F>
-C drop_while(const C& container, F predicate) {
-    C result;
+ListResult<C> drop_while(const C& container, F predicate) {
+    ListResult<C> result;
     auto it = container.begin();
     while (it != container.end() && predicate(*it)) ++it;
     while (it != container.end()) result.push_back(*it++);
@@ -1197,10 +1238,10 @@ C drop_while(const C& container, F predicate) {
 // distinct: remove duplicate elements (preserves first occurrence)
 // Uses std::unordered_set for O(n) lookup; requires std::hash<value_type> to be defined.
 template<typename C>
-C distinct(const C& container) {
+ListResult<C> distinct(const C& container) {
     using T = typename C::value_type;
     std::unordered_set<T> seen;
-    C result;
+    ListResult<C> result;
     for (const auto& item : container) {
         if (seen.insert(item).second) result.push_back(item);
     }
@@ -1258,8 +1299,8 @@ auto mapIndexed(const C& container, F block) {
 
 // filterIndexed: filter with index
 template<typename C, typename F>
-C filterIndexed(const C& container, F predicate) {
-    C result;
+ListResult<C> filterIndexed(const C& container, F predicate) {
+    ListResult<C> result;
     int32_t index = 0;
     for (const auto& item : container) {
         if (predicate(index++, item)) result.push_back(item);
@@ -1313,16 +1354,16 @@ auto associateBy(const C& container, F keySelector) {
 
 // sortedBy / sortedByDescending: a NEW container sorted by a key selector, copied out first as sorted's is
 template<typename C, typename F>
-C sortedBy(const C& container, F selector) {
-    C result(container.begin(), container.end());
+ListResult<C> sortedBy(const C& container, F selector) {
+    ListResult<C> result(container.begin(), container.end());
     std::stable_sort(result.begin(), result.end(),
               [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
     return result;
 }
 
 template<typename C, typename F>
-C sortedByDescending(const C& container, F selector) {
-    C result(container.begin(), container.end());
+ListResult<C> sortedByDescending(const C& container, F selector) {
+    ListResult<C> result(container.begin(), container.end());
     std::stable_sort(result.begin(), result.end(),
               [&](const auto& a, const auto& b) { return selector(a) > selector(b); });
     return result;
