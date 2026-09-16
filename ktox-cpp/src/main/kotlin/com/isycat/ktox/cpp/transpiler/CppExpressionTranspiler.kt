@@ -2507,10 +2507,23 @@ class CppExpressionTranspiler(
         }
 
         val typeArgsStr = buildTypeArgString(e)
-        val typeArgsPart = if (typeArgsStr.isNotEmpty()) "<$typeArgsStr>" else ""
+        // A GENERIC class whose type argument the source does not spell — `Box(99)` for `class Box<T>` — names a
+        // class template with no argument at all, which does not compile. Kotlin infers the argument from the
+        // constructor call, so the frontend's type for the call is spelled instead, as the pointee (make_shared
+        // supplies the shared_ptr itself). Analysis naming nothing keeps the source's own type arguments.
+        val constructedType =
+            if (typeArgsStr.isNotEmpty()) {
+                "$callee<$typeArgsStr>"
+            } else {
+                KtoxAnalysis.expressionTypeText(e)
+                    ?.takeIf { it.contains('<') && it.substringBefore('<').trim() == callee }
+                    ?.let { fileTranspiler.mapType(it, wrapPointer = false) }
+                    ?: callee
+            }
+        val typeArgsPart = constructedType.removePrefix(callee)
         // A reference-model class constructs on the heap: the value IS the reference.
         if (fileTranspiler.typeModel.isPointer(callee)) {
-            return "std::make_shared<$callee$typeArgsPart>($args)"
+            return "std::make_shared<$constructedType>($args)"
         }
         // The FINAL class name (its @NativeName when one applies), already resolved by CORE and passed in.
         return "$callee$typeArgsPart($args)"
