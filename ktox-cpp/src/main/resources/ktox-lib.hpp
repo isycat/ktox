@@ -684,6 +684,37 @@ std::optional<V> removeKey(const LinkedMap<K, V>& map, const Key& key) {
     return held;
 }
 
+// Kotlin's getOrPut: the value under the key, or the block's value PUT under it and answered. The miss is written
+// through push_back, the map's own writer — operator[] would first insert a default V just to read it, and the block
+// must not run for a key the map already holds.
+template<typename K, typename V, typename Key, typename F>
+V getOrPut(const LinkedMap<K, V>& map, const Key& key, F defaultBlock) {
+    auto it = map.find(key);
+    if (it != map.end()) return it->second;
+    V computed = defaultBlock();
+    map.push_back(typename LinkedMap<K, V>::value_type(K(key), computed));
+    return computed;
+}
+
+// Kotlin's MutableMap.putIfAbsent: writes only when the key is absent, answering the PREVIOUS value — null when it
+// wrote. The value a key already holds is kept, so this is not push_back, which replaces it.
+template<typename K, typename V, typename Key>
+std::optional<V> putIfAbsent(const LinkedMap<K, V>& map, const Key& key, const V& value) {
+    auto it = map.find(key);
+    if (it != map.end()) return it->second;
+    map.push_back(typename LinkedMap<K, V>::value_type(K(key), value));
+    return std::nullopt;
+}
+
+// Kotlin's Map.getValue: the value under the key, and LOUD when the map holds no such key (Kotlin throws
+// NoSuchElementException). `ktox::get` answers null there — a different call, and the wrong answer for this one.
+template<typename K, typename V, typename Key>
+V getValue(const LinkedMap<K, V>& map, const Key& key) {
+    auto it = map.find(key);
+    if (it == map.end()) throw std::out_of_range("NoSuchElementException: the map holds no such key");
+    return it->second;
+}
+
 // Kotlin </<=/>/>= on objects dereference: a declared compareTo (its emitted face takes the
 // reference) decides, else the pointee's operator<. There is NO identity fallback — ordering
 // by address is never Kotlin, so a class without compareTo fails the C++ compile loudly here.

@@ -1928,6 +1928,22 @@ class CppExpressionTranspiler(
                 "ktox::getOrElse($receiver, $args, $lambda)"
             }
 
+            // Core stamps these three (MAP_FUNCTIONS, on a STDLIB_DISPATCH_TYPE receiver), but this emitter had no
+            // arm for any of them, so each went out as a verbatim member call on a ktox::LinkedMap that has no such
+            // member. getValue is the loud one: Kotlin throws where `get` answers null.
+            "getOrPut" -> {
+                val lambda = lambdaStr(implicitReturn = true)
+                "ktox::getOrPut($receiver, $args, $lambda)"
+            }
+
+            "putIfAbsent" -> {
+                "ktox::putIfAbsent($receiver, $args)"
+            }
+
+            "getValue" -> {
+                "ktox::getValue($receiver, $args)"
+            }
+
             "mapValues" -> {
                 val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::mapValues($receiver, $lambda)"
