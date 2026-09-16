@@ -93,7 +93,10 @@ struct Range {
         T current;
         T end_val;
         bool inclusive;
-        bool operator!=(const Iterator& other) const { return current != other.current; }
+        // Done once the current value has REACHED the end, not only when it differs from it: a range whose end is
+        // before its start (`3..1`) began past its own end, and stepping away from it never made the two equal, so
+        // every walk over such a range ran forever. Kotlin answers an empty sequence for it.
+        bool operator!=(const Iterator& other) const { return current < other.current; }
         T operator*() const { return current; }
         Iterator& operator++() { ++current; return *this; }
     };
