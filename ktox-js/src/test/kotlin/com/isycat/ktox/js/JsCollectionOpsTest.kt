@@ -582,10 +582,15 @@ class JsCollectionOpsTest {
         assertFalse(js.contains(".indexOfLast("), "must not emit a bare .indexOfLast call:\n$js")
     }
 
+    // This test READ `.slice(0, 2)` as the correct lowering, and that assertion is what kept the
+    // clamping bug green: `Array.prototype.slice` answers a slice for a range the list does not
+    // hold, where Kotlin reports the bad bound. The bare-call guard below is the half worth
+    // keeping — it is why the name is still checked — but the target is now the runtime helper
+    // that carries Kotlin's contract. Bounds are EXECUTED in JsSubListBoundsTest.
     @Test
-    fun `subList lowers to slice`() {
+    fun `subList lowers to the bounds-checking helper, not a bare slice`() {
         val js = transpileSource("fun f(xs: List<Int>) = xs.subList(0, 2)")
-        assertContains(js, ".slice(0, 2)")
+        assertContains(js, "ktox_subList(")
         assertFalse(js.contains(".subList("), "must not emit a bare .subList call:\n$js")
     }
 

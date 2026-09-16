@@ -87,6 +87,35 @@ function ktox_removeLastOrNull(t) {
     return t.length === 0 ? null : t.pop();
 }
 
+// Kotlin subList -- REPORTS a range the list does not hold; Array.prototype.slice CLAMPS, so
+// `xs.subList(0, 9)` on a three-element list answered the whole list and `xs.subList(3, 1)`
+// answered empty. Kotlin's two faces differ: an endpoint outside the list is an
+// IndexOutOfBoundsException, but `from > to` is an IllegalArgumentException. Same contract and same
+// message shape as lua's ktox_subList and cpp's ktox::subList.
+function ktox_subList(t, from, to) {
+    var len = t.length;
+    if (from < 0 || to > len) {
+        throw ktox_exception(
+            "IndexOutOfBoundsException",
+            "fromIndex: " + from + ", toIndex: " + to + ", size: " + len,
+            _KTOX_RUNTIME_SUPERTYPES,
+        );
+    }
+    if (from > to) {
+        throw ktox_exception(
+            "IllegalArgumentException",
+            "fromIndex: " + from + " > toIndex: " + to,
+            _KTOX_RUNTIME_SUPERTYPES,
+        );
+    }
+    return t.slice(from, to);
+}
+
+// copyOfRange: subList's bounds contract on an array, as lua's ktox_copyOfRange also delegates.
+function ktox_copyOfRange(t, from, to) {
+    return ktox_subList(t, from, to);
+}
+
 // Kotlin Map.getValue -- LOUD on a missing key (Kotlin throws NoSuchElementException).
 function ktox_getValue(m, key) {
     var v = m.get(key);
@@ -455,6 +484,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_removeLast = ktox_removeLast;
     globalThis.ktox_removeLastOrNull = ktox_removeLastOrNull;
     globalThis.ktox_getValue = ktox_getValue;
+    globalThis.ktox_subList = ktox_subList;
+    globalThis.ktox_copyOfRange = ktox_copyOfRange;
     globalThis.ktox_exception = ktox_exception;
     globalThis.ktox_exception_matches = ktox_exception_matches;
     globalThis.ktox_deepEquals = ktox_deepEquals;

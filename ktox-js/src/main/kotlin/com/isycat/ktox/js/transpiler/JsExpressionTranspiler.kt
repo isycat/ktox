@@ -2893,8 +2893,11 @@ class JsExpressionTranspiler(
                 }
             }
 
+            // `.slice` CLAMPS, so an out-of-range subList answered a slice where Kotlin reports the
+            // bad bound — a silently short array in panorama. The runtime helper carries Kotlin's
+            // contract, the same one lua's ktox_subList and cpp's ktox::subList already carried.
             "subList" -> {
-                "$receiver.slice($args)"
+                "ktox_subList($receiver, $args)"
             }
 
             "filterNotNull" -> {
@@ -3789,7 +3792,8 @@ class JsExpressionTranspiler(
                         "while (__r.length < __n) __r.push(0); return __r; })($listReceiver, $args)"
                 }
 
-            "copyOfRange" -> "((__a, __f, __t) => __a.slice(__f, __t))($listReceiver, ${argAt(0, "0")}, ${argAt(1, "0")})"
+            // subList's bounds contract on an array — the inline slice arrow CLAMPED the same way.
+            "copyOfRange" -> "ktox_copyOfRange($listReceiver, ${argAt(0, "0")}, ${argAt(1, "0")})"
 
             // chunked / windowed. Both were BUILD REJECTIONS on a list receiver, and on a SEQUENCE
             // they reached plainDotCall in SOURCE order — so `chunked(2) { it.size }` handed the
