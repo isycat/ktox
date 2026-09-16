@@ -67,22 +67,30 @@ struct NonLocalExit {
     std::any value;
 };
 
-// Range support for Kotlin's .. operator
+// Range support for Kotlin's .., ..< and downTo operators. A range walks UP by default and DOWN when it was built
+// descending (`5 downTo 1`), so every helper that walks one — map, sumOf, contains — answers for either direction.
 template<typename T>
 struct Range {
     T start;
     T end_val;
     bool inclusive;
+    bool descending;
 
-    Range(T s, T e, bool inc = true) : start(s), end_val(e), inclusive(inc) {}
+    Range(T s, T e, bool inc = true, bool desc = false)
+        : start(s), end_val(e), inclusive(inc), descending(desc) {}
 
     bool contains(T val) const {
+        if (descending) return val <= start && (inclusive ? val >= end_val : val > end_val);
         return val >= start && (inclusive ? val <= end_val : val < end_val);
     }
 
     // How many values the range yields — Kotlin's count() over it, and what the container helpers reserve by. A
-    // range whose end is before its start yields none, as Kotlin's does.
+    // range whose end is past its start in the direction it walks yields none, as Kotlin's does.
     std::size_t size() const {
+        if (descending) {
+            const T last = inclusive ? end_val : static_cast<T>(end_val + 1);
+            return last > start ? 0 : static_cast<std::size_t>(start - last) + 1;
+        }
         const T last = inclusive ? end_val : static_cast<T>(end_val - 1);
         return last < start ? 0 : static_cast<std::size_t>(last - start) + 1;
     }
@@ -93,15 +101,31 @@ struct Range {
         T current;
         T end_val;
         bool inclusive;
+        bool descending;
         // Done once the current value has REACHED the end, not only when it differs from it: a range whose end is
         // before its start (`3..1`) began past its own end, and stepping away from it never made the two equal, so
         // every walk over such a range ran forever. Kotlin answers an empty sequence for it.
-        bool operator!=(const Iterator& other) const { return current < other.current; }
+        bool operator!=(const Iterator& other) const {
+            return descending ? current > other.current : current < other.current;
+        }
         T operator*() const { return current; }
-        Iterator& operator++() { ++current; return *this; }
+        Iterator& operator++() {
+            if (descending) {
+                --current;
+            } else {
+                ++current;
+            }
+            return *this;
+        }
     };
-    Iterator begin() const { return {start, end_val, inclusive}; }
-    Iterator end() const { return {inclusive ? static_cast<T>(end_val + 1) : end_val, end_val, inclusive}; }
+    Iterator begin() const { return {start, end_val, inclusive, descending}; }
+    Iterator end() const {
+        const T sentinel =
+            descending
+                ? (inclusive ? static_cast<T>(end_val - 1) : end_val)
+                : (inclusive ? static_cast<T>(end_val + 1) : end_val);
+        return {sentinel, end_val, inclusive, descending};
+    }
 };
 
 template<typename T>
@@ -109,6 +133,12 @@ Range<T> range(T start, T end) { return Range<T>(start, end, true); }
 
 template<typename T>
 Range<T> range_until(T start, T end) { return Range<T>(start, end, false); }
+
+// Kotlin's `start downTo end`: every value from start down to end, both ends included, and none when end is above
+// start. The emitter has always emitted this call; the runtime defined no such function, so a descending range used
+// as a VALUE (rather than as a counted for loop) did not compile.
+template<typename T>
+Range<T> range_down_to(T start, T end) { return Range<T>(start, end, true, true); }
 
 // Safe optional access helpers
 template<typename T, typename F>
