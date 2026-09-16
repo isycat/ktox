@@ -79,7 +79,12 @@ class JsClassTest {
         assertContains(js, "class PocketError extends Error", message = "stdlib base must map to Error:\n$js")
         assertContains(js, "class PlayerError extends PocketError", message = "custom base stays itself:\n$js")
         assertContains(js, "__e instanceof PlayerError", message = "typed clause keeps the custom class:\n$js")
-        assertContains(js, "__e instanceof Error", message = "Exception clause must match via Error:\n$js")
+        assertContains(
+            js,
+            "ktox_exception_matches(__e, \"Exception\")",
+            message = "an Exception clause TYPE-MATCHES now; `instanceof Error` was the same test for every " +
+                "Kotlin type, so the first clause took whatever was thrown:\n$js",
+        )
         assertFalse(
             js.contains("extends Exception") || js.contains("instanceof Exception"),
             "Exception has no JS runtime class:\n$js",

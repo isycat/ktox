@@ -149,13 +149,12 @@ object JsWhenTranspiler : KtWhenTranspiler {
         // (Kotlin throws NoWhenBranchMatchedException), never a silent undefined (#150).
         if (asReturn && entries.none { it.isElse }) {
             writer.beginBlock("else")
-            writer.line(
-                if (subject != null) {
-                    "throw new Error(\"NoWhenBranchMatched: \" + $subject);"
-                } else {
-                    "throw new Error(\"NoWhenBranchMatched\");"
-                },
-            )
+            // Kotlin throws NoWhenBranchMatchedException, a RuntimeException — so a clause naming either takes
+            // it. A bare `Error` here was catchable by every clause while they all tested `instanceof Error`,
+            // and by only a catch-all once they type-match; neither is what Kotlin does.
+            val message =
+                if (subject != null) "\"NoWhenBranchMatched: \" + $subject" else "\"NoWhenBranchMatched\""
+            writer.line("throw ${ktoxExceptionValue("NoWhenBranchMatchedException", message)};")
             writer.endBlock()
         }
     }

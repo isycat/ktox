@@ -327,24 +327,22 @@ private fun jsComparator(body: String): String =
         "__c.reversed = () => __mk((a, b) => -__c(a, b)); return __c; })($body)"
 
 /**
- * Kotlin stdlib exception/throwable type names that map to the JS built-in `Error`.
+ * The VALUE a Kotlin exception of [type] is, carrying the supertype chain core keeps so a catch clause can
+ * type-match it.
+ *
+ * The emitters spell several throws THEMSELVES — an unmatched `when`, `error`, the preconditions — and each used to
+ * name a bare `Error`. That was survivable while every clause tested `instanceof Error` and took everything; once
+ * clauses type-match, a bare Error is one only `catch (e: Exception)` can take, so `check(...)` would stop being
+ * caught by the `catch (e: IllegalStateException)` written around it. Each of them names the type Kotlin names.
  */
-private val KOTLIN_EXCEPTION_TYPES =
-    setOf(
-        "Throwable",
-        "Exception",
-        "RuntimeException",
-        "Error",
-        "IllegalStateException",
-        "IllegalArgumentException",
-        "IndexOutOfBoundsException",
-        "NullPointerException",
-        "UnsupportedOperationException",
-        "NoSuchElementException",
-        "ArithmeticException",
-        "ClassCastException",
-        "ConcurrentModificationException",
-    )
+internal fun ktoxExceptionValue(
+    type: String,
+    message: String,
+): String {
+    val chain = KotlinMetadata.EXCEPTION_SUPERTYPES[type].orEmpty()
+    val supers = (listOf(type) + chain).joinToString(", ") { "$it: true" }
+    return "ktox_exception(\"$type\", $message, { $supers })"
+}
 
 /**
  * Transpiles Kotlin expressions into JavaScript.
@@ -1026,6 +1024,28 @@ class JsExpressionTranspiler(
         return "(() => {\n$innerWriter$closingIndent})()"
     }
 
+    /**
+     * The test a catch clause naming [type] performs on the caught value [caught].
+     *
+     * A Kotlin STDLIB exception has no JS class to test against: every one of them used to become `instanceof
+     * Error`, so two clauses were the SAME test and the first took whatever was thrown. The thrown value carries
+     * its type name and supertype chain (ktox_exception), and the runtime walks it. A USER exception class IS a
+     * real JS class, so `instanceof` is exactly right for its own name — and its prototype carries the chain, so
+     * a stdlib clause takes it too.
+     */
+    private fun catchTest(
+        type: String,
+        caught: String,
+    ): String =
+        if (type in KotlinMetadata.EXCEPTION_SUPERTYPES) {
+            "ktox_exception_matches($caught, \"$type\")"
+        } else {
+            "$caught instanceof $type"
+        }
+
+    /** `Throwable` and `Exception` take everything Kotlin can throw, so their clause needs no test. */
+    private fun isCatchAllType(type: String): Boolean = type == "Throwable" || type == "Exception"
+
     /** A try statement whose body and catch blocks are each rendered by [branch]. */
     private fun emitTry(
         expression: KtTryExpression,
@@ -1063,6 +1083,14 @@ class JsExpressionTranspiler(
                     ?.catchParameter
                     ?.name ?: "e"
             if (expression.catchClauses.size == 1) {
+                val clause = expression.catchClauses.first()
+                val rawType =
+                    clause.catchParameter
+                        ?.typeReference
+                        ?.text
+                        ?.substringBefore('<')
+                        ?.trimEnd('?')
+                        ?.trim() ?: "Throwable"
                 writer.beginBlock("catch ($firstParam)")
                 // A non-local exit passing through is not this clause's exception.
                 if (expression.getUserData(KtoxLoweringPass.PASSES_NON_LOCAL_EXITS) == true) {
@@ -1071,10 +1099,15 @@ class JsExpressionTranspiler(
                             "$firstParam.__ktox_exit !== undefined) throw $firstParam;",
                     )
                 }
-                expression.catchClauses
-                    .first()
-                    .catchBody
-                    ?.let { branch(it) }
+                // A SINGLE clause used to be a bare `catch (e)` with no test at all, so it took everything —
+                // including what Kotlin lets propagate to the enclosing handler. `catch (e: Throwable)` and
+                // `catch (e: Exception)` DO take everything, and keep the bare form; anything narrower asks.
+                if (!isCatchAllType(rawType)) {
+                    writer.beginBlock("if (!(${catchTest(rawType, firstParam)}))")
+                    writer.line("throw $firstParam;")
+                    writer.endBlock()
+                }
+                clause.catchBody?.let { branch(it) }
                 writer.endBlock()
             } else {
                 // Multiple catch clauses: emit as instanceof checks inside a single catch block.
@@ -1082,18 +1115,15 @@ class JsExpressionTranspiler(
                 var first = true
                 for (clause in expression.catchClauses) {
                     val paramName = clause.catchParameter?.name ?: "e"
-                    // Kotlin stdlib exception types have no JS runtime class — they match the
-                    // platform Error (custom classes extend it, JsClassTranspiler).
                     val rawType =
                         clause.catchParameter
                             ?.typeReference
                             ?.text
                             ?.substringBefore('<')
                             ?.trimEnd('?')
-                            ?.trim() ?: "Error"
-                    val typeName = if (rawType in KOTLIN_EXCEPTION_TYPES) "Error" else rawType
+                            ?.trim() ?: "Throwable"
                     val keyword = if (first) "if" else "else if"
-                    writer.beginBlock("$keyword (__e instanceof $typeName)")
+                    writer.beginBlock("$keyword (${catchTest(rawType, "__e")})")
                     writer.line("const $paramName = __e;")
                     clause.catchBody?.let { branch(it) }
                     writer.endBlock()
@@ -5086,7 +5116,7 @@ class JsExpressionTranspiler(
         // program, but with a message blaming the wrong thing and a habit of being caught by
         // wrappers that expected an Error (#225). Arrow-IIFE: expression position, no runtime lib.
         if (calleeName == "error" && e.isStdlibEligibleCall()) {
-            return "((__m) => { throw new Error(__m); })($args)"
+            return "((__m) => { throw ${ktoxExceptionValue("IllegalStateException", "__m")}; })($args)"
         }
         if (calleeName == "TODO" && e.isStdlibEligibleCall()) {
             return if (args.isEmpty()) {
@@ -5199,12 +5229,25 @@ class JsExpressionTranspiler(
             }
         }
 
-        // Kotlin stdlib exception/throwable types map to the JS built-in Error (JS has no
-        // `Exception`/`IllegalStateException`/… globals, so `new Exception(...)` would throw
-        // a ReferenceError before it could even be thrown).
-        val callee = if (rawCallee in KOTLIN_EXCEPTION_TYPES) "Error" else rawCallee
+        // A Kotlin stdlib exception has no JS class of its own, and became the platform `Error` — which threw the
+        // TYPE away: two catch clauses were then the same `instanceof Error` test, and the first took whatever was
+        // thrown. It carries its name and its supertype chain instead, read from core's EXCEPTION_SUPERTYPES —
+        // the same table lua's throw reads — and ktox_exception_matches walks that at the catch.
+        //
+        // The value is built here rather than at the throw, because a Kotlin exception is an ordinary value: one
+        // held in a `val` and thrown later must carry its type just as much as one thrown where it is made.
+        KotlinMetadata.EXCEPTION_SUPERTYPES[rawCallee]?.let { supertypes ->
+            // Kotlin's exception constructors take (message, cause); the message is the first, as lua's read is.
+            val message =
+                e.valueArguments
+                    .firstOrNull()
+                    ?.getArgumentExpression()
+                    ?.let { asExpression(it, context) } ?: "null"
+            val supers = supertypes.joinToString(", ") { "$it: true" }
+            return "ktox_exception(\"$rawCallee\", $message, { $supers })"
+        }
         val args = buildCallArgList(e, context)
-        return if (args.isEmpty()) "new $callee()" else "new $callee($args)"
+        return if (args.isEmpty()) "new $rawCallee()" else "new $rawCallee($args)"
     }
 
     override fun transpilePrefix(
@@ -5228,7 +5271,13 @@ class JsExpressionTranspiler(
             // Math.pow as undefined, and the engine was fed the string "NaN" — five times, on a
             // scheduled retry loop, with no error anywhere (#226). Inline arrow so no runtime
             // library is required on any JS target; single evaluation of the operand.
-            "!!" -> "((__v) => { if (__v == null) throw new Error(\"non-null assertion failed\"); return __v; })($base)"
+            // Kotlin's `!!` throws NullPointerException, so a clause naming it takes the failure. A bare Error
+            // was taken by every clause while they all tested `instanceof Error`, and by none of the typed ones
+            // after — neither being what Kotlin does.
+            "!!" -> {
+                val npe = ktoxExceptionValue("NullPointerException", "\"non-null assertion failed\"")
+                "((__v) => { if (__v == null) throw $npe; return __v; })($base)"
+            }
 
             else -> "$base$op"
         }
@@ -5531,9 +5580,10 @@ class JsExpressionTranspiler(
                 else -> "\"Required value was null.\""
             }
         val msgExpr = message ?: fallback
-        // The typed name rides in the message so a catch clause reading it can still type-match,
-        // matching how the `error` lowering surfaces its Error.
-        val throwIt = "{ throw new Error(\"$errorType: \" + ($msgExpr)); }"
+        // The type is the exception's OWN now, not a prefix on its message: `require(...)` is an
+        // IllegalArgumentException and `check(...)` an IllegalStateException, and a clause naming either takes
+        // it. The message is just the message again — it used to carry the type name because nothing else could.
+        val throwIt = "{ throw ${ktoxExceptionValue(errorType, "($msgExpr)")}; }"
         return if (notNull) {
             "((__v) => { if (__v == null) $throwIt return __v; })($value)"
         } else {

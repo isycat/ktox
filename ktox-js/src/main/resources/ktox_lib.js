@@ -33,9 +33,44 @@ function ktox_rangeDownTo(from, to) {
 // payloads) or "0"/"1" STRINGS (KV/nettable paths). `wireBool(x)` (dota-panorama-types)
 // lowers here. Loose equality collapses every wire-false form — null, undefined, false,
 // 0, "0" (== 0 loosely) and "" — plain !! would wrongly pass "0".
+// ─── Kotlin's exception types ──────────────────────────────────────────────────────────────
+// Kotlin's stdlib exceptions have no JS runtime class of their own, so every one of them used to become the platform
+// `Error`: `throw IllegalStateException(m)` emitted `new Error(m)`, and a catch clause tested `__e instanceof Error`.
+// Two clauses were then the SAME test and the first took whatever was thrown, while a single clause emitted a bare
+// `catch (e)` that took everything — a clause running for an exception it does not name, with no signal at all.
+//
+// A thrown stdlib exception now carries its type name and its supertype set (the chains core keeps in
+// KotlinMetadata.EXCEPTION_SUPERTYPES), and clauses match against that. This is lua's shape, helper for helper.
+
+// The chain every exception this runtime throws ITSELF carries: each of them is a RuntimeException in Kotlin.
+var _KTOX_RUNTIME_SUPERTYPES = { RuntimeException: true, Exception: true, Throwable: true };
+
+function ktox_exception(typeName, message, supertypes) {
+    var e = new Error(message === null || message === undefined ? typeName : String(message));
+    e.__ktox_exception = typeName;
+    e.__supertypes = supertypes || {};
+    return e;
+}
+
+// True when a catch clause naming `typeName` takes `err`.
+//
+// The supertype set is read off the VALUE, so one test serves both shapes: a thrown stdlib exception carries it on
+// the instance, and a user class extending an exception carries it on its prototype (JsClassTranspiler stamps it),
+// which an instance lookup finds just the same. A user class is also matched by its own name through `instanceof`
+// at the call site, which is how it already worked.
+function ktox_exception_matches(err, typeName) {
+    // A non-local exit passing through (a jump leaving an inlined lambda) is no clause's exception.
+    if (err !== null && typeof err === "object" && err.__ktox_exit !== undefined) return false;
+    if (typeName === "Exception" || typeName === "Throwable") return true;
+    if (err === null || typeof err !== "object") return false;
+    if (err.__ktox_exception === typeName) return true;
+    var supers = err.__supertypes;
+    return supers !== null && supers !== undefined && supers[typeName] === true;
+}
+
 // Kotlin removeFirst/removeLast -- LOUD on an empty list; the OrNull variants answer null.
 function ktox_removeFirst(t) {
-    if (t.length === 0) throw new Error("ktox_removeFirst: list is empty");
+    if (t.length === 0) throw ktox_exception("NoSuchElementException", "List is empty.", _KTOX_RUNTIME_SUPERTYPES);
     return t.shift();
 }
 
@@ -44,7 +79,7 @@ function ktox_removeFirstOrNull(t) {
 }
 
 function ktox_removeLast(t) {
-    if (t.length === 0) throw new Error("ktox_removeLast: list is empty");
+    if (t.length === 0) throw ktox_exception("NoSuchElementException", "List is empty.", _KTOX_RUNTIME_SUPERTYPES);
     return t.pop();
 }
 
@@ -56,7 +91,11 @@ function ktox_removeLastOrNull(t) {
 function ktox_getValue(m, key) {
     var v = m.get(key);
     if (v === undefined && !m.has(key)) {
-        throw new Error("ktox_getValue: key '" + key + "' is missing from the map");
+        throw ktox_exception(
+            "NoSuchElementException",
+            "Key " + key + " is missing in the map.",
+            _KTOX_RUNTIME_SUPERTYPES,
+        );
     }
     return v;
 }
@@ -351,7 +390,13 @@ function ktox_findAnyOf(s, strings, startIndex, ignoreCase, last) {
 // counts: "abc".split("") has no empty ends, and its limit truncates.
 function ktox_split(s, delimiters, ignoreCase, limit) {
     var k = limit === undefined ? 0 : limit;
-    if (k < 0) throw new Error("IllegalArgumentException: Limit must be non-negative, but was " + k);
+    if (k < 0) {
+        throw ktox_exception(
+            "IllegalArgumentException",
+            "Limit must be non-negative, but was " + k,
+            _KTOX_RUNTIME_SUPERTYPES,
+        );
+    }
     var ds = Array.from(delimiters);
     var parts = [];
     if (ds.length === 1 && ds[0].length > 0) {
@@ -410,6 +455,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_removeLast = ktox_removeLast;
     globalThis.ktox_removeLastOrNull = ktox_removeLastOrNull;
     globalThis.ktox_getValue = ktox_getValue;
+    globalThis.ktox_exception = ktox_exception;
+    globalThis.ktox_exception_matches = ktox_exception_matches;
     globalThis.ktox_deepEquals = ktox_deepEquals;
     globalThis.ktox_deepEqualsUnordered = ktox_deepEqualsUnordered;
     globalThis.ktox_hasBy = ktox_hasBy;

@@ -767,6 +767,10 @@ object KotlinMetadata {
             "ClassCastException" to runtime,
             "ConcurrentModificationException" to runtime,
             "NoSuchElementException" to runtime,
+            // Kotlin's own throw for a when-EXPRESSION whose subject matches no branch. The emitters spell that
+            // throw THEMSELVES, and it belongs in this table for the same reason the rest do: a clause naming it —
+            // or naming RuntimeException, which it is one of — has to take it.
+            "NoWhenBranchMatchedException" to runtime,
             "NumberFormatException" to listOf("IllegalArgumentException") + runtime,
             "ArrayIndexOutOfBoundsException" to listOf("IndexOutOfBoundsException") + runtime,
             "StringIndexOutOfBoundsException" to listOf("IndexOutOfBoundsException") + runtime,

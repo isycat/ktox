@@ -928,7 +928,9 @@ class JsBasicTranspilerTest {
             """.trimIndent(),
         )
         assertContains(js, "NoWhenBranchMatched")
-        assertContains(js, "throw new Error(")
+        // Kotlin throws NoWhenBranchMatchedException, a RuntimeException: a bare Error is taken by every clause
+        // or by none of the typed ones, and neither is what Kotlin does.
+        assertContains(js, "throw ktox_exception(\"NoWhenBranchMatchedException\"")
     }
 
     @Test

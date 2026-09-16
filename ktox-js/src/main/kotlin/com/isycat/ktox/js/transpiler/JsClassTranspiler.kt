@@ -106,13 +106,19 @@ object JsClassTranspiler : KtClassTranspiler {
             return
         }
 
-        val superClass =
+        // The Kotlin base as WRITTEN, kept beside the mapped one: a class extending an exception loses which
+        // exception it was once the base becomes `Error`, and that is what a `catch (e: RuntimeException)`
+        // clause has to match against (the prototype stamp below).
+        val sourceSuperClass =
             cls.superTypeListEntries
                 .filterIsInstance<KtSuperTypeCallEntry>()
                 .firstOrNull()
                 ?.typeReference
                 ?.text
                 ?.substringBefore("(")
+
+        val superClass =
+            sourceSuperClass
                 // Kotlin stdlib exception bases have no JS runtime class — a custom
                 // `class AppError(message: String) : Exception(message)` extends the
                 // platform Error (whose constructor takes the message, so the emitted
@@ -321,6 +327,18 @@ object JsClassTranspiler : KtClassTranspiler {
         }
 
         writer.endBlock()
+
+        // A class extending a Kotlin exception carries that base's CHAIN on its prototype, so a clause naming a
+        // stdlib type takes it: `class DomainError : RuntimeException(m)` is caught by `catch (e: RuntimeException)`
+        // and by `catch (e: Exception)`, and NOT by `catch (e: IllegalStateException)`. Its own name still matches
+        // through `instanceof`, which is how it already worked. Outside the class body for the same reason the
+        // structural comparer is: a JS class body holds members, not assignments.
+        sourceSuperClass
+            ?.let { KotlinMetadata.EXCEPTION_SUPERTYPES[it]?.let { chain -> it to chain } }
+            ?.let { (base, chain) ->
+                val supers = (listOf(base) + chain).joinToString(", ") { "$it: true" }
+                writer.line("$name.prototype.__supertypes = { $supers };")
+            }
 
         // The free structural comparer `==` lowers to — for a data class AND for any class that
         // overrides equals, because Kotlin treats them alike. Emitted OUTSIDE the class body: it is

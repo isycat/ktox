@@ -98,7 +98,11 @@ class JsRuntimeContractTest {
             fun pick(m: Map<String, Float>, k: String): Float = m[k]!!
             """,
         )
-        assertContains(js, "throw new Error(\"non-null assertion failed\")", message = "!! must emit a throwing check:\n$js")
+        assertContains(
+            js,
+            "ktox_exception(\"NullPointerException\"",
+            message = "!! must emit a throwing check, of the type Kotlin throws:\n$js",
+        )
     }
 
     // ── #225 second half: error() / TODO() throw in Kotlin, and JS has no such global ─────
@@ -112,7 +116,9 @@ class JsRuntimeContractTest {
             fun later(): Int = TODO()
             """,
         )
-        assertContains(js, "throw new Error(__m)")
+        // `error(msg)` is an IllegalStateException in Kotlin, and says so: the clause written around it
+        // (`catch (e: IllegalStateException)`) has to take it.
+        assertContains(js, "throw ktox_exception(\"IllegalStateException\", __m")
         assertContains(js, "throw new Error(\"TODO: not implemented\")")
         assertFalse(Regex("""(?<![.\w])error\(""").containsMatchIn(js), "a bare error( call survives:\n$js")
     }
