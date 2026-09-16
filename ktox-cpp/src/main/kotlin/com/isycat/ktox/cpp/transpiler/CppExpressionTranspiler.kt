@@ -2249,6 +2249,16 @@ class CppExpressionTranspiler(
         val callee = e.calleeExpression?.text ?: return ""
         val args = buildArgList(e, context)
 
+        // An IMPLICIT `operator fun invoke`, classified by CORE: `d(3)` where `d` is an OBJECT, not a
+        // function. The operator emits as a member `operator()` (CppFunctionTranspiler), but a
+        // reference-model class IS a std::shared_ptr, and a shared_ptr has no call operator of its own —
+        // `d(3)` did not compile. The call goes through the reference; a value-model class calls its own
+        // `operator()` directly. lua rides the emitted `__call` metamethod and js renders `.invoke(...)`.
+        // Before the stdlib branches below: a local's call is the local's, whatever stdlib name it shares.
+        if (e.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
+            return if (exprIsPointer(e.calleeExpression)) "(*$callee)($args)" else "$callee($args)"
+        }
+
         // Standalone `run { ... }` → `ktox::run([&]() { return ...; })`
         if (e.isScopeFunctionCall("run")) {
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
