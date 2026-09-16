@@ -747,6 +747,15 @@ object KotlinMetadata {
         )
 
     /**
+     * Kotlin's precondition family. All four THROW, and none of them exists as a function in any target — lua has a
+     * `require` of its own (the module loader) and a CommonJS context has another, so a bare emission is worse than
+     * missing. The emitters lower them; this is the ONE list of the names, because a language module keeping its own
+     * copy is how such a list drifts.
+     */
+    val PRECONDITION_FUNCTIONS: Set<String> =
+        setOf("require", "requireNotNull", "check", "checkNotNull")
+
+    /**
      * The Kotlin stdlib exception hierarchy (each type → its supertype chain). Dynamic targets
      * have no runtime classes for these, so a `throw IllegalStateException(msg)` lowers to a
      * typed error VALUE carrying this chain, and catch clauses type-match against it.

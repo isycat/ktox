@@ -5592,9 +5592,12 @@ class JsExpressionTranspiler(
     }
 
     private companion object {
-        /** Kotlin's precondition functions — all four THROW, and none exists as a JS global. */
-        val PRECONDITION_FUNCTIONS: Set<String> =
-            setOf("require", "requireNotNull", "check", "checkNotNull")
+        /**
+         * Kotlin's precondition functions — all four THROW, and none exists as a JS global. Read from core rather
+         * than copied here: a language module keeping its own copy of such a list is how one drifts out of step
+         * with the other that has it.
+         */
+        val PRECONDITION_FUNCTIONS: Set<String> = KotlinMetadata.PRECONDITION_FUNCTIONS
     }
 }
 

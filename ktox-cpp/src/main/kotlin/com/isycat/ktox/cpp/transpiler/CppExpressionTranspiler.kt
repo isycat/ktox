@@ -2350,6 +2350,13 @@ class CppExpressionTranspiler(
             }
         }
 
+        // The precondition family. Core classifies these so an emitter can lower them (KtoxLoweringPass), and js
+        // does; this backend had no branch, so `check(x)` emitted a bare call to a C++ function that does not
+        // exist — valid Kotlin it could not build, whether the precondition held or not.
+        if (callee in KotlinMetadata.PRECONDITION_FUNCTIONS && e.isStdlibEligibleCall()) {
+            return preconditionCall(e, callee!!, context)
+        }
+
         // Scalar minOf/maxOf(a, b, ...) -> std::min/std::max (3+ args take the initializer-list
         // form). Auto-imported (no import to key off), so mapped for the top-level no-lambda form;
         // the collection form (`receiver.minOf { ... }`) is a dot-qualified call handled elsewhere.
@@ -2409,6 +2416,65 @@ class CppExpressionTranspiler(
         // CORE and passed in — never resolved here. Null strictly means the callee is not a simple name
         // (then its raw text is the callee).
         return "$callee$typeArgsPart($args)"
+    }
+
+    /**
+     * `require` / `check` / `requireNotNull` / `checkNotNull` → the throw Kotlin means, with Kotlin's exception TYPE
+     * and its LAZY message.
+     *
+     * The message is rendered INSIDE the failure branch, which is what makes it lazy: Kotlin only evaluates it when
+     * the precondition fails, and C++ would evaluate an argument eagerly. `requireNotNull`/`checkNotNull` both test
+     * and ANSWER the value, so the lambda takes it once and returns it. The value argument is read from the resolved
+     * list — `requireNotNull(value = x)` appears in the wild, and taking argument 0 would mis-slot it.
+     */
+    private fun preconditionCall(
+        e: KtCallExpression,
+        calleeName: String,
+        context: TranspilerContext,
+    ): String {
+        val lazyMessage =
+            e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                ?: e.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression
+        val valueArg =
+            e.valueArguments
+                .firstOrNull { it.getArgumentName()?.asName?.identifier == "value" }
+                ?: e.valueArguments.firstOrNull {
+                    it.getArgumentName() == null && it.getArgumentExpression() !is KtLambdaExpression
+                }
+        val value = valueArg?.getArgumentExpression()?.let { asExpression(it, context) } ?: "false"
+        val message =
+            lazyMessage?.bodyExpression?.let { body ->
+                val stmts = body.statements
+                if (stmts.size == 1) {
+                    asExpression(stmts[0], context)
+                } else {
+                    val innerWriter = writer.createInnerWriter()
+                    val innerExpr =
+                        CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
+                    val innerCtx = context.makeInner(innerWriter, innerExpr)
+                    stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+                    stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+                    "[&]() {\n$innerWriter}()"
+                }
+            }
+        val errorType =
+            if (calleeName.startsWith("require")) "IllegalArgumentException" else "IllegalStateException"
+        val fallback =
+            when (calleeName) {
+                "require" -> "\"Failed requirement.\""
+                "check" -> "\"Check failed.\""
+                else -> "\"Required value was null.\""
+            }
+        val throwIt = "throw ktox::$errorType(${message ?: fallback});"
+        return if (calleeName == "requireNotNull" || calleeName == "checkNotNull") {
+            // Kotlin ANSWERS the value, and answers it UNWRAPPED: a nullable `T?` is a std::optional here, and the
+            // call's result is the T inside it, not the optional. `has_value()` rather than a truth test, on
+            // purpose: it compiles only for that optional, so `requireNotNull(0)` is a loud compile error instead
+            // of a throw because zero is falsy.
+            "[&](auto&& __v) { if (!__v.has_value()) { $throwIt } return *__v; }($value)"
+        } else {
+            "[&](bool __c) { if (!__c) { $throwIt } }($value)"
+        }
     }
 
     private fun buildArgList(
