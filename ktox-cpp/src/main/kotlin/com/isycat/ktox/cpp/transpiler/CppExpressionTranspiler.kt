@@ -684,6 +684,49 @@ class CppExpressionTranspiler(
         return "[&](auto it){ return $receiver${sep}$name(it); }"
     }
 
+    /**
+     * An integer literal, in the type the FRONTEND gave it. The digits alone take whatever type C++ gives them, and the
+     * renderer used to trim the `L` off a Long, so `var s = 0L` was declared an `int` that truncated every Long added
+     * to it, and `0L until n` counted in `int`. Kotlin also types a literal by where it stands — `maxOf(5, big)` makes
+     * the 5 a Long — which no suffix records. A Long is spelled as one, and an unsigned literal as its unsigned width
+     * (C++'s `uL` is 32 bits on some targets). Kotlin's digit separators are not C++'s.
+     *
+     * The width is a CAST, not `int64_t{…}`: a statement whose text ends in `}` is taken for a block and gets no `;`,
+     * so `s += 3000000000L` would not build.
+     */
+    private fun integerLiteral(e: KtConstantExpression): String {
+        val text = e.text.replace("_", "")
+        val digits = text.trimEnd('L', 'l', 'U', 'u')
+        val suffix = text.substring(digits.length).lowercase()
+        val type =
+            KtoxAnalysis.expressionTypeText(e)?.removeSuffix("?")
+                ?: when {
+                    suffix == "ul" -> "ULong"
+                    suffix == "u" -> "UInt"
+                    suffix == "l" -> "Long"
+                    else -> "Int"
+                }
+        return when (type) {
+            "Long" -> "static_cast<int64_t>($digits)"
+            "ULong" -> "static_cast<uint64_t>($digits)"
+            "UInt" -> "${digits}u"
+            else -> digits
+        }
+    }
+
+    /**
+     * A floating literal in its Kotlin type. `f` makes a Float, and C++ spells a Float with the same suffix, but only on
+     * a number with a point or an exponent, so Kotlin's `1f` is `1.0f`. Trimming the suffix instead made `0.1f` the
+     * double `0.1`, answering a double's arithmetic, and `1f` the INT `1`, so `g / 2` divided as integers.
+     */
+    private fun floatLiteral(text: String): String {
+        val plain = text.replace("_", "")
+        if (!plain.endsWith('f') && !plain.endsWith('F')) return plain
+        val number = plain.dropLast(1)
+        val complete = if (number.any { it == '.' || it == 'e' || it == 'E' }) number else "$number.0"
+        return "${complete}f"
+    }
+
     override fun transpileConstant(
         constantExpression: KtConstantExpression,
         context: TranspilerContext,
@@ -691,8 +734,8 @@ class CppExpressionTranspiler(
         // Check text first: `null` may appear as NULL node type or as plain text
         if (constantExpression.text == "null") return "std::nullopt"
         return when (constantExpression.elementType) {
-            KtNodeTypes.INTEGER_CONSTANT -> constantExpression.text.trimEnd('L', 'l')
-            KtNodeTypes.FLOAT_CONSTANT -> constantExpression.text.trimEnd('f', 'F')
+            KtNodeTypes.INTEGER_CONSTANT -> integerLiteral(constantExpression)
+            KtNodeTypes.FLOAT_CONSTANT -> floatLiteral(constantExpression.text)
             KtTokens.NULL_KEYWORD -> "std::nullopt"
             KtTokens.TRUE_KEYWORD -> "true"
             KtTokens.FALSE_KEYWORD -> "false"
