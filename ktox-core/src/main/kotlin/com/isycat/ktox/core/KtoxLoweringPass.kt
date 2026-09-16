@@ -3164,10 +3164,15 @@ class KtoxLoweringPass(
         val donorElvis = donor.initializer as KtBinaryExpression
         donorElvis.node.replaceChild(donorElvis.left!!.node, lhs.node.also { bin.node.removeChild(it) })
         donorElvis.node.replaceChild(donorElvis.right!!.node, jump.node.also { bin.node.removeChild(it) })
-        val inserted = parent.addBefore(donor, child)
-        parent.addAfter(factory.createNewLine(), inserted)
+        // MOVED in, not added: `addBefore` inserts a COPY, and the copy's LHS and jump are nodes the frontend never
+        // analyzed and that carry none of the lowering's stamps — so a lifted `return "E/" + calls` lost its String
+        // type, and C++ emitted pointer arithmetic for it.
+        val donorNode = donor.node
+        donorNode.treeParent?.removeChild(donorNode)
+        parent.node.addChild(donorNode, child.node)
+        parent.node.addChild(factory.createNewLine().node, child.node)
         bin.replace(factory.createExpression(name))
-        return inserted
+        return donor
     }
 
     /** Whether [child] sits in a slot of [parent] that runs only sometimes — see [hoistExpressionJumpElvis]. */
