@@ -10,9 +10,9 @@ namespace com {
 
             using namespace ktox;
 
-            class Counter {
+            class Counter : public ktox::KtObject {
             public:
-                int32_t count;
+                int32_t count = 0;
 
                 int32_t increment() {
                     count++;
@@ -35,7 +35,7 @@ namespace com {
                 virtual ~Describable() = default;
             };
 
-            class Product : public Describable {
+            class Product : public Describable, public ktox::KtObject {
             public:
                 std::string name;
                 int32_t price;
@@ -49,7 +49,7 @@ namespace com {
             };
 
             template <typename T>
-            class Box {
+            class Box : public ktox::KtObject {
             public:
                 T value;
 
@@ -61,7 +61,7 @@ namespace com {
 
             };
 
-            class Config {
+            class Config : public ktox::KtObject {
             public:
                 std::string host;
                 int32_t port;
@@ -70,39 +70,39 @@ namespace com {
 
                 static constexpr auto DEFAULT_PORT = 8080;
 
-                static Config defaultConfig() {
-                    return Config("localhost", 8080);
+                static std::shared_ptr<Config> defaultConfig() {
+                    return std::make_shared<Config>("localhost", 8080);
                 }
 
-                static Config custom(std::string host, int32_t port) {
-                    return Config(host, port);
+                static std::shared_ptr<Config> custom(std::string host, int32_t port) {
+                    return std::make_shared<Config>(host, port);
                 }
 
             };
 
             int32_t demoCounter() {
-                auto c = Counter();
-                c.increment();
-                c.increment();
-                c.increment();
-                return c.readCount();
+                auto c = std::make_shared<Counter>();
+                c->increment();
+                c->increment();
+                c->increment();
+                return c->readCount();
             }
 
             std::string demoProduct() {
-                auto p = Product("Widget", 42);
-                return p.describe();
+                auto p = std::make_shared<Product>("Widget", 42);
+                return p->describe();
             }
 
             int32_t demoBox() {
-                auto intBox = Box(99);
-                const auto strBox = Box("hello");
-                return intBox.get();
+                auto intBox = std::make_shared<Box<int32_t>>(99);
+                const auto strBox = std::make_shared<Box<std::string>>("hello");
+                return intBox->get();
             }
 
             std::string demoCompanion() {
                 const auto cfg = Config::defaultConfig();
                 const auto custom = Config::custom("example.com", 443);
-                return "" + ktox::toString(cfg.host) + ":" + ktox::toString(cfg.port) + " / " + ktox::toString(custom.host) + ":" + ktox::toString(custom.port) + "";
+                return "" + ktox::toString(cfg->host) + ":" + ktox::toString(cfg->port) + " / " + ktox::toString(custom->host) + ":" + ktox::toString(custom->port) + "";
             }
 
         } // namespace features

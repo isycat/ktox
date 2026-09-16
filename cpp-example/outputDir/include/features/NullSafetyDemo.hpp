@@ -21,13 +21,13 @@ namespace com {
 
             std::string demoNullableString() {
                 const std::optional<std::string> s = "hello";
-                const auto upper = ktox::safe_call(s, [&](auto& __it) { return ktox::to_upper(__it); }).value_or("none");
+                const auto upper = ktox::safe_call(s, [&](auto&& __it) { return ktox::to_upper(__it); }).value_or("none");
                 return upper;
             }
 
             std::string demoNullChain() {
                 const std::optional<std::string> name = "World";
-                const auto greeting = ktox::safe_call(name, [&](auto& __it) { return ktox::let(__it, [&](auto& it) {
+                const auto greeting = ktox::safe_call(name, [&](auto&& __it) { return ktox::let(__it, [&](auto&& it) {
                 return "Hello, " + ktox::toString(it) + "!";
 }); }).value_or("Hello, stranger!");
                 return greeting;

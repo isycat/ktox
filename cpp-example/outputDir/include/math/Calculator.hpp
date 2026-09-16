@@ -10,7 +10,7 @@ namespace com {
 
             using namespace ktox;
 
-            class Calculator {
+            class Calculator : public ktox::KtObject {
             public:
 
                 int32_t add(int32_t a, int32_t b) {

@@ -11,68 +11,68 @@ namespace com {
             using namespace ktox;
 
             int32_t demoForEach() {
-                const auto numbers = std::vector{1, 2, 3, 4, 5};
+                const auto numbers = ktox::List<int32_t>{1, 2, 3, 4, 5};
                 auto total = 0;
-                ktox::forEach(numbers, [&](auto& it) {
+                ktox::forEach(numbers, [&](auto&& it) {
                 total += it;
 });
                 return total;
             }
 
             int32_t demoMap() {
-                const auto numbers = std::vector{1, 2, 3, 4, 5};
-                const auto doubled = ktox::map(numbers, [&](auto& it) {
+                const auto numbers = ktox::List<int32_t>{1, 2, 3, 4, 5};
+                const auto doubled = ktox::map(numbers, [&](auto&& it) {
                 return it * 2;
 });
                 return doubled.size();
             }
 
             int32_t demoFilter() {
-                const auto numbers = std::vector{-2, -1, 0, 1, 2, 3};
-                const auto positives = ktox::filter(numbers, [&](auto& it) {
+                const auto numbers = ktox::List<int32_t>{-2, -1, 0, 1, 2, 3};
+                const auto positives = ktox::filter(numbers, [&](auto&& it) {
                 return it > 0;
 });
                 return positives.size();
             }
 
             bool demoAnyAll() {
-                const auto numbers = std::vector{1, 2, 3, 4, 5};
-                const auto hasEven = ktox::any(numbers, [&](auto& it) {
+                const auto numbers = ktox::List<int32_t>{1, 2, 3, 4, 5};
+                const auto hasEven = ktox::any(numbers, [&](auto&& it) {
                 return it % 2 == 0;
 });
-                const auto allPositive = ktox::all(numbers, [&](auto& it) {
+                const auto allPositive = ktox::all(numbers, [&](auto&& it) {
                 return it > 0;
 });
                 return hasEven && allPositive;
             }
 
             int32_t demoFirstLast() {
-                const auto numbers = std::vector{10, 20, 30, 40, 50};
+                const auto numbers = ktox::List<int32_t>{10, 20, 30, 40, 50};
                 const auto first = numbers.front();
                 const auto last = numbers.back();
                 return first + last;
             }
 
             bool demoIsEmpty() {
-                const auto empty = std::vector<int32_t>{};
-                const auto nonEmpty = std::vector{1, 2, 3};
+                const auto empty = ktox::List<int32_t>{};
+                const auto nonEmpty = ktox::List<int32_t>{1, 2, 3};
                 return empty.empty() && !nonEmpty.empty();
             }
 
             int32_t demoSortedReversed() {
-                const auto numbers = std::vector{3, 1, 4, 1, 5, 9, 2, 6};
+                const auto numbers = ktox::List<int32_t>{3, 1, 4, 1, 5, 9, 2, 6};
                 const auto sorted = ktox::sorted(numbers);
                 const auto reversed = ktox::reversed(numbers);
                 return sorted.front() + reversed.front();
             }
 
             std::string demoJoinToString() {
-                const auto words = std::vector<std::string>{"alpha", "beta", "gamma"};
+                const auto words = ktox::List<std::string>{"alpha", "beta", "gamma"};
                 return ktox::joinToString(words, ", ");
             }
 
             int32_t demoCollectionSize() {
-                const auto items = std::vector<std::string>{"a", "b", "c", "d"};
+                const auto items = ktox::List<std::string>{"a", "b", "c", "d"};
                 return items.size();
             }
 

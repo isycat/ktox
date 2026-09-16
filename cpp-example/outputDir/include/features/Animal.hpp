@@ -10,7 +10,7 @@ namespace com {
 
             using namespace ktox;
 
-            class Animal {
+            class Animal : public ktox::KtObject {
             public:
                 std::string name;
 
@@ -38,7 +38,7 @@ namespace com {
                 }
 
                 std::string bark() {
-                    return "" + ktox::toString(name) + " says: " + ktox::toString(sound()) + "";
+                    return ktox::concat({ktox::toString(name), " says: ", ktox::toString(sound())});
                 }
 
             };
@@ -55,9 +55,9 @@ namespace com {
             };
 
             std::string demoInheritance() {
-                auto dog = Dog("Rex");
-                auto cat = Cat("Luna");
-                return "" + ktox::toString(dog.bark()) + ", " + ktox::toString(cat.describe()) + "";
+                auto dog = std::make_shared<Dog>("Rex");
+                auto cat = std::make_shared<Cat>("Luna");
+                return ktox::concat({ktox::toString(dog->bark()), ", ", ktox::toString(cat->describe())});
             }
 
         } // namespace features

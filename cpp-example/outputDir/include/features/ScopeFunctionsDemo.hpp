@@ -12,17 +12,17 @@ namespace com {
 
             int32_t demoLetTransform() {
                 const std::string message = "hello world";
-                const auto wordCount = ktox::let(message, [&](auto& it) {
+                const auto wordCount = ktox::let(message, [&](auto&& it) {
                 return it.size();
 });
                 return wordCount;
             }
 
             std::string demoLetChain() {
-                const auto trimmed = ktox::let("  hello  ", [&](auto& it) {
+                const auto trimmed = ktox::let("  hello  ", [&](auto&& it) {
                 return ktox::trim(it);
 });
-                const auto upper = ktox::let(trimmed, [&](auto& it) {
+                const auto upper = ktox::let(trimmed, [&](auto&& it) {
                 return ktox::to_upper(it);
 });
                 return upper;
@@ -31,7 +31,7 @@ namespace com {
             int32_t demoAlso() {
                 auto sideEffect = 0;
                 auto value = 42;
-                ktox::also(value, [&](auto& it) {
+                ktox::also(value, [&](auto&& it) {
                 sideEffect = it + 1;
 });
                 return value + sideEffect;
@@ -56,7 +56,7 @@ namespace com {
 
             bool demoTakeIf() {
                 const auto n = 5;
-                const auto positive = ktox::takeIf(n, [&](auto& it) {
+                const auto positive = ktox::takeIf(n, [&](auto&& it) {
                 return it > 0;
 });
                 return positive != std::nullopt;

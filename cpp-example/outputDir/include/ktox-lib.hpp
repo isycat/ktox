@@ -13,8 +13,15 @@
 #include <sstream>
 #include <cstdint>
 #include <tuple>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
+#include <concepts>
+#include <typeinfo>
+#include <any>
+#include <type_traits>
+#include <utility>
+#include <iterator>
 
 namespace ktox {
 
@@ -22,6 +29,23 @@ namespace ktox {
 struct Any {
     virtual ~Any() = default;
     virtual std::string toString() const { return "Any"; }
+};
+
+// The root base every ROOT user class (pointer model) derives: user classes emit as
+// std::shared_ptr references, and this base carries the two things a reference root needs —
+// enable_shared_from_this (so `this` used as a VALUE can rejoin the shared_ptr family) and a
+// VIRTUAL toString whose default is Kotlin's Any.toString shape (type@address), so a
+// subclass's `override fun toString()` dispatches through a base-typed reference exactly as
+// Kotlin's does. Non-const: emitted member functions are non-const, and an override must
+// match. Derived classes are polymorphic from the root down, so dynamic_pointer_cast
+// (Kotlin is/as) works on every user class.
+struct KtObject : std::enable_shared_from_this<KtObject> {
+    virtual std::string toString() {
+        std::ostringstream oss;
+        oss << typeid(*this).name() << "@" << this;
+        return oss.str();
+    }
+    virtual ~KtObject() = default;
 };
 
 // RAII scope guard for Kotlin finally blocks.
@@ -34,29 +58,93 @@ struct ScopeGuard {
     ScopeGuard& operator=(const ScopeGuard&) = delete;
 };
 
-// Range support for Kotlin's .. operator
+// A `return`, `break` or `continue` leaving an inlined lambda: thrown at the jump and caught by the
+// function, lambda or loop it leaves, which knows it by the address of its own token. Not a
+// std::exception, so no catch clause a program writes takes it.
+struct NonLocalExit {
+    const char* token;
+    int kind; // 0 return, 1 break, 2 continue
+    std::any value;
+};
+
+// Range support for Kotlin's .., ..< and downTo operators. A range walks UP by default and DOWN when it was built
+// descending (`5 downTo 1`), so every helper that walks one — map, sumOf, contains — answers for either direction.
 template<typename T>
 struct Range {
+    // The element type, spelled as a container spells it: the helpers that name their element (distinct, sum,
+    // reduce, minByOrNull, groupBy, zip) read it from the container they were handed.
+    using value_type = T;
+
     T start;
     T end_val;
     bool inclusive;
+    bool descending;
 
-    Range(T s, T e, bool inc = true) : start(s), end_val(e), inclusive(inc) {}
+    Range(T s, T e, bool inc = true, bool desc = false)
+        : start(s), end_val(e), inclusive(inc), descending(desc) {}
 
     bool contains(T val) const {
+        if (descending) return val <= start && (inclusive ? val >= end_val : val > end_val);
         return val >= start && (inclusive ? val <= end_val : val < end_val);
     }
 
+    // How many values the range yields — Kotlin's count() over it, and what the container helpers reserve by. A
+    // range whose end is past its start in the direction it walks yields none, as Kotlin's does.
+    std::size_t size() const {
+        if (descending) {
+            const T last = inclusive ? end_val : static_cast<T>(end_val + 1);
+            return last > start ? 0 : static_cast<std::size_t>(start - last) + 1;
+        }
+        const T last = inclusive ? end_val : static_cast<T>(end_val - 1);
+        return last < start ? 0 : static_cast<std::size_t>(last - start) + 1;
+    }
+
+    bool empty() const { return size() == 0; }
+
     struct Iterator {
+        // An INPUT iterator, spelled out: it answers each value by value, so the standard algorithms and any
+        // constructor that takes an iterator pair (ktox::List's, for one) accept a range as a source.
+        using iterator_category = std::input_iterator_tag;
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const T*;
+        using reference = T;
+
         T current;
         T end_val;
         bool inclusive;
-        bool operator!=(const Iterator& other) const { return current != other.current; }
+        bool descending;
+        // Done once the current value has REACHED the end, not only when it differs from it: a range whose end is
+        // before its start (`3..1`) began past its own end, and stepping away from it never made the two equal, so
+        // every walk over such a range ran forever. Kotlin answers an empty sequence for it.
+        bool operator!=(const Iterator& other) const {
+            return descending ? current > other.current : current < other.current;
+        }
+        bool operator==(const Iterator& other) const { return !(*this != other); }
         T operator*() const { return current; }
-        Iterator& operator++() { ++current; return *this; }
+        Iterator& operator++() {
+            if (descending) {
+                --current;
+            } else {
+                ++current;
+            }
+            return *this;
+        }
+
+        Iterator operator++(int) {
+            Iterator before = *this;
+            ++(*this);
+            return before;
+        }
     };
-    Iterator begin() const { return {start, end_val, inclusive}; }
-    Iterator end() const { return {inclusive ? static_cast<T>(end_val + 1) : end_val, end_val, inclusive}; }
+    Iterator begin() const { return {start, end_val, inclusive, descending}; }
+    Iterator end() const {
+        const T sentinel =
+            descending
+                ? (inclusive ? static_cast<T>(end_val - 1) : end_val)
+                : (inclusive ? static_cast<T>(end_val + 1) : end_val);
+        return {sentinel, end_val, inclusive, descending};
+    }
 };
 
 template<typename T>
@@ -65,11 +153,26 @@ Range<T> range(T start, T end) { return Range<T>(start, end, true); }
 template<typename T>
 Range<T> range_until(T start, T end) { return Range<T>(start, end, false); }
 
+// Kotlin's `start downTo end`: every value from start down to end, both ends included, and none when end is above
+// start. The emitter has always emitted this call; the runtime defined no such function, so a descending range used
+// as a VALUE (rather than as a counted for loop) did not compile.
+template<typename T>
+Range<T> range_down_to(T start, T end) { return Range<T>(start, end, true, true); }
+
 // Safe optional access helpers
 template<typename T, typename F>
+    requires (!std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>)
 auto safe_call(const std::optional<T>& opt, F func) -> std::optional<decltype(func(*opt))> {
     if (!opt.has_value()) return std::nullopt;
     return func(*opt);
+}
+
+// A call whose function answers nothing — a statement `x?.let { … }` — has no value to wrap, and
+// std::optional<void> does not exist: this one runs the function when there is a value, and is void.
+template<typename T, typename F>
+    requires std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>
+void safe_call(const std::optional<T>& opt, F func) {
+    if (opt.has_value()) func(*opt);
 }
 
 template<typename T, typename F>
@@ -84,8 +187,13 @@ bool contains(const C& container, const T& value) {
     return std::find(container.begin(), container.end(), value) != container.end();
 }
 
+// Declared here for the map overload below; the map itself is defined further down, and a template's body is only
+// instantiated once its types are complete.
+template<typename K, typename V>
+class LinkedMap;
+
 template<typename K, typename V, typename T>
-bool contains(const std::unordered_map<K,V>& map, const T& key) {
+bool contains(const LinkedMap<K, V>& map, const T& key) {
     return map.find(key) != map.end();
 }
 
@@ -115,6 +223,694 @@ std::string toString(const T& value) {
     std::ostringstream oss;
     oss << value;
     return oss.str();
+}
+
+// Kotlin stringification where the generic ostream form answers wrong: a Boolean is the word
+// ("true"/"false", not 1/0), and a nullable prints its value or "null" — std::optional has no
+// operator<< at all, so without these a stringified nullable was a COMPILE error.
+inline std::string toString(bool value) {
+    return value ? "true" : "false";
+}
+
+inline std::string toString(std::nullopt_t) {
+    return "null";
+}
+
+// A Kotlin object REFERENCE (user classes emit as std::shared_ptr): null prints "null", a
+// pointee with a toString() answers it, and anything else identifies itself by type and
+// address — Kotlin's Any.toString shape. Without this overload a '$dog' template would print
+// a raw address with exit 0, which is exactly the silent-wrong output the reference model
+// exists to prevent. Declared BEFORE the std::optional overload so a nullable reference
+// (optional<shared_ptr<T>>) finds it at template-definition lookup.
+template<typename T>
+std::string toString(const std::shared_ptr<T>& p) {
+    if (!p) return "null";
+    // Non-const probe: emitted member functions (KtObject::toString included) are non-const.
+    if constexpr (requires(T& t) { { t.toString() } -> std::convertible_to<std::string>; }) {
+        return p->toString();
+    } else {
+        std::ostringstream oss;
+        oss << typeid(*p).name() << "@" << p.get();
+        return oss.str();
+    }
+}
+
+template<typename T>
+std::string toString(const std::optional<T>& value) {
+    return value.has_value() ? toString(*value) : "null";
+}
+
+// println/print for references route through toString — std::ostream has no operator<< for
+// shared_ptr pointees, and printing the pointer's address would be silently wrong anyway.
+template<typename T>
+void println(const std::shared_ptr<T>& value) {
+    std::cout << toString(value) << '\n';
+}
+
+template<typename T>
+void print(const std::shared_ptr<T>& value) {
+    std::cout << toString(value);
+}
+
+// ---------------------------------------------------------------------------
+// Reference equality and ordering — Kotlin's ==/!= and </<=/>/>= on objects.
+//
+// Kotlin `a == b` is `a?.equals(b) ?: (b === null)`: structural when the class declares an
+// equals, identity (Any.equals) otherwise. The shared_ptr overload mirrors that split:
+// a declared `equals` member (its emitted face takes the reference) wins, then a pointee
+// operator== (the emitted face of a value class's equality), then pointer identity.
+// The generic overload keeps plain values (numbers, strings, data-class values) on their
+// native operator== when only one operand side of a comparison classifies as a reference.
+// ---------------------------------------------------------------------------
+
+template<typename A, typename B>
+bool eq(const A& a, const B& b) {
+    return a == b;
+}
+
+template<typename A, typename B>
+bool eq(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
+    if (!a || !b) return !a && !b;
+    if constexpr (requires { { a->equals(b) } -> std::convertible_to<bool>; }) {
+        return a->equals(b);
+    } else if constexpr (requires { { *a == *b } -> std::convertible_to<bool>; }) {
+        return *a == *b;
+    } else {
+        return a.get() == b.get();
+    }
+}
+
+template<typename A, typename B>
+bool eq(const std::optional<A>& a, const std::optional<B>& b) {
+    if (!a.has_value() || !b.has_value()) return a.has_value() == b.has_value();
+    return eq(*a, *b);
+}
+
+template<typename A, typename B>
+bool eq(const std::optional<A>& a, const B& b) {
+    return a.has_value() && eq(*a, b);
+}
+
+template<typename A, typename B>
+bool eq(const A& a, const std::optional<B>& b) {
+    return b.has_value() && eq(a, *b);
+}
+
+template<typename A, typename B>
+bool neq(const A& a, const B& b) {
+    return !eq(a, b);
+}
+
+// ---------------------------------------------------------------------------
+// Kotlin's List, MutableList, ArrayList and Array: a REFERENCE to a list, as every Kotlin collection is. Passing,
+// assigning, storing or returning one shares the one list, so a change made through any name is seen through all
+// of them. A std::vector is a value: every one of those copied it, and a list a function filled came back empty.
+//
+// Copying a List copies the reference, and so does moving one, so no name is ever left referring to nothing. A
+// const List is a constant reference to a list that stays mutable, which is Kotlin's `val`, so the members that
+// change the list are const members, as std::shared_ptr's operator-> is. A new list comes only from a constructor:
+// the empty one, an initializer list, an iterator range, or a std::vector the list takes over.
+// ---------------------------------------------------------------------------
+template<typename T>
+class List {
+public:
+    using value_type = T;
+    using size_type = std::size_t;
+    using difference_type = std::ptrdiff_t;
+    using reference = typename std::vector<T>::reference;
+    using const_reference = typename std::vector<T>::const_reference;
+    using iterator = typename std::vector<T>::iterator;
+    using const_iterator = iterator;
+    using reverse_iterator = typename std::vector<T>::reverse_iterator;
+
+    List() : items_(std::make_shared<std::vector<T>>()) {}
+
+    List(std::initializer_list<T> elements) : items_(std::make_shared<std::vector<T>>(elements)) {}
+
+    template<std::input_iterator It>
+    List(It first, It last) : items_(std::make_shared<std::vector<T>>(first, last)) {}
+
+    List(std::vector<T> items) : items_(std::make_shared<std::vector<T>>(std::move(items))) {}
+
+    List(const List&) = default;
+    List(List&& other) noexcept : items_(other.items_) {}
+    List& operator=(const List&) = default;
+    List& operator=(List&& other) noexcept {
+        items_ = other.items_;
+        return *this;
+    }
+
+    iterator begin() const { return items_->begin(); }
+    iterator end() const { return items_->end(); }
+    reverse_iterator rbegin() const { return items_->rbegin(); }
+    reverse_iterator rend() const { return items_->rend(); }
+    size_type size() const { return items_->size(); }
+    bool empty() const { return items_->empty(); }
+    reference operator[](size_type index) const { return (*items_)[index]; }
+    reference front() const { return items_->front(); }
+    reference back() const { return items_->back(); }
+
+    void push_back(const T& element) const { items_->push_back(element); }
+
+    // Kotlin's addAll: appends every element. The range is read ONCE, and copied out first so that appending a list
+    // to itself is defined; the emitted call used to spell its argument twice, which for a temporary built one list
+    // per spelling and ran the range from one list's begin to another's end.
+    template<typename C>
+    void addAll(const C& elements) const {
+        std::vector<T> incoming(elements.begin(), elements.end());
+        items_->insert(items_->end(), incoming.begin(), incoming.end());
+    }
+
+    template<typename... Args>
+    reference emplace_back(Args&&... args) const { return items_->emplace_back(std::forward<Args>(args)...); }
+
+    void reserve(size_type capacity) const { items_->reserve(capacity); }
+    void clear() const { items_->clear(); }
+    iterator insert(iterator position, const T& element) const { return items_->insert(position, element); }
+
+    // The range is copied out first: it may be this list's own, as in Kotlin's `xs.addAll(xs)`, and a vector
+    // inserting from itself is undefined.
+    template<std::input_iterator It>
+    iterator insert(iterator position, It first, It last) const {
+        std::vector<T> elements(first, last);
+        return items_->insert(position, elements.begin(), elements.end());
+    }
+
+    iterator erase(iterator position) const { return items_->erase(position); }
+    iterator erase(iterator first, iterator last) const { return items_->erase(first, last); }
+
+    // Kotlin's add(index, element).
+    void add(int32_t index, const T& element) const { items_->insert(items_->begin() + index, element); }
+
+    // Kotlin's List equality: the same elements in the same order, each pair compared with Kotlin's `==`, so a
+    // data-class element compares by value. std::vector's == compared shared_ptr elements by address.
+    friend bool operator==(const List& a, const List& b) {
+        if (a.size() != b.size()) return false;
+        for (size_type i = 0; i < a.size(); ++i) {
+            if (!eq(a[i], b[i])) return false;
+        }
+        return true;
+    }
+
+private:
+    std::shared_ptr<std::vector<T>> items_;
+};
+
+// ---------------------------------------------------------------------------
+// Kotlin's Set: one of each element, iterated in the order each was first added. setOf, mutableSetOf and
+// linkedSetOf build a LinkedHashSet, and a HashSet's iteration order is unspecified, so insertion order is
+// a faithful answer for every Kotlin Set. Membership is Kotlin's `==`, through eq: a data class compares by
+// value and any other class by identity, as Kotlin's Set does. That is a linear search, correct for every
+// element type; a hashed index for types whose std::hash agrees with eq is an optimisation for later.
+//
+// push_back is add under the name the container helpers append with (filter, plus, minus), so what they
+// build from a set stays a set.
+//
+// A LinkedSet is a reference, as List is: every copy, and every move, shares the one set, so a set a function fills
+// is the caller's set, and the members that change it are const members. Its elements stay read-only in place:
+// reassigning one could make two of them equal.
+// ---------------------------------------------------------------------------
+template<typename T>
+class LinkedSet {
+public:
+    using value_type = T;
+    using const_iterator = typename std::vector<T>::const_iterator;
+    using iterator = const_iterator;
+    using size_type = std::size_t;
+
+    LinkedSet() = default;
+
+    LinkedSet(std::initializer_list<T> elements) {
+        for (const auto& element : elements) push_back(element);
+    }
+
+    template<std::input_iterator It>
+    LinkedSet(It first, It last) {
+        for (; first != last; ++first) push_back(*first);
+    }
+
+    LinkedSet(const LinkedSet&) = default;
+    LinkedSet(LinkedSet&& other) noexcept : items_(other.items_) {}
+    LinkedSet& operator=(const LinkedSet&) = default;
+    LinkedSet& operator=(LinkedSet&& other) noexcept {
+        items_ = other.items_;
+        return *this;
+    }
+
+    // Kotlin's add: false, and no change, when an equal element is already there.
+    bool add(const T& element) const { return push_back(element); }
+
+    // Kotlin's addAll: true when any element was new.
+    template<typename C>
+    bool addAll(const C& elements) const {
+        bool changed = false;
+        for (const auto& element : elements) changed = push_back(element) || changed;
+        return changed;
+    }
+
+    bool push_back(const T& element) const {
+        if (contains(element)) return false;
+        items_->push_back(element);
+        return true;
+    }
+
+    bool remove(const T& element) const {
+        for (auto it = items_->begin(); it != items_->end(); ++it) {
+            if (eq(*it, element)) {
+                items_->erase(it);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool contains(const T& element) const {
+        for (const auto& item : *items_) {
+            if (eq(item, element)) return true;
+        }
+        return false;
+    }
+
+    size_type size() const { return items_->size(); }
+    bool empty() const { return items_->empty(); }
+    void clear() const { items_->clear(); }
+    const_iterator begin() const { return items_->cbegin(); }
+    const_iterator end() const { return items_->cend(); }
+    const T& front() const { return items_->front(); }
+    const T& back() const { return items_->back(); }
+
+    // Kotlin's Set equality: the same elements, in any order.
+    friend bool operator==(const LinkedSet& a, const LinkedSet& b) {
+        if (a.size() != b.size()) return false;
+        for (const auto& item : a) {
+            if (!b.contains(item)) return false;
+        }
+        return true;
+    }
+
+private:
+    // Every constructor but a copy or a move starts a new, empty set.
+    std::shared_ptr<std::vector<T>> items_ = std::make_shared<std::vector<T>>();
+};
+
+template<typename It>
+LinkedSet(It, It) -> LinkedSet<std::remove_cvref_t<decltype(*std::declval<It>())>>;
+
+template<typename T, typename U>
+bool contains(const LinkedSet<T>& set, const U& element) {
+    return set.contains(element);
+}
+
+// Kotlin's sorted and sortedWith on a Set answer a List.
+template<typename T>
+List<T> sorted(const LinkedSet<T>& set) {
+    List<T> items(set.begin(), set.end());
+    std::stable_sort(items.begin(), items.end());
+    return items;
+}
+
+template<typename T, typename F>
+List<T> sortedWith(const LinkedSet<T>& set, F comparator) {
+    List<T> items(set.begin(), set.end());
+    std::stable_sort(items.begin(), items.end(), comparator);
+    return items;
+}
+
+// Kotlin's toSet, toMutableSet and toHashSet: the first of each element, in encounter order. The container
+// arrives once. An emitted `LinkedSet(receiver.begin(), receiver.end())` spelled a temporary receiver twice,
+// which built two containers and walked from the first one's begin to the second one's end.
+template<typename C>
+auto toSet(const C& elements) {
+    using T = std::remove_cvref_t<decltype(*elements.begin())>;
+    return LinkedSet<T>(elements.begin(), elements.end());
+}
+
+// ---------------------------------------------------------------------------
+// Kotlin's Map, MutableMap, HashMap and LinkedHashMap: a REFERENCE to one map whose entries iterate in the order
+// their keys were first put. mapOf, mutableMapOf and linkedMapOf build a LinkedHashMap, and a HashMap's order is
+// unspecified, so insertion order is a faithful answer for every Kotlin Map. Copies and moves share the one map, as
+// List's do, and the members that change it are const members. Keys are found through eq, Kotlin's `==`: a
+// data-class key compares by value and any other class by identity. That is a linear search, correct for every key
+// type, as LinkedSet's is.
+// ---------------------------------------------------------------------------
+template<typename K, typename V>
+class LinkedMap {
+public:
+    using key_type = K;
+    using mapped_type = V;
+    using value_type = std::pair<K, V>;
+    using size_type = std::size_t;
+    using iterator = typename std::vector<value_type>::iterator;
+    using const_iterator = iterator;
+
+    LinkedMap() = default;
+
+    LinkedMap(std::initializer_list<value_type> entries) {
+        for (const auto& entry : entries) push_back(entry);
+    }
+
+    template<std::input_iterator It>
+    LinkedMap(It first, It last) {
+        for (; first != last; ++first) push_back(*first);
+    }
+
+    LinkedMap(const LinkedMap&) = default;
+    LinkedMap(LinkedMap&& other) noexcept : entries_(other.entries_) {}
+    LinkedMap& operator=(const LinkedMap&) = default;
+    LinkedMap& operator=(LinkedMap&& other) noexcept {
+        entries_ = other.entries_;
+        return *this;
+    }
+
+    iterator begin() const { return entries_->begin(); }
+    iterator end() const { return entries_->end(); }
+    size_type size() const { return entries_->size(); }
+    bool empty() const { return entries_->empty(); }
+    void clear() const { entries_->clear(); }
+
+    template<typename Key>
+    iterator find(const Key& key) const {
+        for (auto it = entries_->begin(); it != entries_->end(); ++it) {
+            if (eq(it->first, key)) return it;
+        }
+        return entries_->end();
+    }
+
+    template<typename Key>
+    size_type count(const Key& key) const { return find(key) == end() ? 0 : 1; }
+
+    // The value under key, first put as a default V when the key is new: the face `m[k] = v` writes through.
+    template<typename Key>
+    V& operator[](const Key& key) const {
+        auto it = find(key);
+        if (it != end()) return it->second;
+        entries_->emplace_back(K(key), V{});
+        return entries_->back().second;
+    }
+
+    // Puts each entry whose key is new and keeps the value of a key already there, as std::unordered_map's insert
+    // does. The entries are copied out first, since they may be this map's own.
+    template<std::input_iterator It>
+    void insert(It first, It last) const {
+        std::vector<value_type> incoming(first, last);
+        for (const auto& entry : incoming) {
+            if (find(entry.first) == end()) entries_->push_back(entry);
+        }
+    }
+
+    // Kotlin's putAll: puts every entry, REPLACING the value of a key the map already holds (and keeping that key's
+    // place). std::unordered_map's insert keeps the existing value instead, which is the answer this used to give.
+    // The entries are read ONCE, copied out first, since they may be this map's own.
+    template<typename M>
+    void putAll(const M& entries) const {
+        std::vector<value_type> incoming(entries.begin(), entries.end());
+        for (const auto& entry : incoming) push_back(entry);
+    }
+
+    // Puts the entry, replacing the value of a key already there: how the container helpers add to a map.
+    void push_back(const value_type& entry) const {
+        auto it = find(entry.first);
+        if (it != end()) {
+            it->second = entry.second;
+        } else {
+            entries_->push_back(entry);
+        }
+    }
+
+    template<typename Key>
+    size_type erase(const Key& key) const {
+        auto it = find(key);
+        if (it == end()) return 0;
+        entries_->erase(it);
+        return 1;
+    }
+
+    // Kotlin's Map equality: the same keys, each with an equal value, in any order.
+    friend bool operator==(const LinkedMap& a, const LinkedMap& b) {
+        if (a.size() != b.size()) return false;
+        for (const auto& [key, value] : a) {
+            auto it = b.find(key);
+            if (it == b.end() || !eq(it->second, value)) return false;
+        }
+        return true;
+    }
+
+private:
+    // Every constructor but a copy or a move starts a new, empty map.
+    std::shared_ptr<std::vector<value_type>> entries_ = std::make_shared<std::vector<value_type>>();
+};
+
+template<typename K, typename V>
+LinkedMap(std::initializer_list<std::pair<K, V>>) -> LinkedMap<K, V>;
+
+// Kotlin's `m[k]` and `m.get(k)`: the value under the key, or null when the map does not hold it. operator[] PUTS a
+// default under a missing key and answers that (std::unordered_map's does the same), which is a read that changes
+// the map and answers 0 where Kotlin answers null. The WRITE faces (`m[k] = v`, `m[k] += 1`) keep operator[].
+template<typename K, typename V, typename Key>
+std::optional<V> get(const LinkedMap<K, V>& map, const Key& key) {
+    auto it = map.find(key);
+    if (it == map.end()) return std::nullopt;
+    return it->second;
+}
+
+// Kotlin's MutableMap.remove(key): takes the entry out and answers the value it held, or null when the map held no
+// such key. erase() alone answers how many entries went, which is not what the call reads.
+template<typename K, typename V, typename Key>
+std::optional<V> removeKey(const LinkedMap<K, V>& map, const Key& key) {
+    auto it = map.find(key);
+    if (it == map.end()) return std::nullopt;
+    V held = it->second;
+    map.erase(key);
+    return held;
+}
+
+// Kotlin </<=/>/>= on objects dereference: a declared compareTo (its emitted face takes the
+// reference) decides, else the pointee's operator<. There is NO identity fallback — ordering
+// by address is never Kotlin, so a class without compareTo fails the C++ compile loudly here.
+template<typename A, typename B>
+bool lt(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
+    if constexpr (requires { { a->compareTo(b) } -> std::convertible_to<int32_t>; }) {
+        return a->compareTo(b) < 0;
+    } else {
+        return *a < *b;
+    }
+}
+
+template<typename A, typename B>
+bool le(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
+    if constexpr (requires { { a->compareTo(b) } -> std::convertible_to<int32_t>; }) {
+        return a->compareTo(b) <= 0;
+    } else {
+        return *a <= *b;
+    }
+}
+
+template<typename A, typename B>
+bool gt(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
+    return lt(b, a);
+}
+
+template<typename A, typename B>
+bool ge(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
+    return le(b, a);
+}
+
+// ---------------------------------------------------------------------------
+// Reference casts — Kotlin is / as / as? on objects.
+// ---------------------------------------------------------------------------
+
+// Kotlin `x is T` on a reference: a null reference is never an instance.
+template<typename T, typename U>
+bool isInstance(const std::shared_ptr<U>& p) {
+    return p && std::dynamic_pointer_cast<T>(p) != nullptr;
+}
+
+// Kotlin `x as T` on a reference: checked, throwing like Kotlin's ClassCastException.
+// (std::static_pointer_cast would answer a well-typed pointer to the WRONG object with
+// exit 0 — the checked form is the only sound rendering.)
+template<typename T, typename U>
+std::shared_ptr<T> cast(const std::shared_ptr<U>& p) {
+    if (!p) throw std::runtime_error("NullPointerException: null cannot be cast");
+    auto r = std::dynamic_pointer_cast<T>(p);
+    if (!r) throw std::runtime_error("ClassCastException");
+    return r;
+}
+
+// Kotlin `x as? T` on a reference: null (std::nullopt) instead of throwing.
+template<typename T, typename U>
+std::optional<std::shared_ptr<T>> safeCast(const std::shared_ptr<U>& p) {
+    auto r = p ? std::dynamic_pointer_cast<T>(p) : nullptr;
+    if (!r) return std::nullopt;
+    return std::optional<std::shared_ptr<T>>{std::move(r)};
+}
+
+// ---------------------------------------------------------------------------
+// Equality-aware container faces for REFERENCE elements: Kotlin's contains/distinct/minus/
+// remove/sorted compare elements by equals/compareTo, and the generic helpers' shared_ptr
+// ==/< would silently answer identity/address-order instead. Each overload is more
+// specialized than its generic twin, so plain-value containers keep their fast paths.
+// ---------------------------------------------------------------------------
+
+template<typename T, typename U>
+bool contains(const List<std::shared_ptr<T>>& c, const U& value) {
+    for (const auto& item : c) {
+        if (eq(item, value)) return true;
+    }
+    return false;
+}
+
+template<typename T>
+List<std::shared_ptr<T>> distinct(const List<std::shared_ptr<T>>& c) {
+    List<std::shared_ptr<T>> result;
+    for (const auto& item : c) {
+        if (!contains(result, item)) result.push_back(item);
+    }
+    return result;
+}
+
+template<typename T, typename U>
+List<std::shared_ptr<T>> minus(
+    const List<std::shared_ptr<T>>& a,
+    const std::shared_ptr<U>& element) {
+    List<std::shared_ptr<T>> result;
+    bool removed = false;
+    for (const auto& item : a) {
+        if (!removed && eq(item, element)) {
+            removed = true;
+            continue;
+        }
+        result.push_back(item);
+    }
+    return result;
+}
+
+template<typename T>
+List<std::shared_ptr<T>> minus(
+    const List<std::shared_ptr<T>>& a,
+    const List<std::shared_ptr<T>>& b) {
+    List<std::shared_ptr<T>> result;
+    for (const auto& item : a) {
+        if (!contains(b, item)) result.push_back(item);
+    }
+    return result;
+}
+
+// Kotlin MutableList.removeAt(index): take the element at that index out, and answer IT. erase() answers the
+// iterator that followed it, which is not a value any Kotlin program reads.
+template<typename T>
+T removeAt(const List<T>& c, int32_t index) {
+    if (index < 0 || index >= static_cast<int32_t>(c.size())) {
+        throw std::out_of_range("Index out of bounds: " + std::to_string(index));
+    }
+    auto it = c.begin() + index;
+    T removed = *it;
+    c.erase(it);
+    return removed;
+}
+
+// Kotlin's indexOf / lastIndexOf on a list: where the element is, or -1. Equality is Kotlin's, through eq, so a
+// data-class element is found by value; `.find(x)` (the emission this replaces) is not a member a list has at all.
+template<typename C, typename U>
+int32_t indexOfElement(const C& container, const U& value) {
+    int32_t index = 0;
+    for (const auto& item : container) {
+        if (eq(item, value)) return index;
+        ++index;
+    }
+    return -1;
+}
+
+template<typename C, typename U>
+int32_t lastIndexOfElement(const C& container, const U& value) {
+    int32_t index = 0, found = -1;
+    for (const auto& item : container) {
+        if (eq(item, value)) found = index;
+        ++index;
+    }
+    return found;
+}
+
+// The STRING faces of the same call: Kotlin's `"abcde".indexOf("cde")` searches for a SUBSTRING, where the generic
+// form above walks elements and compares each char with the whole needle. Overloads rather than a receiver test in
+// the emitter, which is how `contains` already splits the two — one emitted name, the right body chosen here.
+inline int32_t indexOfElement(const std::string& s, const std::string& sub) {
+    const auto at = s.find(sub);
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
+
+inline int32_t indexOfElement(const std::string& s, const char* sub) {
+    return indexOfElement(s, std::string(sub));
+}
+
+inline int32_t indexOfElement(const std::string& s, char c) {
+    const auto at = s.find(c);
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
+
+inline int32_t lastIndexOfElement(const std::string& s, const std::string& sub) {
+    const auto at = s.rfind(sub);
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
+
+inline int32_t lastIndexOfElement(const std::string& s, const char* sub) {
+    return lastIndexOfElement(s, std::string(sub));
+}
+
+inline int32_t lastIndexOfElement(const std::string& s, char c) {
+    const auto at = s.rfind(c);
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
+
+// Kotlin MutableList.remove(element): erase the FIRST element equal to it, and answer whether it was there. The
+// emission this replaces, `erase(std::remove(begin, end, value), end)`, removed EVERY equal element and answered an
+// iterator. Equality is Kotlin's, through eq, so a data-class element compares by value and any other class by
+// identity.
+template<typename T, typename U>
+bool removeElement(const List<T>& c, const U& value) {
+    for (auto it = c.begin(); it != c.end(); ++it) {
+        if (eq(*it, value)) {
+            c.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
+// A new list, sorted; the list it reads stays as it was.
+template<typename T>
+List<std::shared_ptr<T>> sorted(const List<std::shared_ptr<T>>& c) {
+    List<std::shared_ptr<T>> result(c.begin(), c.end());
+    std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return lt(a, b); });
+    return result;
+}
+
+// The NULLABLE-reference faces (optional<shared_ptr<U>>): Kotlin's null is never an instance,
+// `as` on null throws (NullPointerException shape), `as?` answers null.
+template<typename T, typename U>
+bool isInstance(const std::optional<U>& p) {
+    return p.has_value() && isInstance<T>(*p);
+}
+
+template<typename T, typename U>
+std::shared_ptr<T> cast(const std::optional<U>& p) {
+    if (!p.has_value()) throw std::runtime_error("NullPointerException: null cannot be cast");
+    return cast<T>(*p);
+}
+
+template<typename T, typename U>
+std::optional<std::shared_ptr<T>> safeCast(const std::optional<U>& p) {
+    if (!p.has_value()) return std::nullopt;
+    return safeCast<T>(*p);
+}
+
+// Kotlin evaluates a string template's parts LEFT TO RIGHT; a C++ `+` chain's operands are
+// unsequenced (MSVC ran a template's trailing part before the reads beside it), so a template
+// with side-effectful parts concatenates through a braced init-list, whose elements ARE
+// sequenced ([dcl.init.list]/4).
+inline std::string concat(std::initializer_list<std::string> parts) {
+    std::string result;
+    for (const auto& part : parts) result += part;
+    return result;
 }
 
 // Scope functions
@@ -159,19 +955,41 @@ void forEach(const C& container, F block) {
     for (const auto& item : container) block(item);
 }
 
-// map helper — returns a new vector with block applied to each element
+// map helper — returns a new list with block applied to each element
 template<typename C, typename F>
-auto map(const C& container, F block) -> std::vector<decltype(block(*container.begin()))> {
-    std::vector<decltype(block(*container.begin()))> result;
+auto map(const C& container, F block) -> List<std::decay_t<decltype(block(*container.begin()))>> {
+    List<std::decay_t<decltype(block(*container.begin()))>> result;
     result.reserve(container.size());
     for (const auto& item : container) result.push_back(block(item));
     return result;
 }
 
-// filter helper — returns a new vector with elements matching predicate
+// WHAT an operation that answers a Kotlin List builds, for the container it read: a list reading a list, and a list
+// reading a range or a set too — Kotlin's filter, take, drop, distinct, reversed and sorted all answer a List,
+// whatever they read. A range cannot be built empty and appended to at all, and a set would DROP an element the
+// answer is meant to keep. (`+` and `-` are not in this family: there Kotlin answers the receiver's own kind.)
+template<typename C>
+struct ListResultOf {
+    using type = C;
+};
+
+template<typename T>
+struct ListResultOf<Range<T>> {
+    using type = List<T>;
+};
+
+template<typename T>
+struct ListResultOf<LinkedSet<T>> {
+    using type = List<T>;
+};
+
+template<typename C>
+using ListResult = typename ListResultOf<C>::type;
+
+// filter helper — returns a new container with elements matching predicate
 template<typename C, typename F>
-C filter(const C& container, F predicate) {
-    C result;
+ListResult<C> filter(const C& container, F predicate) {
+    ListResult<C> result;
     std::copy_if(container.begin(), container.end(), std::back_inserter(result), predicate);
     return result;
 }
@@ -192,24 +1010,27 @@ bool none(const C& container, F predicate) {
     return std::none_of(container.begin(), container.end(), predicate);
 }
 
-// sorted / reversed copies
+// sorted / sortedWith / reversed answer a NEW container, copied out before it is reordered: a ktox::List taken by
+// value shares the caller's list, so reordering the parameter would reorder the list the call only reads.
 template<typename C>
-C sorted(C container) {
-    std::sort(container.begin(), container.end());
-    return container;
+ListResult<C> sorted(const C& container) {
+    ListResult<C> result(container.begin(), container.end());
+    std::stable_sort(result.begin(), result.end());
+    return result;
 }
 
-// sortedWith: sort with a custom comparator (Kotlin's sortedWith equivalent)
 template<typename C, typename F>
-C sortedWith(C container, F comparator) {
-    std::sort(container.begin(), container.end(), comparator);
-    return container;
+ListResult<C> sortedWith(const C& container, F comparator) {
+    ListResult<C> result(container.begin(), container.end());
+    std::stable_sort(result.begin(), result.end(), comparator);
+    return result;
 }
 
 template<typename C>
-C reversed(C container) {
-    std::reverse(container.begin(), container.end());
-    return container;
+ListResult<C> reversed(const C& container) {
+    ListResult<C> result(container.begin(), container.end());
+    std::reverse(result.begin(), result.end());
+    return result;
 }
 
 // reversed specialization for std::string (needed because std::string isn't sequence-copyable via template above)
@@ -258,6 +1079,25 @@ inline std::string rtrim(std::string s) {
     return s;
 }
 
+// Kotlin's trim(vararg chars); the no-argument overloads above are the whitespace form.
+inline std::string trim(std::string s, const std::string& chars) {
+    s.erase(0, s.find_first_not_of(chars));
+    const auto last = s.find_last_not_of(chars);
+    s.erase(last == std::string::npos ? 0 : last + 1);
+    return s;
+}
+
+inline std::string ltrim(std::string s, const std::string& chars) {
+    s.erase(0, s.find_first_not_of(chars));
+    return s;
+}
+
+inline std::string rtrim(std::string s, const std::string& chars) {
+    const auto last = s.find_last_not_of(chars);
+    s.erase(last == std::string::npos ? 0 : last + 1);
+    return s;
+}
+
 inline bool starts_with(const std::string& s, const std::string& prefix) {
     return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
 }
@@ -275,8 +1115,8 @@ inline std::string replace_all(std::string s, const std::string& from, const std
     return s;
 }
 
-inline std::vector<std::string> split(const std::string& s, const std::string& delimiter) {
-    std::vector<std::string> result;
+inline List<std::string> split(const std::string& s, const std::string& delimiter) {
+    List<std::string> result;
     size_t start = 0, pos = 0;
     while ((pos = s.find(delimiter, start)) != std::string::npos) {
         result.push_back(s.substr(start, pos - start));
@@ -292,11 +1132,167 @@ void repeat(int32_t n, F block) {
     for (int32_t __i = 0; __i < n; ++__i) block(__i);
 }
 
-// concat: concatenate two collections
+// concat: a NEW collection holding a's elements, then b's. Appending to `a` itself would change the caller's
+// list, which a ktox::List parameter shares.
 template<typename C>
-C concat(C a, const C& b) {
-    a.insert(a.end(), b.begin(), b.end());
-    return a;
+C concat(const C& a, const C& b) {
+    C result(a.begin(), a.end());
+    for (const auto& item : b) result.push_back(item);
+    return result;
+}
+
+// indexOfFirst / indexOfLast: index of the first/last element matching the predicate, or -1.
+template<typename C, typename F>
+int32_t indexOfFirst(const C& container, F predicate) {
+    int32_t index = 0;
+    for (const auto& item : container) {
+        if (predicate(item)) return index;
+        ++index;
+    }
+    return -1;
+}
+
+template<typename C, typename F>
+int32_t indexOfLast(const C& container, F predicate) {
+    int32_t index = 0, found = -1;
+    for (const auto& item : container) {
+        if (predicate(item)) found = index;
+        ++index;
+    }
+    return found;
+}
+
+// subList: the [from, to) slice, clamped to the container's bounds.
+template<typename C>
+ListResult<C> subList(const C& container, int32_t from, int32_t to) {
+    const int32_t n = static_cast<int32_t>(container.size());
+    const int32_t lo = std::max(0, from), hi = std::min(n, to);
+    ListResult<C> result;
+    for (int32_t i = lo; i < hi; ++i) result.push_back(container[i]);
+    return result;
+}
+
+// plus: Kotlin's `+` on a collection. The container overload appends every element (and is the
+// same operation as `concat`); the element overload appends one. Both build a NEW collection, since Kotlin's
+// `plus` changes neither operand.
+template<typename C>
+C plus(const C& a, const C& b) {
+    return concat(a, b);
+}
+
+template<typename C, typename T>
+C plus(const C& a, const T& element) {
+    C result(a.begin(), a.end());
+    result.push_back(element);
+    return result;
+}
+
+// minus: Kotlin's `-` on a collection. A container right-hand side removes EVERY occurrence of
+// each of its elements; a single element removes only the FIRST occurrence.
+template<typename C>
+C minus(const C& a, const C& b) {
+    C result;
+    for (const auto& item : a) {
+        if (std::find(b.begin(), b.end(), item) == b.end()) result.push_back(item);
+    }
+    return result;
+}
+
+template<typename C, typename T>
+C minus(const C& a, const T& element) {
+    C result;
+    bool removed = false;
+    for (const auto& item : a) {
+        if (!removed && item == element) {
+            removed = true;
+            continue;
+        }
+        result.push_back(item);
+    }
+    return result;
+}
+
+// ---------------------------------------------------------------------------
+// Kotlin's `+=` and `-=` on a MUTABLE collection: plusAssign and minusAssign, which add to and remove from THAT
+// collection, so every name holding it sees the change. (A read-only receiver binds `plus`/`minus` and an
+// assignment instead, which the emitter still renders that way.)
+// ---------------------------------------------------------------------------
+
+template<typename T, typename U>
+void plusAssign(const List<T>& target, const List<U>& elements) {
+    target.addAll(elements);
+}
+
+template<typename T, typename U>
+void plusAssign(const List<T>& target, const U& element) {
+    target.push_back(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const List<T>& target, const List<U>& elements) {
+    std::vector<U> outgoing(elements.begin(), elements.end());
+    for (const auto& element : outgoing) removeElement(target, element);
+}
+
+template<typename T, typename U>
+void minusAssign(const List<T>& target, const U& element) {
+    removeElement(target, element);
+}
+
+template<typename T, typename U>
+void plusAssign(const LinkedSet<T>& target, const LinkedSet<U>& elements) {
+    target.addAll(elements);
+}
+
+template<typename T, typename U>
+void plusAssign(const LinkedSet<T>& target, const U& element) {
+    target.add(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const LinkedSet<T>& target, const U& element) {
+    target.remove(element);
+}
+
+template<typename K, typename V, typename K2, typename V2>
+void plusAssign(const LinkedMap<K, V>& target, const LinkedMap<K2, V2>& entries) {
+    target.putAll(entries);
+}
+
+template<typename K, typename V, typename K2, typename V2>
+void plusAssign(const LinkedMap<K, V>& target, const std::pair<K2, V2>& entry) {
+    target[entry.first] = entry.second;
+}
+
+template<typename K, typename V, typename Key>
+void minusAssign(const LinkedMap<K, V>& target, const Key& key) {
+    target.erase(key);
+}
+
+// mapPlus: Kotlin's `+` on a Map. A duplicate key from the right-hand side WINS, matching
+// Kotlin — hence the assignment rather than `insert` (which keeps the existing entry).
+// Each builds a NEW map: a ktox::LinkedMap argument shares the caller's map, so putting into it would change the
+// map the call only reads.
+template<typename M>
+M mapPlus(const M& a, const M& b) {
+    M result(a.begin(), a.end());
+    for (const auto& [k, v] : b) result[k] = v;
+    return result;
+}
+
+template<typename M, typename K, typename V>
+M mapPlus(const M& a, const std::pair<K, V>& entry) {
+    M result(a.begin(), a.end());
+    result[entry.first] = entry.second;
+    return result;
+}
+
+// mapMinus: Kotlin's `-` on a Map, dropping the given key (or every key in the container).
+template<typename M, typename K>
+M mapMinus(const M& a, const K& key) {
+    M result(a.begin(), a.end());
+    result.erase(key);
+    return result;
 }
 
 // flatMap: apply block to each element, then flatten results
@@ -311,22 +1307,22 @@ auto flatMap(const C& container, F block) {
     return result;
 }
 
-// flatten: flatten a vector of vectors
+// flatten: a list of lists into one new list
 template<typename T>
-std::vector<T> flatten(const std::vector<std::vector<T>>& container) {
-    std::vector<T> result;
+List<T> flatten(const List<List<T>>& container) {
+    List<T> result;
     for (const auto& inner : container) {
         result.insert(result.end(), inner.begin(), inner.end());
     }
     return result;
 }
 
-// zip: combine two collections into a vector of pairs
+// zip: combine two collections into a list of pairs
 template<typename C1, typename C2>
 auto zip(const C1& c1, const C2& c2) {
     using T1 = typename C1::value_type;
     using T2 = typename C2::value_type;
-    std::vector<std::pair<T1, T2>> result;
+    List<std::pair<T1, T2>> result;
     auto it1 = c1.begin();
     auto it2 = c2.begin();
     while (it1 != c1.end() && it2 != c2.end()) {
@@ -337,8 +1333,8 @@ auto zip(const C1& c1, const C2& c2) {
 
 // take: first n elements
 template<typename C>
-C take(const C& container, std::ptrdiff_t n) {
-    C result;
+ListResult<C> take(const C& container, std::ptrdiff_t n) {
+    ListResult<C> result;
     auto it = container.begin();
     for (std::ptrdiff_t i = 0; i < n && it != container.end(); ++i, ++it)
         result.push_back(*it);
@@ -347,8 +1343,8 @@ C take(const C& container, std::ptrdiff_t n) {
 
 // drop: skip first n elements
 template<typename C>
-C drop(const C& container, std::ptrdiff_t n) {
-    C result;
+ListResult<C> drop(const C& container, std::ptrdiff_t n) {
+    ListResult<C> result;
     auto it = container.begin();
     std::advance(it, std::min(n, static_cast<std::ptrdiff_t>(container.size())));
     while (it != container.end()) result.push_back(*it++);
@@ -357,8 +1353,8 @@ C drop(const C& container, std::ptrdiff_t n) {
 
 // takeWhile: take elements while predicate is true
 template<typename C, typename F>
-C take_while(const C& container, F predicate) {
-    C result;
+ListResult<C> take_while(const C& container, F predicate) {
+    ListResult<C> result;
     for (const auto& item : container) {
         if (!predicate(item)) break;
         result.push_back(item);
@@ -368,8 +1364,8 @@ C take_while(const C& container, F predicate) {
 
 // dropWhile: drop elements while predicate is true
 template<typename C, typename F>
-C drop_while(const C& container, F predicate) {
-    C result;
+ListResult<C> drop_while(const C& container, F predicate) {
+    ListResult<C> result;
     auto it = container.begin();
     while (it != container.end() && predicate(*it)) ++it;
     while (it != container.end()) result.push_back(*it++);
@@ -379,10 +1375,10 @@ C drop_while(const C& container, F predicate) {
 // distinct: remove duplicate elements (preserves first occurrence)
 // Uses std::unordered_set for O(n) lookup; requires std::hash<value_type> to be defined.
 template<typename C>
-C distinct(const C& container) {
+ListResult<C> distinct(const C& container) {
     using T = typename C::value_type;
     std::unordered_set<T> seen;
-    C result;
+    ListResult<C> result;
     for (const auto& item : container) {
         if (seen.insert(item).second) result.push_back(item);
     }
@@ -431,7 +1427,7 @@ void forEachIndexed(const C& container, F block) {
 // mapIndexed: map with index
 template<typename C, typename F>
 auto mapIndexed(const C& container, F block) {
-    std::vector<std::decay_t<decltype(block(0, *container.begin()))>> result;
+    List<std::decay_t<decltype(block(0, *container.begin()))>> result;
     result.reserve(container.size());
     int32_t index = 0;
     for (const auto& item : container) result.push_back(block(index++, item));
@@ -440,8 +1436,8 @@ auto mapIndexed(const C& container, F block) {
 
 // filterIndexed: filter with index
 template<typename C, typename F>
-C filterIndexed(const C& container, F predicate) {
-    C result;
+ListResult<C> filterIndexed(const C& container, F predicate) {
+    ListResult<C> result;
     int32_t index = 0;
     for (const auto& item : container) {
         if (predicate(index++, item)) result.push_back(item);
@@ -453,7 +1449,7 @@ C filterIndexed(const C& container, F predicate) {
 template<typename C>
 auto filterNotNull(const C& container) {
     using T = typename C::value_type::value_type;
-    std::vector<T> result;
+    List<T> result;
     for (const auto& item : container) {
         if (item.has_value()) result.emplace_back(*item);
     }
@@ -465,7 +1461,7 @@ template<typename C, typename F>
 auto mapNotNull(const C& container, F block) {
     using OptT = std::decay_t<decltype(block(*container.begin()))>;
     using T = typename OptT::value_type;
-    std::vector<T> result;
+    List<T> result;
     for (const auto& item : container) {
         auto v = block(item);
         if (v.has_value()) result.emplace_back(std::move(*v));
@@ -478,7 +1474,7 @@ template<typename C, typename F>
 auto groupBy(const C& container, F keySelector) {
     using K = std::decay_t<decltype(keySelector(*container.begin()))>;
     using V = typename C::value_type;
-    std::unordered_map<K, std::vector<V>> result;
+    LinkedMap<K, List<V>> result;
     for (const auto& item : container) result[keySelector(item)].push_back(item);
     return result;
 }
@@ -488,24 +1484,26 @@ template<typename C, typename F>
 auto associateBy(const C& container, F keySelector) {
     using K = std::decay_t<decltype(keySelector(*container.begin()))>;
     using V = typename C::value_type;
-    std::unordered_map<K, V> result;
+    LinkedMap<K, V> result;
     for (const auto& item : container) result[keySelector(item)] = item;
     return result;
 }
 
-// sortedBy / sortedByDescending: sort by a key selector
+// sortedBy / sortedByDescending: a NEW container sorted by a key selector, copied out first as sorted's is
 template<typename C, typename F>
-C sortedBy(C container, F selector) {
-    std::sort(container.begin(), container.end(),
+ListResult<C> sortedBy(const C& container, F selector) {
+    ListResult<C> result(container.begin(), container.end());
+    std::stable_sort(result.begin(), result.end(),
               [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
-    return container;
+    return result;
 }
 
 template<typename C, typename F>
-C sortedByDescending(C container, F selector) {
-    std::sort(container.begin(), container.end(),
+ListResult<C> sortedByDescending(const C& container, F selector) {
+    ListResult<C> result(container.begin(), container.end());
+    std::stable_sort(result.begin(), result.end(),
               [&](const auto& a, const auto& b) { return selector(a) > selector(b); });
-    return container;
+    return result;
 }
 
 // minByOrNull / maxByOrNull: find min/max element by key selector
@@ -525,10 +1523,10 @@ auto maxByOrNull(const C& container, F selector)
         [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
 }
 
-// toMap: convert vector of pairs to unordered_map
+// toMap: convert a list of pairs to a map, in the order the pairs come
 template<typename K, typename V>
-std::unordered_map<K, V> toMap(const std::vector<std::pair<K, V>>& pairs) {
-    std::unordered_map<K, V> result;
+LinkedMap<K, V> toMap(const List<std::pair<K, V>>& pairs) {
+    LinkedMap<K, V> result;
     for (const auto& p : pairs) result[p.first] = p.second;
     return result;
 }
@@ -544,66 +1542,64 @@ auto with(T&& obj, F block) -> decltype(block(obj)) {
 
 // Map helpers
 template<typename K, typename V>
-bool containsValue(const std::unordered_map<K, V>& map, const V& value) {
-    for (const auto& p : map) if (p.second == value) return true;
+bool containsValue(const LinkedMap<K, V>& map, const V& value) {
+    for (const auto& p : map) if (eq(p.second, value)) return true;
     return false;
 }
 
 template<typename K, typename V, typename KP>
-V getOrDefault(const std::unordered_map<K, V>& map, const KP& key, const V& defaultValue) {
-    auto k = K{key};
-    auto it = map.find(k);
+V getOrDefault(const LinkedMap<K, V>& map, const KP& key, const V& defaultValue) {
+    auto it = map.find(key);
     return it != map.end() ? it->second : defaultValue;
 }
 
 template<typename K, typename V, typename KP, typename F>
-V getOrElse(const std::unordered_map<K, V>& map, const KP& key, F defaultBlock) {
-    auto k = K{key};
-    auto it = map.find(k);
+V getOrElse(const LinkedMap<K, V>& map, const KP& key, F defaultBlock) {
+    auto it = map.find(key);
     return it != map.end() ? it->second : defaultBlock();
 }
 
 template<typename K, typename V, typename F>
-auto mapValues(const std::unordered_map<K, V>& map, F transform)
-    -> std::unordered_map<K, std::decay_t<decltype(transform(std::declval<V>()))>> {
-    std::unordered_map<K, std::decay_t<decltype(transform(std::declval<V>()))>> result;
+auto mapValues(const LinkedMap<K, V>& map, F transform)
+    -> LinkedMap<K, std::decay_t<decltype(transform(std::declval<V>()))>> {
+    LinkedMap<K, std::decay_t<decltype(transform(std::declval<V>()))>> result;
     for (const auto& p : map) result[p.first] = transform(p.second);
     return result;
 }
 
 template<typename K, typename V, typename F>
-auto mapKeys(const std::unordered_map<K, V>& map, F transform)
-    -> std::unordered_map<std::decay_t<decltype(transform(std::declval<K>()))>, V> {
-    std::unordered_map<std::decay_t<decltype(transform(std::declval<K>()))>, V> result;
+auto mapKeys(const LinkedMap<K, V>& map, F transform)
+    -> LinkedMap<std::decay_t<decltype(transform(std::declval<K>()))>, V> {
+    LinkedMap<std::decay_t<decltype(transform(std::declval<K>()))>, V> result;
     for (const auto& p : map) result[transform(p.first)] = p.second;
     return result;
 }
 
 template<typename K, typename V, typename F>
-std::unordered_map<K, V> filterKeys(const std::unordered_map<K, V>& map, F predicate) {
-    std::unordered_map<K, V> result;
+LinkedMap<K, V> filterKeys(const LinkedMap<K, V>& map, F predicate) {
+    LinkedMap<K, V> result;
     for (const auto& p : map) if (predicate(p.first)) result[p.first] = p.second;
     return result;
 }
 
 template<typename K, typename V, typename F>
-std::unordered_map<K, V> filterValues(const std::unordered_map<K, V>& map, F predicate) {
-    std::unordered_map<K, V> result;
+LinkedMap<K, V> filterValues(const LinkedMap<K, V>& map, F predicate) {
+    LinkedMap<K, V> result;
     for (const auto& p : map) if (predicate(p.second)) result[p.first] = p.second;
     return result;
 }
 
 template<typename K, typename V>
-std::vector<K> keys(const std::unordered_map<K, V>& map) {
-    std::vector<K> result;
+List<K> keys(const LinkedMap<K, V>& map) {
+    List<K> result;
     result.reserve(map.size());
     for (const auto& p : map) result.push_back(p.first);
     return result;
 }
 
 template<typename K, typename V>
-std::vector<V> values(const std::unordered_map<K, V>& map) {
-    std::vector<V> result;
+List<V> values(const LinkedMap<K, V>& map) {
+    List<V> result;
     result.reserve(map.size());
     for (const auto& p : map) result.push_back(p.second);
     return result;
@@ -681,14 +1677,15 @@ public:
 
     explicit KtoxSequence(GenFactory factory) : _factory(std::move(factory)) {}
 
-    // Wrap an existing std::vector as a lazy sequence.
-    static KtoxSequence<T> of(const std::vector<T>& vec) {
-        return KtoxSequence<T>([vec]() {
-            auto it = std::make_shared<typename std::vector<T>::const_iterator>(vec.begin());
-            auto end = std::make_shared<typename std::vector<T>::const_iterator>(vec.end());
-            return [it, end]() -> GenResult {
-                if (*it == *end) return std::nullopt;
-                return *(*it)++;
+    // Wrap a list as a lazy sequence. The sequence and each generator hold the list itself, so nothing they read
+    // can dangle, and a change made to the list before a terminal operation runs is seen, as Kotlin's asSequence
+    // sees it.
+    static KtoxSequence<T> of(const List<T>& items) {
+        return KtoxSequence<T>([items]() {
+            auto next = std::make_shared<std::size_t>(0);
+            return [items, next]() -> GenResult {
+                if (*next >= items.size()) return std::nullopt;
+                return items[(*next)++];
             };
         });
     }
@@ -833,14 +1830,14 @@ public:
 
     KtoxSequence<T> sorted() const {
         auto v = toVector();
-        std::sort(v.begin(), v.end());
+        std::stable_sort(v.begin(), v.end());
         return KtoxSequence<T>::of(v);
     }
 
     template<typename Key>
     KtoxSequence<T> sortedBy(Key keySelector) const {
         auto v = toVector();
-        std::sort(v.begin(), v.end(), [keySelector](const T& a, const T& b) {
+        std::stable_sort(v.begin(), v.end(), [keySelector](const T& a, const T& b) {
             return keySelector(a) < keySelector(b);
         });
         return KtoxSequence<T>::of(v);
@@ -858,7 +1855,7 @@ public:
     }
 
     // toList / toMutableList — C++ equivalent of Kotlin's toList()
-    std::vector<T> toList() const { return toVector(); }
+    List<T> toList() const { return List<T>(toVector()); }
 
     template<typename Action>
     void forEach(Action action) const {
@@ -972,9 +1969,9 @@ private:
     }
 };
 
-// asSequence: wrap a std::vector as a lazy KtoxSequence
+// asSequence: wrap a list as a lazy KtoxSequence
 template<typename T>
-KtoxSequence<T> asSequence(const std::vector<T>& v) {
+KtoxSequence<T> asSequence(const List<T>& v) {
     return KtoxSequence<T>::of(v);
 }
 
@@ -1035,10 +2032,14 @@ template<typename T, typename Pred>
 std::optional<T> find(const KtoxSequence<T>& seq, Pred pred) { return seq.find(pred); }
 
 template<typename T>
-std::vector<T> toList(const KtoxSequence<T>& seq) { return seq.toList(); }
+List<T> toList(const KtoxSequence<T>& seq) { return seq.toList(); }
 
-// Overload for plain vectors (mirrors Kotlin's toList() which returns a read-only view)
-template<typename T>
-std::vector<T> toList(const std::vector<T>& v) { return v; }
+// Kotlin's toList and toMutableList on a collection: a NEW list holding its elements. Answering the receiver itself
+// would share it, so a change to the copy would change the original.
+template<typename C>
+auto toList(const C& elements) {
+    using T = std::remove_cvref_t<decltype(*elements.begin())>;
+    return List<T>(elements.begin(), elements.end());
+}
 
 } // namespace ktox

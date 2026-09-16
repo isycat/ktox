@@ -10,20 +10,20 @@ namespace com {
 
             using namespace ktox;
 
-            class Vector2 {
+            class Vector2 : public ktox::KtObject {
             public:
                 int32_t x;
                 int32_t y;
 
                 Vector2(int32_t x, int32_t y) : x(x), y(y) {}
 
-                int32_t dot(Vector2 other) {
-                    return x * other.x + y * other.y;
+                int32_t dot(std::shared_ptr<Vector2> other) {
+                    return x * other->x + y * other->y;
                 }
 
-                int32_t manhattanDistanceTo(Vector2 other) {
-                    const auto dx = (x > other.x ? x - other.x : other.x - x);
-                    const auto dy = (y > other.y ? y - other.y : other.y - y);
+                int32_t manhattanDistanceTo(std::shared_ptr<Vector2> other) {
+                    const auto dx = (x > other->x ? x - other->x : other->x - x);
+                    const auto dy = (y > other->y ? y - other->y : other->y - y);
                     return dx + dy;
                 }
 
@@ -34,15 +34,15 @@ namespace com {
             }
 
             std::string demoInfix() {
-                auto a = Vector2(3, 4);
-                auto b = Vector2(1, 2);
-                const auto dotProduct = a.dot(b);
-                const auto dist = a.manhattanDistanceTo(b);
+                auto a = std::make_shared<Vector2>(3, 4);
+                auto b = std::make_shared<Vector2>(1, 2);
+                const auto dotProduct = a->dot(b);
+                const auto dist = a->manhattanDistanceTo(b);
                 const auto surrounded = surroundWith("hello", "**");
                 return "" + ktox::toString(dotProduct) + ":" + ktox::toString(dist) + ":" + ktox::toString(surrounded) + "";
             }
 
-            class Rectangle {
+            class Rectangle : public ktox::KtObject {
             public:
                 int32_t width;
                 int32_t height;
@@ -69,14 +69,14 @@ namespace com {
             };
 
             std::string demoPropertyGetters() {
-                const auto r = Rectangle(4, 5);
-                return "" + ktox::toString(r.getArea()) + ":" + ktox::toString(r.getPerimeter()) + "";
+                const auto r = std::make_shared<Rectangle>(4, 5);
+                return ktox::concat({ktox::toString(r->getArea()), ":", ktox::toString(r->getPerimeter())});
             }
 
             std::string demoPropertySetter() {
-                auto r = Rectangle(1, 1);
-                r.setLabel("  hello  ");
-                return r.getLabel();
+                auto r = std::make_shared<Rectangle>(1, 1);
+                r->setLabel("  hello  ");
+                return r->getLabel();
             }
 
             std::string demoWhenBlock(int32_t n) {
@@ -119,7 +119,7 @@ namespace com {
             }
 
             std::string demoImplicitReturnLambda() {
-                const auto value = ktox::let("  kotlin  ", [&](auto& it) {
+                const auto value = ktox::let("  kotlin  ", [&](auto&& it) {
                 const auto trimmed = ktox::trim(it);
                 return ktox::to_upper(trimmed);
 });

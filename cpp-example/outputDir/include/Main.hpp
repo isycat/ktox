@@ -28,11 +28,11 @@ namespace com {
         using namespace math;
 
         auto main() {
-            auto calc = Calculator();
-            println(calc.add(2, 3));
-            println(calc.multiply(4, 5));
-            println(calc.divide(10.0, 4.0));
-            println(calc.isPositive(7));
+            auto calc = std::make_shared<Calculator>();
+            println(calc->add(2, 3));
+            println(calc->multiply(4, 5));
+            println(calc->divide(10.0, 4.0));
+            println(calc->isPositive(7));
             println(demoInheritance());
             println(demoEnum());
             println(demoObject());

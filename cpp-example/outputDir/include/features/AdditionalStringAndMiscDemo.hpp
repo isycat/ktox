@@ -55,7 +55,7 @@ namespace com {
 
             int32_t demoIndexOf() {
                 const std::string s = "abcdefg";
-                return s.find("cde");
+                return ktox::indexOfElement(s, "cde");
             }
 
             std::string demoReversedString() {

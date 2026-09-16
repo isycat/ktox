@@ -82,7 +82,7 @@ namespace com {
             int32_t demoTryFinally() {
                 auto result = 0;
                 {
-                    auto __finally = ktox::ScopeGuard([&] {
+                    auto __ktox_finally = ktox::ScopeGuard([&] {
                         result += 10;
                     });
                     result = 1;
@@ -93,7 +93,7 @@ namespace com {
             std::string demoTryCatchFinally() {
                 std::string status = "start";
                 {
-                    auto __finally = ktox::ScopeGuard([&] {
+                    auto __ktox_finally = ktox::ScopeGuard([&] {
                         status += "-done";
                     });
                     try {
