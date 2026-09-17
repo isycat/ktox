@@ -2902,7 +2902,8 @@ class CppExpressionTranspiler(
 
             "--" -> "$base--"
 
-            "!!" -> "$base.value()"
+            // Kotlin's NullPointerException on null (ktox-lib.hpp), not std::optional's bad_optional_access.
+            "!!" -> "ktox::notNull($base)"
 
             // non-null assertion: unwrap optional
             else -> "$base$op"

@@ -420,8 +420,10 @@ end
 -- notNull: Kotlin's `!!` — throw on nil, hand back everything else. The lowering used to
 -- drop the assertion entirely, which turned a guaranteed Kotlin NPE into nil flowing on
 -- into arithmetic and concats far from the cause (#226).
+-- Kotlin's `!!`: a null is a NullPointerException, which `catch (e: NullPointerException)` takes (a plain string error
+-- only reached Exception and Throwable clauses).
 function ktox_notNull(v)
-    if v == nil then error("non-null assertion failed", 2) end
+    if v == nil then ktox_throw("NullPointerException", "non-null assertion failed") end
     return v
 end
 

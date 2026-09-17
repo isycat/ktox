@@ -114,6 +114,25 @@ class NoSuchElementException : public RuntimeException { public: using RuntimeEx
 // at all and would slip past every clause a program writes.
 class NoWhenBranchMatchedException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 
+// Kotlin's `!!`: the value inside, or a NullPointerException when there is none. std::optional::value() threw
+// std::bad_optional_access, which no Kotlin catch clause names, so `catch (e: NullPointerException)` let it through
+// and the program terminated. An lvalue gives the contained value itself, so `x!!.field = v` writes through.
+template<typename T>
+T& notNull(std::optional<T>& v) {
+    if (!v.has_value()) throw NullPointerException("non-null assertion failed");
+    return *v;
+}
+template<typename T>
+const T& notNull(const std::optional<T>& v) {
+    if (!v.has_value()) throw NullPointerException("non-null assertion failed");
+    return *v;
+}
+template<typename T>
+T notNull(std::optional<T>&& v) {
+    if (!v.has_value()) throw NullPointerException("non-null assertion failed");
+    return std::move(*v);
+}
+
 // Range support for Kotlin's .., ..< and downTo operators. A range walks UP by default and DOWN when it was built
 // descending (`5 downTo 1`), so every helper that walks one — map, sumOf, contains — answers for either direction.
 template<typename T>
