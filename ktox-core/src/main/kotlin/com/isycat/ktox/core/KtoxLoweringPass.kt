@@ -967,6 +967,11 @@ class KtoxLoweringPass(
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
         // writes is a `throw`.
         lowerThrowingStandardCalls(file)
+        // What a NATIVE enum's value cannot know about itself (its name, its ordinal, its enum's entries, Kotlin's
+        // order) is decided here, from the declaration on the classpath, while the tree still has the frontend's
+        // types — and written as the `when` a person would write, which every target already renders. AFTER the
+        // throwing calls, whose message template is a string conversion like any other.
+        KtoxNativeEnumLowering(file, factory).lower()
         // A PRE-pass because what it writes are ordinary members: every rewrite below, the `self`
         // rename included, has to see the forwarders as the hand-written overrides they stand in for.
         lowerSupertypeDelegation(file)

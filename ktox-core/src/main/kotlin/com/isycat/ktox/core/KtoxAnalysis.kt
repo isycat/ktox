@@ -223,11 +223,16 @@ object KtoxAnalysis {
     fun typeFqnOf(expr: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.typeFqnOf") {
             expr.getUserData(SYNTHESIZED_TYPE)?.let { return@count it }
-            val context = contextOf(expr) ?: return@count null
             val type =
-                context[BindingContext.SMARTCAST, expr]?.defaultType
-                    ?: context.getType(expr)
-                    ?: return@count null
+                contextOf(expr)?.let { context ->
+                    context[BindingContext.SMARTCAST, expr]?.defaultType ?: context.getType(expr)
+                }
+            // A string literal or template is a String by its SPELLING — no analysis says otherwise, and a lowering
+            // that writes one (`"No enum constant X." + name`) would otherwise leave its type unknown, which reads as
+            // "not a String" at every decision that asks: C++ added the literal's pointer instead of joining strings.
+            if (type == null) {
+                return@count if (expr is org.jetbrains.kotlin.psi.KtStringTemplateExpression) "kotlin.String" else null
+            }
             fqnOf(type)
         }
 
@@ -719,6 +724,15 @@ object KtoxAnalysis {
      */
     fun expressionTypeText(expression: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.expressionTypeText") {
+            // A lowering that WROTE this expression stamped the type it answers ([SYNTHESIZED_TYPE]); the frontend
+            // never saw the node, and an emitter that must name the type (C++ pins a lambda's return type) has
+            // nothing else to go on. The stamp holds an FQN; this answers in type-reference shape, as it always has.
+            expression.getUserData(SYNTHESIZED_TYPE)?.let { stamped ->
+                val nullable = if (stamped.endsWith("?")) "?" else ""
+                val fqn = stamped.removeSuffix("?")
+                if (fqn == "kotlin.Unit" || fqn == "kotlin.Nothing") return@count null
+                return@count fqn.substringAfterLast('.') + nullable
+            }
             val context = contextOf(expression) ?: return@count null
             val type = context.getType(expression) ?: return@count null
             if (KotlinBuiltIns.isUnit(type) || KotlinBuiltIns.isNothing(type)) null else renderType(type)
@@ -2075,6 +2089,17 @@ object KtoxAnalysis {
         }
 
     /**
+     * [ref]'s type as a TREE, the way [typeShapeOf] answers an expression's — for a decision about a DECLARED type,
+     * which a data class's property makes before any value of it exists.
+     */
+    fun typeShapeOfTypeReference(ref: org.jetbrains.kotlin.psi.KtTypeReference): TypeShape? =
+        KtoxTiming.count("KtoxAnalysis.typeShapeOfTypeReference") {
+            val context = providers[ref.project]?.get()?.invoke(ref) ?: return@count null
+            val type = context[BindingContext.TYPE, ref] ?: return@count null
+            shapeOf(type)
+        }
+
+    /**
      * The FQN of the type a DESTRUCTURING lambda parameter binds — the single element
      * `{ (a, b, c) -> … }` unpacks — or null when analysis cannot answer.
      *
@@ -2461,6 +2486,41 @@ object KtoxAnalysis {
     }
 
     /**
+     * [expr]'s type as a TREE — the classifier, whether it is nullable, and every type argument the same way.
+     *
+     * [typeFqnOf] answers the classifier alone, which is all receiver routing needs; a decision about the VALUES a type
+     * holds needs the arguments too, because `List<DOTATeam>` and `List<String>` print differently and only the argument
+     * says which is which. A star projection and a type the classpath does not resolve answer null in [TypeShape.arguments];
+     * a type parameter answers its own name with [TypeShape.isTypeParameter] set, since erasure leaves nothing else.
+     */
+    fun typeShapeOf(expr: KtExpression): TypeShape? =
+        KtoxTiming.count("KtoxAnalysis.typeShapeOf") {
+            // A lowering that writes an expression stamps what it answers ([SYNTHESIZED_TYPE]); the frontend never saw
+            // the node, and the next rewrite has to know its type as much as an emitter does.
+            expr.getUserData(SYNTHESIZED_TYPE)?.let { stamped ->
+                return@count TypeShape(stamped.removeSuffix("?"), nullable = stamped.endsWith("?"))
+            }
+            typeOf(expr)?.let { shapeOf(it) }
+        }
+
+    private fun shapeOf(type: KotlinType): TypeShape? {
+        val descriptor = type.constructor.declarationDescriptor ?: return null
+        if (descriptor.name.isSpecial) return null
+        val isTypeParameter = descriptor is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor
+        val fqn = if (isTypeParameter) descriptor.name.asString() else descriptor.fqNameSafe.asString()
+        if (fqn.isEmpty() || fqn.contains('<')) return null
+        return TypeShape(
+            fqn = fqn,
+            nullable = type.isMarkedNullable,
+            arguments = type.arguments.map { if (it.isStarProjection) null else shapeOf(it.type) },
+            isTypeParameter = isTypeParameter,
+            sourceDeclared =
+                isTypeParameter ||
+                    org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor) != null,
+        )
+    }
+
+    /**
      * The FQN of the callable [reference] resolves to, as the declaration it ultimately comes from names it:
      * `kotlin.Enum.name` for the `name` of any enum (the enum's own member is a fake override of it),
      * `kotlin.io.println`, `kotlin.collections.joinToString`.
@@ -2480,6 +2540,22 @@ object KtoxAnalysis {
             declared.fqNameSafe.asString().takeIf { it.isNotEmpty() }
         }
 }
+
+/**
+ * A type as [KtoxAnalysis.typeShapeOf] answers it: the classifier's FQN (or a type parameter's name), whether the type
+ * is nullable, and its type arguments, each the same shape (null for a star projection or an unresolved argument).
+ */
+data class TypeShape(
+    val fqn: String,
+    val nullable: Boolean,
+    val arguments: List<TypeShape?> = emptyList(),
+    val isTypeParameter: Boolean = false,
+    /**
+     * Whether the classifier is declared in the SOURCES being transpiled, rather than on the classpath. What such a
+     * type does — its `toString` included — is ktox's to emit and a lowering's to change; a classpath type's is not.
+     */
+    val sourceDeclared: Boolean = true,
+)
 
 /**
  * The name(s) a class MEMBER function is emitted and called under — see

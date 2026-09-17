@@ -244,7 +244,14 @@ object CppClassTranspiler : KtClassTranspiler {
                             " + \", $pName=\" + ktox::toString($pName)"
                         }
                     }.joinToString("") + " + \")\""
-            writer.line("std::string toString() const { return $toStringParts; }")
+            // A data class may write its own toString, and one the LOWERING wrote (a native enum's name is not the
+            // number a field holds) is one of those: two members of one name do not compile.
+            val declaresToString =
+                cls.body
+                    ?.declarations
+                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedFunction>()
+                    ?.any { it.name == "toString" } == true
+            if (!declaresToString) writer.line("std::string toString() const { return $toStringParts; }")
             // copy() answers a FRESH reference over a field-wise copy — mutating the copy must
             // not touch the original, exactly Kotlin's copy().
             writer.line("std::shared_ptr<$name> copy() const { return std::make_shared<$name>(*this); }")

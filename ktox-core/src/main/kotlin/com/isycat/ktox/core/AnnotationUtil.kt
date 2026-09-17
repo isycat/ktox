@@ -1498,6 +1498,27 @@ fun resolveEnumEntryNativeName(
 }
 
 /**
+ * The name the TARGET reads entry [entryName] of classpath enum [fqn] as: the entry's own `@NativeName`, else the
+ * entry's name when the enum TYPE carries one (an engine enum whose entry names already are its globals). Null when
+ * neither does — a ktox-transpiled enum, whose entries are its own table's keys.
+ *
+ * Unlike [resolveEnumEntryNativeName], an entry-level `@NativeName` answers here even when the type carries none: that
+ * pair is what a `.value`-style enum declares, and a lowering that builds a reference to the entry needs the name the
+ * emitters would use for it either way.
+ */
+fun nativeEnumEntryNativeName(
+    fqn: String,
+    entryName: String,
+): String? =
+    runCatching {
+        val clazz = forNameOrPropertyType(fqn) ?: return null
+        if (!clazz.isEnum) return null
+        val field = clazz.getDeclaredField(entryName)
+        if (!field.isEnumConstant) return null
+        field.nativeName(null) ?: entryName.takeIf { clazz.nativeName(null) != null }
+    }.getOrNull()
+
+/**
  * Returns the `@NativeName` of the enum **type** [className] (e.g. `UIElement` →
  * `UIElement_t`), or `null` if it is not a `@NativeName`-annotated enum.
  *
