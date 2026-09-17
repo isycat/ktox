@@ -765,11 +765,9 @@ class KtoxLoweringPass(
                 KotlinMetadata.SEQUENCE_CONSTRUCTORS +
                 KotlinMetadata.MAP_CONSTRUCTORS +
                 KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS.keys +
-                // `error`/`TODO` throw in Kotlin. Lua gets that for free (`error` is the native
-                // throw), but JS has NO global `error` — the emitted bare call was a ReferenceError
-                // wearing the same message as a working throw, so every fromWire fallback in
-                // panorama died wrong (#225's second half). Classified here so the JS emitter can
-                // lower them; a user function named `error` still claims the call as ever.
+                // `error`/`TODO` throw in Kotlin, and a bound call is lowered to that throw
+                // ([lowerThrowingStandardCalls]). Classified here as well, so an emitter can still answer a call
+                // the frontend did not bind; a user function named `error` still claims the call as ever.
                 setOf("println", "print", "repeat", "error", "TODO") +
                 // The precondition family. None of these were classified, so they emitted as bare
                 // calls to functions that do not exist — and both targets have a `require` of their
@@ -914,6 +912,9 @@ class KtoxLoweringPass(
         // pristine reference node.
         bindBareExtensionReferences(file)
         rewriteUnboundMemberReferences(file)
+        // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
+        // writes is a `throw`.
+        lowerThrowingStandardCalls(file)
         // A PRE-pass because what it writes are ordinary members: every rewrite below, the `self`
         // rename included, has to see the forwarders as the hand-written overrides they stand in for.
         lowerSupertypeDelegation(file)
@@ -1340,6 +1341,60 @@ class KtoxLoweringPass(
         placeholder.node.treeParent.replaceChild(placeholder.node, movedNode)
         equals.node.treeParent.removeChild(equals.node)
         return block
+    }
+
+    /**
+     * Lowers the standard library's throwing functions to the throws they are: `error(message)` to
+     * `throw IllegalStateException(message.toString())`, and `TODO()`/`TODO(reason)` to `throw NotImplementedError(…)`
+     * with Kotlin's own message ("An operation is not implemented." / "An operation is not implemented: reason").
+     *
+     * Each target spelled these calls its own way, and two got them wrong. Lua left `error` as its native `error`,
+     * which raises a STRING: `catch (e: IllegalStateException)` did not take it, and `catch (e: Exception)` saw the
+     * message with Lua's position in front (`Test.lua:6: boom`); `TODO` was a call to a nil global. JS threw a plain
+     * Error for `TODO`, with a message of its own, which `catch (e: Exception)` took and `catch (e: NotImplementedError)`
+     * did not name at all. As a `throw`, every target renders them through the one path its other throws take, and a
+     * value position (`m[k] ?: error("missing")`) gets the jump handling a `throw` gets.
+     *
+     * Only a call the frontend bound to the standard library ([STANDARD_LIBRARY_CALLEE]); a program's own `error`
+     * keeps its call. The argument is MOVED into the throw, so it keeps its analysis; a message that is not a String is
+     * converted in a string template, as `toString()` would.
+     */
+    private fun lowerThrowingStandardCalls(file: KtFile) {
+        val calls =
+            file.collectDescendantsOfType<KtCallExpression> { call ->
+                val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                (name == "error" || name == "TODO") &&
+                    call.getUserData(STANDARD_LIBRARY_CALLEE) == true &&
+                    (call.parent as? KtQualifiedExpression)?.selectorExpression !== call &&
+                    call.valueArguments.size <= 1 &&
+                    call.lambdaArguments.isEmpty()
+            }
+        for (call in calls) {
+            val isTodo = (call.calleeExpression as KtNameReferenceExpression).getReferencedName() == "TODO"
+            val argument = call.valueArguments.singleOrNull()?.getArgumentExpression()
+            val type = if (isTodo) "NotImplementedError" else "IllegalStateException"
+            val prefix = if (isTodo) "An operation is not implemented: " else ""
+            val passesString = !isTodo && argument != null && KtoxAnalysis.typeFqnOf(argument) == "kotlin.String"
+            val text =
+                when {
+                    argument == null && isTodo -> "throw $type(\"An operation is not implemented.\")"
+                    argument == null -> continue
+                    passesString -> "throw $type(__ktox_message)"
+                    else -> "throw $type(\"$prefix\${__ktox_message}\")"
+                }
+            val thrown = factory.createExpression(text)
+            if (argument != null) {
+                val placeholder =
+                    thrown.collectDescendantsOfType<KtNameReferenceExpression> {
+                        it.getReferencedName() == "__ktox_message"
+                    }.single()
+                val argumentNode = argument.node
+                argumentNode.treeParent.removeChild(argumentNode)
+                placeholder.node.treeParent.replaceChild(placeholder.node, argumentNode)
+            }
+            val callNode = call.node
+            callNode.treeParent.replaceChild(callNode, thrown.node)
+        }
     }
 
     /** Gives [loop] a braced body holding the single statement it had, moved. */

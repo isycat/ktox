@@ -417,9 +417,17 @@ class TranspilerNativeNameExternalTest {
                 local __ok, __r = pcall(function()
                     CustomUI:DynamicHudCreate(1, "", "", "")
                 end)
+                local __handled = true
                 if not __ok then
-                    local e = ktox_exception_wrap(__r)
-                    println("Failed to create dynamic HUD. Expected! bs params")
+                    if ktox_exception_matches(__r, "Exception") then
+                        local e = ktox_exception_wrap(__r)
+                        println("Failed to create dynamic HUD. Expected! bs params")
+                    else
+                        __handled = false
+                    end
+                end
+                if not __ok and not __handled then
+                    error(__r, 0)
                 end
                 local hero = HeroList:GetHero(0)
                 if hero ~= nil then

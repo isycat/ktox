@@ -453,6 +453,9 @@ class JsBasicTranspilerTest {
                     const x = 1;
                 }
                 catch (e) {
+                    if (!(ktox_exception_matches(e, "Exception"))) {
+                        throw e;
+                    }
                     console.log(e);
                 }
             }

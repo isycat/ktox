@@ -87,17 +87,19 @@ function checkNotNull(value, msg)
     return value
 end
 
--- Whether a caught error matches a Kotlin catch clause's declared type. Exception/Throwable are
--- catch-alls (any lua error is catchable there). ktox exceptions match their own type or any
--- recorded supertype; a transpiled user exception CLASS instance matches via the metatable chain.
+-- Whether a caught error matches a Kotlin catch clause's declared type. Throwable takes everything.
+-- A ktox exception VALUE matches its own type or a recorded supertype, and nothing else: an Error
+-- (what TODO() throws) is no Exception. Any other lua error is a runtime failure, which Exception
+-- takes too; a transpiled user exception CLASS instance matches via the metatable chain.
 function ktox_exception_matches(err, typeName)
     -- A non-local exit passing through (a jump leaving an inlined lambda) is no clause's exception.
     if type(err) == "table" and err.__ktox_exit ~= nil then return false end
-    if typeName == "Exception" or typeName == "Throwable" then return true end
-    if type(err) ~= "table" then return false end
-    if err.__ktox_exception ~= nil then
+    if typeName == "Throwable" then return true end
+    if type(err) == "table" and err.__ktox_exception ~= nil then
         return err.__ktox_exception == typeName or err.__supertypes[typeName] == true
     end
+    if typeName == "Exception" then return true end
+    if type(err) ~= "table" then return false end
     local cls = _G[typeName]
     if cls ~= nil then return ktox_isinstance(err, cls) end
     return false

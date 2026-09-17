@@ -2574,9 +2574,11 @@ class LuaExpressionTranspiler(
             ?.trimEnd('?')
             ?.trim() ?: "Exception"
 
-    /** `Exception`/`Throwable` catch every lua error (typed and plain-string alike). */
-    private fun isCatchAllType(typeName: String): Boolean =
-        typeName == "Exception" || typeName == "Throwable"
+    /**
+     * `Throwable` catches every lua error, typed and plain-string alike. `Exception` does not: an Error (what `TODO()`
+     * throws) passes it, so its clause asks ktox_exception_matches like any other.
+     */
+    private fun isCatchAllType(typeName: String): Boolean = typeName == "Throwable"
 
     /**
      * Expression-position try/catch (`val x = try { … } catch (…) { -1 }`): a pcall IIFE that

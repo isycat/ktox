@@ -62,10 +62,14 @@ class JsMapSetRuntimeTest {
             cases.mapIndexed { i, (expr, expected) ->
                 "assert.deepStrictEqual(case$i() ?? null, ${jsLiteral(expected)}, ${jsString(expr)});"
             }.joinToString("\n")
+        // The runtime is loaded: without it a throwing helper failed with a ReferenceError instead, which a
+        // `catch (e: Exception)` in the probe took just the same, so the precondition cases passed without throwing.
         val script =
             """
             "use strict";
             const assert = require("node:assert/strict");
+
+            ${KtoxJsRuntime.all}
 
             $js
 

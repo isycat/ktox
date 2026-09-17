@@ -830,6 +830,8 @@ object KotlinMetadata {
             "Throwable" to emptyList(),
             "Exception" to listOf("Throwable"),
             "Error" to listOf("Throwable"),
+            // What `TODO()` throws. An Error and NOT an Exception, so `catch (e: Exception)` does not take it.
+            "NotImplementedError" to listOf("Error", "Throwable"),
             "RuntimeException" to listOf("Exception", "Throwable"),
             "IllegalStateException" to runtime,
             "IllegalArgumentException" to runtime,

@@ -58,14 +58,16 @@ function ktox_exception(typeName, message, supertypes) {
 // the instance, and a user class extending an exception carries it on its prototype (JsClassTranspiler stamps it),
 // which an instance lookup finds just the same. A user class is also matched by its own name through `instanceof`
 // at the call site, which is how it already worked.
+//
+// Throwable takes everything. A value that carries a supertype set answers from it alone, so an Error (what TODO()
+// throws) is no Exception; any other thrown value is a runtime failure (a TypeError, say), which Exception takes too.
 function ktox_exception_matches(err, typeName) {
     // A non-local exit passing through (a jump leaving an inlined lambda) is no clause's exception.
     if (err !== null && typeof err === "object" && err.__ktox_exit !== undefined) return false;
-    if (typeName === "Exception" || typeName === "Throwable") return true;
-    if (err === null || typeof err !== "object") return false;
-    if (err.__ktox_exception === typeName) return true;
-    var supers = err.__supertypes;
-    return supers !== null && supers !== undefined && supers[typeName] === true;
+    if (typeName === "Throwable") return true;
+    var supers = err !== null && typeof err === "object" ? err.__supertypes : undefined;
+    if (supers === null || supers === undefined) return typeName === "Exception";
+    return err.__ktox_exception === typeName || supers[typeName] === true;
 }
 
 // Kotlin removeFirst/removeLast -- LOUD on an empty list; the OrNull variants answer null.

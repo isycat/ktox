@@ -63,15 +63,24 @@ class TranspilerExceptionTest {
             }
             """.trimIndent()
         )
+        // `Exception` is no catch-all: an Error passes it, so the clause asks and anything else is re-raised.
         assertContains(
             lua, """
             function test()
                 local __ok, __r = pcall(function()
                     println("try body")
                 end)
+                local __handled = true
                 if not __ok then
-                    local e = ktox_exception_wrap(__r)
-                    println("catch body")
+                    if ktox_exception_matches(__r, "Exception") then
+                        local e = ktox_exception_wrap(__r)
+                        println("catch body")
+                    else
+                        __handled = false
+                    end
+                end
+                if not __ok and not __handled then
+                    error(__r, 0)
                 end
             end
             """.trimIndent().trim()
@@ -103,8 +112,12 @@ class TranspilerExceptionTest {
                 local __cok, __cr = true, nil
                 if not __ok then
                     __cok, __cr = pcall(function()
-                        local e = ktox_exception_wrap(__r)
-                        println("catch")
+                        if ktox_exception_matches(__r, "Exception") then
+                            local e = ktox_exception_wrap(__r)
+                            println("catch")
+                        else
+                            error(__r, 0)
+                        end
                     end)
                 end
                 println("finally")
@@ -166,14 +179,20 @@ class TranspilerExceptionTest {
                 local __ok, __r = pcall(function()
                     println("try")
                 end)
+                local __handled = true
                 if not __ok then
                     if ktox_exception_matches(__r, "IllegalArgumentException") then
                         local e = ktox_exception_wrap(__r)
                         println("illegal")
-                    else
+                    elseif ktox_exception_matches(__r, "Exception") then
                         local e = ktox_exception_wrap(__r)
                         println("general")
+                    else
+                        __handled = false
                     end
+                end
+                if not __ok and not __handled then
+                    error(__r, 0)
                 end
             end
             """.trimIndent().trim()

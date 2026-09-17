@@ -1045,8 +1045,11 @@ class JsExpressionTranspiler(
             "$caught instanceof $type"
         }
 
-    /** `Throwable` and `Exception` take everything Kotlin can throw, so their clause needs no test. */
-    private fun isCatchAllType(type: String): Boolean = type == "Throwable" || type == "Exception"
+    /**
+     * `Throwable` takes everything Kotlin can throw, so its clause needs no test. `Exception` does not: an Error (what
+     * `TODO()` throws) passes it.
+     */
+    private fun isCatchAllType(type: String): Boolean = type == "Throwable"
 
     /** A try statement whose body and catch blocks are each rendered by [branch]. */
     private fun emitTry(
@@ -1102,8 +1105,8 @@ class JsExpressionTranspiler(
                     )
                 }
                 // A SINGLE clause used to be a bare `catch (e)` with no test at all, so it took everything —
-                // including what Kotlin lets propagate to the enclosing handler. `catch (e: Throwable)` and
-                // `catch (e: Exception)` DO take everything, and keep the bare form; anything narrower asks.
+                // including what Kotlin lets propagate to the enclosing handler. `catch (e: Throwable)` DOES take
+                // everything, and keeps the bare form; anything narrower asks, `Exception` included.
                 if (!isCatchAllType(rawType)) {
                     writer.beginBlock("if (!(${catchTest(rawType, firstParam)}))")
                     writer.line("throw $firstParam;")
@@ -5196,18 +5199,19 @@ class JsExpressionTranspiler(
             return "Math.$jsName($args)"
         }
 
-        // Kotlin `error(msg)` / `TODO()` THROW. Lua's native `error` gives that for free; JS has no
-        // global of the name, so the verbatim emission was a ReferenceError — which does stop the
-        // program, but with a message blaming the wrong thing and a habit of being caught by
-        // wrappers that expected an Error (#225). Arrow-IIFE: expression position, no runtime lib.
+        // Kotlin `error(msg)` / `TODO()` THROW. JS has no global of the name, so the verbatim emission was a
+        // ReferenceError — which does stop the program, but with a message blaming the wrong thing and a habit of
+        // being caught by wrappers that expected an Error (#225). Core lowers a bound call to the throw it is
+        // (KtoxLoweringPass.lowerThrowingStandardCalls); these two answer only a call the frontend did not bind, with
+        // the same exception Kotlin throws. Arrow-IIFE: expression position, no runtime lib.
         if (calleeName == "error" && e.isStdlibEligibleCall()) {
             return "((__m) => { throw ${ktoxExceptionValue("IllegalStateException", "__m")}; })($args)"
         }
         if (calleeName == "TODO" && e.isStdlibEligibleCall()) {
             return if (args.isEmpty()) {
-                "(() => { throw new Error(\"TODO: not implemented\"); })()"
+                "(() => { throw ${ktoxExceptionValue("NotImplementedError", "\"An operation is not implemented.\"")}; })()"
             } else {
-                "((__m) => { throw new Error(\"TODO: \" + __m); })($args)"
+                "((__m) => { throw ${ktoxExceptionValue("NotImplementedError", "\"An operation is not implemented: \" + __m")}; })($args)"
             }
         }
 

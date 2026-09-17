@@ -117,9 +117,10 @@ class JsRuntimeContractTest {
             """,
         )
         // `error(msg)` is an IllegalStateException in Kotlin, and says so: the clause written around it
-        // (`catch (e: IllegalStateException)`) has to take it.
-        assertContains(js, "throw ktox_exception(\"IllegalStateException\", __m")
-        assertContains(js, "throw new Error(\"TODO: not implemented\")")
+        // (`catch (e: IllegalStateException)`) has to take it. `TODO()` is a NotImplementedError, with Kotlin's message.
+        // Core lowers both to the throws they are.
+        assertContains(js, "throw ktox_exception(\"IllegalStateException\", \"dead: \" + reason")
+        assertContains(js, "throw ktox_exception(\"NotImplementedError\", \"An operation is not implemented.\"")
         assertFalse(Regex("""(?<![.\w])error\(""").containsMatchIn(js), "a bare error( call survives:\n$js")
     }
 
