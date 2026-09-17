@@ -167,11 +167,12 @@ class TranspilerAdvancedFeaturesTest {
             }
             """.trimIndent(),
         )
+        // `double` is a C++ keyword, so core renames the local (KotlinMetadata.RESERVED_LOCAL_NAMES).
         assertContains(
             cpp,
             """
             auto test() {
-                const auto double = [&](int32_t n) {
+                const auto double_ = [&](int32_t n) {
                 return n * 2;
             };
             }

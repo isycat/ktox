@@ -515,17 +515,38 @@ object KotlinMetadata {
     /**
      * Names a LOCAL or a plain parameter cannot carry in at least one target, which core renames to `name_` for EVERY
      * target — the lowered tree is shared between them (see [KtoxLoweringPass]), and a local's name is private, so one
-     * spelling for all is free. `self` is Lua's implicit method receiver; the rest are Lua's reserved words that Kotlin
-     * allows as names (`end`, `then`, `or`, `repeat` …), which Lua's grammar lets no local or parameter carry.
+     * spelling for all is free. Kotlin reserves few words, so each of these is a valid Kotlin name:
+     *
+     * - Lua: `self`, its implicit method receiver, and its reserved words (`end`, `then`, `or`, `repeat` …), which its
+     *   grammar lets no local or parameter carry;
+     * - JavaScript: its reserved words (`new`, `default`, `delete`, `switch`, `let` …), and `arguments` and `eval`,
+     *   which strict mode refuses as a binding;
+     * - C++: its keywords and alternative operator spellings (`int`, `template`, `typename`, `xor` …), and the standard
+     *   library's object-like macros (`errno`, `NULL`, `EOF`, `stdin` …), which would expand over the name.
      *
      * Members keep their names: a target reaches a member through its owner, and spells a reserved one in whatever form
      * its grammar allows (Lua's `owner["end"]`).
      */
     val RESERVED_LOCAL_NAMES: Set<String> =
         setOf(
+            // Lua
             "self",
             "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
             "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
+            // JavaScript (strict mode)
+            "arguments", "await", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
+            "enum", "eval", "export", "extends", "finally", "implements", "import", "instanceof", "interface", "let",
+            "new", "null", "package", "private", "protected", "public", "static", "super", "switch", "this", "throw",
+            "try", "typeof", "var", "void", "with", "yield",
+            // C++
+            "alignas", "alignof", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "char", "char8_t", "char16_t",
+            "char32_t", "compl", "concept", "const_cast", "constexpr", "constinit", "co_await", "co_return",
+            "co_yield", "decltype", "double", "dynamic_cast", "explicit", "extern", "float", "friend", "inline", "int",
+            "long", "mutable", "namespace", "noexcept", "not_eq", "nullptr", "operator", "or_eq", "register",
+            "reinterpret_cast", "requires", "short", "signed", "sizeof", "static_assert", "static_cast", "struct",
+            "template", "thread_local", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual",
+            "volatile", "wchar_t", "xor", "xor_eq",
+            "EOF", "NULL", "errno", "stderr", "stdin", "stdout",
         )
 
     /**
