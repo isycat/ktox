@@ -3225,6 +3225,11 @@ class KtoxLoweringPass(
      * call's selector, a later when condition, a while condition (which runs again every pass) — is not hoisted, and
      * keeps the emitters' loud refusal: a build that stops beats a silent change of meaning. A lambda body needs no
      * guard: its own block is where the hoist lands, so the jump keeps the closure it was written in.
+     *
+     * What the statement evaluates BEFORE the elvis has to stay before it. In `note("a") + (m[k] ?: return -1)` Kotlin
+     * takes the note first, and takes it whether or not the elvis returns; hoisting the elvis alone ran it second, and
+     * not at all on the path that returned, in every target. Each such operand ([evaluatedBefore]) is hoisted too, into
+     * a `val` of its own ahead of the elvis's, in the order Kotlin evaluates them ([liftEarlier]).
      */
     private fun hoistExpressionJumpElvis(bin: KtBinaryExpression): PsiElement? {
         if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.ELVIS) return null
@@ -3242,23 +3247,117 @@ class KtoxLoweringPass(
 
         var child: PsiElement = bin
         var parent: PsiElement = bin.parent ?: return null
+        // Innermost level first.
+        val earlier = mutableListOf<List<KtExpression>>()
         while (parent !is KtBlockExpression) {
             when (liftStep(parent, child)) {
-                LiftStep.THROUGH -> {}
+                LiftStep.THROUGH -> earlier.add(evaluatedBefore(parent, child))
                 LiftStep.UNLIFTABLE -> return null
                 LiftStep.BRANCH -> {
                     val block = braced(child)
                     // The elvis IS the whole branch: it is now a block statement, and whether its value is used
                     // decides how that is lowered (see [rewriteBareJumpElvis]), so it is re-dispatched from here.
                     if (child === bin) return block
+                    liftEarlier(earlier, block, child)
                     return liftIntoVal(bin, block, child)
                 }
             }
             child = parent
             parent = parent.parent ?: return null
         }
+        liftEarlier(earlier, parent, child)
         return liftIntoVal(bin, parent, child)
     }
+
+    /**
+     * The operands [parent] evaluates before [child], in source order: the left of a binary operator; an assignment
+     * target's receiver, or its array and indices; the arguments before [child]; the receiver of the call [child] is;
+     * an indexed read's array, and the indices before [child]; the template parts before [child].
+     */
+    private fun evaluatedBefore(
+        parent: PsiElement,
+        child: PsiElement,
+    ): List<KtExpression> =
+        when (parent) {
+            is KtBinaryExpression ->
+                when {
+                    parent.right !== child -> emptyList()
+                    org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS.contains(parent.operationToken) ->
+                        when (val target = parent.left?.let { org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(it) }) {
+                            is KtQualifiedExpression -> listOf(target.receiverExpression)
+                            is org.jetbrains.kotlin.psi.KtArrayAccessExpression ->
+                                listOfNotNull(target.arrayExpression) + target.indexExpressions
+                            else -> emptyList()
+                        }
+                    else -> listOfNotNull(parent.left)
+                }
+            is org.jetbrains.kotlin.psi.KtValueArgumentList ->
+                parent.arguments.takeWhile { it !== child }.mapNotNull { it.getArgumentExpression() }
+            is KtQualifiedExpression ->
+                if (parent.selectorExpression === child) listOf(parent.receiverExpression) else emptyList()
+            is org.jetbrains.kotlin.psi.KtArrayAccessExpression ->
+                if (parent.arrayExpression !== child) listOfNotNull(parent.arrayExpression) else emptyList()
+            is org.jetbrains.kotlin.psi.KtContainerNode ->
+                (parent.parent as? org.jetbrains.kotlin.psi.KtArrayAccessExpression)
+                    ?.indexExpressions
+                    ?.takeWhile { it !== child }
+                    .orEmpty()
+            is org.jetbrains.kotlin.psi.KtStringTemplateExpression ->
+                parent.entries.takeWhile { it !== child }.mapNotNull { it.expression }
+            else -> emptyList()
+        }
+
+    /**
+     * Hoists each operand in [levels] (innermost level first, as [hoistExpressionJumpElvis] collects them) into
+     * `val __ktox_preN = operand` inserted into [block] before [before], outermost level first and each level in source
+     * order, and leaves the name in its place. An operand whose evaluation has no effect to order stays where it is.
+     */
+    private fun liftEarlier(
+        levels: List<List<KtExpression>>,
+        block: PsiElement,
+        before: PsiElement,
+    ) {
+        for (operand in levels.asReversed().flatten()) {
+            if (isEvaluationFree(operand)) continue
+            val name = "__ktox_pre${expressionElvisCounter++}"
+            val donor = factory.createProperty("val $name = __ktox_x")
+            val placeholder = donor.initializer!!
+            val reference = factory.createExpression(name)
+            KtoxAnalysis.typeFqnOf(operand)?.let { reference.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            val operandNode = operand.node
+            operandNode.treeParent.replaceChild(operandNode, reference.node)
+            placeholder.node.treeParent.replaceChild(placeholder.node, operandNode)
+            // By node, not `addBefore`: the declaration holds the moved operand (see [insertMoved]).
+            insertMoved(block, donor, before)
+            block.addBefore(factory.createNewLine(), before)
+        }
+    }
+
+    /**
+     * Whether evaluating [expression] can neither have an effect nor see one: a literal, `this` or `super`, a lambda or
+     * a callable reference (which only make a value), a local `val` or a parameter that is not a `var`, a class or
+     * object, or a name that is no value at all (a qualifier). Anything else is hoisted to keep its turn.
+     */
+    private fun isEvaluationFree(expression: KtExpression): Boolean =
+        when (val e = org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(expression)) {
+            is org.jetbrains.kotlin.psi.KtConstantExpression,
+            is org.jetbrains.kotlin.psi.KtThisExpression,
+            is org.jetbrains.kotlin.psi.KtSuperExpression,
+            is org.jetbrains.kotlin.psi.KtLambdaExpression,
+            is org.jetbrains.kotlin.psi.KtCallableReferenceExpression,
+            is org.jetbrains.kotlin.psi.KtClassLiteralExpression,
+            -> true
+            is org.jetbrains.kotlin.psi.KtStringTemplateExpression -> !e.hasInterpolation()
+            is KtNameReferenceExpression ->
+                when (val target = KtoxAnalysis.declarationOfReference(e)) {
+                    is KtProperty -> target.isLocal && !target.isVar
+                    is org.jetbrains.kotlin.psi.KtParameter -> !target.isMutable
+                    is KtClassOrObject -> true
+                    null -> KtoxAnalysis.typeFqnOf(e) == null
+                    else -> false
+                }
+            else -> false
+        }
 
     /**
      * Moves [bin] — `lhs ?: jump` — into `val __ktox_jumpN = lhs ?: jump` inserted into [block] before [before], and
@@ -3272,6 +3371,7 @@ class KtoxLoweringPass(
         val lhs = bin.left!!
         val jump = bin.right!!
         val name = "__ktox_jump${expressionElvisCounter++}"
+        val type = KtoxAnalysis.typeFqnOf(bin)
         val donor = factory.createProperty("val $name = __ktox_l ?: __ktox_j")
         val donorElvis = donor.initializer as KtBinaryExpression
         donorElvis.node.replaceChild(donorElvis.left!!.node, lhs.node.also { bin.node.removeChild(it) })
@@ -3279,7 +3379,8 @@ class KtoxLoweringPass(
         // By node, not `addBefore`: the declaration holds the moved LHS and jump (see [insertMoved]).
         insertMoved(block, donor, before)
         block.addBefore(factory.createNewLine(), before)
-        bin.replace(factory.createExpression(name))
+        val reference = bin.replace(factory.createExpression(name))
+        type?.let { reference.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
         return donor
     }
 

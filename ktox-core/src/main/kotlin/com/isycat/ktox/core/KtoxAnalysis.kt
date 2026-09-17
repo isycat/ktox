@@ -211,8 +211,17 @@ object KtoxAnalysis {
      * an error type (didn't resolve against the analysis classpath), or analysis is
      * unavailable.
      */
+    /**
+     * The type FQN of a name the lowering SYNTHESIZED to stand for an expression the frontend did analyze: a hoisted
+     * temporary (`val __ktox_pre0 = note("a")`) is read through a name no binding context has ever seen, and an emitter
+     * that decides by type (C++'s `->` for a reference) would otherwise have nothing to go on. [typeFqnOf] answers it.
+     */
+    val SYNTHESIZED_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+        org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.analysis.synthesizedType")
+
     fun typeFqnOf(expr: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.typeFqnOf") {
+            expr.getUserData(SYNTHESIZED_TYPE)?.let { return@count it }
             val context = contextOf(expr) ?: return@count null
             val type =
                 context[BindingContext.SMARTCAST, expr]?.defaultType
