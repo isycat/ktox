@@ -128,8 +128,9 @@ class CppTypeModel(allFiles: List<KtFile>) {
         if (decl is KtObjectDeclaration) return CppClassKind.SINGLETON
         val cls = decl as? KtClass ?: return null
         if (cls.isAnnotation()) return null
-        // Value classes and fun interfaces are transparent wrappers core unwraps — no emitted type.
-        if (cls.hasModifier(KtTokens.VALUE_KEYWORD) || cls.hasModifier(KtTokens.FUN_KEYWORD)) return null
+        // Value classes are transparent wrappers core unwraps — no emitted type. A `fun interface` is an interface:
+        // a function value converted to one is an object of it (core's SamConversion, CppClassTranspiler's adapter).
+        if (cls.hasModifier(KtTokens.VALUE_KEYWORD)) return null
         if (hasClassLevelNativeName(cls)) return CppClassKind.NATIVE
         if (cls.isEnum()) return CppClassKind.ENUM
         if (cls.isInterface()) {

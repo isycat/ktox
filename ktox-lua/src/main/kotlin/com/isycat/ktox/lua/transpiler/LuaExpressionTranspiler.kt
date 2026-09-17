@@ -3179,6 +3179,38 @@ class LuaExpressionTranspiler(
     override fun guardLeadingParenStatement(rendered: String): String = "do $rendered end"
 
     /**
+     * A `fun interface` object is a table whose method runs the function (`ktox_sam`, ktox-lib.lua). The interface's
+     * default members are laid onto it the way an object expression's are ([transpileObjectInstance]).
+     */
+    override fun samConversion(
+        function: String,
+        conversion: com.isycat.ktox.core.SamConversion,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String {
+        val interfaces = conversion.interfaces.joinToString(", ", "{", "}") { "\"$it\"" }
+        val sam = "ktox_sam($function, \"${conversion.method}\", ${conversion.varargIndex}, $interfaces)"
+        val declaration = conversion.declaration
+        val luaContext = context as? LuaFileTranspiler.LuaTranspilerContext
+        if (!conversion.defaultMembers || declaration == null || luaContext == null) return sam
+        val inner = writer.createInnerWriter().also { it.indent() }
+        val memberExpr = luaContext.fileTranspiler.makeExpression(declaration).makeInner(inner)
+        val memberContext = luaContext.makeInner(inner, memberExpr)
+        inner.line("local self = $sam")
+        emitInterfaceDefaultMembers(declaration, "self", memberContext)
+        inner.line("return self")
+        return "(function()\n${inner.toString().trimEnd()}\n${writer.indentOf(writer.currentIndent)}end)()"
+    }
+
+    /** A native calls a function: the object's method, bound to it (`ktox_sam_fn`, ktox-lib.lua). */
+    override fun samHandoff(
+        value: String,
+        handoff: com.isycat.ktox.core.SamHandoff,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_sam_fn($value, \"${handoff.method}\")"
+
+    /**
      * Transpiles an annotated expression.
      * Example: `@Suppress("UNCHECKED_CAST") x` -> `x`
      */

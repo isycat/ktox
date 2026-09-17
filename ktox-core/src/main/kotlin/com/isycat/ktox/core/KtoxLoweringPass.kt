@@ -225,6 +225,17 @@ class KtoxLoweringPass(
         val CHAR_ARITHMETIC: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.charArithmetic")
 
+        /**
+         * A function value converted to a `fun interface` object — see [SamConversion]. On the converted argument
+         * expression, as the frontend bound the call ([KtoxAnalysis.samArgumentsOf]).
+         */
+        val SAM_CONVERSION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<SamConversion> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.samConversion")
+
+        /** A `fun interface` value handed to a native callee — see [SamHandoff]. On the argument expression. */
+        val SAM_HANDOFF: org.jetbrains.kotlin.com.intellij.openapi.util.Key<SamHandoff> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.samHandoff")
+
         val NULLABLE_EQUALITY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nullableEquality")
 
@@ -1802,6 +1813,11 @@ class KtoxLoweringPass(
         call.getUserData(IMPLICIT_RECEIVER_BINDING)?.let { skeletonCall.putUserData(IMPLICIT_RECEIVER_BINDING, it) }
     }
 
+    private fun stampSamArguments(arguments: SamArguments) {
+        arguments.conversions.forEach { (expression, conversion) -> expression.putUserData(SAM_CONVERSION, conversion) }
+        arguments.handoffs.forEach { (expression, handoff) -> expression.putUserData(SAM_HANDOFF, handoff) }
+    }
+
     /**
      * Records the frontend's own answers on every call ([RESOLVED_CALLEE]) and every callable
      * reference ([REFERENCE_EXTENSION_RECEIVER], [REFERENCE_LHS_IS_TYPE]) in [file].
@@ -1818,6 +1834,7 @@ class KtoxLoweringPass(
                 if (KtoxAnalysis.resolvesToStandardLibrary(call)) call.putUserData(STANDARD_LIBRARY_CALLEE, true)
                 if (KtoxAnalysis.invokesFunctionValue(call)) call.putUserData(INVOKES_FUNCTION_VALUE, true)
                 if (KtoxAnalysis.invokesReceiverFunctionValue(call)) call.putUserData(RECEIVER_FUNCTION_VALUE_CALL, true)
+                KtoxAnalysis.samArgumentsOf(call)?.let(::stampSamArguments)
                 packLeadingVararg(call)
                 // A program class's implicit `invoke` is a MEMBER call — its transpiled table
                 // carries the method (and lua's `__call`) — for a source class and a classpath one
@@ -1839,6 +1856,7 @@ class KtoxLoweringPass(
             // bound — member, extension, or stdlib operator — not by its spelling.
             file.collectDescendantsOfType<KtBinaryExpression>().forEach { binary ->
                 if (binary.operationReference.operationSignTokenType == null) {
+                    KtoxAnalysis.samArgumentsOf(binary)?.let(::stampSamArguments)
                     KtoxAnalysis.resolvedInfixCallee(binary)?.let { binary.putUserData(RESOLVED_CALLEE, it) }
                     if (KtoxAnalysis.infixResolvesToStandardLibrary(binary)) binary.putUserData(STANDARD_LIBRARY_CALLEE, true)
                 }

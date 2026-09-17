@@ -190,8 +190,31 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         if (e == null) return transpileNull()
-        return dispatch(e, context, Inline.AS_EXPRESSION) ?: ""
+        return withSamStamps(e, dispatch(e, context, Inline.AS_EXPRESSION) ?: "", context)
     }
+
+    /**
+     * Hook for a SAM conversion ([SamConversion]): renders [function], the converted function value as the language
+     * renders it, as the `fun interface` object Kotlin makes of it. The default refuses, so a language that has not
+     * decided how says so rather than handing out a bare function whose method calls fail.
+     */
+    fun samConversion(
+        function: String,
+        conversion: SamConversion,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = throw KtoxUnsupportedException.forSamConversion(element, "this target renders no ${conversion.interfaceFqn} object")
+
+    /**
+     * Hook for a `fun interface` value handed to a native callee ([SamHandoff]): renders [value] as the function the
+     * native calls — its method bound to it. The default refuses.
+     */
+    fun samHandoff(
+        value: String,
+        handoff: SamHandoff,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = throw KtoxUnsupportedException.forSamConversion(element, "this target hands no fun interface value to a native")
 
     /**
      * Internal dispatch logic for both expressions and statements.

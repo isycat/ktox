@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.stdlibVarargArguments
+import com.isycat.ktox.core.withSamStamps
 import com.isycat.ktox.core.AsImplicitReturn
 import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.BaseTranspilerWriter
@@ -270,7 +271,7 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (e == null) return transpileNull()
-        return cppDispatch(e, context, Inline.AS_EXPRESSION) ?: ""
+        return withSamStamps(e, cppDispatch(e, context, Inline.AS_EXPRESSION) ?: "", context)
     }
 
     private fun cppDispatch(
@@ -1308,6 +1309,28 @@ class CppExpressionTranspiler(
         KtoxAnalysis.lambdaParameterCount(lambda)?.let { it == 1 }
             ?: (lambda.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true)
 
+    /**
+     * A `fun interface` object is the interface's adapter around the function ([CppClassTranspiler] emits
+     * `ktox_sam_<Interface>` beside the interface). Interface members are all pure virtual here, so an interface with
+     * default members has no adapter; nor has a generic one, whose type arguments the factory cannot take.
+     */
+    override fun samConversion(
+        function: String,
+        conversion: com.isycat.ktox.core.SamConversion,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String {
+        val declaration = conversion.declaration
+        if (declaration == null || conversion.defaultMembers || declaration.typeParameters.isNotEmpty()) {
+            throw KtoxUnsupportedException.forSamConversion(
+                element,
+                "C++ builds a ${conversion.interfaceFqn} object only for a source fun interface with no type " +
+                    "parameters and no default members",
+            )
+        }
+        return "ktox_sam_${conversion.interfaceName}_of($function)"
+    }
+
     override fun transpileLambda(
         e: KtLambdaExpression,
         context: TranspilerContext,
@@ -1576,11 +1599,16 @@ class CppExpressionTranspiler(
             // in (null only when this emitter is reached without core resolution — then funcName IS
             // the final name).
             val nativeName = funcName
+            val params = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.valueParameters.orEmpty()
             val combinedArgs =
-                if (args.isEmpty()) {
-                    if (trailingLambda != null) lambdaStr() else ""
+                if (trailingLambda == null && params.lastOrNull()?.isVararg == true) {
+                    // A trailing vararg: [buildArgList] braces its arguments into the std::initializer_list.
+                    buildArgList(call, context)
                 } else {
-                    if (trailingLambda != null) "$args, ${lambdaStr()}" else args
+                    // The trailing lambda renders as any lambda argument does (implicit return included), with the
+                    // value core decided it is.
+                    val lambda = trailingLambda?.let { asExpression(it, context) }
+                    listOfNotNull(args.takeIf { it.isNotEmpty() }, lambda).joinToString(", ")
                 }
             // `this` is a raw pointer and a reference receiver is a shared_ptr — both take the
             // arrow (bare accessor reads lower to `this.<prop>` qualified form in core and
@@ -2632,8 +2660,27 @@ class CppExpressionTranspiler(
         // is re-appended at the end, so its own slot is skipped in the loop below. Everything BEFORE
         // it is interior and must be filled.
         val trailingLambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
-        val lambdaSlotIndex = if (trailingLambda != null) reordered.lastIndex else -1
         val psiParams = KtSymbolResolver.resolvePsiParameters(e, fileTranspiler)
+        // A trailing VARARG parameter is a std::initializer_list: the arguments it takes — the reorderer lists them
+        // from its slot on — go in one braced list, and taking none is an empty one. Every slot before it is filled.
+        val params = e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.valueParameters.orEmpty()
+        val varargIndex = params.indexOfFirst { it.isVararg }
+        if (varargIndex >= 0 && varargIndex == params.lastIndex && trailingLambda == null) {
+            if (e.valueArguments.any { it.getSpreadElement() != null }) {
+                throw KtoxUnsupportedException.forTarget(
+                    e,
+                    "A spread (`*array`) into a vararg has no C++ form: the parameter is a std::initializer_list, " +
+                        "which only a braced list of the elements builds",
+                )
+            }
+            val head =
+                (0 until varargIndex).map { i ->
+                    reordered.getOrNull(i)?.let { asExpression(it, context) } ?: materializeDefault(psiParams, i, context)
+                }
+            val elements = reordered.drop(varargIndex).filterNotNull().joinToString(", ") { asExpression(it, context) }
+            return (head + "{$elements}").joinToString(", ")
+        }
+        val lambdaSlotIndex = if (trailingLambda != null) reordered.lastIndex else -1
         val lastProvided = maxOf(reordered.indexOfLast { it != null }, lambdaSlotIndex)
         val rendered = mutableListOf<String>()
         for (i in reordered.indices) {

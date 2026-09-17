@@ -531,7 +531,28 @@ function ktox_tupleToString(v) {
 
 // The globals the emitters render. Assigned rather than exported so the emitted call site needs no
 // import and no namespace — see the note at the top.
+// A function value converted to a `fun interface` (a SAM conversion) is an OBJECT in Kotlin: the interface's one
+// abstract method runs the function, so a call through the interface is a method call whatever made the value (see
+// ktox_sam in ktox-lib.lua). `varargAt` is the index of the method's vararg parameter or -1 (the method takes those
+// arguments listed, the function takes them as one array); `defaults` holds the interface's default members, if any.
+function ktox_sam(fn, method, varargAt, interfaces, defaults) {
+    var object = defaults ? Object.assign({}, defaults) : {};
+    object.__ktox_interfaces = interfaces;
+    object[method] = varargAt < 0
+        ? function (...args) { return fn(...args); }
+        : function (...args) { return fn(...args.slice(0, varargAt), args.slice(varargAt)); };
+    return object;
+}
+
+// A `fun interface` value handed to a native, which calls a FUNCTION: the value's method, bound to it.
+function ktox_samFn(object, method) {
+    if (object === null || object === undefined) return object;
+    return function (...args) { return object[method](...args); };
+}
+
 if (typeof globalThis !== "undefined") {
+    globalThis.ktox_sam = ktox_sam;
+    globalThis.ktox_samFn = ktox_samFn;
     globalThis.ktox_findAnyOf = ktox_findAnyOf;
     globalThis.ktox_split = ktox_split;
     globalThis.ktox_replace = ktox_replace;

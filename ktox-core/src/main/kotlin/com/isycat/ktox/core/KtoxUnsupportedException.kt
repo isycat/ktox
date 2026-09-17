@@ -102,6 +102,24 @@ class KtoxUnsupportedException(
                     "  Also : ${locationOf(other)}",
             )
 
+        /** A construct [element] that one target has no faithful form for, and [why]. */
+        fun forTarget(
+            element: KtElement,
+            why: String,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "$why.\n  At: ${locationOf(element)}",
+            )
+
+        /** A `fun interface` conversion ([SamConversion]) of a shape no target can render faithfully. */
+        fun forSamConversion(
+            element: KtElement,
+            why: String,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "fun interface conversion: $why.\n  At: ${locationOf(element)}",
+            )
+
         /**
          * An object-expression member of a shape neither dynamic target can lower — emitting it
          * anyway produced code that ran and answered nil/undefined, silently.

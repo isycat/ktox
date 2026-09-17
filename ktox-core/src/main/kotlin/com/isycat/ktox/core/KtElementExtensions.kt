@@ -3710,7 +3710,15 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
             }
         }
     }
-    collect(this, provides = true)
+    if (this is KtClass && isInterface()) {
+        // An INTERFACE itself is asked for the object a `fun interface` conversion makes (SamConversion): the object
+        // implements the interface and provides only the abstract method, so the interface's own defaults are owed too.
+        seen.add(name ?: "")
+        interfaces.add(this)
+        collect(this, provides = false)
+    } else {
+        collect(this, provides = true)
+    }
 
     val members = mutableListOf<InterfaceDefaultMember>()
     for (iface in interfaces) {

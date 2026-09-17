@@ -612,6 +612,40 @@ function ktox_isinstance(obj, cls)
 end
 
 -- -------------------------------------------------------------------------
+-- fun interface objects
+-- -------------------------------------------------------------------------
+-- A function value converted to a `fun interface` (a SAM conversion) is an OBJECT in Kotlin: the interface's one
+-- abstract method runs the function, so a call through the interface is a method call whatever made the value.
+--   method     the method's emitted name
+--   vararg_at  the 0-based index of the method's vararg parameter, or -1: the method takes those arguments listed,
+--              the function takes them as one array
+--   interfaces the interface names `is` answers to
+-- The interface's default members, if any, are laid onto the object by the emission.
+local ktox_sam_unpack = table.unpack or unpack
+function ktox_sam(fn, method, vararg_at, interfaces)
+    local object = { __ktox_interfaces = interfaces }
+    if vararg_at < 0 then
+        object[method] = function(_, ...) return fn(...) end
+    else
+        object[method] = function(_, ...)
+            local n = select("#", ...)
+            local given = { ... }
+            local rest = {}
+            for i = vararg_at + 1, n do rest[i - vararg_at] = given[i] end
+            given[vararg_at + 1] = rest
+            return fn(ktox_sam_unpack(given, 1, vararg_at + 1))
+        end
+    end
+    return object
+end
+
+-- A `fun interface` value handed to a native, which calls a FUNCTION: the value's method, bound to it.
+function ktox_sam_fn(object, method)
+    if object == nil then return nil end
+    return function(...) return object[method](object, ...) end
+end
+
+-- -------------------------------------------------------------------------
 -- Deferred native-class extension installs
 -- -------------------------------------------------------------------------
 -- Extensions on HOST class tables (`function CDOTA_BaseNPC:valid()`) can load before the

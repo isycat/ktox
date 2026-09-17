@@ -18,6 +18,7 @@ import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.withSamStamps
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
@@ -753,7 +754,7 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (e == null) return transpileNull()
-        return jsDispatch(e, context, Inline.AS_EXPRESSION) ?: ""
+        return withSamStamps(e, jsDispatch(e, context, Inline.AS_EXPRESSION) ?: "", context)
     }
 
     private fun jsDispatch(
@@ -1435,6 +1436,38 @@ class JsExpressionTranspiler(
      * in the ENCLOSING scope (that is where a JS literal's values run); init blocks run AFTER
      * them, owned by the object — the same load-order deviation [JsObjectTranspiler] documents.
      */
+    /**
+     * A `fun interface` object is built by `ktox_sam` (ktox_lib.js); the interface's default members are materialized
+     * into it the way an object expression's are ([transpileObjectLiteral]).
+     */
+    override fun samConversion(
+        function: String,
+        conversion: com.isycat.ktox.core.SamConversion,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String {
+        val interfaces = conversion.interfaces.joinToString(", ", "[", "]") { "\"$it\"" }
+        val declaration = conversion.declaration
+        val defaults =
+            if (conversion.defaultMembers && declaration != null) {
+                val defaultsWriter = writer.createInnerWriter().also { it.indent() }
+                val defaultsExpr = JsExpressionTranspiler(defaultsWriter, declaration, fileTranspiler, receiverAlias = null)
+                emitInterfaceDefaults(declaration, context.makeInner(defaultsWriter, defaultsExpr), objectLiteralStyle = true)
+                defaultsWriter.toString().trim().removeSuffix(",").takeIf { it.isNotEmpty() }?.let { ", { $it }" }
+            } else {
+                null
+            }
+        return "ktox_sam($function, \"${conversion.method}\", ${conversion.varargIndex}, $interfaces${defaults.orEmpty()})"
+    }
+
+    /** A native calls a function: the object's method, bound to it (`ktox_samFn`, ktox_lib.js). */
+    override fun samHandoff(
+        value: String,
+        handoff: com.isycat.ktox.core.SamHandoff,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_samFn($value, \"${handoff.method}\")"
+
     override fun transpileObjectLiteral(
         e: KtObjectLiteralExpression,
         context: TranspilerContext,
@@ -2651,7 +2684,7 @@ class JsExpressionTranspiler(
                 reordered.joinToString(", ") { argExpr ->
                     when (argExpr) {
                         null -> "undefined"
-                        is KtLambdaExpression -> transpileLambda(argExpr, context)
+                        is KtLambdaExpression -> withSamStamps(argExpr, transpileLambda(argExpr, context), context)
                         else -> asExpression(argExpr, context)
                     }
                 }
@@ -2660,8 +2693,9 @@ class JsExpressionTranspiler(
             // stdlib shape ([lambdaStr]) never declared — `h.through { n }` read `self` off nothing.
             if (call.lambdaArguments.isEmpty()) return positional
             val lambda =
-                call.lambdaArguments.firstOrNull()?.getLambdaExpression()?.let { transpileLambda(it, context) }
-                    ?: lambdaStr(implicitReturn = true)
+                call.lambdaArguments.firstOrNull()?.getLambdaExpression()?.let {
+                    withSamStamps(it, transpileLambda(it, context), context)
+                } ?: lambdaStr(implicitReturn = true)
             return if (positional.isEmpty()) lambda else "$positional, $lambda"
         }
 
@@ -5533,7 +5567,7 @@ class JsExpressionTranspiler(
                     add(expr?.let { asExpression(it, context) } ?: "undefined")
                 }
                 if (trailingLambda != null) {
-                    add(transpileLambda(trailingLambda, context))
+                    add(withSamStamps(trailingLambda, transpileLambda(trailingLambda, context), context))
                 }
             }
         return allArgExprs.joinToString(", ")

@@ -552,6 +552,29 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.line("virtual ~$name() = default;")
         writer.endBlock(";")
         writer.line()
+        // The object a function value converted to a `fun interface` is (core's SamConversion): its one method runs
+        // the function. Only for the shape CppExpressionTranspiler.samConversion renders — no type parameters and no
+        // default members (interface members here are all pure virtual).
+        val method = functions.singleOrNull()
+        if (iface.hasModifier(KtTokens.FUN_KEYWORD) && iface.typeParameters.isEmpty() && method != null && method.bodyExpression == null) {
+            val returnType = ctx.fileTranspiler.buildReturnType(method)
+            val params = ctx.fileTranspiler.buildParamList(method)
+            val methodName = method.declaredNativeName() ?: method.name ?: "unknown"
+            val args = method.valueParameters.joinToString(", ") { it.name ?: "_" }
+            writer.line("template <typename F>")
+            writer.beginBlock("class ktox_sam_$name : public $name, public ktox::KtObject")
+            writer.dedent()
+            writer.line("public:")
+            writer.indent()
+            writer.line("F fn;")
+            writer.line("explicit ktox_sam_$name(F fn) : fn(std::move(fn)) {}")
+            writer.line("$returnType $methodName($params) override { return fn($args); }")
+            writer.endBlock(";")
+            writer.line()
+            writer.line("template <typename F>")
+            writer.line("std::shared_ptr<$name> ktox_sam_${name}_of(F fn) { return std::make_shared<ktox_sam_$name<F>>(std::move(fn)); }")
+            writer.line()
+        }
     }
 
     override fun transpileEnumClassDeclaration(

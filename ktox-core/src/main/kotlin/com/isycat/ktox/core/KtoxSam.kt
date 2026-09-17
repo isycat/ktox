@@ -1,0 +1,73 @@
+package com.isycat.ktox.core
+
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtExpression
+
+/**
+ * A value converted to a `fun interface` — a SAM conversion: a lambda, an anonymous function, a callable reference or
+ * any other function value passed where the interface is expected, or the argument of the interface's SAM
+ * constructor (`Command { … }`).
+ *
+ * Kotlin makes an OBJECT of it. The interface's one abstract [method] runs the function, and everything else a value
+ * of the interface answers — the interface's other members, `is`, identity — is the object's. So a call through the
+ * interface (`command.run(…)`) is an ordinary method call whether the value came from a lambda or from a class that
+ * implements the interface. The lowering stamps each conversion ([KtoxLoweringPass.SAM_CONVERSION]); a language
+ * renders the object ([KtExpressionTranspiler.samConversion]).
+ */
+data class SamConversion(
+    /** The interface's FQN. */
+    val interfaceFqn: String,
+    /** The name the interface is emitted under. */
+    val interfaceName: String,
+    /** The name the abstract method is emitted and called under — the name its call sites spell. */
+    val method: String,
+    /** The abstract method's parameter count. */
+    val parameterCount: Int,
+    /**
+     * The index of the method's vararg parameter, always its last, or -1. The method takes those arguments listed;
+     * the function takes them as ONE array, as its parameter's type says.
+     */
+    val varargIndex: Int,
+    /** The interface and every interface it extends that is emitted, by emitted name: the object's `is` answers. */
+    val interfaces: List<String>,
+    /** The interface's source declaration; null for a classpath interface. */
+    val declaration: KtClass?,
+    /**
+     * Whether the interface (or one it extends) has members with a body besides `Any`'s: the object carries them
+     * too, materialized as an implementor's are ([unprovidedInterfaceDefaults] of [declaration]). Only a source
+     * interface can have them — core refuses a conversion to a classpath one that does.
+     */
+    val defaultMembers: Boolean,
+)
+
+/**
+ * A `fun interface` value handed to a NATIVE callee — one whose definition ktox does not emit, so the engine or host
+ * calls what it receives. A host calls a FUNCTION, so the value is handed over as its [method] bound to it
+ * ([KtExpressionTranspiler.samHandoff]).
+ */
+data class SamHandoff(
+    /** The name the interface's abstract method is emitted under. */
+    val method: String,
+)
+
+/**
+ * [rendered], the language's rendering of [e], as the value core decided it is: converted to a `fun interface` object
+ * ([KtoxLoweringPass.SAM_CONVERSION]) and handed to a native as a function ([KtoxLoweringPass.SAM_HANDOFF]).
+ *
+ * Every expression-position rendering goes through this: [KtExpressionTranspiler.asExpression] does, and a language
+ * that overrides it must too (LanguageModulesApplyCoreStampsTest holds them to it).
+ */
+fun KtExpressionTranspiler.withSamStamps(
+    e: KtExpression,
+    rendered: String,
+    context: TranspilerContext,
+): String {
+    val converted = e.getUserData(KtoxLoweringPass.SAM_CONVERSION)?.let { samConversion(rendered, it, e, context) } ?: rendered
+    return e.getUserData(KtoxLoweringPass.SAM_HANDOFF)?.let { samHandoff(converted, it, e, context) } ?: converted
+}
+
+/** The SAM conversions and native handoffs among one call's arguments — see [KtoxAnalysis.samArgumentsOf]. */
+data class SamArguments(
+    val conversions: Map<KtExpression, SamConversion>,
+    val handoffs: Map<KtExpression, SamHandoff>,
+)

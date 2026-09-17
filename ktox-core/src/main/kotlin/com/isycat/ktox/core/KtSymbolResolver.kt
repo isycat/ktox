@@ -24,6 +24,8 @@ import kotlin.reflect.jvm.kotlinFunction
 data class ResolvedParamInfo(
     val name: String?,
     val hasDefault: Boolean,
+    /** Whether the parameter is a `vararg`: a call lists its arguments one by one. */
+    val isVararg: Boolean = false,
 )
 
 /**

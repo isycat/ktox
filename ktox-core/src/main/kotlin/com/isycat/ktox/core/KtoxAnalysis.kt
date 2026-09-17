@@ -5,6 +5,7 @@ import org.jetbrains.kotlin.builtins.functions.FunctionClassDescriptor
 import org.jetbrains.kotlin.builtins.getReceiverTypeFromFunctionType
 import org.jetbrains.kotlin.builtins.getValueParameterTypesFromFunctionType
 import org.jetbrains.kotlin.builtins.isBuiltinFunctionalType
+import org.jetbrains.kotlin.builtins.isBuiltinFunctionalTypeOrSubtype
 import org.jetbrains.kotlin.com.intellij.openapi.project.Project
 import org.jetbrains.kotlin.com.intellij.openapi.vfs.VfsUtilCore
 import org.jetbrains.kotlin.descriptors.CallableDescriptor
@@ -810,6 +811,138 @@ object KtoxAnalysis {
         }
 
     /**
+     * The SAM conversions and native handoffs among the arguments of [call] — a call, a constructor call or a SAM
+     * constructor (`Command { … }`) — or of a named infix [call] (a binary expression), as the frontend bound them.
+     *
+     * An argument is CONVERTED ([SamConversion]) when its parameter is a `fun interface` and the argument is a
+     * function value — a lambda, an anonymous function, a callable reference or a function-typed value; a SAM
+     * constructor converts its one argument. An argument of a `fun interface` parameter of a NATIVE callee — one ktox
+     * emits no definition for ([namesItself]), outside the standard library — is HANDED OFF ([SamHandoff]), converted
+     * or not. Null without analysis.
+     */
+    fun samArgumentsOf(call: KtElement): SamArguments? =
+        KtoxTiming.count("KtoxAnalysis.samArgumentsOf") {
+            val context = contextOf(call as? KtExpression ?: return@count null) ?: return@count null
+            val resolvedElement =
+                (call as? org.jetbrains.kotlin.psi.KtBinaryExpression)?.operationReference ?: call
+            val resolved = resolvedElement.getResolvedCall(context) ?: return@count null
+            val descriptor = resolved.resultingDescriptor
+            val conversions = LinkedHashMap<KtExpression, SamConversion>()
+            val handoffs = LinkedHashMap<KtExpression, SamHandoff>()
+            if (descriptor is org.jetbrains.kotlin.resolve.sam.SamConstructorDescriptor) {
+                val funInterface = descriptor.returnType?.let { funInterfaceOf(it) }
+                val argument =
+                    (call as? KtCallExpression)?.valueArguments?.singleOrNull()?.getArgumentExpression()
+                if (funInterface != null && argument != null) {
+                    conversions[argument] = samConversionOf(funInterface, call.project, argument)
+                }
+                return@count SamArguments(conversions, handoffs)
+            }
+            val native =
+                descriptor is CallableMemberDescriptor &&
+                    !isStandardLibrary(descriptor, call.project) &&
+                    !namesItself(descriptor.original as CallableMemberDescriptor, call.project)
+            for ((parameter, argument) in resolved.valueArguments) {
+                val funInterface = funInterfaceOf(parameter.varargElementType ?: parameter.type) ?: continue
+                for (valueArgument in argument.arguments) {
+                    // A spread array holds values that are already the interface's.
+                    if (valueArgument.getSpreadElement() != null) continue
+                    val expression = valueArgument.getArgumentExpression() ?: continue
+                    if (isFunctionValue(expression, context)) {
+                        conversions[expression] = samConversionOf(funInterface, call.project, expression)
+                    }
+                    if (native) handoffs[expression] = SamHandoff(samMethodNameOf(funInterface, call.project))
+                }
+            }
+            SamArguments(conversions, handoffs)
+        }
+
+    /** The `fun interface` [type] names, or null for any other type. */
+    private fun funInterfaceOf(type: KotlinType): ClassDescriptor? =
+        (type.constructor.declarationDescriptor as? ClassDescriptor)?.takeIf { it.isFun }
+
+    /** Whether [expression] is a function VALUE — what a SAM conversion converts — rather than an object. */
+    private fun isFunctionValue(
+        expression: KtExpression,
+        context: BindingContext,
+    ): Boolean {
+        val unlabelled = org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(expression)
+        if (unlabelled is org.jetbrains.kotlin.psi.KtLambdaExpression ||
+            unlabelled is org.jetbrains.kotlin.psi.KtNamedFunction ||
+            unlabelled is org.jetbrains.kotlin.psi.KtCallableReferenceExpression
+        ) {
+            return true
+        }
+        val type = context.getType(expression) ?: return false
+        return type.isBuiltinFunctionalTypeOrSubtype && funInterfaceOf(type) == null
+    }
+
+    private fun samMethodOf(funInterface: ClassDescriptor): FunctionDescriptor =
+        org.jetbrains.kotlin.resolve.sam.getSingleAbstractMethodOrNull(funInterface)
+            ?: error("fun interface ${funInterface.fqNameSafe} has no single abstract method")
+
+    private fun samMethodNameOf(
+        funInterface: ClassDescriptor,
+        project: Project,
+    ): String {
+        val method = samMethodOf(funInterface)
+        return memberEmissionOf(method, project)?.name ?: nativeNameOf(method) ?: method.name.asString()
+    }
+
+    private fun samConversionOf(
+        funInterface: ClassDescriptor,
+        project: Project,
+        at: KtExpression,
+    ): SamConversion {
+        val method = samMethodOf(funInterface)
+        val varargIndex = method.valueParameters.indexOfFirst { it.varargElementType != null }
+        if (varargIndex >= 0 && varargIndex != method.valueParameters.lastIndex) {
+            throw KtoxUnsupportedException.forSamConversion(
+                at,
+                "${funInterface.fqNameSafe}.${method.name}'s vararg parameter is not its last, so the arguments " +
+                    "after it are named at every call and cannot be told apart from the vararg's when the method is " +
+                    "called with them listed",
+            )
+        }
+        val interfaces = LinkedHashSet<String>()
+        val seen = HashSet<ClassDescriptor>()
+
+        fun visit(owner: ClassDescriptor) {
+            if (!seen.add(owner) || owner.kind != ClassKind.INTERFACE || isRuntimeOwned(owner, project)) return
+            if (sourceOf(owner) != null || isEmittedByKtox(owner, project)) interfaces.add(nativeNameOf(owner) ?: owner.name.asString())
+            for (supertype in owner.typeConstructor.supertypes) {
+                (supertype.constructor.declarationDescriptor as? ClassDescriptor)?.let { visit(it) }
+            }
+        }
+        visit(funInterface)
+        val declaration =
+            org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(funInterface)
+                as? org.jetbrains.kotlin.psi.KtClass
+        val defaultMembers =
+            funInterface.unsubstitutedMemberScope
+                .getContributedDescriptors(org.jetbrains.kotlin.resolve.scopes.DescriptorKindFilter.CALLABLES)
+                .filterIsInstance<CallableMemberDescriptor>()
+                .any { it.modality != org.jetbrains.kotlin.descriptors.Modality.ABSTRACT && !overridesAnyMember(it) }
+        if (defaultMembers && declaration == null) {
+            throw KtoxUnsupportedException.forSamConversion(
+                at,
+                "${funInterface.fqNameSafe} has members with a body, and a classpath interface's bodies are not " +
+                    "here for the object to have",
+            )
+        }
+        return SamConversion(
+            interfaceFqn = funInterface.fqNameSafe.asString(),
+            interfaceName = nativeNameOf(funInterface) ?: funInterface.name.asString(),
+            method = samMethodNameOf(funInterface, project),
+            parameterCount = method.valueParameters.size,
+            varargIndex = varargIndex,
+            interfaces = interfaces.toList(),
+            declaration = declaration,
+            defaultMembers = defaultMembers,
+        )
+    }
+
+    /**
      * A STDLIB callee is not the function that gets called. `s.startsWith(p)` is emitted as the
      * ktox runtime's own `ktox_startsWith(s, p)`, which has its own arity and its own parameter
      * names — so Kotlin's (`ignoreCase = false` and all) would pad an argument the target never
@@ -831,6 +964,7 @@ object KtoxAnalysis {
                         it.name.asString(),
                         generateSequence(it) { p -> p.overriddenDescriptors.firstOrNull() }
                             .any { p -> p.declaresDefaultValue() },
+                        isVararg = it.varargElementType != null,
                     )
                 },
             isExtension = extensionReceiver != null,
