@@ -471,6 +471,9 @@ class LuaFileTranspiler(
                 if (defaultSkipRequirePackages.any { fqnStr.startsWith(it) } ||
                     skipRequirePackages.any { fqnStr.startsWith(it) }
                 ) continue
+                // A type the HOST declares is loaded by the host: no module of ours defines it, so a require of it
+                // would fail on a VM that has no such file (core answers from the classpath).
+                if (com.isycat.ktox.core.isHostDeclaredType(fqnStr)) continue
             }
             val path = indexedPath ?: requirePathFor(fqnStr.substringBefore(".$COMPANION_SEGMENT."))
             // Exclude ktox-lib (always required first) and any self-require (e.g. a member import

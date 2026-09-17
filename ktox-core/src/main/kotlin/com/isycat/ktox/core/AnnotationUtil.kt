@@ -1739,6 +1739,18 @@ fun enumEntryReplacementLiteral(
         clazz.getDeclaredField(entryName).replaceReferencesWithLiteralFromReflection()
     }.getOrNull()
 
+/**
+ * Whether the HOST declares the classpath type [fqn] — a `@NativeName` type whose definition ktox does not emit (the
+ * default [com.isycat.ktox.annotations.TranspileBehavior]): the engine's own enum, panel or class.
+ *
+ * Nothing ktox writes declares such a type, so nothing it writes can load one either: a `require` of it names a module
+ * no VM has, and an `#include` of it names a header no build produces.
+ */
+fun isHostDeclaredType(fqn: String): Boolean {
+    val clazz = forNameOrPropertyType(fqn.removeSuffix("?")) ?: return false
+    return clazz.nativeName(null) != null
+}
+
 fun isBareGlobalEnum(fqn: String): Boolean {
     val clazz = forNameOrPropertyType(fqn) ?: return false
     if (!clazz.isEnum) return false

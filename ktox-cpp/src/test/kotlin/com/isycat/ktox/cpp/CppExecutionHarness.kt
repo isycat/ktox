@@ -28,10 +28,14 @@ object CppExecutionHarness {
      * Transpiles [source], compiles it against ktox-lib.hpp, runs it, and asserts that
      * `probe()` printed [expected]. The compile log and the emitted header ride along in every
      * failure message — a wrong value with no emission in sight is undiagnosable.
+     *
+     * [prelude] is C++ written ABOVE the emitted code, for a probe whose Kotlin binds something the host declares: a
+     * `@NativeName` enum's constants are the host's, and the emitted code reads them by name.
      */
     fun assertProbe(
         source: String,
         expected: String,
+        prelude: String = "",
     ) {
         val tc = toolchain
         val dir = Files.createTempDirectory("ktox-cpp-exec").toFile()
@@ -44,7 +48,7 @@ object CppExecutionHarness {
                 } finally {
                     transpiler.close()
                 }
-            File(dir, "Snippet.hpp").writeText(cpp)
+            File(dir, "Snippet.hpp").writeText(if (prelude.isBlank()) cpp else prelude.trimIndent() + "\n" + cpp)
             materializeRuntime(dir)
             // The same main-generation shape as CompileCppTask, printing the probe's answer.
             val mainCpp =

@@ -256,6 +256,8 @@ class CppFileTranspiler(
             // skip-package prefix (e.g. a ktox lib in com.isycat.ktox.*).
             val indexedPath = symbolIndex[fqn]
             if (indexedPath == null && skipIncludePackages.any { fqn.startsWith(it) }) continue
+            // A type the HOST declares has no header of ours to include (core answers from the classpath).
+            if (indexedPath == null && com.isycat.ktox.core.isHostDeclaredType(fqn)) continue
             val rawPath =
                 indexedPath ?: run {
                     val p = fqn.replace('.', '/')
