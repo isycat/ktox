@@ -364,11 +364,6 @@ object KtoxAnalysis {
         }
 
     /**
-     * The declaration whose `this` [receiver] is, as the node [innermostThisOwnerOf] answers with:
-     * a class or object, a receiver lambda's function literal, an extension function, an extension
-     * property (an accessor's receiver is its property's). Null for a receiver with no source.
-     */
-    /**
      * The type FQN of the implicit receiver a bare read or call [expression] goes through — the extension receiver it
      * fills when that is implicit, else its implicit dispatch receiver — or null when it has neither, or without
      * analysis.
@@ -384,6 +379,11 @@ object KtoxAnalysis {
             fqnOf(receiver.type)
         }
 
+    /**
+     * The declaration whose `this` [receiver] is, as the node [innermostThisOwnerOf] answers with:
+     * a class or object, a receiver lambda's function literal, an extension function, an extension
+     * property (an accessor's receiver is its property's). Null for a receiver with no source.
+     */
     private fun thisOwnerDeclarationOf(
         receiver: org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver,
     ): org.jetbrains.kotlin.com.intellij.psi.PsiElement? {
