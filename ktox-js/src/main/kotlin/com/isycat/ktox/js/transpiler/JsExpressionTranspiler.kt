@@ -4866,6 +4866,13 @@ class JsExpressionTranspiler(
      * class-qualified — `UIElement.TOP(.value)` → `UIElement_t.UI_TOP`
      * (unlike Lua, where the same constant is a bare global). Core has already resolved both names.
      */
+    /** Kotlin's numeric comparison, through the runtime's own helper. */
+    override fun numericCompareTo(
+        receiver: String,
+        other: String,
+        element: org.jetbrains.kotlin.psi.KtExpression,
+    ): String = "ktox_compareToNum($receiver, $other)"
+
     override fun transpileEnumEntryReference(
         enumClassNativeName: String?,
         entryNativeName: String,

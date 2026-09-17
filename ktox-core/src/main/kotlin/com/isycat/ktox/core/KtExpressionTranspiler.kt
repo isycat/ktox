@@ -1468,8 +1468,42 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String {
         superMemberOf(e)?.let { return transpileSuperMember(e, it, context) }
         transpileResolvedMemberRead(e, context)?.let { return it }
+        transpileNumericCompareTo(e, context)?.let { return it }
         return transpileDotFallback(e, context)
     }
+
+    /**
+     * CORE-owned resolution of `a.compareTo(b)` on a NUMERIC receiver ([KtoxLoweringPass.NUMERIC_COMPARE_TO]).
+     *
+     * The languages route a standard-library call by NAME, and `compareTo` is registered as a String member, so a
+     * NUMBER got the string comparer: JS inlined a character-by-character compare and answered NaN for every pair of
+     * numbers, silently — `{ a, b -> a.compareTo(b) }`, which is how a Comparator is written, sorted nothing — lua
+     * raised "attempt to get length of number", and C++ called a method an `int32_t` does not have. What a numeric
+     * comparison is, core decides here; how one is written, the language renders.
+     */
+    private fun transpileNumericCompareTo(
+        e: KtQualifiedExpression,
+        context: TranspilerContext,
+    ): String? {
+        val call = e.selectorExpression as? KtCallExpression ?: return null
+        if (call.getUserData(KtoxLoweringPass.NUMERIC_COMPARE_TO) != true) return null
+        val other = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: return null
+        return numericCompareTo(asExpression(e.receiverExpression, context), asExpression(other, context), e)
+    }
+
+    /**
+     * Hook for `a.compareTo(b)` on numbers: renders Kotlin's comparison of [receiver] with [other] — negative, zero
+     * or positive, which is all Kotlin specifies. The default refuses, so a language that has not decided says so
+     * instead of comparing two numbers as strings.
+     */
+    open fun numericCompareTo(
+        receiver: String,
+        other: String,
+        element: KtExpression,
+    ): String =
+        throw KtoxUnsupportedException(
+            "ktox: `compareTo` on a number has no rendering in this target — ${KtoxUnsupportedException.locationOf(element)}",
+        )
 
     /**
      * The SUPERCLASS a `super.member` access reaches through, or null when this is not one.

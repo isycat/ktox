@@ -2459,6 +2459,26 @@ object KtoxAnalysis {
         if (fqn.isEmpty() || fqn.contains('<')) return null
         return if (type.isMarkedNullable) "$fqn?" else fqn
     }
+
+    /**
+     * The FQN of the callable [reference] resolves to, as the declaration it ultimately comes from names it:
+     * `kotlin.Enum.name` for the `name` of any enum (the enum's own member is a fake override of it),
+     * `kotlin.io.println`, `kotlin.collections.joinToString`.
+     *
+     * A lowering that must know it is looking at ONE specific standard-library or built-in member cannot ask by name:
+     * a program's own `name` property, `toString()` on any class and an extension called `entries` all spell the same.
+     * Null when [reference] is outside the analyzed tree, or resolves to something other than a callable.
+     */
+    fun resolvedCallableFqn(reference: org.jetbrains.kotlin.psi.KtSimpleNameExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.resolvedCallableFqn") {
+            val context = contextOf(reference) ?: return@count null
+            val target = context[BindingContext.REFERENCE_TARGET, reference] as? CallableDescriptor ?: return@count null
+            val declared =
+                (target as? org.jetbrains.kotlin.descriptors.CallableMemberDescriptor)
+                    ?.let { org.jetbrains.kotlin.resolve.DescriptorUtils.unwrapFakeOverride(it) }
+                    ?: target
+            declared.fqNameSafe.asString().takeIf { it.isNotEmpty() }
+        }
 }
 
 /**

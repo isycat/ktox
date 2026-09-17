@@ -1314,6 +1314,13 @@ class CppExpressionTranspiler(
      * `ktox_sam_<Interface>` beside the interface). Interface members are all pure virtual here, so an interface with
      * default members has no adapter; nor has a generic one, whose type arguments the factory cannot take.
      */
+    /** Kotlin's numeric comparison, through the runtime's own helper. */
+    override fun numericCompareTo(
+        receiver: String,
+        other: String,
+        element: org.jetbrains.kotlin.psi.KtExpression,
+    ): String = "ktox::compareToNum($receiver, $other)"
+
     override fun samConversion(
         function: String,
         conversion: com.isycat.ktox.core.SamConversion,

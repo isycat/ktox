@@ -1132,6 +1132,16 @@ object KotlinMetadata {
         )
 
     /**
+     * Kotlin's numeric types, by FQN — the receivers whose members are a NUMBER's, not a string's.
+     *
+     * A name registry cannot answer which member a call is when two types declare the same name: `compareTo` is
+     * registered in [STRING_FUNCTIONS] and every numeric type declares one too, so a number's comparison took the
+     * string comparer. The receiver's own type is the answer, and the frontend knows it.
+     */
+    val NUMERIC_TYPE_FQNS: Set<String> =
+        setOf("kotlin.Int", "kotlin.Long", "kotlin.Short", "kotlin.Byte", "kotlin.Float", "kotlin.Double")
+
+    /**
      * Kotlin's named forms of the arithmetic/bitwise/comparison OPERATORS on a numeric receiver
      * (`a.rem(b)`, `a.and(b)`, `a.inv()`). Only the INFIX spellings were ever lowered, so the method
      * spellings emitted a verbatim call on a number — and in lua `a:and(b)` / `a:or(b)` are LOAD-TIME

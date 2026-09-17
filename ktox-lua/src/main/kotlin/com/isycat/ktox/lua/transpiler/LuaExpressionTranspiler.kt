@@ -3208,6 +3208,13 @@ class LuaExpressionTranspiler(
      * initializer (`local x = f()`) keeps one already, and so does a rendering lua already parenthesized (a native
      * metamethod rendered as its operator).
      */
+    /** Kotlin's numeric comparison: ktox-lib's own, which answers -1, 0 or 1 as the JVM's does. */
+    override fun numericCompareTo(
+        receiver: String,
+        other: String,
+        element: KtExpression,
+    ): String = "ktox_compareToNum($receiver, $other)"
+
     override fun nativeCallValue(
         rendered: String,
         element: KtExpression,

@@ -233,6 +233,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.samConversion")
 
         /**
+         * A `compareTo` call whose receiver is a NUMBER ([KtExpressionTranspiler.numericCompareTo]). The languages
+         * route a standard-library call by name, and `compareTo` is registered as a String member, so a number was
+         * compared as a string: silently NaN in JS, an error in lua, a compile failure in C++.
+         */
+        val NUMERIC_COMPARE_TO: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.numericCompareTo")
+
+        /**
          * The value of a NATIVE call ([KtoxAnalysis.callsNative]) — on the call, or on the qualified expression whose
          * selector it is. Kotlin's call has ONE value; a host may answer several, and a language whose host passes
          * them all on (lua, as a last argument or a return) keeps the first ([KtExpressionTranspiler.nativeCallValue]).
@@ -945,6 +953,8 @@ class KtoxLoweringPass(
         rewriteUnboundMemberReferences(file)
         // After the stamps it reads: which members a body's bare names reach, and each member's emitted name.
         lowerEnumMemberFunctions(file)
+        // Before any rewrite moves a call: the receiver's own type is what says a `compareTo` compares numbers.
+        stampNumericCompareTo(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
         // writes is a `throw`.
         lowerThrowingStandardCalls(file)
@@ -1374,6 +1384,57 @@ class KtoxLoweringPass(
         placeholder.node.treeParent.replaceChild(placeholder.node, movedNode)
         equals.node.treeParent.removeChild(equals.node)
         return block
+    }
+
+    /**
+     * Stamps every `a.compareTo(b)` whose receiver is a NUMBER ([NUMERIC_COMPARE_TO]), and rewrites the safe spelling
+     * `a?.compareTo(b)` into `a?.let { it.compareTo(b) }` so the stamp lands on a plain call and the null answer stays
+     * the language's own `?.` handling.
+     *
+     * The languages route a standard-library call by NAME, and Kotlin registers `compareTo` as a String member, so a
+     * numeric receiver took the STRING comparer: JS inlined a character compare and answered NaN for every pair of
+     * numbers, with nothing said, which silently broke every Comparator written as `{ a, b -> a.compareTo(b) }`; lua
+     * raised on the first call; C++ called a method an `int32_t` has not got.
+     */
+    private fun stampNumericCompareTo(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "compareTo") continue
+            val other = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: continue
+            val member = KtoxAnalysis.resolvedCallableFqn(callee) ?: continue
+            if (member.substringBeforeLast('.') !in KotlinMetadata.NUMERIC_TYPE_FQNS) continue
+            if (qualified !is KtSafeQualifiedExpression) {
+                call.putUserData(NUMERIC_COMPARE_TO, true)
+                continue
+            }
+            // `a?.compareTo(b)`: the receiver decides whether the comparison happens at all, which is what `?.let`
+            // says — and the inner call is the plain shape the stamp answers for.
+            // The frontend's own type for the whole thing (`Int?`) is read BEFORE the rewrite and stamped on what
+            // replaces it: nothing analyzed the replacement, and a use that asks — a string conversion, which prints
+            // "null" for an absent value and concatenated a nil without it — would otherwise read it as non-null.
+            val answered = KtoxAnalysis.typeFqnOf(qualified)
+            val rewritten = factory.createExpression("__ktox_recv?.let { __ktox_cmp -> __ktox_cmp.compareTo(__ktox_arg) }")
+            val receiverSlot =
+                rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_recv" }.single()
+            val argumentSlot =
+                rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_arg" }.single()
+            val receiverNode = qualified.receiverExpression.node
+            val argumentNode = other.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            argumentNode.treeParent.removeChild(argumentNode)
+            receiverSlot.node.treeParent.replaceChild(receiverSlot.node, receiverNode)
+            argumentSlot.node.treeParent.replaceChild(argumentSlot.node, argumentNode)
+            rewritten
+                .collectDescendantsOfType<KtCallExpression> {
+                    (it.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == "compareTo"
+                }.single()
+                .putUserData(NUMERIC_COMPARE_TO, true)
+            answered?.let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            val node = qualified.node
+            node.treeParent.replaceChild(node, rewritten.node)
+        }
     }
 
     /**
