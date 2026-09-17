@@ -52,9 +52,9 @@ fun emitAbstractPropertyAccessors(
     }
     for (backing in cls.fieldBackedAbstractProperties(resolveClass)) {
         val suffix = backing.sourceName.replaceFirstChar { it.uppercaseChar() }
-        context.writer.line("function $name:get$suffix() return self.${backing.fieldName} end")
+        context.writer.line("function $name:get$suffix() return ${luaDot("self", backing.fieldName)} end")
         if (backing.isMutable) {
-            context.writer.line("function $name:set$suffix(value) self.${backing.fieldName} = value end")
+            context.writer.line("function $name:set$suffix(value) ${luaDot("self", backing.fieldName)} = value end")
         }
         context.writer.line()
     }

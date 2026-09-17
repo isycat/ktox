@@ -513,6 +513,22 @@ object KotlinMetadata {
         )
 
     /**
+     * Names a LOCAL or a plain parameter cannot carry in at least one target, which core renames to `name_` for EVERY
+     * target — the lowered tree is shared between them (see [KtoxLoweringPass]), and a local's name is private, so one
+     * spelling for all is free. `self` is Lua's implicit method receiver; the rest are Lua's reserved words that Kotlin
+     * allows as names (`end`, `then`, `or`, `repeat` …), which Lua's grammar lets no local or parameter carry.
+     *
+     * Members keep their names: a target reaches a member through its owner, and spells a reserved one in whatever form
+     * its grammar allows (Lua's `owner["end"]`).
+     */
+    val RESERVED_LOCAL_NAMES: Set<String> =
+        setOf(
+            "self",
+            "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
+            "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
+        )
+
+    /**
      * Kotlin SET factory functions. A subset of [LIST_CONSTRUCTORS] for gating purposes, but
      * languages must check this set FIRST and build through a set-semantics factory: a plain
      * array literal silently loses Set dedupe (`setOf("a", "b", "a")` must have 2 elements).

@@ -176,7 +176,10 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "for i = start, end do")
+        // `end` is a Lua reserved word, so the parameter is `end_`. This used to pin `for i = start, end do`, beside a
+        // `function rangeLoop(start, end)` — neither of which Lua can load.
+        assertContains(lua, "function rangeLoop(start, end_)")
+        assertContains(lua, "for i = start, end_ do")
     }
 
     @Test

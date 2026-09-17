@@ -30,7 +30,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         val ownerName = owner.declaredNativeName() ?: owner.name ?: return
         val objectOwner = element.parent?.parent as? KtObjectDeclaration
         val isStatic = objectOwner != null && (objectOwner.isCompanion() || objectOwner.superTypeListEntries.isEmpty())
-        val forward = if (isStatic) "$ownerName.$name(...)" else luaMethodCall("self", name, "...")
+        val forward = if (isStatic) "${luaDot(ownerName, name)}(...)" else luaMethodCall("self", name, "...")
         context.writer.line("${luaMethodHeader(ownerName, if (isStatic) "." else ":", alias, "...")} return $forward end")
     }
 
@@ -187,19 +187,21 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 // emit as `function T:name(...)` (colon style). Every class receiver takes the
                 // free face above.
                 val baseType = receiverText.substringBefore("<").substringBefore("?").trim()
+                // Reserved-word names take the bracket form — see [luaMethodHeader].
+                val header = luaMethodHeader(baseType, ":", kotlinName, params)
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
-                        writer.beginBlock("function $baseType:$kotlinName($params)")
+                        writer.beginBlock(header)
                         emitBlock(body)
                         writer.endBlock()
                     }
 
                     null -> {
-                        writer.line("function $baseType:$kotlinName($params) end")
+                        writer.line("$header end")
                     }
 
                     else -> {
-                        writer.beginBlock("function $baseType:$kotlinName($params)")
+                        writer.beginBlock(header)
                         emitExpressionBody(body)
                         writer.endBlock()
                     }

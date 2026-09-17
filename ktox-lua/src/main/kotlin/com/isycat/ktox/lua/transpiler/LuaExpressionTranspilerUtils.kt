@@ -529,9 +529,7 @@ fun luaMemberRef(
     owner: String,
     member: String,
 ): String =
-    luaPrefixExpression(owner).let { safe ->
-        if (member.isCleanLuaIdentifierName()) "$safe.$member" else "$safe[\"$member\"]"
-    }
+    luaDot(luaPrefixExpression(owner), member)
 
 /**
  * Every `ktox_*` helper ktox-lib.lua actually DEFINES, read from the resource this emitter ships.
@@ -865,7 +863,7 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                     } else if (step.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
                         // A function-typed PROPERTY invocation: the colon form would inject the temp
                         // as the stored lambda's first argument (KTOX-ISSUES #11).
-                        guardStep(prev, "$prev.$name($args)", step)
+                        guardStep(prev, "${luaDot(prev, name)}($args)", step)
                     } else if (name in fileTranspiler?.extensionFreeFaceNames.orEmpty()) {
                         // A FREE face reached the chain already renamed — a `var` extension
                         // property's SETTER does, because `x?.prop = v` lowers to a chain step.
@@ -886,7 +884,7 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         if (qualified != null) {
                             renderChainPropertyRead(qualified, step, prev)
                         } else {
-                            "$prev.${step.getReferencedName()}"
+                            luaDot(prev, step.getReferencedName())
                         }
                     "($prev ~= nil) and $read or nil"
                 }
@@ -907,7 +905,18 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
  * `:new()` (the emitted instance local) and method bodies — emitted locals mangle to
  * `self_` (#106). Field names are untouched (`self.self = self_` stays a `self` field).
  */
-internal fun luaSafeLocalName(name: String): String = if (name == "self") "self_" else name
+internal fun luaSafeLocalName(name: String): String = if (name == "self" || name in LUA_KEYWORDS) "${name}_" else name
+
+/**
+ * `owner.member`, or `owner["member"]` where [member] cannot follow a dot in Lua — a reserved word (`end`, `then`)
+ * or a name that is no clean identifier. Kotlin allows both as member names, and their declarations are written in
+ * the bracket form, so every reference has to be too: `O.end(1)` is a syntax error the whole file dies of at load.
+ * [owner] is left exactly as given.
+ */
+fun luaDot(
+    owner: String,
+    member: String,
+): String = if (member.isCleanLuaIdentifierName() && member !in LUA_KEYWORDS) "$owner.$member" else "$owner[\"$member\"]"
 
 /** Lua's reserved words: a Kotlin member may be named any of them (`or`, `then`, `end`). */
 val LUA_KEYWORDS: Set<String> =

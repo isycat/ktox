@@ -278,7 +278,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                 }
 
                 is KtProperty -> {
-                    val nativeName = resolveNativeName(decl, decl.name ?: "") ?: decl.name
+                    val nativeName = resolveNativeName(decl, decl.name ?: "") ?: decl.name ?: ""
                     val isLazyDelegate =
                         decl.delegate?.expression?.let {
                             (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
@@ -292,9 +292,9 @@ object LuaClassTranspiler : KtClassTranspiler {
                         // Note: @get:NativeName alone does NOT eliminate the backing field — the native
                         // getter reads from it, so the field still needs to be initialised here.
                     } else if (!decl.isLocal && decl.initializer != null) {
-                        writer.line("self.$nativeName = ${ctorContext.expression(decl.initializer)}")
+                        writer.line("${luaDot("self", nativeName)} = ${ctorContext.expression(decl.initializer)}")
                     } else if (!decl.isLocal) {
-                        writer.line("self.$nativeName = nil")
+                        writer.line("${luaDot("self", nativeName)} = nil")
                     }
                 }
             }
@@ -496,9 +496,9 @@ object LuaClassTranspiler : KtClassTranspiler {
                     fields
                         .mapIndexed { index, field ->
                             if (ctorParams[index].fieldComparesStructurally()) {
-                                "$name.__ktox_deep(self.$field, other.$field)"
+                                "$name.__ktox_deep(${luaDot("self", field)}, ${luaDot("other", field)})"
                             } else {
-                                "self.$field == other.$field"
+                                "${luaDot("self", field)} == ${luaDot("other", field)}"
                             }
                         }.joinToString(" and ")
                 writer.line("return $checks")
@@ -513,7 +513,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             if (fields.isEmpty()) {
                 writer.line("return \"$name()\"")
             } else {
-                val parts = fields.joinToString(" .. \", \" .. ") { "\"$it=\" .. ktox_tostring(self.$it)" }
+                val parts = fields.joinToString(" .. \", \" .. ") { "\"$it=\" .. ktox_tostring(${luaDot("self", it)})" }
                 writer.line("return \"$name(\" .. $parts .. \")\"")
             }
             writer.endBlock()
@@ -522,13 +522,13 @@ object LuaClassTranspiler : KtClassTranspiler {
 
         // copy()
         if (KotlinInfix.COPY !in definedMethods) {
-            val params = ctorParams.joinToString(", ") { it.name ?: "_" }
+            val params = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_") }
             writer.beginBlock("function $name:copy($params)")
             for ((index, param) in ctorParams.withIndex()) {
-                val pName = param.name ?: "_"
-                writer.line("if $pName == nil then $pName = self.${fields[index]} end")
+                val pName = luaSafeLocalName(param.name ?: "_")
+                writer.line("if $pName == nil then $pName = ${luaDot("self", fields[index])} end")
             }
-            val args = ctorParams.joinToString(", ") { it.name ?: "_" }
+            val args = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_") }
             writer.line("return $name:new($args)")
             writer.endBlock()
         }
@@ -538,7 +538,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             val compName = "component${index + 1}"
             if (compName !in definedMethods) {
                 writer.beginBlock("function $name:$compName()")
-                writer.line("return self.${fields[index]}")
+                writer.line("return ${luaDot("self", fields[index])}")
                 writer.endBlock()
             }
         }
@@ -646,7 +646,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             val params = if (declared.isEmpty()) "self" else "self, $declared"
             writer.beginBlock("function $freeName($params)")
             writer.line(
-                "if self ~= nil and type(self.${member.emittedName}) == \"function\" then " +
+                "if self ~= nil and type(${luaDot("self", member.emittedName)}) == \"function\" then " +
                     "return self:${member.emittedName}($declared) end",
             )
             member.function?.let { fn ->
@@ -788,7 +788,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                     "\"$nativeName\""
                 }
 
-            writer.line("$name.$kotlinName = $value")
+            writer.line("${luaDot(name, kotlinName)} = $value")
         }
 
         // `.ordinal` sidecar: entry values are their wire strings (identity at runtime),
@@ -845,7 +845,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         // already rejected the ones no target can lower (#195).
         enum.enumCompanionProperties().forEach { prop ->
             val pName = prop.declaredNativeName() ?: prop.name ?: return@forEach
-            writer.line("$name.$pName = ${context.expression(prop.initializer!!)}")
+            writer.line("${luaDot(name, pName)} = ${context.expression(prop.initializer!!)}")
         }
         writer.line()
 
@@ -908,7 +908,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         if (access.isFunctionCall) {
             writer.line("self:${access.name}($rhs)")
         } else {
-            writer.line("self.${access.name} = $rhs")
+            writer.line("${luaDot("self", access.name)} = $rhs")
         }
     }
 }

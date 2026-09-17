@@ -232,7 +232,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val separator = if (isStatic) "." else ":"
         val kotlinName = element.name ?: return
         val nativePropName = element.declaredNativeName()
-        val backingFieldRef = "self.${nativePropName ?: kotlinName}"
+        val backingFieldRef = luaDot("self", nativePropName ?: kotlinName)
         val getter = element.getter
 
         if (getter?.bodyExpression != null) {
@@ -305,7 +305,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val separator = if (isStatic) "." else ":"
         val kotlinName = element.name ?: return
         val nativePropName = element.declaredNativeName()
-        val backingFieldRef = "self.${nativePropName ?: kotlinName}"
+        val backingFieldRef = luaDot("self", nativePropName ?: kotlinName)
         val setter = element.setter
 
         if (setter?.bodyExpression != null) {
@@ -391,7 +391,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         // getter cases: explicit getter bodies (when @get:NativeName is absent) and abstract/interface stubs.
         val nativePropName = prop.declaredNativeName()
         val getter = prop.getter
-        val backingFieldRef = "self.${nativePropName ?: kotlinName}"
+        val backingFieldRef = luaDot("self", nativePropName ?: kotlinName)
 
         // Should we generate a getter?
         // - explicit getter body in Kotlin (when @get:NativeName is absent)

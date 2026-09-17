@@ -69,8 +69,9 @@ class PocketIssueMatrixTest {
         )
         assertContains(js, "Math.floor(Math.random() * (sides))", message = "one-arg nextInt: $js")
         assertContains(js, "(Math.random() < 0.5)", message = "nextBoolean: $js")
-        // Two-arg form binds its arguments once (a side-effecting arg must not re-roll).
-        assertContains(js, "((from, until) => from + Math.floor(Math.random() * (until - from)))(from, until)", message = "two-arg nextInt: $js")
+        // Two-arg form binds its arguments once (a side-effecting arg must not re-roll). The PARAMETER named `until`
+        // is `until_` in every target: lua reserves the word, and core renames such a local for all of them at once.
+        assertContains(js, "((from, until) => from + Math.floor(Math.random() * (until - from)))(from, until_)", message = "two-arg nextInt: $js")
         assertFalse(js.contains("Random.nextInt"), "Random receiver must not survive: $js")
     }
 

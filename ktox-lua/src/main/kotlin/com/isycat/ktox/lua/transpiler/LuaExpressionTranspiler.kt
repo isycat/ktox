@@ -323,7 +323,7 @@ class LuaExpressionTranspiler(
             return "${ownerClass?.name}.$resolvedName"
         }
         if (isBareClassMemberReference(expression, originalName)) {
-            return "$implicitReceiver.$resolvedName"
+            return luaDot(implicitReceiver, resolvedName)
         }
         return resolvedName
     }
@@ -1364,8 +1364,8 @@ class LuaExpressionTranspiler(
         val write =
             when {
                 writeAccess.isFreeFunction -> "${writeAccess.name}($receiver, $newValue)"
-                writeAccess.isFunctionCall -> "$receiver:${writeAccess.name}($newValue)"
-                else -> "$receiver.${writeAccess.name} = $newValue"
+                writeAccess.isFunctionCall -> luaMethodCall(receiver, writeAccess.name, newValue)
+                else -> "${luaDot(receiver, writeAccess.name)} = $newValue"
             }
         return "if $receiver ~= nil then $write end"
     }
@@ -1386,8 +1386,8 @@ class LuaExpressionTranspiler(
         val getterExpr =
             when {
                 getter.isFreeFunction -> "${getter.name}($receiver)"
-                getter.isFunctionCall -> "$receiver:${getter.name}()"
-                else -> "$receiver.${getter.name}"
+                getter.isFunctionCall -> luaMethodCall(receiver, getter.name, "")
+                else -> luaDot(receiver, getter.name)
             }
         val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
         val write =
@@ -1490,7 +1490,7 @@ class LuaExpressionTranspiler(
         nativeName: String,
         context: TranspilerContext,
     ): String =
-        if (nativeName.endsWith("()")) "self:${nativeName.removeSuffix("()")}()" else "self.$nativeName"
+        if (nativeName.endsWith("()")) luaMethodCall("self", nativeName.removeSuffix("()"), "") else luaDot("self", nativeName)
 
     /**
      * Emits a Lua setter call for a bare property assignment with `@set:NativeName`.
@@ -1670,12 +1670,12 @@ class LuaExpressionTranspiler(
                 } else if (selectorCall.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
                     // A function-typed PROPERTY invocation: the colon form would inject the
                     // receiver as the stored lambda's first argument (KTOX-ISSUES #11).
-                    "$receiver.$funcName($args)"
+                    "${luaDot(receiver, funcName)}($args)"
                 } else if (selectorCall.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
                     // Implicit `operator fun invoke` on a source-class VALUE: the emitted class
                     // carries `__call`, so the DOT form calls the value; the colon form would look
                     // up a method named after the PROPERTY and die.
-                    "$receiver.$funcName($args)"
+                    "${luaDot(receiver, funcName)}($args)"
                 } else {
                     rejectUnloweredStandardLibraryCall(selectorCall, funcName)
                     luaMethodCall(receiver, funcName, args)
@@ -1725,7 +1725,7 @@ class LuaExpressionTranspiler(
         member: String,
         args: String,
         context: TranspilerContext,
-    ): String = "$superClass.$member(self${if (args.isEmpty()) "" else ", $args"})"
+    ): String = "${luaDot(superClass, member)}(self${if (args.isEmpty()) "" else ", $args"})"
 
     override fun transpileBoundCallableReference(
         e: KtCallableReferenceExpression,
@@ -1743,7 +1743,7 @@ class LuaExpressionTranspiler(
         name: String,
         instanceLike: Boolean,
         context: TranspilerContext,
-    ): String = if (instanceLike) "function(...) return $ownerName:$name(...) end" else "$ownerName.$name"
+    ): String = if (instanceLike) "function(...) return ${luaMethodCall(ownerName, name, "...")} end" else luaDot(ownerName, name)
 
     override fun transpileExplicitReceiverCallableReference(
         e: KtCallableReferenceExpression,
@@ -2940,9 +2940,9 @@ class LuaExpressionTranspiler(
             when (decl) {
                 is KtNamedFunction -> {
                     val name = emittedObjectMemberName(decl) ?: continue
-                    inner.line("self.$name = ${objectMemberFunction(decl, e, memberContext)}")
+                    inner.line("${luaDot("self", name)} = ${objectMemberFunction(decl, e, memberContext)}")
                     // An override whose roots emit under different names answers to every one.
-                    for (alias in decl.memberAliases()) inner.line("self.$alias = self.$name")
+                    for (alias in decl.memberAliases()) inner.line("${luaDot("self", alias)} = ${luaDot("self", name)}")
                 }
 
                 is KtProperty -> {
@@ -2950,7 +2950,7 @@ class LuaExpressionTranspiler(
                     // value that needs statements gets them before the field it initialises.
                     val key = objectLiteralPropertyKey(decl, e)
                     val value = decl.initializer?.let { memberExpr.asExpression(it, memberContext) } ?: "nil"
-                    inner.line("self.$key = $value")
+                    inner.line("${luaDot("self", key)} = $value")
                 }
 
                 is KtAnonymousInitializer -> {
@@ -3289,7 +3289,7 @@ class LuaExpressionTranspiler(
         nativePropName: String,
         rhs: String,
         context: TranspilerContext,
-    ): String = "$implicitReceiver.$nativePropName = $rhs"
+    ): String = "${luaDot(implicitReceiver, nativePropName)} = $rhs"
 
     /**
      * Language-specific fallback for dot-qualified expressions.
@@ -3508,11 +3508,11 @@ class LuaExpressionTranspiler(
                     // through may never exist as a global in the running VM.
                     if (args.isEmpty()) "$nativeName($receiver)" else "$nativeName($receiver, $args)"
                 } else if (receiver in staticReceivers || receiverIsStaticObject || isStdlibReceiver) {
-                    "$receiver.$nativeName($args)"
+                    "${luaDot(receiver, nativeName)}($args)"
                 } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
                     // A function-typed PROPERTY invocation: the colon form would inject the
                     // receiver as the stored lambda's first argument (KTOX-ISSUES #11).
-                    "$receiver.$nativeName($args)"
+                    "${luaDot(receiver, nativeName)}($args)"
                 } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
                     // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153).
                     "$receiver($args)"
@@ -3520,7 +3520,7 @@ class LuaExpressionTranspiler(
                     // Implicit `operator fun invoke` on a source-class VALUE (`Quests.woo(...) {}`):
                     // the emitted class carries `__call` — the DOT form calls the VALUE; the colon
                     // form would look up a method named after the PROPERTY and die.
-                    "$receiver.$nativeName($args)"
+                    "${luaDot(receiver, nativeName)}($args)"
                 } else if (nativeName in fileTranspiler?.extensionFreeFaceNames.orEmpty()) {
                     // A FREE FACE can never be dispatched through the receiver: the name lives in
                     // the module, not on the handle, so the colon form indexes a field nothing put
@@ -4469,7 +4469,7 @@ class LuaExpressionTranspiler(
             ownerDeclaresMemberProperty(sourceCallee)
         ) {
             rejectSelfBeforeSelf(e)
-            return "self.$sourceCallee"
+            return luaDot("self", sourceCallee)
         }
         return null
     }
@@ -4812,8 +4812,8 @@ class LuaExpressionTranspiler(
         val getterExpr =
             when {
                 getter.isFreeFunction -> "${getter.name}($receiver)"
-                getter.isFunctionCall -> "$receiver:${getter.name}()"
-                else -> "$receiver.${getter.name}"
+                getter.isFunctionCall -> luaMethodCall(receiver, getter.name, "")
+                else -> luaDot(receiver, getter.name)
             }
         val newVal = "$getterExpr ${if (isIncrement) "+" else "-"} 1"
         val write =

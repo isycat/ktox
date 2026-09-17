@@ -590,6 +590,18 @@ object KtoxAnalysis {
         }
 
     /**
+     * The SOURCE declaration the simple name [ref] resolves to, as the frontend bound it — a local, a parameter, a
+     * property (for one declared in a primary constructor, that constructor's `val`/`var` parameter) — or null when it
+     * resolves to nothing in source, was never analyzed, or without analysis.
+     */
+    fun declarationOfReference(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): org.jetbrains.kotlin.com.intellij.psi.PsiElement? =
+        KtoxTiming.count("KtoxAnalysis.declarationOfReference") {
+            val context = contextOf(ref) ?: return@count null
+            val descriptor = context[BindingContext.REFERENCE_TARGET, ref] ?: return@count null
+            org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor)
+        }
+
+    /**
      * Whether the frontend says [expression]'s VALUE is used — the last statement of a lambda that answers something,
      * an if-branch whose `if` is a value — as opposed to a statement whose value is thrown away. Null for a node it
      * never analyzed, or without analysis.

@@ -3021,35 +3021,43 @@ class KtoxLoweringPass(
     }
 
     /**
-     * A Kotlin LOCAL (or function/lambda parameter) literally named `self` SHADOWS Lua's
-     * implicit method receiver: `val self = effect.self; processEffect(self, ...)` emitted
-     * `local self = effect.self; self:processEffect(self, ...)` - the intra-class call
-     * dispatched on the EFFECT table, nil method in-engine (#106, pocket2
-     * GenericAbilityExecution). Kotlin has no implicit `self`, so every bare `self` is a
-     * USER binding - locals/params rename to `self_`, and bare references that resolve to
-     * a local follow. Members named `self` keep their name (their accesses are qualified).
+     * A Kotlin LOCAL (or function/lambda parameter) whose name some target cannot carry is renamed `name_`
+     * ([KotlinMetadata.RESERVED_LOCAL_NAMES]).
+     *
+     * `self` SHADOWS Lua's implicit method receiver: `val self = effect.self; processEffect(self, ...)` emitted
+     * `local self = effect.self; self:processEffect(self, ...)` - the intra-class call dispatched on the EFFECT table,
+     * nil method in-engine (#106, pocket2 GenericAbilityExecution). Kotlin has no implicit `self`, so every bare `self`
+     * is a USER binding. Lua's reserved words that Kotlin allows as names are worse: `function D:new(end, then)` does
+     * not even load. Locals/params rename, and bare references that resolve to a local follow. Members keep their
+     * name (their accesses are qualified, and each target spells a reserved one its own way).
      */
     private fun renameSelfCollisions(file: KtFile) {
-        // REFERENCES first: their local-resolution check needs the declarations still
-        // named `self`; then the declarations themselves.
+        val reserved = KotlinMetadata.RESERVED_LOCAL_NAMES
+        // A declaration that renames: a local, a plain parameter, a destructured local. A constructor's `val`/`var`
+        // parameter declares a PROPERTY and keeps its name.
+        fun renames(decl: PsiElement?): Boolean =
+            (decl is KtProperty && decl.isLocal) ||
+                (decl is org.jetbrains.kotlin.psi.KtParameter && !decl.hasValOrVar()) ||
+                decl is org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry
+        // REFERENCES first, while the tree is pristine: a reference renames exactly when the declaration the frontend
+        // bound it to renames. A name test alone took a bare member read `then` inside a method for a local, because
+        // a constructor `val then` of the same name was in view, and renamed the read but not the property.
         org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
             .findChildrenOfType(file, KtNameReferenceExpression::class.java)
             .filter { ref ->
-                ref.getReferencedName() == "self" &&
+                val name = ref.getReferencedName()
+                name in reserved &&
                     (ref.parent as? KtQualifiedExpression)?.selectorExpression !== ref &&
                     ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
                     ref.parent !is org.jetbrains.kotlin.psi.KtImportDirective &&
-                    ref.isLocalVariableName("self")
-            }.forEach { it.replace(factory.createSimpleName("self_")) }
+                    KtoxAnalysis.declarationOfReference(ref).let { target ->
+                        if (target != null) renames(target) else ref.isLocalVariableName(name)
+                    }
+            }.forEach { it.replace(factory.createSimpleName(it.getReferencedName() + "_")) }
         org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
             .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
-            .filter { decl ->
-                decl.name == "self" &&
-                    (
-                        (decl is KtProperty && decl.isLocal) ||
-                            (decl is org.jetbrains.kotlin.psi.KtParameter && !decl.hasValOrVar())
-                    )
-            }.forEach { it.nameIdentifier?.replace(factory.createNameIdentifier("self_")) }
+            .filter { decl -> decl.name in reserved && renames(decl) }
+            .forEach { it.nameIdentifier?.replace(factory.createNameIdentifier(it.name + "_")) }
     }
 
     /**
