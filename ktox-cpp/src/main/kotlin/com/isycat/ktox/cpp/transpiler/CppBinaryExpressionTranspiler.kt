@@ -195,6 +195,22 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
 
             "?:" -> {
+                // A JUMP on the right (`?: return`/`continue`/`break`) is a statement, and has no place inside
+                // `value_or(…)`. Core lifts one into a statement wherever that keeps its meaning; one still here sits
+                // where it runs only sometimes (a safe call's argument, the right of `&&`), and `value_or(return …)`
+                // does not compile. Refused at transpile time, as lua refuses it.
+                val rhs = e.right
+                if (rhs is org.jetbrains.kotlin.psi.KtReturnExpression ||
+                    rhs is org.jetbrains.kotlin.psi.KtContinueExpression ||
+                    rhs is org.jetbrains.kotlin.psi.KtBreakExpression
+                ) {
+                    throw com.isycat.ktox.core.KtoxUnsupportedException(
+                        "ktox-cpp: an elvis whose right side is a `return`/`continue`/`break` is supported only where it " +
+                            "can be a statement; here it runs only sometimes (a safe call's argument, or the right of " +
+                            "`&&`/`||`/`?:`). Bind it first: `val v = x ?: return`, then use `v` " +
+                            "(${e.containingKtFile.name}: ${e.text.take(120)}).",
+                    )
+                }
                 // Elvis operator: a ?: b → value_or() for std::optional (the C++ representation
                 // of Kotlin nullable types). Non-optional pointer handling is not implemented.
                 "$left.value_or($right)"

@@ -590,6 +590,17 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether the frontend says [expression]'s VALUE is used — the last statement of a lambda that answers something,
+     * an if-branch whose `if` is a value — as opposed to a statement whose value is thrown away. Null for a node it
+     * never analyzed, or without analysis.
+     */
+    fun isUsedAsExpression(expression: KtExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.isUsedAsExpression") {
+            val context = contextOf(expression) ?: return@count null
+            context[BindingContext.USED_AS_EXPRESSION, expression]
+        }
+
+    /**
      * How many value parameters the frontend gave a LAMBDA literal, counting Kotlin's implicit `it` — so a lambda that
      * declares none takes 1 where it is passed as `(T) -> R` and 0 where it is passed as `() -> R`, whatever its body
      * says. A receiver is not a value parameter. Null for a literal it never analyzed, or without analysis.

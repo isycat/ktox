@@ -1343,13 +1343,16 @@ class KtoxLoweringPass(
     }
 
     /** Gives [loop] a braced body holding the single statement it had, moved. */
-    private fun bracedLoopBodyFor(loop: org.jetbrains.kotlin.psi.KtLoopExpression): KtBlockExpression? {
-        val body = loop.body ?: return null
+    private fun bracedLoopBodyFor(loop: org.jetbrains.kotlin.psi.KtLoopExpression): KtBlockExpression? =
+        loop.body?.let { braced(it) }
+
+    /** Replaces [content] — an unbraced branch or loop body — with a block holding it, moved, and answers the block. */
+    private fun braced(content: PsiElement): KtBlockExpression {
         val block = factory.createBlock("__ktox_value")
         val placeholder = block.statements.single()
-        val bodyNode = body.node
-        bodyNode.treeParent.replaceChild(bodyNode, block.node)
-        placeholder.node.treeParent.replaceChild(placeholder.node, bodyNode)
+        val contentNode = content.node
+        contentNode.treeParent.replaceChild(contentNode, block.node)
+        placeholder.node.treeParent.replaceChild(placeholder.node, contentNode)
         return block
     }
 
@@ -3102,8 +3105,22 @@ class KtoxLoweringPass(
      */
     private fun rewriteBareJumpElvis(bin: KtBinaryExpression): PsiElement? {
         if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.ELVIS) return null
-        if (bin.parent !is KtBlockExpression) return null
+        val block = bin.parent as? KtBlockExpression ?: return null
         val jump = bin.right ?: return null
+        // The LAST statement of a block whose value is USED — `xs.map { it ?: return@map 0 }`, an if-branch whose
+        // value is assigned — is not "value unused": its value is the block's. Rewritten into the `if` form below, the
+        // lambda answered nothing for every element that was not null. The frontend knows whether the value is used,
+        // and the block keeps it through a `val` whose name stays the last statement.
+        if (block.statements.lastOrNull() === bin &&
+            bin.left != null &&
+            (jump is org.jetbrains.kotlin.psi.KtReturnExpression ||
+                jump is org.jetbrains.kotlin.psi.KtThrowExpression ||
+                jump is org.jetbrains.kotlin.psi.KtBreakExpression ||
+                jump is org.jetbrains.kotlin.psi.KtContinueExpression) &&
+            KtoxAnalysis.isUsedAsExpression(bin) == true
+        ) {
+            return liftIntoVal(bin, block, bin)
+        }
         if (jump !is org.jetbrains.kotlin.psi.KtReturnExpression &&
             jump !is org.jetbrains.kotlin.psi.KtThrowExpression
         ) {
@@ -3131,10 +3148,15 @@ class KtoxLoweringPass(
      * the engine reports at load, and `return` is not a JS expression either). Hoisting is the same
      * rewrite a person would do by hand, so the answer is a lowering, not a rejection.
      *
-     * NOT hoisted out of a position that is only CONDITIONALLY evaluated — the right of `&&`/`||`/`?:`,
-     * an if/else branch, a when entry — because there the LHS would start running unconditionally and
-     * the rewrite would change what the program does. Those keep the emitters' loud refusal, which is
-     * the right trade: a build that stops beats a silent change of meaning. A lambda body needs no such
+     * A BRANCH that runs only sometimes — an if/else arm, a when entry, a loop body — is where the hoist has to STOP,
+     * or the LHS starts running every time and a null from it jumps on a path Kotlin never took. That check used to
+     * compare the branch expression with its parent, but an if-arm and a loop body sit inside a PSI wrapper node, so
+     * it never matched: `val h = if (c) f(x) ?: return else 7` ran `f` on the else path too. An unbraced branch now
+     * gets braces of its own and the hoist lands inside them, which is what a person would write by hand.
+     *
+     * A position that runs only sometimes and has NO statement list to land in — the right of `&&`/`||`/`?:`, a safe
+     * call's selector, a later when condition, a while condition (which runs again every pass) — is not hoisted, and
+     * keeps the emitters' loud refusal: a build that stops beats a silent change of meaning. A lambda body needs no
      * guard: its own block is where the hoist lands, so the jump keeps the closure it was written in.
      */
     private fun hoistExpressionJumpElvis(bin: KtBinaryExpression): PsiElement? {
@@ -3149,44 +3171,87 @@ class KtoxLoweringPass(
         // Statement position and `val v = x ?: return` both already lower; leave them be.
         if (bin.parent is KtBlockExpression) return null
         (bin.parent as? org.jetbrains.kotlin.psi.KtProperty)?.let { if (it.initializer === bin) return null }
-        val lhs = bin.left ?: return null
+        if (bin.left == null) return null
 
         var child: PsiElement = bin
         var parent: PsiElement = bin.parent ?: return null
         while (parent !is KtBlockExpression) {
-            if (evaluatesConditionally(parent, child)) return null
+            when (liftStep(parent, child)) {
+                LiftStep.THROUGH -> {}
+                LiftStep.UNLIFTABLE -> return null
+                LiftStep.BRANCH -> {
+                    val block = braced(child)
+                    // The elvis IS the whole branch: it is now a block statement, and whether its value is used
+                    // decides how that is lowered (see [rewriteBareJumpElvis]), so it is re-dispatched from here.
+                    if (child === bin) return block
+                    return liftIntoVal(bin, block, child)
+                }
+            }
             child = parent
             parent = parent.parent ?: return null
         }
+        return liftIntoVal(bin, parent, child)
+    }
 
+    /**
+     * Moves [bin] — `lhs ?: jump` — into `val __ktox_jumpN = lhs ?: jump` inserted into [block] before [before], and
+     * leaves the name where the elvis was. Answers the inserted declaration.
+     */
+    private fun liftIntoVal(
+        bin: KtBinaryExpression,
+        block: PsiElement,
+        before: PsiElement,
+    ): PsiElement {
+        val lhs = bin.left!!
+        val jump = bin.right!!
         val name = "__ktox_jump${expressionElvisCounter++}"
         val donor = factory.createProperty("val $name = __ktox_l ?: __ktox_j")
         val donorElvis = donor.initializer as KtBinaryExpression
         donorElvis.node.replaceChild(donorElvis.left!!.node, lhs.node.also { bin.node.removeChild(it) })
         donorElvis.node.replaceChild(donorElvis.right!!.node, jump.node.also { bin.node.removeChild(it) })
-        // MOVED in, not added: `addBefore` inserts a COPY, and the copy's LHS and jump are nodes the frontend never
-        // analyzed and that carry none of the lowering's stamps — so a lifted `return "E/" + calls` lost its String
-        // type, and C++ emitted pointer arithmetic for it.
+        // MOVED in, not added: `addBefore` inserts a COPY, whose LHS and jump the frontend never analyzed.
         val donorNode = donor.node
         donorNode.treeParent?.removeChild(donorNode)
-        parent.node.addChild(donorNode, child.node)
-        parent.node.addChild(factory.createNewLine().node, child.node)
+        block.node.addChild(donorNode, before.node)
+        block.node.addChild(factory.createNewLine().node, before.node)
         bin.replace(factory.createExpression(name))
         return donor
     }
 
-    /** Whether [child] sits in a slot of [parent] that runs only sometimes — see [hoistExpressionJumpElvis]. */
-    private fun evaluatesConditionally(
+    /** What lifting a jump-elvis up out of [child] into [parent] does to WHEN it runs — see [hoistExpressionJumpElvis]. */
+    private enum class LiftStep {
+        /** [parent] always evaluates [child]: keep walking. */
+        THROUGH,
+
+        /** [child] is a whole branch that runs only sometimes, and can be given a block to land in. */
+        BRANCH,
+
+        /** [child] runs only sometimes, or more than once, and there is no statement list to land in. */
+        UNLIFTABLE,
+    }
+
+    private fun liftStep(
         parent: PsiElement,
         child: PsiElement,
-    ): Boolean =
-        when {
-            parent is KtBinaryExpression && parent.right === child ->
-                parent.operationToken in CONDITIONAL_RIGHT_OPERANDS
-            parent is org.jetbrains.kotlin.psi.KtIfExpression ->
-                parent.then === child || parent.`else` === child
-            parent is org.jetbrains.kotlin.psi.KtWhenEntry -> true
-            else -> false
+    ): LiftStep =
+        when (parent) {
+            is KtBinaryExpression ->
+                if (parent.right === child && parent.operationToken in CONDITIONAL_RIGHT_OPERANDS) {
+                    LiftStep.UNLIFTABLE
+                } else {
+                    LiftStep.THROUGH
+                }
+            is org.jetbrains.kotlin.psi.KtSafeQualifiedExpression ->
+                if (parent.selectorExpression === child) LiftStep.UNLIFTABLE else LiftStep.THROUGH
+            // The entry's expression is its branch; its conditions run only when no earlier entry matched.
+            is org.jetbrains.kotlin.psi.KtWhenEntry ->
+                if (parent.expression === child) LiftStep.BRANCH else LiftStep.UNLIFTABLE
+            // An if/else arm or a loop body: the wrapper node the old check never looked through.
+            is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody -> LiftStep.BRANCH
+            // A while/do-while condition runs again on every pass; an if condition or a for range runs once.
+            is org.jetbrains.kotlin.psi.KtContainerNode ->
+                if (parent.parent is org.jetbrains.kotlin.psi.KtWhileExpressionBase) LiftStep.UNLIFTABLE else LiftStep.THROUGH
+            else -> LiftStep.THROUGH
         }
 
     /**
