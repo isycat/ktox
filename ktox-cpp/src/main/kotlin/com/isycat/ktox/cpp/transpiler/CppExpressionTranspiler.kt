@@ -2324,6 +2324,14 @@ class CppExpressionTranspiler(
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
+                // CORE already decided this one, as for the plain dot: a free function taking the receiver as its
+                // argument (an enum member lowered to one, an extension-property read). A method call on the unwrapped
+                // value names a member it does not have.
+                if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
+                    val freeArgs = buildCallArgList(selector, context)
+                    val call = if (freeArgs.isEmpty()) "$funcName(__it)" else "$funcName(__it, $freeArgs)"
+                    return "ktox::safe_call($receiver, [&](auto&& __it) { return $call; })"
+                }
                 // Delegate to transpileDotCall so that stdlib mappings (e.g. uppercase →
                 // ktox::to_upper, let → ktox::let) are applied to the `__it` temp variable.
                 val innerResult = transpileDotCall("__it", funcName, selector, context, sep = innerSep)

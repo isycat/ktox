@@ -380,6 +380,27 @@ object KtoxAnalysis {
         }
 
     /**
+     * The declaration whose implicit `this` a bare property read or a bare call resolves against as its DISPATCH
+     * receiver, paired with whether that `this` is the innermost one at [expression] (the one a bare `this` there
+     * names). Null when [expression] has no implicit dispatch receiver: an explicit receiver, an extension receiver, a
+     * call through a function value, a local, a static, or no analysis.
+     */
+    fun implicitDispatchReceiverOf(
+        expression: KtExpression,
+    ): Pair<org.jetbrains.kotlin.com.intellij.psi.PsiElement, Boolean>? =
+        KtoxTiming.count("KtoxAnalysis.implicitDispatchReceiverOf") {
+            val context = contextOf(expression) ?: return@count null
+            val resolved = expression.getResolvedCall(context) ?: return@count null
+            if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count null
+            if (resolved.resultingDescriptor.extensionReceiverParameter != null) return@count null
+            val implicit =
+                resolved.dispatchReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
+                    ?: return@count null
+            val owner = thisOwnerDeclarationOf(implicit) ?: return@count null
+            owner to (owner === innermostThisOwnerOf(expression, context))
+        }
+
+    /**
      * The declaration whose `this` [receiver] is, as the node [innermostThisOwnerOf] answers with:
      * a class or object, a receiver lambda's function literal, an extension function, an extension
      * property (an accessor's receiver is its property's). Null for a receiver with no source.
@@ -1835,6 +1856,11 @@ object KtoxAnalysis {
                                 )
                             },
                         isExtension = descriptor.extensionReceiverParameter != null,
+                        // The source declaration, as a call's callee carries it: what the unbound reference's
+                        // synthesized call is routed by (an enum member lowered to a function taking the entry).
+                        declaration =
+                            org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor)
+                                as? org.jetbrains.kotlin.psi.KtNamedFunction,
                         memberEmission =
                             (unwrapImportedFromObject(descriptor) as? FunctionDescriptor)
                                 ?.let { memberEmissionOf(it, e.project) },

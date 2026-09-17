@@ -2098,7 +2098,16 @@ class JsExpressionTranspiler(
             // (an extension-property read, #247) keeps the name it carries.
             val base = stampedReceiverBase(selector)
             val source = selector.sourceCalleeName()
-            val composed = if (base != null && source != null) extensionCallName(source, base, overloadSuffix(selector)) else null
+            val composed =
+                if (base != null && source != null) {
+                    extensionCallName(source, base, overloadSuffix(selector))
+                        // The routing tables hold the extensions this file can see as extensions. A declaration they
+                        // do not hold — an enum member core has not moved out yet when this file is lowered first —
+                        // is named the way its own emitter names it, from the same receiver base and source name.
+                        ?: (JsFileTranspiler.scopedExtensionFunctionName(base, source) + overloadSuffix(selector))
+                } else {
+                    null
+                }
             return freeCall(composed ?: funcName)
         }
         // The maps below are keyed by NAME, so ANY extension of that name in the module claims the

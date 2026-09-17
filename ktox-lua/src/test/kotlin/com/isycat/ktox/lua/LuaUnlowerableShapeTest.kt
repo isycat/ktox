@@ -57,8 +57,10 @@ class LuaUnlowerableShapeTest {
         )
     }
 
+    // An ordinary member function is lowered to a function taking the entry (LuaEnumMemberFunctionTest); an operator
+    // one is not, because its call sites are tokens with no name to route.
     @Test
-    fun `a member function on an enum is rejected`() {
+    fun `an operator member function on an enum is rejected`() {
         val failure =
             assertFailsWith<KtoxUnsupportedException> {
                 transpile(
@@ -68,12 +70,12 @@ class LuaUnlowerableShapeTest {
                         SILVER(2),
                         ;
 
-                        fun double(): Int = rank * 2
+                        operator fun plus(other: Tier): Int = rank + other.rank
                     }
                     """,
                 )
             }
-        assertContains(failure.message ?: "", "double()")
+        assertContains(failure.message ?: "", "plus()")
     }
 
     @Test

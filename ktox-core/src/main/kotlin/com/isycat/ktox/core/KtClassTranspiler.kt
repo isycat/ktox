@@ -450,16 +450,19 @@ fun KtClass.checkEnumMembersLowerable() {
             )
         }
     // A MEMBER function has an entry as its receiver, and an entry is a bare value: there is no
-    // table to dispatch on. It was emitted nowhere and `E.B.double()` called a nil.
+    // table to dispatch on. The lowering moves an ordinary member out as a function taking the entry
+    // (KtoxLoweringPass.lowerEnumMemberFunctions); what is still here is a kind it leaves in place.
     body
         ?.declarations
         ?.filterIsInstance<KtNamedFunction>()
         ?.firstOrNull()
         ?.let { function ->
             throw KtoxUnsupportedException(
-                "enum '${name}' declares member function '${function.name}()' (${containingKtFile.name}) — an " +
-                    "entry is a bare wire value at runtime, so there is no receiver to dispatch a member on. " +
-                    "Make it a companion function taking the entry, or an extension function.",
+                "enum '${name}' declares member function '${function.name}()' (${containingKtFile.name}) that " +
+                    "cannot be lowered to a function taking the entry: an override, an operator or infix " +
+                    "function, a member extension, or one without a body. An entry is a bare wire value at " +
+                    "runtime, so there is no receiver to dispatch it on. Make it a companion function taking " +
+                    "the entry, or an extension function.",
             )
         }
     // A per-entry BODY is the same problem one level down: the override has nowhere to live, and
