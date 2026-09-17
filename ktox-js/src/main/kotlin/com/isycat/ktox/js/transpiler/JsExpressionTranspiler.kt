@@ -1348,22 +1348,32 @@ class JsExpressionTranspiler(
     }
 
     /**
-     * [rendered] as Kotlin would print [expression] inside a string: through the runtime's [ktox_toString] for a list,
-     * a set, a map or an array, and its tuple form for a Pair or a Triple, whose JS representations print otherwise
-     * (`1,2`, `[object Map]`, `a,1`). Anything else prints as JS prints it, which for a String, a number, a Boolean,
-     * null and a class with its own toString is Kotlin's answer already.
+     * [rendered] as Kotlin would print [expression] inside a string: through [printedCollection] for a collection or a
+     * tuple. Anything else is left for the string around it to convert, which for a String, a number, a Boolean, null
+     * and a class with its own toString is Kotlin's answer already.
      */
     internal fun stringPart(
         expression: KtExpression,
         rendered: String,
-    ): String {
+    ): String = printedCollection(expression, rendered) ?: rendered
+
+    /**
+     * [rendered] printed as Kotlin prints [expression] when that is a list, a set, a map or an array (the runtime's
+     * [ktox_toString]) or a Pair or a Triple (its tuple form), whose JS representations print otherwise (`1,2`,
+     * `[object Map]`, `a,1`); null for any other value. A caller that needs a string on its own, not inside one, still
+     * has to convert that other value itself.
+     */
+    private fun printedCollection(
+        expression: KtExpression,
+        rendered: String,
+    ): String? {
         val fqn = com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(expression)?.removeSuffix("?")
         return when {
             fqn == "kotlin.Pair" || fqn == "kotlin.Triple" -> "ktox_tupleToString($rendered)"
             fqn != null && (fqn in STRING_PRINTED_COLLECTIONS || fqn.endsWith("Array") && fqn.startsWith("kotlin.")) ->
                 "ktox_toString($rendered)"
             fqn == null && expression.resolvesToCollectionType() -> "ktox_toString($rendered)"
-            else -> rendered
+            else -> null
         }
     }
 
@@ -4652,8 +4662,10 @@ class JsExpressionTranspiler(
             }
 
             "toString" -> {
+                // The call's value is a string on its own, so a number or a Boolean is converted here: left bare,
+                // `a.toString() + b.toString()` would add two Ints.
                 val receiverExpr = (call.parent as? KtQualifiedExpression)?.receiverExpression
-                if (receiverExpr != null) stringPart(receiverExpr, receiver) else "String($receiver)"
+                receiverExpr?.let { printedCollection(it, receiver) } ?: "String($receiver)"
             }
 
             "toLong" -> {
