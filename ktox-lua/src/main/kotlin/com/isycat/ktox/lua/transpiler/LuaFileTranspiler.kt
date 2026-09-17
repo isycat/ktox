@@ -680,11 +680,11 @@ class LuaFileTranspiler(
                 if (!emitVarargLocals) continue
                 // A vararg that is not last arrives as the table already (packed by core).
                 if (param !== params.last()) continue
-                val name = luaSafeLocalName(param.name ?: continue)
+                val name = luaSafeLocalName(param.name ?: continue, param)
                 lines.add("local $name = {...}")
             } else {
                 val default = param.defaultValue ?: continue
-                val name = luaSafeLocalName(param.name ?: continue)
+                val name = luaSafeLocalName(param.name ?: continue, param)
                 val defaultExpr = context.expression(default)
                 lines.add("if $name == nil then $name = $defaultExpr end")
             }

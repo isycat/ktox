@@ -183,7 +183,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         // A ctor param named `self` must not collide with the emitted instance local
         // (`local self = setmetatable(...)`) — pocket2 #106: `self.self = self` stored the
         // INSTANCE in the field.
-        val paramNames = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_") }
+        val paramNames = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_", it) }
 
         // A class declaring indexed operator get/set gets __index/__newindex metamethods
         // (emitOperatorMetamethods). Lua metamethods fire on MISSING keys, so the ctor's own
@@ -522,13 +522,13 @@ object LuaClassTranspiler : KtClassTranspiler {
 
         // copy()
         if (KotlinInfix.COPY !in definedMethods) {
-            val params = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_") }
+            val params = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_", it) }
             writer.beginBlock("function $name:copy($params)")
             for ((index, param) in ctorParams.withIndex()) {
-                val pName = luaSafeLocalName(param.name ?: "_")
+                val pName = luaSafeLocalName(param.name ?: "_", param)
                 writer.line("if $pName == nil then $pName = ${luaDot("self", fields[index])} end")
             }
-            val args = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_") }
+            val args = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_", it) }
             writer.line("return $name:new($args)")
             writer.endBlock()
         }
@@ -904,7 +904,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val rhs = luaSafeLocalName(paramName)
+        val rhs = luaSafeLocalName(paramName, param)
         if (access.isFunctionCall) {
             writer.line("self:${access.name}($rhs)")
         } else {

@@ -305,6 +305,9 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val originalName = expression.getReferencedName()
+        // A constructor parameter in scope (see [constructorParamLocals]) is its parameter SLOT, which the class
+        // emission names from the Kotlin name: `then` is the slot `then_` there, and a bare `then` does not load.
+        if (originalName in constructorParamLocals) return luaSafeLocalName(originalName, expression)
         // Lua stdlib constant remappings (e.g. PI → ktox_math.PI).
         // We intentionally check `originalName` (the Kotlin source name) rather than
         // `resolvedName` (the @NativeName-resolved name) here: stdlib mappings are keyed
@@ -1442,7 +1445,9 @@ class LuaExpressionTranspiler(
     ): String {
         // In a constructor default / super-arg (see [constructorParamLocals]), a getter-backed ctor
         // param is simply the bare parameter value — `self` does not exist yet to call the getter on.
-        if (expression.getReferencedName() in constructorParamLocals) return expression.getReferencedName()
+        if (expression.getReferencedName() in constructorParamLocals) {
+            return luaSafeLocalName(expression.getReferencedName(), expression)
+        }
         rejectSelfBeforeSelf(expression)
         return "${bareAccessorReceiver()}${access.name}()"
     }

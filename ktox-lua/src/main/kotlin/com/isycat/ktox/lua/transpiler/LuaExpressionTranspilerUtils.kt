@@ -923,11 +923,43 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
 }
 
 /**
- * A Kotlin parameter named `self` collides with Lua's implicit method receiver inside
- * `:new()` (the emitted instance local) and method bodies — emitted locals mangle to
- * `self_` (#106). Field names are untouched (`self.self = self_` stays a `self` field).
+ * The Lua spelling of a parameter SLOT the lua emitter names itself: a constructor's `val`/`var` parameter, which
+ * declares a property and so keeps its Kotlin name in the tree. [declaration] is the parameter, or any node in its
+ * file.
+ *
+ * A parameter named `self` collides with Lua's implicit method receiver inside `:new()` (the emitted instance local)
+ * and method bodies (#106), and a reserved word (`end`, `then`) cannot name a parameter at all, so the slot is spelled
+ * `name_`, or `name__` and so on when the file already uses `name_`: the slot would shadow a top-level `end_` the
+ * class body reads, or share its name with a sibling parameter `end_`. That is the spelling core gives a renamed local
+ * (KtoxLoweringPass.renameSelfCollisions). Field names are untouched (`self.self = self_` stays a `self` field). Every
+ * other name is returned unchanged.
  */
-internal fun luaSafeLocalName(name: String): String = if (name == "self" || name in LUA_KEYWORDS) "${name}_" else name
+internal fun luaSafeLocalName(
+    name: String,
+    declaration: org.jetbrains.kotlin.com.intellij.psi.PsiElement,
+): String {
+    if (name != "self" && name !in LUA_KEYWORDS) return name
+    val used = namesSpelledIn(declaration.containingFile as? KtFile ?: return "${name}_")
+    var candidate = name + "_"
+    while (candidate in used) candidate += "_"
+    return candidate
+}
+
+/** Every declaration and reference name [file] spells, remembered while the file is unchanged. */
+private fun namesSpelledIn(file: KtFile): Set<String> =
+    synchronized(spelledNames) {
+        spelledNames[file]?.takeIf { it.first == file.modificationStamp }?.second
+            ?: buildSet {
+                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                    .findChildrenOfType(file, KtNamedDeclaration::class.java)
+                    .mapNotNullTo(this) { it.name }
+                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                    .findChildrenOfType(file, KtSimpleNameExpression::class.java)
+                    .mapTo(this) { it.getReferencedName() }
+            }.also { spelledNames[file] = file.modificationStamp to it }
+    }
+
+private val spelledNames = java.util.WeakHashMap<KtFile, Pair<Long, Set<String>>>()
 
 /**
  * `owner.member`, or `owner["member"]` where [member] cannot follow a dot in Lua — a reserved word (`end`, `then`)
