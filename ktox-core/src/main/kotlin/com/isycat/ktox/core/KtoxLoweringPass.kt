@@ -1839,7 +1839,8 @@ class KtoxLoweringPass(
         val ownerFqn = klass.fqName?.asString()
         // The delegate is stored FIRST: Kotlin evaluates it before any body initializer, and a body
         // initializer is free to call a member the forwarders answer.
-        registerSynthesized(ownerFqn, body.addAfter(storage, lBrace))
+        // The storage holds the MOVED delegate expression, so it is moved in too (see [insertMoved]).
+        registerSynthesized(ownerFqn, insertMoved(body, storage, lBrace.nextSibling))
         body.addAfter(factory.createNewLine(), lBrace)
         for (member in forwarded) {
             val declaration =
@@ -2597,11 +2598,32 @@ class KtoxLoweringPass(
             placeholder?.let { it.parent.node.replaceChild(it.node, initializer) }
         }
         val parent = property.parent
+        // The holder carries the MOVED initializer, so it is moved in too (see [insertMoved]).
         registerSynthesized(
             property.containingClassOrObject?.fqName?.asString(),
-            parent.addBefore(holder, property),
+            insertMoved(parent, holder, property),
         )
         parent.addBefore(factory.createNewLine(), property)
+    }
+
+    /**
+     * Puts [element] into [parent] before [anchor] (at the end when null) BY NODE, and answers it — the same object.
+     *
+     * PSI's `add`, `addBefore`, `addAfter` and `replace` insert a COPY. A declaration this pass BUILT around subtrees it
+     * MOVED out of the source must go in by node, or the tree ends up holding copies of those subtrees: nodes the
+     * frontend never analyzed, carrying none of the stamps the lowering put on them. A destructuring initializer, a
+     * delegate's initializer and a class delegation's delegate each lost their types that way — C++ emitted pointer
+     * arithmetic for a `"x" + n` inside them, and JS compared two data-class values by identity.
+     */
+    private fun <T : PsiElement> insertMoved(
+        parent: PsiElement,
+        element: T,
+        anchor: PsiElement?,
+    ): T {
+        val node = element.node
+        node.treeParent?.removeChild(node)
+        parent.node.addChild(node, anchor?.node)
+        return element
     }
 
     /**
@@ -2989,8 +3011,13 @@ class KtoxLoweringPass(
         if ((nested as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() == true) return null
         if ((nested as? KtClass)?.isInterface() == true) return null
         // The selector IS the flattened form — a bare name or a bare call — so it replaces the
-        // whole qualified expression in place.
-        return dot.replace(dot.selectorExpression!!) as KtExpression
+        // whole qualified expression in place, MOVED: `replace` would put a copy there, and a copied call's
+        // arguments are nodes the frontend never analyzed (see [insertMoved]).
+        val selector = dot.selectorExpression!!
+        val selectorNode = selector.node
+        dot.node.removeChild(selectorNode)
+        dot.parent.node.replaceChild(dot.node, selectorNode)
+        return selector
     }
 
     /**
@@ -3209,11 +3236,9 @@ class KtoxLoweringPass(
         val donorElvis = donor.initializer as KtBinaryExpression
         donorElvis.node.replaceChild(donorElvis.left!!.node, lhs.node.also { bin.node.removeChild(it) })
         donorElvis.node.replaceChild(donorElvis.right!!.node, jump.node.also { bin.node.removeChild(it) })
-        // MOVED in, not added: `addBefore` inserts a COPY, whose LHS and jump the frontend never analyzed.
-        val donorNode = donor.node
-        donorNode.treeParent?.removeChild(donorNode)
-        block.node.addChild(donorNode, before.node)
-        block.node.addChild(factory.createNewLine().node, before.node)
+        // By node, not `addBefore`: the declaration holds the moved LHS and jump (see [insertMoved]).
+        insertMoved(block, donor, before)
+        block.addBefore(factory.createNewLine(), before)
         bin.replace(factory.createExpression(name))
         return donor
     }
@@ -3368,7 +3393,8 @@ class KtoxLoweringPass(
             val placeholder = holder.initializer ?: continue
             // The initializer subtree is MOVED, never rebuilt from text.
             placeholder.parent.node.replaceChild(placeholder.node, init.node.also { decl.node.removeChild(it) })
-            block.addBefore(holder, decl)
+            // ...and the holder goes into the block by node too (see [insertMoved]).
+            insertMoved(block, holder, decl)
             block.addBefore(factory.createNewLine(), decl)
             insertComponentLocals(entries, tempName, block, decl)
             decl.delete()
