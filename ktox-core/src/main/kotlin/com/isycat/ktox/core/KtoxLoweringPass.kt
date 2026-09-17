@@ -4945,14 +4945,23 @@ class KtoxLoweringPass(
      * the ORIGINAL reference onto the selector the replacement holds ([RESOLVED_PROPERTY]): the
      * new node is synthesized, outside the analyzed tree, and the qualified-access resolution
      * reads the stamp where the binding is gone.
+     *
+     * The `this` carries the receiver's type the same way ([KtoxAnalysis.SYNTHESIZED_TYPE]). A read
+     * that routes by its receiver's type has nothing else to go on: `ordinal` inside
+     * `fun Mode.k() = ordinal + 1` reads a table keyed by the entry, and without the type JS read it
+     * as a field of the entry value, undefined, and answered NaN.
      */
     private fun spellBareOnThis(
         ref: KtNameReferenceExpression,
         name: String,
     ): PsiElement {
         val bound = KtoxAnalysis.boundPropertyOf(ref)
+        val receiverType = KtoxAnalysis.implicitReceiverTypeFqnOf(ref)
         val replaced = ref.replace(factory.createExpression("this.$name"))
-        if (bound != null) (replaced as? KtQualifiedExpression)?.selectorExpression?.putUserData(RESOLVED_PROPERTY, bound)
+        (replaced as? KtQualifiedExpression)?.let { qualified ->
+            if (bound != null) qualified.selectorExpression?.putUserData(RESOLVED_PROPERTY, bound)
+            receiverType?.let { qualified.receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        }
         return replaced
     }
 

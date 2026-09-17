@@ -368,6 +368,22 @@ object KtoxAnalysis {
      * a class or object, a receiver lambda's function literal, an extension function, an extension
      * property (an accessor's receiver is its property's). Null for a receiver with no source.
      */
+    /**
+     * The type FQN of the implicit receiver a bare read or call [expression] goes through — the extension receiver it
+     * fills when that is implicit, else its implicit dispatch receiver — or null when it has neither, or without
+     * analysis.
+     */
+    fun implicitReceiverTypeFqnOf(expression: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.implicitReceiverTypeFqnOf") {
+            val context = contextOf(expression) ?: return@count null
+            val resolved = expression.getResolvedCall(context) ?: return@count null
+            val receiver =
+                resolved.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
+                    ?: resolved.dispatchReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
+                    ?: return@count null
+            fqnOf(receiver.type)
+        }
+
     private fun thisOwnerDeclarationOf(
         receiver: org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver,
     ): org.jetbrains.kotlin.com.intellij.psi.PsiElement? {
