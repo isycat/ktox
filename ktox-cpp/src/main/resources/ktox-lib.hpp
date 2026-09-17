@@ -686,6 +686,16 @@ bool contains(const LinkedSet<T>& set, const U& element) {
     return set.contains(element);
 }
 
+// A Kotlin Comparator answers an INT — negative when a comes first, 0 when the two tie — while std::sort wants a
+// strict-weak "is a less than b". Handed the comparator itself, the sort read every non-zero answer as "less",
+// including the 1 that says a comes SECOND, and ordered by neither: `listOf(5, 1, 4).sortedWith { a, b -> a.compareTo(b) }`
+// answered 4, 1, 5. (A predicate that says both a < b and b < a is also not a strict weak ordering, which std::sort
+// requires of what it is given.)
+template<typename F>
+auto asLess(F comparator) {
+    return [comparator](const auto& a, const auto& b) { return comparator(a, b) < 0; };
+}
+
 // Kotlin's sorted and sortedWith on a Set answer a List.
 template<typename T>
 List<T> sorted(const LinkedSet<T>& set) {
@@ -697,7 +707,7 @@ List<T> sorted(const LinkedSet<T>& set) {
 template<typename T, typename F>
 List<T> sortedWith(const LinkedSet<T>& set, F comparator) {
     List<T> items(set.begin(), set.end());
-    std::stable_sort(items.begin(), items.end(), comparator);
+    std::stable_sort(items.begin(), items.end(), asLess(comparator));
     return items;
 }
 
@@ -1278,7 +1288,7 @@ ListResult<C> sortedDescending(const C& container) {
 template<typename C, typename F>
 ListResult<C> sortedWith(const C& container, F comparator) {
     ListResult<C> result(container.begin(), container.end());
-    std::stable_sort(result.begin(), result.end(), comparator);
+    std::stable_sort(result.begin(), result.end(), asLess(comparator));
     return result;
 }
 
