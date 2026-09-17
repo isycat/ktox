@@ -190,8 +190,19 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         if (e == null) return transpileNull()
-        return withSamStamps(e, dispatch(e, context, Inline.AS_EXPRESSION) ?: "", context)
+        return withValueStamps(e, dispatch(e, context, Inline.AS_EXPRESSION) ?: "", context)
     }
+
+    /**
+     * Hook for a native call's value ([KtoxLoweringPass.NATIVE_CALL_VALUE]): [rendered] as ONE value. A host function
+     * answers one value in most targets, so the default leaves it as it is; a language whose host can answer several,
+     * and passes them all on where a call is the last argument or the returned value, keeps the first.
+     */
+    fun nativeCallValue(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = rendered
 
     /**
      * Hook for a SAM conversion ([SamConversion]): renders [function], the converted function value as the language

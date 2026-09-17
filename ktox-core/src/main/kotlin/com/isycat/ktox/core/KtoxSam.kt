@@ -51,18 +51,20 @@ data class SamHandoff(
 )
 
 /**
- * [rendered], the language's rendering of [e], as the value core decided it is: converted to a `fun interface` object
- * ([KtoxLoweringPass.SAM_CONVERSION]) and handed to a native as a function ([KtoxLoweringPass.SAM_HANDOFF]).
+ * [rendered], the language's rendering of [e], as the value core decided it is: a native call's one value
+ * ([KtoxLoweringPass.NATIVE_CALL_VALUE]), converted to a `fun interface` object ([KtoxLoweringPass.SAM_CONVERSION])
+ * and handed to a native as a function ([KtoxLoweringPass.SAM_HANDOFF]).
  *
  * Every expression-position rendering goes through this: [KtExpressionTranspiler.asExpression] does, and a language
  * that overrides it must too (LanguageModulesApplyCoreStampsTest holds them to it).
  */
-fun KtExpressionTranspiler.withSamStamps(
+fun KtExpressionTranspiler.withValueStamps(
     e: KtExpression,
     rendered: String,
     context: TranspilerContext,
 ): String {
-    val converted = e.getUserData(KtoxLoweringPass.SAM_CONVERSION)?.let { samConversion(rendered, it, e, context) } ?: rendered
+    val single = if (e.getUserData(KtoxLoweringPass.NATIVE_CALL_VALUE) == true) nativeCallValue(rendered, e, context) else rendered
+    val converted = e.getUserData(KtoxLoweringPass.SAM_CONVERSION)?.let { samConversion(single, it, e, context) } ?: single
     return e.getUserData(KtoxLoweringPass.SAM_HANDOFF)?.let { samHandoff(converted, it, e, context) } ?: converted
 }
 

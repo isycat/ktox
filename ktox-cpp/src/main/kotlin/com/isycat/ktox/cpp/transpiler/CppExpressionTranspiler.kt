@@ -1,7 +1,7 @@
 package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.stdlibVarargArguments
-import com.isycat.ktox.core.withSamStamps
+import com.isycat.ktox.core.withValueStamps
 import com.isycat.ktox.core.AsImplicitReturn
 import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.BaseTranspilerWriter
@@ -271,7 +271,7 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (e == null) return transpileNull()
-        return withSamStamps(e, cppDispatch(e, context, Inline.AS_EXPRESSION) ?: "", context)
+        return withValueStamps(e, cppDispatch(e, context, Inline.AS_EXPRESSION) ?: "", context)
     }
 
     private fun cppDispatch(

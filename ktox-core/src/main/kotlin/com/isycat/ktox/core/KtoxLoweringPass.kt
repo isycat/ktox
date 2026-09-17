@@ -232,6 +232,14 @@ class KtoxLoweringPass(
         val SAM_CONVERSION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<SamConversion> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.samConversion")
 
+        /**
+         * The value of a NATIVE call ([KtoxAnalysis.callsNative]) — on the call, or on the qualified expression whose
+         * selector it is. Kotlin's call has ONE value; a host may answer several, and a language whose host passes
+         * them all on (lua, as a last argument or a return) keeps the first ([KtExpressionTranspiler.nativeCallValue]).
+         */
+        val NATIVE_CALL_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nativeCallValue")
+
         /** A `fun interface` value handed to a native callee — see [SamHandoff]. On the argument expression. */
         val SAM_HANDOFF: org.jetbrains.kotlin.com.intellij.openapi.util.Key<SamHandoff> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.samHandoff")
@@ -1835,6 +1843,10 @@ class KtoxLoweringPass(
                 if (KtoxAnalysis.invokesFunctionValue(call)) call.putUserData(INVOKES_FUNCTION_VALUE, true)
                 if (KtoxAnalysis.invokesReceiverFunctionValue(call)) call.putUserData(RECEIVER_FUNCTION_VALUE_CALL, true)
                 KtoxAnalysis.samArgumentsOf(call)?.let(::stampSamArguments)
+                if (KtoxAnalysis.callsNative(call)) {
+                    val qualified = call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression
+                    (qualified?.takeIf { it.selectorExpression === call } ?: call).putUserData(NATIVE_CALL_VALUE, true)
+                }
                 packLeadingVararg(call)
                 // A program class's implicit `invoke` is a MEMBER call — its transpiled table
                 // carries the method (and lua's `__call`) — for a source class and a classpath one

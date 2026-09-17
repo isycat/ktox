@@ -6,9 +6,9 @@ import kotlin.test.assertEquals
 
 /**
  * ARCHITECTURE: an expression's value is what core decided it is. Core stamps some decisions on the expression itself
- * (a `fun interface` conversion, a native handoff), and [KtExpressionTranspiler.asExpression] applies them through
- * [withSamStamps]. A language module that overrides `asExpression` with its own dispatch skips them unless it calls
- * [withSamStamps] too — the JS module's override did, and every converted lambda reached JS as a bare function.
+ * (a native call's one value, a `fun interface` conversion, a native handoff), and [KtExpressionTranspiler.asExpression] applies them through
+ * [withValueStamps]. A language module that overrides `asExpression` with its own dispatch skips them unless it calls
+ * [withValueStamps] too — the JS module's override did, and every converted lambda reached JS as a bare function.
  */
 class LanguageModulesApplyCoreStampsTest {
     private val repoRoot: File = File("..").absoluteFile.normalize()
@@ -26,7 +26,7 @@ class LanguageModulesApplyCoreStampsTest {
                 .flatMap { src -> src.walkTopDown().filter { it.isFile && it.extension == "kt" } }
                 .filter { file ->
                     val text = file.readText()
-                    expressionOverride.containsMatchIn(text) && !text.contains("withSamStamps(")
+                    expressionOverride.containsMatchIn(text) && !text.contains("withValueStamps(")
                 }.map { it.relativeTo(repoRoot).invariantSeparatorsPath }
         assertEquals(emptyList(), offenders)
     }

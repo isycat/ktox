@@ -394,11 +394,11 @@ class TranspilerNativeNameExternalTest {
         assertContains(lua, """
             function getActivePlayers()
                 return ktox_filter(ktox_filter(ktox_filter(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter((ktox_range(0, PlayerResource:GetPlayerCount())), function(it)
-                    return PlayerResource:IsValidPlayer(it)
+                    return (PlayerResource:IsValidPlayer(it))
                 end), function(it)
                     return it
                 end), function(it)
-                    return PlayerResource:GetPlayer(it)
+                    return (PlayerResource:GetPlayer(it))
                 end), function(it)
                     return it ~= nil
                 end), function(it)
@@ -441,11 +441,11 @@ class TranspilerNativeNameExternalTest {
                     println("Player " .. ktox_tostring(event.playerid) .. " said: " .. event.text)
                     println("HELLO:) " .. #(getActivePlayers()))
                     return ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter((ktox_range(0, PlayerResource:GetPlayerCount())), function(it)
-                        return PlayerResource:IsValidPlayer(it)
+                        return (PlayerResource:IsValidPlayer(it))
                     end), function(it)
                         return it
                     end), function(it)
-                        return PlayerResource:GetPlayer(it)
+                        return (PlayerResource:GetPlayer(it))
                     end), function(it)
                         return it ~= nil
                     end), function(it)

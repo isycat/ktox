@@ -3202,6 +3202,35 @@ class LuaExpressionTranspiler(
         return "(function()\n${inner.toString().trimEnd()}\n${writer.indentOf(writer.currentIndent)}end)()"
     }
 
+    /**
+     * A lua function may return several values, and lua passes every one on where a call is the last argument of
+     * another call or what a function returns. Parentheses keep the first: a Kotlin call has one value. A local's
+     * initializer (`local x = f()`) keeps one already, and so does a rendering lua already parenthesized (a native
+     * metamethod rendered as its operator).
+     */
+    override fun nativeCallValue(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String {
+        val property = element.parent as? KtProperty
+        if (property != null && property.isLocal && property.initializer === element) return rendered
+        if (isFullyParenthesized(rendered)) return rendered
+        return "($rendered)"
+    }
+
+    private fun isFullyParenthesized(rendered: String): Boolean {
+        if (!rendered.startsWith("(") || !rendered.endsWith(")")) return false
+        var depth = 0
+        for ((i, ch) in rendered.withIndex()) {
+            when (ch) {
+                '(' -> depth++
+                ')' -> if (--depth == 0 && i != rendered.lastIndex) return false
+            }
+        }
+        return depth == 0
+    }
+
     /** A native calls a function: the object's method, bound to it (`ktox_sam_fn`, ktox-lib.lua). */
     override fun samHandoff(
         value: String,

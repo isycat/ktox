@@ -18,7 +18,7 @@ import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
-import com.isycat.ktox.core.withSamStamps
+import com.isycat.ktox.core.withValueStamps
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
@@ -754,7 +754,7 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (e == null) return transpileNull()
-        return withSamStamps(e, jsDispatch(e, context, Inline.AS_EXPRESSION) ?: "", context)
+        return withValueStamps(e, jsDispatch(e, context, Inline.AS_EXPRESSION) ?: "", context)
     }
 
     private fun jsDispatch(
@@ -2684,7 +2684,7 @@ class JsExpressionTranspiler(
                 reordered.joinToString(", ") { argExpr ->
                     when (argExpr) {
                         null -> "undefined"
-                        is KtLambdaExpression -> withSamStamps(argExpr, transpileLambda(argExpr, context), context)
+                        is KtLambdaExpression -> withValueStamps(argExpr, transpileLambda(argExpr, context), context)
                         else -> asExpression(argExpr, context)
                     }
                 }
@@ -2694,7 +2694,7 @@ class JsExpressionTranspiler(
             if (call.lambdaArguments.isEmpty()) return positional
             val lambda =
                 call.lambdaArguments.firstOrNull()?.getLambdaExpression()?.let {
-                    withSamStamps(it, transpileLambda(it, context), context)
+                    withValueStamps(it, transpileLambda(it, context), context)
                 } ?: lambdaStr(implicitReturn = true)
             return if (positional.isEmpty()) lambda else "$positional, $lambda"
         }
@@ -5567,7 +5567,7 @@ class JsExpressionTranspiler(
                     add(expr?.let { asExpression(it, context) } ?: "undefined")
                 }
                 if (trailingLambda != null) {
-                    add(withSamStamps(trailingLambda, transpileLambda(trailingLambda, context), context))
+                    add(withValueStamps(trailingLambda, transpileLambda(trailingLambda, context), context))
                 }
             }
         return allArgExprs.joinToString(", ")

@@ -857,6 +857,23 @@ object KtoxAnalysis {
             SamArguments(conversions, handoffs)
         }
 
+    /**
+     * Whether [call] calls a NATIVE function — one ktox emits no definition for ([namesItself]), outside the standard
+     * library — so its value is the host's, and a host may answer more than one value where Kotlin's call has one.
+     * False for a call through a function value and for a constructor, and without analysis.
+     */
+    fun callsNative(call: KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.callsNative") {
+            val context = contextOf(call) ?: return@count false
+            val resolved = call.getResolvedCall(context) ?: return@count false
+            if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count false
+            val descriptor = resolved.resultingDescriptor
+            descriptor is CallableMemberDescriptor &&
+                descriptor !is org.jetbrains.kotlin.descriptors.ConstructorDescriptor &&
+                !isStandardLibrary(descriptor, call.project) &&
+                !namesItself(descriptor.original as CallableMemberDescriptor, call.project)
+        }
+
     /** The `fun interface` [type] names, or null for any other type. */
     private fun funInterfaceOf(type: KotlinType): ClassDescriptor? =
         (type.constructor.declarationDescriptor as? ClassDescriptor)?.takeIf { it.isFun }
