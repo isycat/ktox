@@ -1749,7 +1749,7 @@ class CppExpressionTranspiler(
                     val lambda = lambdaStr("auto&& it")
                     "std::count_if($receiver.begin(), $receiver.end(), $lambda)"
                 } else {
-                    "$receiver.size()"
+                    "static_cast<int32_t>($receiver.size())"
                 }
             }
 
@@ -1839,7 +1839,7 @@ class CppExpressionTranspiler(
             }
 
             "size" -> {
-                "$receiver.size()"
+                "static_cast<int32_t>($receiver.size())"
             }
 
             // Only map `add(element)` (1 arg) → push_back. Multi-arg add (user method or insert-at-index) is left as-is.
@@ -2283,8 +2283,12 @@ class CppExpressionTranspiler(
         // stay a plain member access).
         if (!stdlibEligible) return "$receiver$sep$propName"
         return when (propName) {
+            // Kotlin's `length` and `size` are an Int, and C++'s size() is UNSIGNED: subtracting two of them wrapped
+            // instead of going negative, so `{ a, b -> b.length - a.length }` sorted by a huge positive number and
+            // `s.length - 1` on an empty string was 4294967295. The cast is what `indices` and `lastIndex` below
+            // already do.
             "length", "size" -> {
-                "$receiver$sep" + (if (sep == "->") "size()" else "size()")
+                "static_cast<int32_t>($receiver$sep" + "size())"
             }
 
             // both use .size() or ->size()

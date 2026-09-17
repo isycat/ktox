@@ -244,7 +244,7 @@ class TranspilerAdvancedCollectionsTest {
             """
             int32_t totalLength(ktox::List<std::string> words) {
                 return ktox::sumOf(words, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
             });
             """.trimIndent(),
         )
@@ -417,7 +417,7 @@ class TranspilerAdvancedCollectionsTest {
             """
             ktox::List<std::string> sortByLength(ktox::List<std::string> words) {
                 return ktox::sortedBy(words, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
             });
             """.trimIndent(),
         )
@@ -438,7 +438,7 @@ class TranspilerAdvancedCollectionsTest {
             """
             ktox::List<std::string> sortByLengthDesc(ktox::List<std::string> words) {
                 return ktox::sortedByDescending(words, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
             });
             """.trimIndent(),
         )
@@ -462,7 +462,7 @@ class TranspilerAdvancedCollectionsTest {
             """
             std::optional<std::string> shortest(ktox::List<std::string> words) {
                 return ktox::minByOrNull(words, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
             });
             """.trimIndent(),
         )
@@ -482,7 +482,7 @@ class TranspilerAdvancedCollectionsTest {
             """
             std::optional<std::string> longest(ktox::List<std::string> words) {
                 return ktox::maxByOrNull(words, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
             });
             """.trimIndent(),
         )

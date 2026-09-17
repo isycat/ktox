@@ -393,7 +393,7 @@ class TranspilerCollectionOperationsTest {
             cpp,
             """
             int32_t count(ktox::List<int32_t> items) {
-                return items.size();
+                return static_cast<int32_t>(items.size());
             }
             """.trimIndent(),
         )

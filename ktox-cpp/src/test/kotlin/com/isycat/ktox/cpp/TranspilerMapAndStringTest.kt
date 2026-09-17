@@ -190,7 +190,7 @@ class TranspilerMapAndStringTest {
             cpp,
             """
             int32_t mapCount(ktox::LinkedMap<std::string, int32_t> m) {
-                return m.size();
+                return static_cast<int32_t>(m.size());
             }
             """.trimIndent(),
         )

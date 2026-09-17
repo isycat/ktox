@@ -55,7 +55,7 @@ class TranspilerScopeFunctionsTest {
             """
             int32_t test(std::string s) {
                 return ktox::let(s, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
             });
             """.trimIndent(),
         )

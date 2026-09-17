@@ -62,7 +62,7 @@ class TranspilerStringMethodsTest {
             cpp,
             """
             int32_t len(std::string s) {
-                return s.size();
+                return static_cast<int32_t>(s.size());
             }
             """.trimIndent(),
         )
