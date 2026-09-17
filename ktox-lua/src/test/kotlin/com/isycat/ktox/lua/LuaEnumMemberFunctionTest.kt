@@ -162,6 +162,54 @@ class LuaEnumMemberFunctionTest {
         )
     }
 
+    private class Offer(
+        val name: String,
+        val rounds: RoundParity?,
+    )
+
+    private fun pickParity(b: Boolean): RoundParity? = if (b) RoundParity.EVEN else null
+
+    private fun booleanSafeCalls(): String {
+        val p = pickParity(true)
+        val none = pickParity(false)
+        val offers = listOf(Offer("a", RoundParity.EVEN), Offer("b", RoundParity.ODD), Offer("c", null))
+        val dealt = offers.filter { it.rounds?.holds(3) != false }.map { it.name }
+        return "" + p?.holds(3) + "," + p?.holds(4) + "," + none?.holds(3) + "," + (p?.holds(3) == false) + "," + dealt
+    }
+
+    // pocket2's own shape (PocketBoard, UnitTierConfig): `it.rounds?.holds(r) != false` keeps an offer unless its rounds
+    // rule it out. Lua guards a safe call with `and ... or nil` unless core types the call Boolean, and that idiom turns
+    // a false into nil: the lowered call was never typed, so every offer was kept.
+    @Test
+    fun `a Boolean member through a safe call answers false, not null`() {
+        assertEquals(
+            booleanSafeCalls(),
+            runProbe(
+                """
+                enum class RoundParity {
+                    EVEN,
+                    ODD,
+                    ;
+
+                    fun holds(round: Int): Boolean = (round % 2 == 0) == (this == EVEN)
+                }
+
+                class Offer(val name: String, val rounds: RoundParity?)
+
+                fun pickParity(b: Boolean): RoundParity? = if (b) RoundParity.EVEN else null
+
+                fun probe(): String {
+                    val p = pickParity(true)
+                    val none = pickParity(false)
+                    val offers = listOf(Offer("a", RoundParity.EVEN), Offer("b", RoundParity.ODD), Offer("c", null))
+                    val dealt = offers.filter { it.rounds?.holds(3) != false }.map { it.name }
+                    return "" + p?.holds(3) + "," + p?.holds(4) + "," + none?.holds(3) + "," + (p?.holds(3) == false) + "," + dealt
+                }
+                """,
+            ),
+        )
+    }
+
     @Test
     fun `a companion function calls a member function`() {
         assertEquals(

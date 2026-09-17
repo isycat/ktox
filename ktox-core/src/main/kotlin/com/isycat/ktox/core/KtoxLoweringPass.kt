@@ -6894,10 +6894,11 @@ class KtoxLoweringPass(
         // the receiver is synthesized, so the stdlib pass would claim the name and the extern-call
         // enforcement would call the (compiler-SYNTHESIZED, hence unresolvable) member a hole.
         if (call.getUserData(DECLARED_MEMBER_CALL) == true) return
-        if (rewriteEnumMemberCall(e, call, calleeRef, source)) return
         // Ahead of the renames that settle a call: a safe call renamed onto a free face
-        // (`u?.isWounded()`) still returns a Boolean its nil guard must not turn from false into nil.
+        // (`u?.isWounded()`, an enum member's `p?.holds(3)`) still returns a Boolean its nil guard
+        // must not turn from false into nil.
         if (e is KtSafeQualifiedExpression) classifyBooleanResult(e, call, source, owner)
+        if (rewriteEnumMemberCall(e, call, calleeRef, source)) return
         if (rewriteExternSubInterfaceBoundCall(e, call, calleeRef, source, owner)) return
         if (rewriteAmbiguousExtensionCall(e, call, calleeRef, source, owner)) return
         if (rewriteExternInterfaceDefaultCall(e, call, calleeRef, source, owner)) return
