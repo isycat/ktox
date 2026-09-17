@@ -158,6 +158,7 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
+        // `x` is `Any?`, so the value can be false, which `and ... or nil` would turn into nil: the guard keeps it.
         assertContains(
             lua,
             """
@@ -165,9 +166,9 @@ class TranspilerScopeFunctionsTest {
                 local result
                 do
                     local __t0 = x
-                    local __t1 = (__t0 ~= nil) and ktox_also(__t0, function(it)
+                    local __t1 = ktox_safe_result(__t0, function() return ktox_also(__t0, function(it)
                         return println(it)
-                    end) or nil
+                    end) end)
                     result = __t1
                 end
                 return result

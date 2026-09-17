@@ -508,10 +508,12 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.localInvoke")
 
         /**
-         * CLASSIFICATION tag: this SAFE call's result type is Boolean — `x?.isAlive()`. Lua's
-         * `recv ~= nil and call or nil` idiom degrades a `false` result to `nil`; a tagged call
-         * routes through the false-preserving `ktox_safe_result` helper instead. Only stamped when
-         * the type is KNOWN Boolean, so the common (non-Boolean) case keeps the cheap idiom.
+         * CLASSIFICATION tag, on the SELECTOR of a safe call: its result can be `false` —
+         * `x?.isAlive()`, `x?.flag`, `f?.invoke()`, or a result typed `Any` or `T` a Boolean may fill
+         * ([stampSafeResultsThatCanBeFalse]). Lua's `recv ~= nil and call or nil` idiom degrades a
+         * `false` result to `nil`; a tagged selector routes through the false-preserving
+         * `ktox_safe_result` helper instead. Only stamped when the type admits a Boolean, so the
+         * common case keeps the cheap idiom.
          */
         val BOOLEAN_RESULT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.booleanResult")
@@ -911,6 +913,7 @@ class KtoxLoweringPass(
         // moves keep the frontend's bindings.
         flattenPackageQualifiers(file)
         stampResolvedTargets(file)
+        stampSafeResultsThatCanBeFalse(file)
         // Which same-file declarations each top-level declaration's load-time code reads: only the pristine tree has the
         // bindings that answer it.
         KtoxLoadOrder.stamp(file)
@@ -1607,6 +1610,18 @@ class KtoxLoweringPass(
         contentNode.treeParent.replaceChild(contentNode, block.node)
         placeholder.node.treeParent.replaceChild(placeholder.node, contentNode)
         return block
+    }
+
+    /**
+     * Stamps [BOOLEAN_RESULT] on the selector of every safe call in [file] whose result can be `false`
+     * ([KtoxAnalysis.canHoldFalse]): a Boolean property read through a chain (`h?.flags?.on`), a function value's
+     * `f?.invoke()`, an `operator fun invoke` through `b?.pred()`, a result typed `Any` or a type parameter. A PRE-pass:
+     * only the pristine tree has the types, and the stamp travels with the selector wherever a rewrite moves it.
+     */
+    private fun stampSafeResultsThatCanBeFalse(file: KtFile) {
+        for (safe in file.collectDescendantsOfType<KtSafeQualifiedExpression>()) {
+            if (KtoxAnalysis.canHoldFalse(safe) == true) safe.selectorExpression?.putUserData(BOOLEAN_RESULT, true)
+        }
     }
 
     /**

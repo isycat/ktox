@@ -19,7 +19,7 @@ import com.isycat.ktox.core.KtSymbolResolver
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.boundClasspathExtension
 import com.isycat.ktox.core.boundToStandardLibrary
-import com.isycat.ktox.core.isBooleanResultCall
+import com.isycat.ktox.core.resultCanBeFalse
 import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
@@ -3886,7 +3886,7 @@ class LuaExpressionTranspiler(
                         val body = transpileBody(lambda.bodyExpression, context)
                         writer.dedent()
                         val call = "ktox_apply($receiver, function(${rebindingAliasInside(lambda)})\n$body\n${outerIndent}end)"
-                        return "$receiver ~= nil and $call or nil"
+                        return safeValue(receiver, call, selector)
                     }
                 }
                 // obj?.run { ... } → obj ~= nil and (function(self) body end)(obj) or nil
@@ -3902,7 +3902,7 @@ class LuaExpressionTranspiler(
                         val body = transpileBody(lambda.bodyExpression, context)
                         writer.dedent()
                         val call = "(function(${rebindingAliasInside(lambda)})\n$body\n${outerIndent}end)($receiver)"
-                        return "$receiver ~= nil and $call or nil"
+                        return safeValue(receiver, call, selector)
                     }
                 }
                 // A Grouping operation core classified, as on the plain-dot branch. Its answer is a map, never false.
@@ -3917,11 +3917,7 @@ class LuaExpressionTranspiler(
                     val (effectiveName, effectiveReceiver) =
                         helperRouteFor(e, selector, funcName, receiver, context)
                     val call = ktoxCall(effectiveName, effectiveReceiver, helperArgs(selector, effectiveName, context))
-                    if (selector.isBooleanResultCall()) {
-                        // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
-                        return "ktox_safe_result($receiver, function() return $call end)"
-                    }
-                    return "$receiver ~= nil and $call or nil"
+                    return safeValue(receiver, call, selector)
                 }
                 // receiver?.toString() → receiver ~= nil and <its Kotlin string> or nil. Lua's own `tostring` printed a
                 // list as its table's address.
@@ -3931,28 +3927,22 @@ class LuaExpressionTranspiler(
                     return "$receiver ~= nil and ${stringOf(e.receiverExpression, receiver)} or nil"
                 }
                 extensionSelectorName(e, selector)?.let { extName ->
-                    val call = freeExtensionCall(extName, receiver, transpileArgs(selector, context))
-                    return if (selector.isBooleanResultCall()) {
-                        // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
-                        "ktox_safe_result($receiver, function() return $call end)"
-                    } else {
-                        "$receiver ~= nil and $call or nil"
-                    }
+                    return safeValue(receiver, freeExtensionCall(extName, receiver, transpileArgs(selector, context)), selector)
                 }
                 val args = transpileArgs(selector, context)
                 // Explicit `?.invoke()` on a FUNCTION VALUE (#153/#158): the receiver IS the
                 // function — a `:invoke()` method call is a nil method at runtime.
                 if (selector.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
-                    return "$receiver ~= nil and $receiver($args) or nil"
+                    return safeValue(receiver, "$receiver($args)", selector)
                 }
                 // `value?.fn()` on a function VALUE with a receiver: the receiver is its argument.
                 if (selector.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
-                    return "$receiver ~= nil and ${freeExtensionCall(funcName, receiver, args)} or nil"
+                    return safeValue(receiver, freeExtensionCall(funcName, receiver, args), selector)
                 }
                 // Implicit `operator fun invoke` on a source-class VALUE: DOT-call the value —
                 // the emitted class's `__call` dispatches it (see the plain-dot chain).
                 if (selector.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
-                    return "$receiver ~= nil and $receiver.$funcName($args) or nil"
+                    return safeValue(receiver, "$receiver.$funcName($args)", selector)
                 }
                 // The FINAL callee name, already resolved by CORE and passed in.
                 val nativeName = funcName
@@ -3963,20 +3953,9 @@ class LuaExpressionTranspiler(
                     // A FREE getter (an extension property, whose receiver may carry no dispatch at
                     // all — #86 for a native class, #247 for the program's own): the receiver is
                     // the ARGUMENT.
-                    val call = if (args.isEmpty()) "$nativeName($receiver)" else "$nativeName($receiver, $args)"
-                    if (selector.isBooleanResultCall()) {
-                        // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
-                        "ktox_safe_result($receiver, function() return $call end)"
-                    } else {
-                        "$receiver ~= nil and $call or nil"
-                    }
+                    safeValue(receiver, if (args.isEmpty()) "$nativeName($receiver)" else "$nativeName($receiver, $args)", selector)
                 } else if (receiver in staticReceivers || isStdlibReceiver) {
-                    if (selector.isBooleanResultCall()) {
-                        // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
-                        "ktox_safe_result($receiver, function() return $receiver.$nativeName($args) end)"
-                    } else {
-                        "$receiver ~= nil and $receiver.$nativeName($args) or nil"
-                    }
+                    safeValue(receiver, "$receiver.$nativeName($args)", selector)
                 } else {
                     rejectUnloweredStandardLibraryCall(selector, funcName)
                     "$receiver and ${luaMethodCall(receiver, nativeName, args)}"
@@ -3997,6 +3976,22 @@ class LuaExpressionTranspiler(
             }
         }
     }
+
+    /**
+     * `receiver?.selector` as one lua expression, [value] being the selector applied to [receiver]. The compact
+     * `receiver ~= nil and value or nil` turns a `false` value into nil, so a [selector] core found can answer false
+     * goes through the false-preserving `ktox_safe_result` instead.
+     */
+    private fun safeValue(
+        receiver: String,
+        value: String,
+        selector: KtExpression,
+    ): String =
+        if (selector.resultCanBeFalse()) {
+            "ktox_safe_result($receiver, function() return $value end)"
+        } else {
+            "$receiver ~= nil and $value or nil"
+        }
 
     /**
      * Renders a resolved member FIELD read (core has already resolved the target-language [name]).

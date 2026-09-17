@@ -40,6 +40,9 @@ class TranspilerNullSafetyTest {
     fun `null-safe chain with elvis on local val`() {
         val lua = transpileSource(
             """
+            class Holder(val bbb: String?)
+            val aaa: Holder? = null
+
             fun test() {
                 val r = aaa?.bbb?.replace("a", "b") ?: "nothing!"
             }
@@ -69,6 +72,10 @@ class TranspilerNullSafetyTest {
     fun `null-safe chain without elvis on local val`() {
         val lua = transpileSource(
             """
+            class Inner(val c: Int)
+            class Outer(val b: Inner?)
+            val a: Outer? = null
+
             fun test() {
                 val r = a?.b?.c
             }
@@ -96,6 +103,12 @@ class TranspilerNullSafetyTest {
     fun `null-safe chain with call and property access and elvis`() {
         val lua = transpileSource(
             """
+            class Inner(val c: Int)
+            class Outer {
+                fun b(): Inner? = null
+            }
+            val a: Outer? = null
+
             fun test() {
                 val r = a?.b()?.c ?: 0
             }
@@ -125,6 +138,9 @@ class TranspilerNullSafetyTest {
     fun `null-safe chain with function call root`() {
         val lua = transpileSource(
             """
+            class Thing(val name: String?)
+            fun getThing(): Thing? = null
+
             fun test() {
                 val r = getThing()?.name?.replace("x", "y")
             }
@@ -179,6 +195,9 @@ class TranspilerNullSafetyTest {
     fun `null-safe chain in single-arg call statement`() {
         val lua = transpileSource(
             """
+            class Holder(val bbb: String?)
+            val aaa: Holder? = null
+
             fun test() {
                 print(aaa?.bbb?.replace("a", "b") ?: "nothing!")
             }

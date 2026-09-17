@@ -231,6 +231,22 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether [expr]'s value can be `false` at run time: its type is Boolean, or a type a Boolean is assignable to
+     * (`Any`, `Comparable<Boolean>`, a type parameter whose bounds admit one). Null without analysis.
+     */
+    fun canHoldFalse(expr: KtExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.canHoldFalse") {
+            val type = typeOf(expr) ?: return@count null
+            // An unresolved type says nothing, so it is not ruled out.
+            if (org.jetbrains.kotlin.types.error.ErrorUtils.containsErrorType(type)) return@count true
+            val boolean = type.builtIns.booleanType
+            val checker = org.jetbrains.kotlin.types.checker.KotlinTypeChecker.DEFAULT
+            val admits = { bound: KotlinType -> checker.isSubtypeOf(boolean, org.jetbrains.kotlin.types.TypeUtils.makeNullable(bound)) }
+            val parameter = org.jetbrains.kotlin.types.TypeUtils.getTypeParameterDescriptorOrNull(type)
+            if (parameter != null) parameter.upperBounds.all(admits) else admits(type)
+        }
+
+    /**
      * The TYPE ARGUMENTS of [expr]'s type, as FQNs — `List<String>` answers ["kotlin.String"].
      *
      * [typeFqnOf] deliberately drops them (a raw FQN is what receiver routing keys on), but a

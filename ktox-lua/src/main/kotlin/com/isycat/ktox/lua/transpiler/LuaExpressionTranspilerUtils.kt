@@ -8,7 +8,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.destructuringLambdaArg
 import com.isycat.ktox.core.hasDestructuringLambdaArg
-import com.isycat.ktox.core.isBooleanResultCall
+import com.isycat.ktox.core.resultCanBeFalse
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.isScopeFunctionCall
@@ -703,18 +703,18 @@ fun LuaExpressionTranspiler.transpileExpression(
 ): String = asExpression(e, context)
 
 /**
- * Guards one temp-chain step: [call] runs only when [prev] is non-nil.
+ * Guards one temp-chain step: [call] (a call or a read) runs only when [prev] is non-nil.
  *
- * A step core typed as Boolean routes through the false-preserving helper — the compact
- * `and`/`or` idiom degrades a `false` result to `nil`, which is the same silent-wrong-value
+ * A step whose result core found can be `false` routes through the false-preserving helper — the
+ * compact `and`/`or` idiom degrades a `false` result to `nil`, which is the same silent-wrong-value
  * failure the flat safe fallback already avoids this way.
  */
 private fun guardStep(
     prev: String,
     call: String,
-    step: KtCallExpression,
+    step: KtExpression,
 ): String =
-    if (step.isBooleanResultCall()) {
+    if (step.resultCanBeFalse()) {
         "ktox_safe_result($prev, function() return $call end)"
     } else {
         "($prev ~= nil) and $call or nil"
@@ -908,11 +908,11 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         } else {
                             luaDot(prev, step.getReferencedName())
                         }
-                    "($prev ~= nil) and $read or nil"
+                    guardStep(prev, read, step)
                 }
 
                 else -> {
-                    "($prev ~= nil) and $prev.${transpileExpression(step, context)} or nil"
+                    guardStep(prev, "$prev.${transpileExpression(step, context)}", step)
                 }
             }
         writer.line("local $next = $stepLua")

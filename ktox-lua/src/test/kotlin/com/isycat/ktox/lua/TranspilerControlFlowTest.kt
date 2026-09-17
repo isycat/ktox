@@ -486,6 +486,10 @@ class TranspilerControlFlowTest {
     fun `lambda with null-safe chain as implicit return desugars with return`() {
         val lua = transpileSource(
             """
+            class Calculator {
+                fun add(a: Int, b: Int): Int = a + b
+            }
+
             fun test(calc: Calculator?) {
                 val get = { calc?.add(3, 7) ?: -1 }
             }
@@ -502,6 +506,8 @@ class TranspilerControlFlowTest {
     fun `lambda with null-safe chain without elvis has return`() {
         val lua = transpileSource(
             """
+            class Foo(val b: Int)
+
             fun test(a: Foo?) {
                 val get = { a?.b }
             }

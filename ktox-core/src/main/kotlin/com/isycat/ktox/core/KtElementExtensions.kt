@@ -3226,10 +3226,11 @@ fun KtCallExpression.isLocalInvokeCall(): Boolean {
 }
 
 /**
- * True when this safe call's result type is KNOWN Boolean (classified at lowering) — the emitter
- * must use a false-preserving nil-guard shape (lua's `and … or nil` idiom degrades false to nil).
+ * True when this SELECTOR of a safe call (`x?.flag`, `x?.isAlive()`, `f?.invoke()`) can answer `false`
+ * (classified at lowering, [KtoxLoweringPass.BOOLEAN_RESULT]) — the emitter must use a false-preserving
+ * nil-guard shape (lua's `and … or nil` idiom degrades false to nil).
  */
-fun KtCallExpression.isBooleanResultCall(): Boolean = getUserData(KtoxLoweringPass.BOOLEAN_RESULT) == true
+fun KtExpression.resultCanBeFalse(): Boolean = getUserData(KtoxLoweringPass.BOOLEAN_RESULT) == true
 
 /**
  * A declaration's own effective native name (the trimmed `@NativeName` value for [useSiteTarget]),
