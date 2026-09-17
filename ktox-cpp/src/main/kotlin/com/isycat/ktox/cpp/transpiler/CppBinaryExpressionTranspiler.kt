@@ -6,6 +6,7 @@ import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.isJumpExpression
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.resolveLocalVariableType
@@ -210,6 +211,13 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             "`&&`/`||`/`?:`). Bind it first: `val v = x ?: return`, then use `v` " +
                             "(${e.containingKtFile.name}: ${e.text.take(120)}).",
                     )
+                }
+                // A `throw`, or a call that returns `Nothing`, is no value to hand `value_or`: the elvis failed to
+                // compile wherever it sat in a value position (a function body, an argument, a template part, the
+                // right of `&&`). It is evaluated where it stands instead, in a lambda that answers the value or runs
+                // the right side, which never completes.
+                if (rhs != null && rhs.isJumpExpression()) {
+                    return "[&]() { auto&& __ktox_v = $left; if (!__ktox_v.has_value()) { $right; } return *__ktox_v; }()"
                 }
                 // Elvis operator: a ?: b → value_or() for std::optional (the C++ representation
                 // of Kotlin nullable types). Non-optional pointer handling is not implemented.
