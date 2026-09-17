@@ -341,7 +341,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             cpp,
             """
             std::string test(int32_t n) {
-                return [&]() {
+                return [&]() -> std::string {
                     if (n == 1) {
                         const std::string msg = "one";
                         return msg;

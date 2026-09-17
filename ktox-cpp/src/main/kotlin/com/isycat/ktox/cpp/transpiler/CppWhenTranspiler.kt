@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KtWhenTranspiler
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.TranspilerContext
 import org.jetbrains.kotlin.psi.KtWhenConditionInRange
 import org.jetbrains.kotlin.psi.KtWhenConditionIsPattern
@@ -31,7 +32,16 @@ object CppWhenTranspiler : KtWhenTranspiler {
             // parameter, and a fresh transpiler wrote C++'s own `this`, which a free function does not have.
             val innerExpr = expr.makeInner(innerWriter)
             val innerCtx = context.makeInner(innerWriter, innerExpr)
-            innerWriter.beginBlock("[&]()")
+            // Core's answer for what this `when` answers ([KtoxLoweringPass.WHEN_VALUE_TYPE]) names the lambda's
+            // return type, which its returns alone deduce WRONG or not at all: every branch of a String `when` is a
+            // literal, and C++ deduces `const char*` from those ("NONE" + "," does not compile).
+            val arrow =
+                e
+                    .getUserData(KtoxLoweringPass.WHEN_VALUE_TYPE)
+                    ?.let { fileTranspilerOf(context)?.mapType(it) }
+                    ?.let { " -> $it" }
+                    ?: ""
+            innerWriter.beginBlock("[&]()$arrow")
             // Subject renders inside the IIFE so a bound subject's declaration lands in scope.
             val subject = transpileSubject(e, innerCtx)
             transpileWhenBody(e, innerCtx, subject, innerExpr, innerWriter, asReturn = true)
@@ -43,6 +53,10 @@ object CppWhenTranspiler : KtWhenTranspiler {
         transpileWhenBody(e, context, subject, expr, writer, asReturn = false)
         return ""
     }
+
+    /** The file transpiler, which alone maps a Kotlin type to its C++ spelling. */
+    private fun fileTranspilerOf(context: TranspilerContext): CppFileTranspiler? =
+        (context as? CppFileTranspiler.CppTranspilerContext)?.fileTranspiler
 
     private fun transpileWhenBody(
         element: KtWhenExpression,

@@ -221,7 +221,7 @@ class TranspilerLanguageCoverageTest {
             cpp,
             """
             std::string colorName(Color c) {
-                return [&]() {
+                return [&]() -> std::string {
                     if (c == Color::RED) {
                         return "red";
                     }

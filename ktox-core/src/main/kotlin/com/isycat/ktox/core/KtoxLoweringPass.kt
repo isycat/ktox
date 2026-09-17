@@ -233,6 +233,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.samConversion")
 
         /**
+         * The TYPE a `when` answers, as Kotlin type-reference text — on the `when` expression, for a target that has
+         * to NAME it. C++ writes a value-position `when` as a lambda called in place, and what its branches deduce is
+         * not what Kotlin says it answers: every branch of a String `when` is a literal, whose C++ type is
+         * `const char*` (`"NONE" + ","` does not compile), and branches of differing spellings deduce apart outright.
+         */
+        val WHEN_VALUE_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.whenValueType")
+
+        /**
          * A `compareTo` call whose receiver is a NUMBER ([KtExpressionTranspiler.numericCompareTo]). The languages
          * route a standard-library call by name, and `compareTo` is registered as a String member, so a number was
          * compared as a string: silently NaN in JS, an error in lua, a compile failure in C++.
@@ -983,6 +992,8 @@ class KtoxLoweringPass(
         lowerChildren(file, owner = null)
         stampOuterLoopJumps(file)
         lowerNonLocalExits(file)
+        // LAST: what each `when` answers, the ones the lowerings above wrote included.
+        stampWhenValueTypes(file)
         file.putUserData(LOWERED, true)
     }
 
@@ -1384,6 +1395,18 @@ class KtoxLoweringPass(
         placeholder.node.treeParent.replaceChild(placeholder.node, movedNode)
         equals.node.treeParent.removeChild(equals.node)
         return block
+    }
+
+    /**
+     * Stamps every `when` with the type it answers ([WHEN_VALUE_TYPE]), so a target that must NAME that type reads
+     * core's answer instead of asking its own. A `when` the frontend never saw carries what the lowering that wrote
+     * it stamped ([KtoxAnalysis.SYNTHESIZED_TYPE]), which [KtoxAnalysis.expressionTypeText] answers with.
+     */
+    private fun stampWhenValueTypes(file: KtFile) {
+        for (expression in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenExpression>()) {
+            if (!expression.isValid) continue
+            KtoxAnalysis.expressionTypeText(expression)?.let { expression.putUserData(WHEN_VALUE_TYPE, it) }
+        }
     }
 
     /**
