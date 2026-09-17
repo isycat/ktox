@@ -104,14 +104,22 @@ fun nativeEnumOf(fqn: String): NativeEnum? {
     val clazz = forNameOrPropertyType(bare) ?: return null
     val names = runCatching { clazz.enumConstants?.map { (it as Enum<*>).name } }.getOrNull() ?: return null
     if (names.isEmpty()) return null
+    val classNativeName = resolveEnumClassNativeName(bare)
+    val literals = names.map { enumEntryReplacementLiteral(bare, it) }
+    // Only an enum whose entries ARE the host's values: the HOST declares the type (a class-level `@NativeName`, as
+    // every engine enum has), or every entry carries its value as a literal. An enum ktox EMITS is a different thing
+    // even when its entries are renamed - a program's own `enum class ItemType { @NativeName("reserveUnit")
+    // RESERVE_UNIT }` becomes a real table in the output, whose members hold those names and whose own name and
+    // ordinal tables answer for it. Claiming one of those wrote comparisons against globals no VM defines.
+    if (classNativeName == null && literals.any { it == null }) return null
     return NativeEnum(
         fqn = bare,
-        classNativeName = resolveEnumClassNativeName(bare),
+        classNativeName = classNativeName,
         entries =
             names.map { name ->
                 NativeEnumEntry(
                     name = name,
-                    literal = enumEntryReplacementLiteral(bare, name),
+                    literal = literals[names.indexOf(name)],
                     nativeName = nativeEnumEntryNativeName(bare, name),
                     numericValue = enumEntryNumericValue(bare, name),
                 )
