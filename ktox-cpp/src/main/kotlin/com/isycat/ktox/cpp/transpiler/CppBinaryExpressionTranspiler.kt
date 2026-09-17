@@ -3,6 +3,7 @@ package com.isycat.ktox.cpp.transpiler
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtoxAnalysis
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.declaredNativeName
@@ -65,6 +66,15 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         }
 
         val left = e.left?.let { expr.asExpression(it, context) } ?: ""
+        // CHAR arithmetic, from core's classification of the operand types. A Kotlin Char is a `char` here, and C++
+        // promotes `char + int` to an int, so `'c' + 1` printed 100 where Kotlin prints d.
+        e.getUserData(KtoxLoweringPass.CHAR_ARITHMETIC)?.let { kind ->
+            return when (kind) {
+                "charDiff" -> "(static_cast<int>($left) - static_cast<int>($right))"
+                "charPlus" -> "static_cast<char>($left + $right)"
+                else -> "static_cast<char>($left - $right)"
+            }
+        }
         return when (op) {
             "==", "!=" -> {
                 // A reference operand routes through ktox::eq/neq — null-safe, structural when

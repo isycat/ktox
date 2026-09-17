@@ -3366,10 +3366,11 @@ fun KtBinaryExpression.resolveCharArithmetic(): String? {
     val leftType = left?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?') ?: return null
     if (leftType != "kotlin.Char") return null
     val rightType = right?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?') ?: return null
+    // Kotlin's Char arithmetic is `Char + Int`, `Char - Int` and `Char - Char`. `Char + String` is String plus.
     return when {
         rightType == "kotlin.Char" && operation == KtTokens.MINUS -> "charDiff"
-        rightType != "kotlin.Char" && operation == KtTokens.PLUS -> "charPlus"
-        rightType != "kotlin.Char" -> "charMinus"
+        rightType == "kotlin.Int" && operation == KtTokens.PLUS -> "charPlus"
+        rightType == "kotlin.Int" -> "charMinus"
         else -> null
     }
 }
