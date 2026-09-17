@@ -3022,7 +3022,7 @@ class KtoxLoweringPass(
 
     /**
      * A Kotlin LOCAL (or function/lambda parameter) whose name some target cannot carry is renamed `name_`
-     * ([KotlinMetadata.RESERVED_LOCAL_NAMES]).
+     * ([KotlinMetadata.RESERVED_LOCAL_NAMES]), or `name__` and so on when the file already uses `name_`.
      *
      * `self` SHADOWS Lua's implicit method receiver: `val self = effect.self; processEffect(self, ...)` emitted
      * `local self = effect.self; self:processEffect(self, ...)` - the intra-class call dispatched on the EFFECT table,
@@ -3030,6 +3030,13 @@ class KtoxLoweringPass(
      * is a USER binding. Lua's reserved words that Kotlin allows as names are worse: `function D:new(end, then)` does
      * not even load. Locals/params rename, and bare references that resolve to a local follow. Members keep their
      * name (their accesses are qualified, and each target spells a reserved one its own way).
+     *
+     * The new spelling must be one the file does not use. `val end_ = 1; run { val end = 2; end_ }` answers 1 in
+     * Kotlin; renamed to `end_`, the inner local shadowed the outer one and every target answered 2, silently.
+     *
+     * Only the name LEAF is replaced, never the reference expression: a replaced expression is a node the frontend
+     * never analyzed, so a renamed nullable local lost its type, and `"x" + end` went out as a bare Lua concatenation
+     * of nil.
      */
     private fun renameSelfCollisions(file: KtFile) {
         val reserved = KotlinMetadata.RESERVED_LOCAL_NAMES
@@ -3042,22 +3049,47 @@ class KtoxLoweringPass(
         // REFERENCES first, while the tree is pristine: a reference renames exactly when the declaration the frontend
         // bound it to renames. A name test alone took a bare member read `then` inside a method for a local, because
         // a constructor `val then` of the same name was in view, and renamed the read but not the property.
-        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-            .findChildrenOfType(file, KtNameReferenceExpression::class.java)
-            .filter { ref ->
-                val name = ref.getReferencedName()
-                name in reserved &&
-                    (ref.parent as? KtQualifiedExpression)?.selectorExpression !== ref &&
-                    ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
-                    ref.parent !is org.jetbrains.kotlin.psi.KtImportDirective &&
-                    KtoxAnalysis.declarationOfReference(ref).let { target ->
-                        if (target != null) renames(target) else ref.isLocalVariableName(name)
-                    }
-            }.forEach { it.replace(factory.createSimpleName(it.getReferencedName() + "_")) }
+        val references =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(file, KtNameReferenceExpression::class.java)
+                .filter { ref ->
+                    val name = ref.getReferencedName()
+                    name in reserved &&
+                        (ref.parent as? KtQualifiedExpression)?.selectorExpression !== ref &&
+                        ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
+                        ref.parent !is org.jetbrains.kotlin.psi.KtImportDirective &&
+                        KtoxAnalysis.declarationOfReference(ref).let { target ->
+                            if (target != null) renames(target) else ref.isLocalVariableName(name)
+                        }
+                }
+        val declarations =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
+                .filter { decl -> decl.name in reserved && renames(decl) }
+        if (references.isEmpty() && declarations.isEmpty()) return
+        // Every name the file spells, before anything is renamed: a declaration's, and a reference's to a declaration
+        // in any file.
+        val used = HashSet<String>()
         org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
             .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
-            .filter { decl -> decl.name in reserved && renames(decl) }
-            .forEach { it.nameIdentifier?.replace(factory.createNameIdentifier(it.name + "_")) }
+            .mapNotNullTo(used) { it.name }
+        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+            .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtSimpleNameExpression::class.java)
+            .mapTo(used) { it.getReferencedName() }
+        val spellings = HashMap<String, String>()
+        fun respelled(name: String): String =
+            spellings.getOrPut(name) {
+                var candidate = name + "_"
+                while (candidate in used) candidate += "_"
+                candidate
+            }
+        for (ref in references) {
+            ref.getReferencedNameElement().replace(factory.createNameIdentifier(respelled(ref.getReferencedName())))
+        }
+        for (decl in declarations) {
+            val name = decl.name ?: continue
+            decl.nameIdentifier?.replace(factory.createNameIdentifier(respelled(name)))
+        }
     }
 
     /**
