@@ -1068,15 +1068,17 @@ inline std::string concat(std::initializer_list<std::string> parts) {
     return result;
 }
 
-// Scope functions
+// Scope functions. The receiver is a forwarding reference: a temporary (`G(3).let { ... }`, `listOf(1).apply { ... }`)
+// binds as well as a variable, which `T&` refused. also/apply return T, which is a reference to a variable receiver
+// and the moved value of a temporary one, so nothing refers to a temporary after its full expression.
 template<typename T, typename F>
-T& also(T& obj, F block) {
+T also(T&& obj, F block) {
     block(obj);
-    return obj;
+    return std::forward<T>(obj);
 }
 
 template<typename T, typename F>
-auto let(T& obj, F block) -> decltype(block(obj)) {
+auto let(T&& obj, F block) -> decltype(block(obj)) {
     return block(obj);
 }
 
@@ -1093,9 +1095,9 @@ std::optional<T> takeUnless(T obj, F predicate) {
 }
 
 template<typename T, typename F>
-T& apply(T& obj, F block) {
+T apply(T&& obj, F block) {
     block(obj);
-    return obj;
+    return std::forward<T>(obj);
 }
 
 // run scope function — executes a lambda and returns the result
