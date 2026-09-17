@@ -93,6 +93,8 @@ private:
 
 class Exception : public Throwable { public: using Throwable::Throwable; };
 class Error : public Throwable { public: using Throwable::Throwable; };
+// What Kotlin's TODO() throws: an Error, so `catch (e: Exception)` does not take it.
+class NotImplementedError : public Error { public: using Error::Error; };
 class RuntimeException : public Exception { public: using Exception::Exception; };
 class IllegalArgumentException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 class NumberFormatException : public IllegalArgumentException { public: using IllegalArgumentException::IllegalArgumentException; };
