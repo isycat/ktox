@@ -487,6 +487,25 @@ private fun isLuaPrefixExpression(rendered: String): Boolean {
     if (text.isEmpty()) return true
     if (text.first().let { it == '"' || it == '\'' || it == '{' || it.isDigit() || it == '-' }) return false
     if (text.startsWith("[[") || text.startsWith("function")) return false
+    return !hasOperatorAtDepthZero(text, LUA_BINARY_OPERATORS)
+}
+
+/**
+ * [rendered] made safe as an operand of `..`, parenthesised when it carries an operator at bracket depth 0 that binds
+ * looser than `..` does: `and`, `or` or a comparison.
+ *
+ * A safe call on a local renders as `m and m.v`, so `"x" + m?.v + "y"` emitted `"x" .. m and m.v .. "y"`, which Lua
+ * reads as `("x" .. m) and (m.v .. "y")`: an error for a table receiver, and for a String receiver
+ * (`"x" + s?.length`) the bare length, silently. Every other operand is left exactly as rendered.
+ */
+fun luaConcatOperand(rendered: String): String =
+    if (hasOperatorAtDepthZero(rendered.trim(), LUA_LOOSER_THAN_CONCAT)) "($rendered)" else rendered
+
+/** Whether [text] carries one of [operators] as a token at bracket depth 0, outside any string literal. */
+private fun hasOperatorAtDepthZero(
+    text: String,
+    operators: Set<String>,
+): Boolean {
     var depth = 0
     var quote: Char? = null
     var index = 0
@@ -504,17 +523,20 @@ private fun isLuaPrefixExpression(rendered: String): Boolean {
                 // space-delimited token scan is enough to find one — and cannot mistake the `-` of a
                 // negative literal or the `.` of a field access for one.
                 val token = text.drop(index + 1).takeWhile { it != ' ' }
-                if (token in LUA_BINARY_OPERATORS) return false
+                if (token in operators) return true
             }
         }
         index++
     }
-    return true
+    return false
 }
 
 /** The operator tokens this emitter puts at depth 0 between operands. */
 private val LUA_BINARY_OPERATORS =
     setOf("..", "+", "-", "*", "/", "%", "^", "==", "~=", "<", ">", "<=", ">=", "and", "or")
+
+/** The binary operators Lua binds looser than `..`. */
+private val LUA_LOOSER_THAN_CONCAT = setOf("==", "~=", "<", ">", "<=", ">=", "and", "or")
 
 /** A clean lua identifier: letters/digits/underscore, not starting with a digit. */
 fun String.isCleanLuaIdentifierName(): Boolean =

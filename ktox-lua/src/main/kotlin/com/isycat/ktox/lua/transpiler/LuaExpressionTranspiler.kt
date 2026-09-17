@@ -219,19 +219,21 @@ class LuaExpressionTranspiler(
      * A `..` operand made concat-safe. Lua concatenates strings and numbers natively and ERRORS
      * on anything else — a Boolean operand crashed a live think ("attempt to concatenate a
      * boolean value") — so an operand the oracle POSITIVELY types as neither rides through
-     * `ktox_tostring` (which also prints Kotlin-shaped nulls, enums, and collections). Where the
-     * oracle is silent the operand stays bare: it always did, and silence is not evidence.
+     * `ktox_tostring` (which also prints Kotlin-shaped nulls, enums, and collections). A NULLABLE
+     * string or number rides through it too: `..` errors on nil where Kotlin prints `null`. Where
+     * the oracle is silent the operand stays bare: it always did, and silence is not evidence.
+     * A bare operand is still grouped when its rendering binds looser than `..` ([luaConcatOperand]).
      */
     fun concatOperand(
         expr: KtExpression?,
         rendered: String,
     ): String {
-        val e = (expr as? KtParenthesizedExpression)?.expression ?: expr ?: return rendered
-        val fqn = KtoxAnalysis.typeFqnOf(e)?.removeSuffix("?") ?: return rendered
-        return if (fqn in concatSafeTypes) rendered else "ktox_tostring($rendered)"
+        val e = (expr as? KtParenthesizedExpression)?.expression ?: expr ?: return luaConcatOperand(rendered)
+        val fqn = KtoxAnalysis.typeFqnOf(e) ?: return luaConcatOperand(rendered)
+        return if (fqn in concatSafeTypes) luaConcatOperand(rendered) else "ktox_tostring($rendered)"
     }
 
-    /** The types Lua's `..` takes natively: strings and numbers (Char lowers to a string). */
+    /** The non-null types Lua's `..` takes natively: strings and numbers (Char lowers to a string). */
     private val concatSafeTypes =
         setOf(
             "kotlin.String", "kotlin.Char", "kotlin.Int", "kotlin.Long",
@@ -3264,12 +3266,20 @@ class LuaExpressionTranspiler(
                         // A String operand needs no tostring — Lua `..` concatenates strings directly.
                         val expr = entry.expression
                         val inner = if (expr != null) transpileExpression(expr, context) else "nil"
-                        if (expr != null && producesString(expr, nonNullOnly = true)) inner else "ktox_tostring($inner)"
+                        if (expr != null && producesString(expr, nonNullOnly = true)) {
+                            luaConcatOperand(inner)
+                        } else {
+                            "ktox_tostring($inner)"
+                        }
                     }
 
                     is KtBlockStringTemplateEntry -> {
                         val inner = transpileExpression(entry.expression, context)
-                        if (producesString(entry.expression, nonNullOnly = true)) inner else "ktox_tostring($inner)"
+                        if (producesString(entry.expression, nonNullOnly = true)) {
+                            luaConcatOperand(inner)
+                        } else {
+                            "ktox_tostring($inner)"
+                        }
                     }
 
                     else -> {
