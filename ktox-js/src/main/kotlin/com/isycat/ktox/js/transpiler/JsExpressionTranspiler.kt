@@ -1,6 +1,7 @@
 package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.KtoxAnalysis
+import com.isycat.ktox.core.resolvesToCollectionType
 import com.isycat.ktox.core.resolveElementComparerClass
 import com.isycat.ktox.core.resolveKeyComparerClass
 import com.isycat.ktox.core.resolveSelectorComparerClass
@@ -1331,11 +1332,11 @@ class JsExpressionTranspiler(
                     }
 
                     is KtSimpleNameStringTemplateEntry -> {
-                        "\${${entry.expression?.let { asExpression(it, context) } ?: ""}}"
+                        "\${${entry.expression?.let { stringPart(it, asExpression(it, context)) } ?: ""}}"
                     }
 
                     is KtBlockStringTemplateEntry -> {
-                        "\${${entry.expression?.let { asExpression(it, context) } ?: ""}}"
+                        "\${${entry.expression?.let { stringPart(it, asExpression(it, context)) } ?: ""}}"
                     }
 
                     else -> {
@@ -1344,6 +1345,26 @@ class JsExpressionTranspiler(
                 }
             }
         return "`$parts`"
+    }
+
+    /**
+     * [rendered] as Kotlin would print [expression] inside a string: through the runtime's [ktox_toString] for a list,
+     * a set, a map or an array, and its tuple form for a Pair or a Triple, whose JS representations print otherwise
+     * (`1,2`, `[object Map]`, `a,1`). Anything else prints as JS prints it, which for a String, a number, a Boolean,
+     * null and a class with its own toString is Kotlin's answer already.
+     */
+    internal fun stringPart(
+        expression: KtExpression,
+        rendered: String,
+    ): String {
+        val fqn = com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(expression)?.removeSuffix("?")
+        return when {
+            fqn == "kotlin.Pair" || fqn == "kotlin.Triple" -> "ktox_tupleToString($rendered)"
+            fqn != null && (fqn in STRING_PRINTED_COLLECTIONS || fqn.endsWith("Array") && fqn.startsWith("kotlin.")) ->
+                "ktox_toString($rendered)"
+            fqn == null && expression.resolvesToCollectionType() -> "ktox_toString($rendered)"
+            else -> rendered
+        }
     }
 
     override fun transpileThis(
@@ -4622,7 +4643,8 @@ class JsExpressionTranspiler(
             }
 
             "toString" -> {
-                "String($receiver)"
+                val receiverExpr = (call.parent as? KtQualifiedExpression)?.receiverExpression
+                if (receiverExpr != null) stringPart(receiverExpr, receiver) else "String($receiver)"
             }
 
             "toLong" -> {
@@ -5724,4 +5746,14 @@ internal val KOTLIN_TYPE_TO_JS_TYPEOF: Map<String, String> =
         "Double" to "number",
         "Number" to "number",
         "Boolean" to "boolean",
+    )
+
+/** The collection types a string prints with [JsExpressionTranspiler.stringPart]'s runtime helper. */
+private val STRING_PRINTED_COLLECTIONS =
+    setOf(
+        "kotlin.collections.List", "kotlin.collections.MutableList", "kotlin.collections.ArrayList",
+        "kotlin.collections.Set", "kotlin.collections.MutableSet", "kotlin.collections.HashSet",
+        "kotlin.collections.LinkedHashSet", "kotlin.collections.Map", "kotlin.collections.MutableMap",
+        "kotlin.collections.HashMap", "kotlin.collections.LinkedHashMap", "kotlin.collections.Collection",
+        "kotlin.collections.MutableCollection", "kotlin.collections.Iterable",
     )

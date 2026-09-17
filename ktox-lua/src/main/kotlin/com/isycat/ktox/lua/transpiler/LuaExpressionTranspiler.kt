@@ -230,8 +230,23 @@ class LuaExpressionTranspiler(
     ): String {
         val e = (expr as? KtParenthesizedExpression)?.expression ?: expr ?: return luaConcatOperand(rendered)
         val fqn = KtoxAnalysis.typeFqnOf(e) ?: return luaConcatOperand(rendered)
-        return if (fqn in concatSafeTypes) luaConcatOperand(rendered) else "ktox_tostring($rendered)"
+        return if (fqn in concatSafeTypes) luaConcatOperand(rendered) else stringOf(e, rendered)
     }
+
+    /**
+     * [rendered] as Kotlin prints [expr]: a Pair or a Triple as `(a, 1)` through its tuple form — lua represents both
+     * as a table like a list's, which [ktox_tostring] prints as `[a, 1]` — and everything else through
+     * `ktox_tostring`.
+     */
+    fun stringOf(
+        expr: KtExpression?,
+        rendered: String,
+    ): String =
+        when (expr?.let { KtoxAnalysis.typeFqnOf(it) }?.removeSuffix("?")) {
+            "kotlin.Pair" -> "ktox_tupletostring($rendered, 2)"
+            "kotlin.Triple" -> "ktox_tupletostring($rendered, 3)"
+            else -> "ktox_tostring($rendered)"
+        }
 
     /** The non-null types Lua's `..` takes natively: strings and numbers (Char lowers to a string). */
     private val concatSafeTypes =
@@ -3276,7 +3291,7 @@ class LuaExpressionTranspiler(
                         if (expr != null && producesString(expr, nonNullOnly = true)) {
                             luaConcatOperand(inner)
                         } else {
-                            "ktox_tostring($inner)"
+                            stringOf(expr, inner)
                         }
                     }
 
@@ -3285,7 +3300,7 @@ class LuaExpressionTranspiler(
                         if (producesString(entry.expression, nonNullOnly = true)) {
                             luaConcatOperand(inner)
                         } else {
-                            "ktox_tostring($inner)"
+                            stringOf(entry.expression, inner)
                         }
                     }
 
@@ -3462,7 +3477,7 @@ class LuaExpressionTranspiler(
                 if (funcName == "toString" && selector.valueArguments.isEmpty() &&
                     selector.isStdlibEligibleCall()
                 ) {
-                    return "ktox_tostring($receiver)"
+                    return stringOf(e.receiverExpression, receiver)
                 }
                 // Tuple/Map.Entry `componentN()` → the same index read `first`/`second`/`third` get.
                 // Positional destructuring was already lowered; the EXPLICIT call form — what an
@@ -3908,11 +3923,12 @@ class LuaExpressionTranspiler(
                     }
                     return "$receiver ~= nil and $call or nil"
                 }
-                // receiver?.toString() → receiver ~= nil and tostring(receiver) or nil
+                // receiver?.toString() → receiver ~= nil and <its Kotlin string> or nil. Lua's own `tostring` printed a
+                // list as its table's address.
                 if (funcName == "toString" && selector.valueArguments.isEmpty() &&
                     selector.isStdlibEligibleCall()
                 ) {
-                    return "$receiver ~= nil and tostring($receiver) or nil"
+                    return "$receiver ~= nil and ${stringOf(e.receiverExpression, receiver)} or nil"
                 }
                 extensionSelectorName(e, selector)?.let { extName ->
                     val call = freeExtensionCall(extName, receiver, transpileArgs(selector, context))

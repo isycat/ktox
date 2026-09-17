@@ -89,7 +89,13 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 // Kotlin overloads `+`/`-` on List and Map, but `ktox::List`/`ktox::LinkedMap`
                 // define no such operators — a raw `a + b` is a COMPILE error, so these must route
                 // to the ktox helpers (mirroring the Lua backend's ktox_plus/ktox_minus, #79).
-                collectionOperator(e, op, left, right) ?: stringPlus(e, op, left, right) ?: "$left $op $right"
+                // A String on the left makes it a string plus, whatever the right is: `"" + xs` went to the collection
+                // helper as a list plus.
+                if (op == "+" && leftIsString(e)) {
+                    stringPlus(e, op, left, right) ?: "$left $op $right"
+                } else {
+                    collectionOperator(e, op, left, right) ?: stringPlus(e, op, left, right) ?: "$left $op $right"
+                }
             }
 
             "*", "/", "%" -> {
@@ -125,9 +131,13 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     val helper = if (op == "+=") "plusAssign" else "minusAssign"
                     "ktox::$helper($left, $right)"
                 } else {
-                    collectionOperator(e, op.dropLast(1), left, right)?.let { "$left = $it" }
-                        ?: stringPlus(e, op.dropLast(1), left, right)?.let { "$left = $it" }
-                        ?: "$left $op $right"
+                    if (op == "+=" && leftIsString(e)) {
+                        stringPlus(e, "+", left, right)?.let { "$left = $it" } ?: "$left $op $right"
+                    } else {
+                        collectionOperator(e, op.dropLast(1), left, right)?.let { "$left = $it" }
+                            ?: stringPlus(e, op.dropLast(1), left, right)?.let { "$left = $it" }
+                            ?: "$left $op $right"
+                    }
                 }
             }
 
@@ -317,6 +327,10 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
         return "ktox::$helper($left, $right)"
     }
+
+    /** Whether the frontend typed [e]'s left operand a String, nullable or not. */
+    private fun leftIsString(e: KtBinaryExpression): Boolean =
+        e.left?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?') == "kotlin.String"
 
     /**
      * Kotlin's `String.plus(Any?)`: the right operand joins as its string, whatever its type. A raw `+` added an Int

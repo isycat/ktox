@@ -508,6 +508,27 @@ function ktox_split(s, delimiters, ignoreCase, limit) {
     }
 }
 
+// Kotlin's toString for the values this runtime represents with JS's own: a list or an array is a JS
+// array, a set a JS Set and a map a JS Map, and JS prints those as "1,2", "[object Set]" and
+// "[object Map]" where Kotlin prints "[1, 2]", "[1, 2]" and "{a=1}". Elements print the same way; null
+// and undefined print "null"; anything else prints as JS prints it (a class's own toString included).
+function ktox_toString(v) {
+    if (v === null || v === undefined) return "null";
+    if (Array.isArray(v)) return "[" + v.map(ktox_toString).join(", ") + "]";
+    if (v instanceof Set) return "[" + Array.from(v, ktox_toString).join(", ") + "]";
+    if (v instanceof Map) {
+        return "{" + Array.from(v, function (e) { return ktox_toString(e[0]) + "=" + ktox_toString(e[1]); }).join(", ") + "}";
+    }
+    return String(v);
+}
+
+// Kotlin's toString for a Pair or a Triple, which this runtime represents as an array: "(a, 1)". Only the
+// emitter knows a value is one, from its type.
+function ktox_tupleToString(v) {
+    if (v === null || v === undefined) return "null";
+    return "(" + v.map(ktox_toString).join(", ") + ")";
+}
+
 // The globals the emitters render. Assigned rather than exported so the emitted call site needs no
 // import and no namespace — see the note at the top.
 if (typeof globalThis !== "undefined") {
@@ -546,4 +567,6 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_entryBy = ktox_entryBy;
     globalThis.ktox_dedupeBy = ktox_dedupeBy;
     globalThis.ktox_entriesDedupeBy = ktox_entriesDedupeBy;
+    globalThis.ktox_toString = ktox_toString;
+    globalThis.ktox_tupleToString = ktox_tupleToString;
 }

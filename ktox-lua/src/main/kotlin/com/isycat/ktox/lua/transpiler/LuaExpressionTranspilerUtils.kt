@@ -857,7 +857,7 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                                 ?: args
                         guardStep(prev, ktoxCall(effectiveName, effectivePrev, gatedArgs), step)
                     } else if (name == "toString" && args.isEmpty() && step.isStdlibEligibleCall()) {
-                        "($prev ~= nil) and tostring($prev) or nil"
+                        "($prev ~= nil) and ktox_tostring($prev) or nil"
                     } else if (coerceOp != null) {
                         // The numeric coercion family, from the SAME core stamp the direct and
                         // flat-safe paths read. This ladder's catch-all is where

@@ -260,6 +260,14 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // wrongness surfaces far downstream (the Lua backend hit the same class of bug in #79).
         // Both the syntactic constructor shapes (`listOf(...) + x`) and TYPE-resolved operands
         // (`cards + card` on a List-typed property) must route here.
+        // A `+` with a String on either side is a string concatenation, whatever the other operand is — a list on the
+        // right (`"" + xs`) went down the collection path below as `"".concat(xs)`. The other operand prints as
+        // Kotlin prints it ([JsExpressionTranspiler.stringPart]).
+        if (e.operationToken == KtTokens.PLUS && (isString(e.left) || isString(e.right))) {
+            val l = e.left?.let { expr.stringPart(it, left) } ?: left
+            val r = e.right?.let { expr.stringPart(it, right) } ?: right
+            return "$l + $r"
+        }
         collectionOperator(e, left, right, expr)?.let { return it }
 
         // Integer division: Kotlin truncates toward zero, but JS `/` is always floating-point. When both
@@ -283,6 +291,10 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
      * renders as an arrow-IIFE that binds each operand ONCE (the operands may be calls, and
      * naive inlining would evaluate them per element).
      */
+    /** Whether the frontend typed [e] a String, nullable or not. */
+    private fun isString(e: org.jetbrains.kotlin.psi.KtExpression?): Boolean =
+        e != null && com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(e)?.removeSuffix("?") == "kotlin.String"
+
     private fun collectionOperator(
         e: KtBinaryExpression,
         left: String,

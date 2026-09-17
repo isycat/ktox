@@ -4690,6 +4690,16 @@ end
 ---
 --- A template is the one place the difference is VISIBLE rather than internal: `"v=$s"` with a null
 --- `s` reads "v=null" in Kotlin and read "v=nil" here.
+-- Kotlin's toString for a Pair or a Triple, which lua represents as a table like a list's: "(a, 1)". Only the
+-- emitter knows a table is one, from its type, and it passes the ARITY, because a nil element leaves a hole a
+-- length operator does not count.
+function ktox_tupletostring(v, arity)
+    if v == nil then return "null" end
+    local parts = {}
+    for i = 1, arity do parts[i] = ktox_tostring(v[i]) end
+    return "(" .. table.concat(parts, ", ") .. ")"
+end
+
 function ktox_tostring(v)
     if v == nil then return "null" end
     -- A collection prints its CONTENTS in Kotlin — "[1, 2]" for a list or set, "{a=1}" for a map.

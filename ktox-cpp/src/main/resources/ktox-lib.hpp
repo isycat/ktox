@@ -307,6 +307,75 @@ std::string toString(const std::optional<T>& value) {
     return value.has_value() ? toString(*value) : "null";
 }
 
+// Kotlin's toString for the collections and tuples the generic ostream form cannot print: a list or a set as
+// "[1, 2]", a map as "{a=1}", a Pair as "(a, 1)" and a Triple as "(a, 1, true)". Declared together before any is
+// defined, so each finds the others for its elements whatever their nesting.
+template<typename T>
+class List;
+template<typename T>
+class LinkedSet;
+template<typename A, typename B>
+std::string toString(const std::pair<A, B>& p);
+template<typename... Ts>
+std::string toString(const std::tuple<Ts...>& t);
+template<typename T>
+std::string toString(const List<T>& xs);
+template<typename T>
+std::string toString(const LinkedSet<T>& xs);
+template<typename K, typename V>
+std::string toString(const LinkedMap<K, V>& m);
+
+template<typename A, typename B>
+std::string toString(const std::pair<A, B>& p) {
+    return "(" + toString(p.first) + ", " + toString(p.second) + ")";
+}
+
+template<typename... Ts>
+std::string toString(const std::tuple<Ts...>& t) {
+    std::string out = "(";
+    bool first = true;
+    std::apply(
+        [&](const auto&... parts) {
+            ((out += (first ? "" : ", ") + toString(parts), first = false), ...);
+        },
+        t);
+    return out + ")";
+}
+
+template<typename C>
+std::string elementsToString(const C& xs) {
+    std::string out = "[";
+    bool first = true;
+    for (const auto& x : xs) {
+        if (!first) out += ", ";
+        out += toString(x);
+        first = false;
+    }
+    return out + "]";
+}
+
+template<typename T>
+std::string toString(const List<T>& xs) {
+    return elementsToString(xs);
+}
+
+template<typename T>
+std::string toString(const LinkedSet<T>& xs) {
+    return elementsToString(xs);
+}
+
+template<typename K, typename V>
+std::string toString(const LinkedMap<K, V>& m) {
+    std::string out = "{";
+    bool first = true;
+    for (const auto& entry : m) {
+        if (!first) out += ", ";
+        out += toString(entry.first) + "=" + toString(entry.second);
+        first = false;
+    }
+    return out + "}";
+}
+
 // println/print for references route through toString — std::ostream has no operator<< for
 // shared_ptr pointees, and printing the pointer's address would be silently wrong anyway.
 template<typename T>
