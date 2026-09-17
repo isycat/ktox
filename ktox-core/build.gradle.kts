@@ -42,3 +42,15 @@ dependencies {
 kotlin {
     jvmToolchain(21)
 }
+
+tasks.test {
+    // LanguageModulesRenderOnlyTest counts what every language module's sources ask core: they are this task's inputs.
+    inputs
+        .files(
+            fileTree(rootDir) {
+                include("ktox-*/src/main/kotlin/**/*.kt")
+                exclude("ktox-core/**", "ktox-annotations/**")
+            },
+        ).withPathSensitivity(PathSensitivity.RELATIVE)
+        .withPropertyName("languageModuleSources")
+}
