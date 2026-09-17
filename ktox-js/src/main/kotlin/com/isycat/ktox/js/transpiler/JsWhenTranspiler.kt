@@ -41,9 +41,10 @@ object JsWhenTranspiler : KtWhenTranspiler {
         if (!inline.value) {
             // Expression context: wrap in IIFE
             val innerWriter = writer.createInnerWriter()
-            val fileTranspiler =
-                (context as? JsFileTranspiler.JsTranspilerContext)?.fileTranspiler ?: return ""
-            val innerExpr = JsExpressionTranspiler(innerWriter, expr.getOwnerClass(), fileTranspiler)
+            // The same transpiler over the inner writer, receiver alias included: in an extension `this` is the `self`
+            // parameter, and a fresh transpiler wrote the arrow's own `this`, undefined in strict mode, so
+            // `when (this)` matched no entry.
+            val innerExpr = expr.makeInner(innerWriter) as JsExpressionTranspiler
             val innerCtx = context.makeInner(innerWriter, innerExpr)
             innerWriter.beginBlock("(() =>")
             // Subject renders inside the IIFE so a bound subject's declaration lands in scope.

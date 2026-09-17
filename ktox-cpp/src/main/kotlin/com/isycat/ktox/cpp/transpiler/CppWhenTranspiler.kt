@@ -27,9 +27,9 @@ object CppWhenTranspiler : KtWhenTranspiler {
         if (!inline.value) {
             // Expression context: emit as an IIFE lambda
             val innerWriter = writer.createInnerWriter()
-            val fileTranspiler =
-                (context as? CppFileTranspiler.CppTranspilerContext)?.fileTranspiler ?: return ""
-            val innerExpr = CppExpressionTranspiler(innerWriter, expr.getOwnerClass(), fileTranspiler)
+            // The same transpiler over the inner writer, receiver alias included: in an extension `this` is the `self`
+            // parameter, and a fresh transpiler wrote C++'s own `this`, which a free function does not have.
+            val innerExpr = expr.makeInner(innerWriter)
             val innerCtx = context.makeInner(innerWriter, innerExpr)
             innerWriter.beginBlock("[&]()")
             // Subject renders inside the IIFE so a bound subject's declaration lands in scope.
