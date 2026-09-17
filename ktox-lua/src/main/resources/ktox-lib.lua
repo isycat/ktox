@@ -237,6 +237,16 @@ local function ktox_fallbackTraceback(...)
     return tostring(message) .. "\n" .. noStack
 end
 
+-- The message a traceback is built from: a value with a __tostring (a Kotlin exception) as its string form, anything
+-- else as it is.
+function ktox_traceback_message(message)
+    if type(message) == "table" then
+        local mt = getmetatable(message)
+        if mt ~= nil and mt.__tostring ~= nil then return tostring(message) end
+    end
+    return message
+end
+
 -- Chunk names reach us in several shapes: a full `@D:/.../scripts/vscripts/pocket/Board.lua`
 -- from debug.getinfo, a bare `Board.lua`, or a ktox_require module path. Normalising both the
 -- registration key and the lookup to one form ("pocket/Board.lua") is what lets a traceback in
@@ -288,7 +298,18 @@ function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
             _G.ktox_originalTraceback = ktox_fallbackTraceback
         end
         debug.traceback = function(...)
-            local tb = _G.ktox_originalTraceback(...)
+            -- A Kotlin exception is a TABLE (ktox_exception), and Lua 5.1's traceback hands a message that is no
+            -- string back untouched: a host reporting an uncaught error through this function got neither the
+            -- message nor the stack. The exception's __tostring is its Kotlin form (`IllegalStateException: boom`).
+            local first = ...
+            local tb
+            if type(first) == "thread" then
+                local _, message, level = ...
+                tb = _G.ktox_originalTraceback(first, ktox_traceback_message(message), level)
+            else
+                local message, level = ...
+                tb = _G.ktox_originalTraceback(ktox_traceback_message(message), level)
+            end
             if type(tb) ~= "string" then return tb end
 
             -- Rewrite error message: @FileName.lua:Line ... -> @ktox.lua(FileName.lua:Line) ...
