@@ -1441,12 +1441,21 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String = "$superClass::$member"
 
+    /** Whether [expr] is a String LITERAL — no interpolation, so its C++ form is a character array. */
+    private fun isStringLiteral(expr: KtExpression): Boolean =
+        expr is org.jetbrains.kotlin.psi.KtStringTemplateExpression &&
+            expr.entries.none { it is org.jetbrains.kotlin.psi.KtStringTemplateEntryWithExpression }
+
     override fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
     ): String {
         val receiverExpr = e.receiverExpression
-        val receiver = asExpression(receiverExpr, context)
+        // A Kotlin String LITERAL is a `const char[N]` in C++, which has no members at all: `"abc".length` read
+        // `"abc".size()` and `"".isEmpty()` read `"".empty()` ("member reference base type 'const char[1]' is not a
+        // structure or union"). Every member rendering below needs a std::string, and the helpers take one just as
+        // well, so the receiver becomes one here — once, for the call path and the property path alike.
+        val receiver = asExpression(receiverExpr, context).let { if (isStringLiteral(receiverExpr)) "std::string($it)" else it }
         val selector = e.selectorExpression
         // `this` is a raw pointer and a reference-classified receiver is a shared_ptr → `->`.
         val sep = memberSep(receiverExpr, receiver)

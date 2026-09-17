@@ -42,4 +42,14 @@ class CppSizeIsAnIntTest {
                 (mapOf(1 to "a").size - listOf(1, 2, 3).size),
         )
     }
+
+    @Test
+    fun `a length read on a literal answers the literal's length`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String = "" + "abc".length + "," + "".length + "," + "abc".isEmpty() + "," + "".isEmpty()
+            """,
+            "" + "abc".length + "," + "".length + "," + "abc".isEmpty() + "," + "".isEmpty(),
+        )
+    }
 }
