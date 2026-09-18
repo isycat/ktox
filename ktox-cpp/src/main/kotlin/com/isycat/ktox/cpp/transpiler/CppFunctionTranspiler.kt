@@ -99,6 +99,16 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val noReturnAttr = if (isNoReturn) "[[noreturn]] " else ""
         val funcSig = if (modifiers.isNotEmpty()) "$noReturnAttr$modifiers $returnType $resolvedName($params)" else "$noReturnAttr$returnType $resolvedName($params)"
 
+        // A rule core wrote into this file ([KtoxLoweringPass.SYNTHESIZED_DECLARATION]) is in EVERY file that needs
+        // it, and a C++ header is included rather than loaded once: two such headers in one translation unit are two
+        // definitions of the same function, which is an error. A guard makes the second one a no-op. lua and JS load
+        // a module once and need none.
+        val guard = element.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true
+        if (guard) {
+            writer.line("#ifndef KTOX_RULE_${resolvedName.uppercase()}")
+            writer.line("#define KTOX_RULE_${resolvedName.uppercase()}")
+        }
+
         when (val body = element.bodyExpression) {
             is KtBlockExpression -> {
                 writer.beginBlock(funcSig)
@@ -120,6 +130,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
                 writer.endBlock()
             }
         }
+        if (guard) writer.line("#endif")
         writer.line()
     }
 }
