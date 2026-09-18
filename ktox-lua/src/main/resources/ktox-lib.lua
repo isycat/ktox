@@ -1480,34 +1480,6 @@ function ktox_toByte(n)
     return r
 end
 
--- compareToNum: the explicit `a.compareTo(b)` METHOD spelling on a number. Only the OPERATOR forms
--- were ever lowered, so `{ a, b -> a.compareTo(b) }` — how a Comparator is written — emitted a
--- verbatim `a:compareTo(b)` and died on `attempt to index ? (a number value)`. Only the SIGN of
--- Kotlin's answer is contractual.
-function ktox_compareToNum(a, b)
-    if a < b then return -1 end
-    if a > b then return 1 end
-    -- Neither answered: the numbers are equal, or one is a NaN, which every comparison answers false for.
-    -- Kotlin's compareTo is a TOTAL order, where a NaN is greater than every number and equal to itself,
-    -- and -0.0 is less than 0.0 -- so `a < b` alone would answer 0 (equal) for all of those.
-    local aNan = a ~= a
-    local bNan = b ~= b
-    if aNan or bNan then
-        if aNan and bNan then return 0 end
-        if aNan then return 1 end
-        return -1
-    end
-    if a == 0 and b == 0 then
-        local aNeg = 1 / a < 0
-        local bNeg = 1 / b < 0
-        if aNeg ~= bNeg then
-            if aNeg then return -1 end
-            return 1
-        end
-    end
-    return 0
-end
-
 -- plus: concatenates two sequences, appends a scalar to a list, or merges maps.
 -- • list + list   → concatenated list
 -- • list + scalar → list with scalar appended

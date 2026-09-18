@@ -4888,12 +4888,6 @@ class JsExpressionTranspiler(
             else -> super.numericTypeConstant(constant, element)
         }
 
-    override fun numericCompareTo(
-        receiver: String,
-        other: String,
-        element: org.jetbrains.kotlin.psi.KtExpression,
-    ): String = "ktox_compareToNum($receiver, $other)"
-
     override fun transpileEnumEntryReference(
         enumClassNativeName: String?,
         entryNativeName: String,

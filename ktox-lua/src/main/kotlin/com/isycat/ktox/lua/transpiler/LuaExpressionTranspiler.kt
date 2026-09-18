@@ -3240,12 +3240,6 @@ class LuaExpressionTranspiler(
             else -> super.numericTypeConstant(constant, element)
         }
 
-    override fun numericCompareTo(
-        receiver: String,
-        other: String,
-        element: KtExpression,
-    ): String = "ktox_compareToNum($receiver, $other)"
-
     override fun nativeCallValue(
         rendered: String,
         element: KtExpression,

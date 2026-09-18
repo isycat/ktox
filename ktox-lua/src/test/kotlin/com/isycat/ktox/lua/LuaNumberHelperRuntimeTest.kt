@@ -303,9 +303,6 @@ class LuaNumberHelperRuntimeTest {
                 Triple("toByte in range", "ktox_toByte(100)", 100.toByte()),
                 Triple("toByte wraps", "ktox_toByte(200)", 200.toByte()),
                 Triple("toByte negative", "ktox_toByte(-200)", (-200).toByte()),
-                Triple("compareTo less", "ktox_compareToNum(1, 3)", 1.compareTo(3).sign),
-                Triple("compareTo more", "ktox_compareToNum(3, 1)", 3.compareTo(1).sign),
-                Triple("compareTo equal", "ktox_compareToNum(3, 3)", 3.compareTo(3).sign),
             ),
         )
     }

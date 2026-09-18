@@ -2550,26 +2550,5 @@ auto toList(const C& elements) {
     return List<T>(elements.begin(), elements.end());
 }
 
-// Kotlin's compareTo on numbers: negative, zero or positive, and -1/0/1 as the JVM's own answers. The
-// method spelling used to reach a string comparer (`compareTo` is a String member too), which an
-// arithmetic type has not got, so the C++ compile failed on it.
-template<typename A, typename B>
-int32_t compareToNum(A a, B b) {
-    if (a < b) return -1;
-    if (a > b) return 1;
-    // Neither answered: the numbers are equal, or one is a NaN, which every comparison answers false for.
-    // Kotlin's compareTo is a TOTAL order, where a NaN is greater than every number and equal to itself,
-    // and -0.0 is less than 0.0 - so `a < b` alone would answer 0 (equal) for all of those.
-    using Common = std::common_type_t<A, B>;
-    if constexpr (std::is_floating_point_v<Common>) {
-        const Common x = static_cast<Common>(a);
-        const Common y = static_cast<Common>(b);
-        const bool xNan = std::isnan(x);
-        const bool yNan = std::isnan(y);
-        if (xNan || yNan) return (xNan && yNan) ? 0 : (xNan ? 1 : -1);
-        if (x == 0 && y == 0 && std::signbit(x) != std::signbit(y)) return std::signbit(x) ? -1 : 1;
-    }
-    return 0;
-}
 
 } // namespace ktox

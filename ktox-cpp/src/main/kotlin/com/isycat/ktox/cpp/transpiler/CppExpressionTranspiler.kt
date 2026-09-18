@@ -1352,12 +1352,6 @@ class CppExpressionTranspiler(
             mapOf("Int" to "int32_t", "Short" to "int16_t", "Byte" to "int8_t", "Long" to "int64_t", "Float" to "float", "Double" to "double")
     }
 
-    override fun numericCompareTo(
-        receiver: String,
-        other: String,
-        element: org.jetbrains.kotlin.psi.KtExpression,
-    ): String = "ktox::compareToNum($receiver, $other)"
-
     override fun samConversion(
         function: String,
         conversion: com.isycat.ktox.core.SamConversion,

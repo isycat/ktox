@@ -508,26 +508,6 @@ function ktox_split(s, delimiters, ignoreCase, limit) {
     }
 }
 
-// Kotlin's compareTo on numbers: negative, zero or positive, and -1/0/1 as the JVM's own answers. A
-// numeric receiver used to take the STRING comparer (`compareTo` is a String member too), which
-// compared digits by character code and answered NaN for every pair of numbers, silently.
-function ktox_compareToNum(a, b) {
-    if (a < b) return -1;
-    if (a > b) return 1;
-    // Neither answered: the numbers are equal, or one is a NaN, which every comparison answers false for.
-    // Kotlin's compareTo is a TOTAL order, where a NaN is greater than every number and equal to itself,
-    // and -0.0 is less than 0.0 - so `a < b` alone would answer 0 (equal) for all of those.
-    if (a !== a || b !== b) {
-        if (a !== a && b !== b) return 0;
-        return a !== a ? 1 : -1;
-    }
-    if (a === 0 && b === 0) {
-        var aNegative = 1 / a < 0;
-        var bNegative = 1 / b < 0;
-        if (aNegative !== bNegative) return aNegative ? -1 : 1;
-    }
-    return 0;
-}
 
 // Kotlin's toString for the values this runtime represents with JS's own: a list or an array is a JS
 // array, a set a JS Set and a map a JS Map, and JS prints those as "1,2", "[object Set]" and
@@ -647,7 +627,6 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_entryBy = ktox_entryBy;
     globalThis.ktox_dedupeBy = ktox_dedupeBy;
     globalThis.ktox_entriesDedupeBy = ktox_entriesDedupeBy;
-    globalThis.ktox_compareToNum = ktox_compareToNum;
     globalThis.ktox_tostring_double = ktox_tostring_double;
     globalThis.ktox_toString = ktox_toString;
     globalThis.ktox_tupleToString = ktox_tupleToString;

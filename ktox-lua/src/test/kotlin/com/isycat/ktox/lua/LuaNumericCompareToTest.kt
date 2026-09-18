@@ -13,7 +13,9 @@ import kotlin.test.assertEquals
  * The languages route a standard-library call by NAME, and Kotlin registers `compareTo` as a String member, so a
  * numeric receiver took the STRING comparer: lua raised on the first call, JS silently answered NaN, and C++ called a
  * method an `int32_t` has not got. Core stamps which receiver is a number and the languages render the numeric
- * comparison (the twins are JsNumericCompareToTest and CppNumericCompareToTest).
+ * comparison. Core writes the rule ONCE as Kotlin (KtoxSharedRules.COMPARE_NUMBERS) and synthesizes it into
+ * the file, so every target renders the same comparison and no runtime library holds a copy of it (the twins
+ * are JsNumericCompareToTest and CppNumericCompareToTest).
  *
  * Every expected value is what the same Kotlin answers in this JVM — Kotlin's number comparison is a TOTAL order, so
  * the answers are exactly -1, 0 and 1, a NaN is greater than every number and equal to itself, and -0.0 is less
@@ -90,7 +92,7 @@ class LuaNumericCompareToTest {
     /**
      * Why the case above compares no NEGATIVE zero, while the JS and C++ twins do: this suite's VM cannot hold one.
      * LuaJ hands every double whose value is a whole number back as an integer, and -0.0 equals 0, so the sign is
-     * gone before any emitted code sees it. The game's LuaJIT keeps it, and `ktox_compareToNum` answers it there; this
+     * gone before any emitted code sees it. The game's LuaJIT keeps it, and the rule core writes answers it there; this
      * test states the limit so its absence reads as the harness's, not as a shape ktox does not handle.
      */
     @Test
