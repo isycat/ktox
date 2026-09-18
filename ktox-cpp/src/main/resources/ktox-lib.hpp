@@ -292,6 +292,17 @@ std::string toString(const T& value) {
     return oss.str();
 }
 
+// A Kotlin Byte is a NUMBER, and C++ spells an 8-bit integer as a character type, so the stream form printed the
+// CHARACTER with that code: `"" + Byte.MAX_VALUE` answered DEL where Kotlin answers 127, silently. Both signed and
+// unsigned 8-bit values widen to an int before they are written.
+inline std::string toString(int8_t value) {
+    return std::to_string(static_cast<int32_t>(value));
+}
+
+inline std::string toString(uint8_t value) {
+    return std::to_string(static_cast<uint32_t>(value));
+}
+
 // Kotlin stringification where the generic ostream form answers wrong: a Boolean is the word
 // ("true"/"false", not 1/0), and a nullable prints its value or "null" — std::optional has no
 // operator<< at all, so without these a stringified nullable was a COMPILE error.
