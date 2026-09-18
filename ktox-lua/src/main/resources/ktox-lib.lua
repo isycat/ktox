@@ -4775,6 +4775,70 @@ function ktox_tupletostring(v, arity)
     return "(" .. table.concat(parts, ", ") .. ")"
 end
 
+-- Kotlin's Double.toString, which lua's tostring is not: lua writes a whole-valued double without a fraction ("1"
+-- for 1.0, "2" for 10.0 / 5) where Kotlin writes "1.0" and "2.0". Only the static type says a value is a Double, so
+-- the emitter calls this where it knows.
+--
+-- Kotlin's shape (Java's): a NaN is "NaN" and the infinities are "Infinity"/"-Infinity"; zero keeps its sign as
+-- "0.0"/"-0.0"; a magnitude in [1e-3, 1e7) is written plainly with at least one digit after the point; anything else
+-- is written as d.dddEn, the mantissa in [1, 10) with at least one fraction digit. The digits are the SHORTEST that
+-- read back as the same number, which is what Kotlin prints.
+--
+-- The digits come from a round-trip loop rather than one format string, because the VMs do not agree on what a format
+-- string means: LuaJIT's `%.1g` of 0.1 is "0.1" where LuaJ's is Java's own shortest form, and their exponent spelling
+-- differs ("1e+20" against "1.0E20"). Both parse a decimal string the same way, so the loop converges to the same
+-- digits on both, and this reads either spelling back.
+function ktox_tostring_double(v)
+    if v ~= v then return "NaN" end
+    if v == math.huge then return "Infinity" end
+    if v == -math.huge then return "-Infinity" end
+    local sign = ""
+    if v < 0 or (v == 0 and 1 / v < 0) then
+        sign = "-"
+        v = -v
+    end
+    if v == 0 then return sign .. "0.0" end
+    local text
+    for precision = 1, 17 do
+        text = string.format("%." .. precision .. "g", v)
+        if tonumber(text) == v then break end
+    end
+    local mantissa, writtenExponent = text:match("^([%d%.]+)[eE]([-+]?%d+)$")
+    local exponent = 0
+    if mantissa == nil then
+        mantissa = text
+    else
+        exponent = tonumber(writtenExponent)
+    end
+    local whole, fraction = mantissa:match("^(%d*)%.?(%d*)$")
+    whole = whole or ""
+    fraction = fraction or ""
+    local digits = whole .. fraction
+    local leadingZeros = digits:match("^(0*)")
+    digits = digits:sub(#leadingZeros + 1)
+    -- The decimal exponent of the first significant digit.
+    exponent = exponent + #whole - #leadingZeros - 1
+    digits = digits:gsub("0+$", "")
+    if digits == "" then
+        digits = "0"
+        exponent = 0
+    end
+    if exponent >= -3 and exponent < 7 then
+        if exponent >= 0 then
+            local head = digits:sub(1, exponent + 1)
+            if #head < exponent + 1 then head = head .. string.rep("0", exponent + 1 - #head) end
+            local tail = digits:sub(exponent + 2)
+            if tail == "" then tail = "0" end
+            return sign .. head .. "." .. tail
+        end
+        return sign .. "0." .. string.rep("0", -exponent - 1) .. digits
+    end
+    local head = digits:sub(1, 1)
+    local tail = digits:sub(2)
+    if tail == "" then tail = "0" end
+    return sign .. head .. "." .. tail .. "E" .. tostring(exponent)
+end
+
 function ktox_tostring(v)
     if v == nil then return "null" end
     -- A collection prints its CONTENTS in Kotlin — "[1, 2]" for a list or set, "{a=1}" for a map.

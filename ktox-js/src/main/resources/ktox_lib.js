@@ -533,6 +533,44 @@ function ktox_compareToNum(a, b) {
 // array, a set a JS Set and a map a JS Map, and JS prints those as "1,2", "[object Set]" and
 // "[object Map]" where Kotlin prints "[1, 2]", "[1, 2]" and "{a=1}". Elements print the same way; null
 // and undefined print "null"; anything else prints as JS prints it (a class's own toString included).
+// Kotlin's Double.toString, which JS's own is not: JS writes a whole-valued number without a fraction ("1" for
+// 1.0) where Kotlin writes "1.0", and switches to exponent form at a different size (1e21 against 1e7). Only the
+// static type says a value is a Double, so the emitter calls this where it knows.
+//
+// Kotlin's shape (Java's): a NaN is "NaN" and the infinities are "Infinity"/"-Infinity"; zero keeps its sign as
+// "0.0"/"-0.0"; a magnitude in [1e-3, 1e7) is written plainly with at least one digit after the point; anything else
+// is d.dddEn, the mantissa in [1, 10) with at least one fraction digit. toExponential() with no argument gives the
+// shortest digits that read back as the same number, which is what Kotlin prints.
+function ktox_tostring_double(v) {
+    if (v !== v) return "NaN";
+    if (v === Infinity) return "Infinity";
+    if (v === -Infinity) return "-Infinity";
+    var sign = "";
+    if (v < 0 || (v === 0 && 1 / v < 0)) {
+        sign = "-";
+        v = -v;
+    }
+    if (v === 0) return sign + "0.0";
+    var parts = v.toExponential().split("e");
+    var digits = parts[0].replace(".", "").replace(/0+$/, "");
+    if (digits === "") digits = "0";
+    var exponent = parseInt(parts[1], 10);
+    if (exponent >= -3 && exponent < 7) {
+        if (exponent >= 0) {
+            var head = digits.slice(0, exponent + 1);
+            while (head.length < exponent + 1) head += "0";
+            var tail = digits.slice(exponent + 1);
+            return sign + head + "." + (tail === "" ? "0" : tail);
+        }
+        var zeros = "";
+        for (var i = 0; i < -exponent - 1; i++) zeros += "0";
+        return sign + "0." + zeros + digits;
+    }
+    var lead = digits.slice(0, 1);
+    var rest = digits.slice(1);
+    return sign + lead + "." + (rest === "" ? "0" : rest) + "E" + exponent;
+}
+
 function ktox_toString(v) {
     if (v === null || v === undefined) return "null";
     if (Array.isArray(v)) return "[" + v.map(ktox_toString).join(", ") + "]";
@@ -610,6 +648,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_dedupeBy = ktox_dedupeBy;
     globalThis.ktox_entriesDedupeBy = ktox_entriesDedupeBy;
     globalThis.ktox_compareToNum = ktox_compareToNum;
+    globalThis.ktox_tostring_double = ktox_tostring_double;
     globalThis.ktox_toString = ktox_toString;
     globalThis.ktox_tupleToString = ktox_tupleToString;
 }

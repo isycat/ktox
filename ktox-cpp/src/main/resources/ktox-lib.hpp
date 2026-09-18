@@ -16,6 +16,8 @@
 #include <tuple>
 #include <initializer_list>
 #include <cmath>
+#include <cstdlib>
+#include <cstdio>
 #include <iostream>
 #include <memory>
 #include <concepts>
@@ -290,6 +292,65 @@ std::string toString(const T& value) {
     std::ostringstream oss;
     oss << value;
     return oss.str();
+}
+
+// Kotlin's Double.toString, which the stream form is not: C++ writes a whole-valued double without a fraction ("1"
+// for 1.0) where Kotlin writes "1.0", and switches to exponent form at a different size. C++ keeps the static type,
+// so the overloads below pick this for every Double and Float the emitted code converts.
+//
+// Kotlin's shape (Java's): a NaN is "NaN" and the infinities are "Infinity"/"-Infinity"; zero keeps its sign as
+// "0.0"/"-0.0"; a magnitude in [1e-3, 1e7) is written plainly with at least one digit after the point; anything else
+// is d.dddEn, the mantissa in [1, 10) with at least one fraction digit. The digits are the SHORTEST that read back as
+// the same number - asked for one more digit until it round-trips, in the value's OWN precision, which is what makes
+// a Float print "0.1" where the same bits as a double print "0.10000000149011612".
+template <typename T>
+std::string toStringFloating(T value) {
+    if (std::isnan(value)) return "NaN";
+    if (std::isinf(value)) return value > 0 ? "Infinity" : "-Infinity";
+    std::string sign;
+    if (value < 0 || (value == 0 && std::signbit(value))) {
+        sign = "-";
+        value = -value;
+    }
+    if (value == 0) return sign + "0.0";
+    std::string written;
+    char buffer[64];
+    for (int precision = 0; precision <= 17; ++precision) {
+        std::snprintf(buffer, sizeof(buffer), "%.*e", precision, static_cast<double>(value));
+        written = buffer;
+        if constexpr (std::is_same_v<T, float>) {
+            if (std::strtof(written.c_str(), nullptr) == value) break;
+        } else {
+            if (std::strtod(written.c_str(), nullptr) == value) break;
+        }
+    }
+    const auto marker = written.find('e');
+    std::string digits = written.substr(0, marker);
+    const int exponent = std::stoi(written.substr(marker + 1));
+    digits.erase(std::remove(digits.begin(), digits.end(), '.'), digits.end());
+    while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
+    if (exponent >= -3 && exponent < 7) {
+        if (exponent >= 0) {
+            std::string head = digits.substr(0, static_cast<size_t>(exponent) + 1);
+            while (head.size() < static_cast<size_t>(exponent) + 1) head += '0';
+            const std::string tail =
+                digits.size() > static_cast<size_t>(exponent) + 1 ? digits.substr(static_cast<size_t>(exponent) + 1) : "";
+            return sign + head + "." + (tail.empty() ? "0" : tail);
+        }
+        return sign + "0." + std::string(static_cast<size_t>(-exponent - 1), '0') + digits;
+    }
+    const std::string lead = digits.substr(0, 1);
+    const std::string rest = digits.size() > 1 ? digits.substr(1) : "";
+    return sign + lead + "." + (rest.empty() ? "0" : rest) + "E" + std::to_string(exponent);
+}
+
+// Every conversion of a Double or a Float goes through it: a template, a `+` with a string, an explicit toString.
+inline std::string toString(double value) {
+    return toStringFloating(value);
+}
+
+inline std::string toString(float value) {
+    return toStringFloating(value);
 }
 
 // A Kotlin Byte is a NUMBER, and C++ spells an 8-bit integer as a character type, so the stream form printed the

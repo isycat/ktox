@@ -1356,7 +1356,14 @@ class JsExpressionTranspiler(
     internal fun stringPart(
         expression: KtExpression,
         rendered: String,
-    ): String = printedCollection(expression, rendered) ?: rendered
+    ): String {
+        // A FLOATING value prints as Kotlin prints one (core said which those are): JS writes a whole-valued number
+        // without its fraction, so `"" + 1.0` read "1" where Kotlin reads "1.0".
+        if (expression.getUserData(KtoxLoweringPass.FLOATING_STRING_FORM) != null) {
+            return "ktox_tostring_double($rendered)"
+        }
+        return printedCollection(expression, rendered) ?: rendered
+    }
 
     /**
      * [rendered] printed as Kotlin prints [expression] when that is a list, a set, a map or an array (the runtime's
@@ -4697,9 +4704,11 @@ class JsExpressionTranspiler(
 
             "toString" -> {
                 // The call's value is a string on its own, so a number or a Boolean is converted here: left bare,
-                // `a.toString() + b.toString()` would add two Ints.
+                // `a.toString() + b.toString()` would add two Ints. A FLOATING value goes through stringPart, which
+                // writes it as Kotlin writes one.
                 val receiverExpr = (call.parent as? KtQualifiedExpression)?.receiverExpression
-                receiverExpr?.let { printedCollection(it, receiver) } ?: "String($receiver)"
+                receiverExpr?.let { stringPart(it, receiver).takeIf { converted -> converted != receiver } }
+                    ?: "String($receiver)"
             }
 
             "toLong" -> {

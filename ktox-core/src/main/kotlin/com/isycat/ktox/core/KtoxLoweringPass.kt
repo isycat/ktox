@@ -242,6 +242,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.whenValueType")
 
         /**
+         * A value whose string form is a FLOATING one's — `"" + 1.0`, `x.toString()` on a Double, a template holding
+         * one. Kotlin writes a whole-valued Double as "1.0" and lua and JS write "1", so a target that writes numbers
+         * its own way needs to know which values are floating; only the static type says so.
+         */
+        val FLOATING_STRING_FORM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatingStringForm")
+
+        /**
          * A read of a numeric type's CONSTANT — `Int.MAX_VALUE`, `Double.NaN`, `Float.SIZE_BITS`. The constant is a
          * member of a type no target has, so the read emitted verbatim and named nothing: an index into a nil global
          * in lua, an undefined name in JS, an unknown type in C++. Core says WHICH value it is
@@ -975,6 +983,8 @@ class KtoxLoweringPass(
         stampNumericCompareTo(file)
         // Alongside it, and for the same reason: what `Int.MAX_VALUE` and `Double.NaN` ARE is core's to say.
         stampNumericTypeConstants(file)
+        // And which values print as FLOATING ones, which only the static type says.
+        stampFloatingStringForms(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
         // writes is a `throw`.
         lowerThrowingStandardCalls(file)
@@ -1422,6 +1432,49 @@ class KtoxLoweringPass(
         for (expression in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenExpression>()) {
             if (!expression.isValid) continue
             KtoxAnalysis.expressionTypeText(expression)?.let { expression.putUserData(WHEN_VALUE_TYPE, it) }
+        }
+    }
+
+    /**
+     * Stamps every value whose string form is a FLOATING one's ([FLOATING_STRING_FORM]).
+     *
+     * Kotlin writes a Double by Java's rule: a whole-valued one keeps its fraction ("1.0", "2.0"), and a magnitude
+     * outside [1e-3, 1e7) goes to exponent form. lua and JS write a number their own way, and both write 1.0 as "1",
+     * so `"" + 1.0`, `"${'$'}{x}"` and `x.toString()` all answered a value Kotlin does not print. Only the static type
+     * says a value is floating, so core says it here and each language writes the form with its own helper.
+     *
+     * The sites are the ones a string form comes from: a string template's holes, the operands of a `+` whose left
+     * side is a String, and a `toString()` on a floating receiver.
+     */
+    private fun stampFloatingStringForms(file: KtFile) {
+        fun stamp(expression: KtExpression?) {
+            val target = expression ?: return
+            val fqn = KtoxAnalysis.typeFqnOf(target)?.removeSuffix("?") ?: return
+            if (fqn != "kotlin.Double" && fqn != "kotlin.Float") return
+            val simple = fqn.substringAfterLast('.')
+            target.putUserData(FLOATING_STRING_FORM, simple)
+            // A target reads the value through the parentheses it is written in (`"" + (a / b)`), so the stamp goes
+            // on what it will look at as well as on what the source wrote.
+            org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(target).putUserData(FLOATING_STRING_FORM, simple)
+        }
+        for (entry in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtStringTemplateEntryWithExpression>()) {
+            if (entry.isValid) stamp(entry.expression)
+        }
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid) continue
+            if (binary.operationReference.getReferencedNameElementType() != org.jetbrains.kotlin.lexer.KtTokens.PLUS) continue
+            val left = binary.left ?: continue
+            // A `+` chain builds its string from the left, so the left operand is a String by the second term on.
+            if (KtoxAnalysis.typeFqnOf(left)?.removeSuffix("?") != "kotlin.String") continue
+            stamp(binary.right)
+        }
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            if (call.valueArguments.isNotEmpty()) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "toString") continue
+            stamp(qualified.receiverExpression)
         }
     }
 

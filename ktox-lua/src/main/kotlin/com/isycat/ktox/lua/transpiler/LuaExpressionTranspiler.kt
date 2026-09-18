@@ -229,6 +229,11 @@ class LuaExpressionTranspiler(
         rendered: String,
     ): String {
         val e = (expr as? KtParenthesizedExpression)?.expression ?: expr ?: return luaConcatOperand(rendered)
+        // A FLOATING value prints as Kotlin prints one (core said which those are): lua's own `..` writes a
+        // whole-valued double without its fraction, so `"" + 1.0` read "1" where Kotlin reads "1.0".
+        if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.FLOATING_STRING_FORM) != null) {
+            return "ktox_tostring_double($rendered)"
+        }
         val fqn = KtoxAnalysis.typeFqnOf(e) ?: return luaConcatOperand(rendered)
         return if (fqn in concatSafeTypes) luaConcatOperand(rendered) else stringOf(e, rendered)
     }
@@ -239,6 +244,16 @@ class LuaExpressionTranspiler(
      * `ktox_tostring`.
      */
     fun stringOf(
+        expr: KtExpression?,
+        rendered: String,
+    ): String {
+        if (expr?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.FLOATING_STRING_FORM) != null) {
+            return "ktox_tostring_double($rendered)"
+        }
+        return stringOfTyped(expr, rendered)
+    }
+
+    private fun stringOfTyped(
         expr: KtExpression?,
         rendered: String,
     ): String =
