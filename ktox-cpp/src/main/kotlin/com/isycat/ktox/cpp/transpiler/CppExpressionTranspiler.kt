@@ -2243,7 +2243,17 @@ class CppExpressionTranspiler(
             }
 
             "toInt" -> {
-                "std::stoi($receiver)"
+                // Not std::stoi: it reads a numeric PREFIX, where Kotlin reads the whole string or throws.
+                "ktox::toInt($receiver)"
+            }
+
+            // The OrNull forms answer null where those throw, which is the whole of the difference.
+            "toIntOrNull" -> {
+                "ktox::toIntOrNull($receiver)"
+            }
+
+            "toLongOrNull" -> {
+                "ktox::toLongOrNull($receiver)"
             }
 
             "toDouble" -> {
@@ -2255,7 +2265,8 @@ class CppExpressionTranspiler(
             }
 
             "toLong" -> {
-                "std::stol($receiver)"
+                // Not std::stol: it is 32-bit on Windows, and reads a prefix as std::stoi does.
+                "ktox::toLong($receiver)"
             }
 
             "toString" -> {

@@ -223,7 +223,7 @@ class TranspilerStringMethodsTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `toInt maps to std-stoi`() {
+    fun `toInt maps to the runtime's whole-string parse`() {
         val cpp = transpileSource(
             """
             fun parse(s: String): Int {
@@ -235,7 +235,7 @@ class TranspilerStringMethodsTest {
             cpp,
             """
             int32_t parse(std::string s) {
-                return std::stoi(s);
+                return ktox::toInt(s);
             }
             """.trimIndent(),
         )

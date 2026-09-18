@@ -353,6 +353,56 @@ inline std::string toString(float value) {
     return toStringFloating(value);
 }
 
+// Kotlin's String.toInt / toLong and their OrNull forms. C++'s std::stoi reads a numeric PREFIX and stops, so
+// "12abc" answered 12 and " 7" answered 7 where Kotlin throws NumberFormatException for both - silently. std::stol
+// is also 32-bit on Windows, which loses a Long past 2^31. These read the WHOLE string, in 64 bits, and refuse
+// everything Kotlin refuses: empty, blank, a stray sign, leading or trailing anything.
+inline bool parseWholeNumber(const std::string& text, int64_t& answer) {
+    if (text.empty()) return false;
+    size_t index = 0;
+    const bool negative = text[0] == '-';
+    if (text[0] == '+' || text[0] == '-') index = 1;
+    if (index == text.size()) return false;
+    uint64_t magnitude = 0;
+    // The limit is the magnitude each sign allows: 2^63 - 1 for a positive, 2^63 for a negative.
+    const uint64_t limit = negative ? static_cast<uint64_t>(INT64_MAX) + 1 : static_cast<uint64_t>(INT64_MAX);
+    for (; index < text.size(); ++index) {
+        const char digit = text[index];
+        if (digit < '0' || digit > '9') return false;
+        const uint64_t next = magnitude * 10 + static_cast<uint64_t>(digit - '0');
+        if (magnitude > (limit - static_cast<uint64_t>(digit - '0')) / 10) return false;
+        magnitude = next;
+    }
+    answer = negative ? -static_cast<int64_t>(magnitude) : static_cast<int64_t>(magnitude);
+    return true;
+}
+
+inline int32_t toInt(const std::string& text) {
+    int64_t answer = 0;
+    if (!parseWholeNumber(text, answer) || answer < INT32_MIN || answer > INT32_MAX) {
+        throw NumberFormatException("For input string: \"" + text + "\"");
+    }
+    return static_cast<int32_t>(answer);
+}
+
+inline int64_t toLong(const std::string& text) {
+    int64_t answer = 0;
+    if (!parseWholeNumber(text, answer)) throw NumberFormatException("For input string: \"" + text + "\"");
+    return answer;
+}
+
+inline std::optional<int32_t> toIntOrNull(const std::string& text) {
+    int64_t answer = 0;
+    if (!parseWholeNumber(text, answer) || answer < INT32_MIN || answer > INT32_MAX) return std::nullopt;
+    return static_cast<int32_t>(answer);
+}
+
+inline std::optional<int64_t> toLongOrNull(const std::string& text) {
+    int64_t answer = 0;
+    if (!parseWholeNumber(text, answer)) return std::nullopt;
+    return answer;
+}
+
 // A Kotlin Byte is a NUMBER, and C++ spells an 8-bit integer as a character type, so the stream form printed the
 // CHARACTER with that code: `"" + Byte.MAX_VALUE` answered DEL where Kotlin answers 127, silently. Both signed and
 // unsigned 8-bit values widen to an int before they are written.
