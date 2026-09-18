@@ -1770,6 +1770,13 @@ class CppExpressionTranspiler(
                 "$receiver"
             }
 
+            // Kotlin's comparator family: `sortedWith` answers a new list, `sortWith` orders this one, and
+            // max/min take the element the comparator puts last or first.
+            "sortWith", "maxWith", "minWith", "maxWithOrNull", "minWithOrNull" -> {
+                val lambda = lambdaStr("auto& a, auto& b", implicitReturn = true)
+                "ktox::$funcName($receiver, $lambda)"
+            }
+
             "sortedWith" -> {
                 val lambda = lambdaStr("auto& a, auto& b", implicitReturn = true)
                 "ktox::sortedWith($receiver, $lambda)"

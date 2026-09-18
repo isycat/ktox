@@ -1365,6 +1365,40 @@ ListResult<C> sortedWith(const C& container, F comparator) {
     return result;
 }
 
+// sortWith: Kotlin sorts the list ITSELF, where sortedWith answers a new one. Stable, as Kotlin's is.
+template<typename C, typename F>
+void sortWith(C& container, F comparator) {
+    std::stable_sort(container.begin(), container.end(), asLess(comparator));
+}
+
+// maxWith / minWith: the element the comparator puts last or first, keeping the FIRST of equals, as Kotlin does.
+// Both throw on an empty container, which is what Kotlin's non-null forms do; the OrNull forms answer null.
+template<typename C, typename F>
+auto maxWith(const C& container, F comparator) {
+    if (container.begin() == container.end()) throw NoSuchElementException("List is empty.");
+    return *std::max_element(container.begin(), container.end(), asLess(comparator));
+}
+
+template<typename C, typename F>
+auto minWith(const C& container, F comparator) {
+    if (container.begin() == container.end()) throw NoSuchElementException("List is empty.");
+    return *std::min_element(container.begin(), container.end(), asLess(comparator));
+}
+
+template<typename C, typename F>
+auto maxWithOrNull(const C& container, F comparator) {
+    using T = std::remove_cvref_t<decltype(*container.begin())>;
+    if (container.begin() == container.end()) return std::optional<T>{};
+    return std::optional<T>{*std::max_element(container.begin(), container.end(), asLess(comparator))};
+}
+
+template<typename C, typename F>
+auto minWithOrNull(const C& container, F comparator) {
+    using T = std::remove_cvref_t<decltype(*container.begin())>;
+    if (container.begin() == container.end()) return std::optional<T>{};
+    return std::optional<T>{*std::min_element(container.begin(), container.end(), asLess(comparator))};
+}
+
 template<typename C>
 ListResult<C> reversed(const C& container) {
     ListResult<C> result(container.begin(), container.end());
