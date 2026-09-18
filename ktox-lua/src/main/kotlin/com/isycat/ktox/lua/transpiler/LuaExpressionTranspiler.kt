@@ -3209,6 +3209,22 @@ class LuaExpressionTranspiler(
      * metamethod rendered as its operator).
      */
     /** Kotlin's numeric comparison: ktox-lib's own, which answers -1, 0 or 1 as the JVM's does. */
+    /**
+     * A numeric type's constant, written as lua holds numbers: doubles, so a NaN and the infinities come from
+     * ktox_math, which builds them arithmetically (Lua 5.1 has no literal for either). A Char is a STRING here, so the
+     * code points a Char's bounds name have no character to stand for them.
+     */
+    override fun numericTypeConstant(
+        constant: com.isycat.ktox.core.NumericTypeConstant,
+        element: org.jetbrains.kotlin.psi.KtExpression,
+    ): String =
+        when (constant.value) {
+            com.isycat.ktox.core.KotlinMetadata.NAN_SENTINEL -> "ktox_math.NaN"
+            com.isycat.ktox.core.KotlinMetadata.INF_SENTINEL -> "ktox_math.INF"
+            com.isycat.ktox.core.KotlinMetadata.NEGINF_SENTINEL -> "-ktox_math.INF"
+            else -> super.numericTypeConstant(constant, element)
+        }
+
     override fun numericCompareTo(
         receiver: String,
         other: String,

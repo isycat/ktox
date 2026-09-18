@@ -1315,6 +1315,43 @@ class CppExpressionTranspiler(
      * default members has no adapter; nor has a generic one, whose type arguments the factory cannot take.
      */
     /** Kotlin's numeric comparison, through the runtime's own helper. */
+    /**
+     * A numeric type's constant, written as C++ names it. Every bound comes from std::numeric_limits rather than a
+     * literal: `-2147483648` is not an int32_t literal in C++ (it is a negated 2147483648, which does not fit one),
+     * and the same holds for every other MIN. A NaN and the infinities have no literal at all.
+     */
+    override fun numericTypeConstant(
+        constant: com.isycat.ktox.core.NumericTypeConstant,
+        element: org.jetbrains.kotlin.psi.KtExpression,
+    ): String {
+        val cppType = CPP_NUMERIC_TYPES[constant.typeName]
+        return when {
+            cppType == null -> super.numericTypeConstant(constant, element)
+            constant.value == com.isycat.ktox.core.KotlinMetadata.NAN_SENTINEL ->
+                "std::numeric_limits<$cppType>::quiet_NaN()"
+            constant.value == com.isycat.ktox.core.KotlinMetadata.INF_SENTINEL ->
+                "std::numeric_limits<$cppType>::infinity()"
+            constant.value == com.isycat.ktox.core.KotlinMetadata.NEGINF_SENTINEL ->
+                "-std::numeric_limits<$cppType>::infinity()"
+            // Kotlin's MIN_VALUE for a floating type is the smallest POSITIVE value, which C++ calls min(); for an
+            // integer type it is the lowest, which C++ calls lowest(). max() is the largest of both.
+            constant.constantName == "MAX_VALUE" -> "std::numeric_limits<$cppType>::max()"
+            constant.constantName == "MIN_VALUE" ->
+                if (cppType == "float" || cppType == "double") {
+                    "std::numeric_limits<$cppType>::min()"
+                } else {
+                    "std::numeric_limits<$cppType>::lowest()"
+                }
+            else -> super.numericTypeConstant(constant, element)
+        }
+    }
+
+    private companion object {
+        /** The C++ type each Kotlin numeric type is, for the limits its constants come from. */
+        val CPP_NUMERIC_TYPES: Map<String, String> =
+            mapOf("Int" to "int32_t", "Short" to "int16_t", "Byte" to "int8_t", "Long" to "int64_t", "Float" to "float", "Double" to "double")
+    }
+
     override fun numericCompareTo(
         receiver: String,
         other: String,

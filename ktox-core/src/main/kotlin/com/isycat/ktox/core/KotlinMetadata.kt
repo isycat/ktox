@@ -1132,6 +1132,24 @@ object KotlinMetadata {
         )
 
     /**
+     * The sentinel values of [NUMERIC_TYPE_CONSTANTS] that no literal writes: a language renders each one itself
+     * ([KtExpressionTranspiler.numericTypeConstant]).
+     */
+    const val NAN_SENTINEL: String = "@NAN"
+
+    /** Positive infinity, as a sentinel — see [NAN_SENTINEL]. */
+    const val INF_SENTINEL: String = "@INF"
+
+    /** Negative infinity, as a sentinel — see [NAN_SENTINEL]. */
+    const val NEGINF_SENTINEL: String = "@NEGINF"
+
+    /** A Char's lowest and highest values, as sentinels — see [NAN_SENTINEL]. */
+    const val CHAR_MIN_SENTINEL: String = "@CHAR_MIN"
+
+    /** See [CHAR_MIN_SENTINEL]. */
+    const val CHAR_MAX_SENTINEL: String = "@CHAR_MAX"
+
+    /**
      * Kotlin's numeric types, by FQN — the receivers whose members are a NUMBER's, not a string's.
      *
      * A name registry cannot answer which member a call is when two types declare the same name: `compareTo` is

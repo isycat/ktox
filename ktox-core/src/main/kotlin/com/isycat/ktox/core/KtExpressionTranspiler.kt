@@ -1467,6 +1467,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         superMemberOf(e)?.let { return transpileSuperMember(e, it, context) }
+        e.getUserData(KtoxLoweringPass.NUMERIC_CONSTANT)?.let { return numericTypeConstant(it, e) }
         transpileResolvedMemberRead(e, context)?.let { return it }
         transpileNumericCompareTo(e, context)?.let { return it }
         return transpileDotFallback(e, context)
@@ -1490,6 +1491,26 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val other = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: return null
         return numericCompareTo(asExpression(e.receiverExpression, context), asExpression(other, context), e)
     }
+
+    /**
+     * Hook for a numeric type's CONSTANT ([KtoxLoweringPass.NUMERIC_CONSTANT]): writes the value core resolved.
+     *
+     * The default writes the value as core holds it, which every plain number already is. A value no literal writes -
+     * a NaN, an infinity, a Char's bounds - reaches the language as a sentinel, and a language that has not decided
+     * how to write one says so instead of emitting the sentinel.
+     */
+    open fun numericTypeConstant(
+        constant: NumericTypeConstant,
+        element: KtExpression,
+    ): String =
+        if (!constant.isSentinel) {
+            constant.value
+        } else {
+            throw KtoxUnsupportedException(
+                "ktox: `${constant.typeName}.${constant.constantName}` has no spelling in this target - " +
+                    KtoxUnsupportedException.locationOf(element),
+            )
+        }
 
     /**
      * Hook for `a.compareTo(b)` on numbers: renders Kotlin's comparison of [receiver] with [other] — negative, zero

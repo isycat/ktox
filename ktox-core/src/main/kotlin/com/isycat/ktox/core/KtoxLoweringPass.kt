@@ -242,6 +242,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.whenValueType")
 
         /**
+         * A read of a numeric type's CONSTANT — `Int.MAX_VALUE`, `Double.NaN`, `Float.SIZE_BITS`. The constant is a
+         * member of a type no target has, so the read emitted verbatim and named nothing: an index into a nil global
+         * in lua, an undefined name in JS, an unknown type in C++. Core says WHICH value it is
+         * ([KotlinMetadata.NUMERIC_TYPE_CONSTANTS]); [KtExpressionTranspiler.numericTypeConstant] writes it.
+         */
+        val NUMERIC_CONSTANT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<NumericTypeConstant> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.numericConstant")
+
+        /**
          * A `compareTo` call whose receiver is a NUMBER ([KtExpressionTranspiler.numericCompareTo]). The languages
          * route a standard-library call by name, and `compareTo` is registered as a String member, so a number was
          * compared as a string: silently NaN in JS, an error in lua, a compile failure in C++.
@@ -964,6 +973,8 @@ class KtoxLoweringPass(
         lowerEnumMemberFunctions(file)
         // Before any rewrite moves a call: the receiver's own type is what says a `compareTo` compares numbers.
         stampNumericCompareTo(file)
+        // Alongside it, and for the same reason: what `Int.MAX_VALUE` and `Double.NaN` ARE is core's to say.
+        stampNumericTypeConstants(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
         // writes is a `throw`.
         lowerThrowingStandardCalls(file)
@@ -1411,6 +1422,40 @@ class KtoxLoweringPass(
         for (expression in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenExpression>()) {
             if (!expression.isValid) continue
             KtoxAnalysis.expressionTypeText(expression)?.let { expression.putUserData(WHEN_VALUE_TYPE, it) }
+        }
+    }
+
+    /**
+     * Stamps every read of a numeric type's CONSTANT with the value it answers ([NUMERIC_CONSTANT]).
+     *
+     * `Int.MAX_VALUE` and `Double.NaN` are members of a type the targets do not have, so the read emitted VERBATIM and
+     * named nothing at all: `Int.MAX_VALUE` indexed a nil global in lua, `Double.NaN` was an undefined name in JS, and
+     * C++ did not know the type. Core holds every one of these values and says which one a read answers; each language
+     * writes it, since the spelling is the language's (`Infinity` against `math.huge`, and a bound that no literal of
+     * the target's type can hold).
+     *
+     * A constant a target CANNOT hold — [KotlinMetadata.NUMERIC_UNSUPPORTED_CONSTANTS], Long's bounds, which neither a
+     * JS number nor a lua double keeps — fails the build here rather than emitting a literal that is quietly wrong.
+     */
+    private fun stampNumericTypeConstants(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: continue
+            val member = KtoxAnalysis.resolvedCallableFqn(selector) ?: continue
+            // `kotlin.Int.Companion.MAX_VALUE`, and `kotlin.Int.MAX_VALUE` where the frontend answers without it.
+            val owner = member.substringBeforeLast('.').removeSuffix(".Companion")
+            if (owner.substringBeforeLast('.', "") != "kotlin") continue
+            val typeName = owner.substringAfterLast('.')
+            val constantName = member.substringAfterLast('.')
+            if (constantName in KotlinMetadata.NUMERIC_UNSUPPORTED_CONSTANTS[typeName].orEmpty()) {
+                throw KtoxUnsupportedException(
+                    "ktox: `$typeName.$constantName` has no value in the emitted code - neither a JS number nor a lua " +
+                        "double holds a 64-bit bound, so any literal written for it would be quietly wrong " +
+                        "(${KtoxUnsupportedException.locationOf(qualified)}). Use a bound your values actually reach.",
+                )
+            }
+            val value = KotlinMetadata.NUMERIC_TYPE_CONSTANTS[typeName]?.get(constantName) ?: continue
+            qualified.putUserData(NUMERIC_CONSTANT, NumericTypeConstant(typeName, constantName, value))
         }
     }
 

@@ -4867,6 +4867,18 @@ class JsExpressionTranspiler(
      * (unlike Lua, where the same constant is a bare global). Core has already resolved both names.
      */
     /** Kotlin's numeric comparison, through the runtime's own helper. */
+    /** A numeric type's constant, written as JS holds numbers: doubles, whose NaN and infinities have their own names. */
+    override fun numericTypeConstant(
+        constant: com.isycat.ktox.core.NumericTypeConstant,
+        element: org.jetbrains.kotlin.psi.KtExpression,
+    ): String =
+        when (constant.value) {
+            com.isycat.ktox.core.KotlinMetadata.NAN_SENTINEL -> "NaN"
+            com.isycat.ktox.core.KotlinMetadata.INF_SENTINEL -> "Infinity"
+            com.isycat.ktox.core.KotlinMetadata.NEGINF_SENTINEL -> "-Infinity"
+            else -> super.numericTypeConstant(constant, element)
+        }
+
     override fun numericCompareTo(
         receiver: String,
         other: String,
