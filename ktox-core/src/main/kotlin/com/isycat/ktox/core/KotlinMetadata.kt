@@ -632,7 +632,10 @@ object KotlinMetadata {
             "FloatArray" to "0",
             "DoubleArray" to "0",
             "BooleanArray" to "false",
-            "CharArray" to "\"\"",
+            // Kotlin fills a CharArray with the character whose code is 0, which is not an empty string: a slot that
+            // is empty is not a slot holding NUL, and `array[0] == '\u0000'` answered false. Written as the Kotlin
+            // literal it is, since only a language knows how to spell a character ([charLiteralCode]).
+            "CharArray" to "'\\u0000'",
         )
 
     /**
@@ -1148,6 +1151,35 @@ object KotlinMetadata {
 
     /** See [CHAR_MIN_SENTINEL]. */
     const val CHAR_MAX_SENTINEL: String = "@CHAR_MAX"
+
+    /**
+     * The CODE POINT a Kotlin Char literal names, or null when [text] is not one.
+     *
+     * Kotlin's escapes are Kotlin's, and every target spells a character its own way: lua 5.1 has no `\u` escape at
+     * all, so `'\u0000'` emitted verbatim was the six characters of the escape rather than the NUL it names. Core
+     * reads the literal here and each language writes the character it is.
+     */
+    fun charLiteralCode(text: String): Int? {
+        if (text.length < 3 || !text.startsWith("'") || !text.endsWith("'")) return null
+        val body = text.substring(1, text.length - 1)
+        if (body.length == 1) return body[0].code
+        if (!body.startsWith("\\")) return null
+        val escape = body.substring(1)
+        if (escape.startsWith("u")) return escape.drop(1).toIntOrNull(16)
+        if (escape.length != 1) return null
+        return when (escape[0]) {
+            'n' -> 10
+            'r' -> 13
+            't' -> 9
+            'b' -> 8
+            '0' -> 0
+            '\\' -> 92
+            '\'' -> 39
+            '"' -> 34
+            '$' -> 36
+            else -> null
+        }
+    }
 
     /**
      * Kotlin's numeric types, by FQN — the receivers whose members are a NUMBER's, not a string's.

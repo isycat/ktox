@@ -3320,6 +3320,11 @@ class LuaExpressionTranspiler(
                 "nil"
             }
 
+            // A Char is a one-character STRING here, and lua 5.1 has no `\u` escape: a character core decoded
+            // ([KotlinMetadata.charLiteralCode]) is written as a decimal escape when it is not plain ASCII, which
+            // covers the NUL a new CharArray is full of.
+            elementType == KtNodeTypes.CHARACTER_CONSTANT -> luaCharLiteral(text)
+
             // Binary integer literal (Kotlin: 0b1010 or 0B1010) — not valid Lua syntax.
             text.startsWith("0b", ignoreCase = true) -> {
                 text.drop(2).toLongOrNull(2)?.toString() ?: text
@@ -3344,6 +3349,20 @@ class LuaExpressionTranspiler(
             else -> {
                 text
             }
+        }
+    }
+
+    /**
+     * A Kotlin Char literal as lua writes the character it names: a one-character STRING, with a decimal escape for
+     * anything that is not plain printable ASCII — lua 5.1 has no `\u` escape, so `'\u0000'` emitted verbatim was
+     * the six characters of the escape rather than the NUL it names. Core reads the literal
+     * ([com.isycat.ktox.core.KotlinMetadata.charLiteralCode]); this writes it.
+     */
+    internal fun luaCharLiteral(text: String): String {
+        val code = com.isycat.ktox.core.KotlinMetadata.charLiteralCode(text) ?: return text
+        return when {
+            code in 32..126 && code != 34 && code != 92 -> "\"${code.toChar()}\""
+            else -> "\"\\$code\""
         }
     }
 
@@ -4673,7 +4692,8 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String? {
         if (!KotlinMetadata.SIZED_COLLECTION_FACTORIES.containsKey(callee)) return null
-        val zero = KotlinMetadata.SIZED_COLLECTION_FACTORIES[callee]
+        // The zero core names may be a CHARACTER, which only this target knows how to write.
+        val zero = KotlinMetadata.SIZED_COLLECTION_FACTORIES[callee]?.let { luaCharLiteral(it) }
         val size = e.valueArguments.firstOrNull { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }
         val sizeArg = size?.getArgumentExpression()?.let { transpileExpression(it, context) } ?: "0"
         val init =

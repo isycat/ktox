@@ -1278,7 +1278,24 @@ class JsExpressionTranspiler(
             KtTokens.NULL_KEYWORD -> "null"
             KtTokens.TRUE_KEYWORD -> "true"
             KtTokens.FALSE_KEYWORD -> "false"
+            // A Char is a one-character STRING here, and the literal's own text carries Kotlin's escapes: core reads
+            // the character it names ([com.isycat.ktox.core.KotlinMetadata.charLiteralCode]) and this writes it, so
+            // a unicode escape is the character it means rather than the six characters of the escape.
+            KtNodeTypes.CHARACTER_CONSTANT -> jsCharLiteral(constantExpression.text)
             else -> constantExpression.text
+        }
+    }
+
+    /**
+     * A Kotlin Char literal as JS writes the character it names: a one-character string, with a unicode escape for
+     * anything that is not plain printable ASCII.
+     */
+    internal fun jsCharLiteral(text: String): String {
+        val code = com.isycat.ktox.core.KotlinMetadata.charLiteralCode(text) ?: return text
+        return if (code in 32..126 && code != 34 && code != 92) {
+            "\"${code.toChar()}\""
+        } else {
+            "\"\\u%04x\"".format(code)
         }
     }
 
@@ -5657,7 +5674,8 @@ class JsExpressionTranspiler(
         // No stdlib-eligibility gate, matching [tupleLiteral]'s precedent in this same path: these are
         // Kotlin BUILT-IN names, and the classification a member call gets does not reach a
         // constructor-shaped call.
-        val zero = KotlinMetadata.SIZED_COLLECTION_FACTORIES[calleeName]
+        // The zero core names may be a CHARACTER, which only this target knows how to write.
+        val zero = KotlinMetadata.SIZED_COLLECTION_FACTORIES[calleeName]?.let { jsCharLiteral(it) }
         val sizeExpr =
             e.valueArguments
                 .firstOrNull { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }
