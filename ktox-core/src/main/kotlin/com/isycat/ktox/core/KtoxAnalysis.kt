@@ -248,6 +248,22 @@ object KtoxAnalysis {
         }
 
     /**
+     * The type [expr] is SMART CAST to here, or null when it is not narrowed at this position.
+     *
+     * Kotlin narrows a reference for the rest of a branch — `is Box -> shape.side` reads a Box's member off something
+     * DECLARED a Shape. A dynamic target never notices; a statically typed one has to name the narrower type, or the
+     * member is not there ([KtoxLoweringPass.SMART_CAST_TYPE] is where core hands this over).
+     */
+    fun smartCastFqnOf(expr: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.smartCastFqnOf") {
+            val context = contextOf(expr) ?: return@count null
+            // The SMARTCAST slice is written only where there IS one, and `getType` already answers the narrowed
+            // type at such a position — so comparing the two says nothing, and asking for a difference found none.
+            val narrowed = context[BindingContext.SMARTCAST, expr]?.defaultType ?: return@count null
+            fqnOf(narrowed)
+        }
+
+    /**
      * Whether [expr]'s value can be `false` at run time: its type is Boolean, or a type a Boolean is assignable to
      * (`Any`, `Comparable<Boolean>`, a type parameter whose bounds admit one). Null without analysis.
      */

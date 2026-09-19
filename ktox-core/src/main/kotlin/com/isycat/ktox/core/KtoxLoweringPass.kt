@@ -263,6 +263,16 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatPrecision")
 
         /**
+         * The type a reference is SMART CAST to here, by simple name — on the reference.
+         *
+         * `when (shape) { is Box -> shape.side }` reads a Box's member off something DECLARED a Shape. A dynamic
+         * target never notices; C++ reads `shape->side` on the base and does not compile. Which references are
+         * narrowed, and to what, is the frontend's answer and nobody else's.
+         */
+        val SMART_CAST_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.smartCastType")
+
+        /**
          * A NUMBER converted to another number — `1.9.toInt()`, `wide.toFloat()` — on the CALL, naming the type it
          * answers.
          *
@@ -1034,6 +1044,8 @@ class KtoxLoweringPass(
         // And which `toInt`/`toFloat` calls CONVERT a number rather than parse a string, which is the receiver's
         // type and nothing else.
         stampNumericConversions(file)
+        // And which references Kotlin NARROWED here, which only the frontend knows and only about its own tree.
+        stampSmartCasts(file)
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
         stampEnumIdentityReads(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
@@ -1594,6 +1606,21 @@ class KtoxLoweringPass(
             if (call.sourceCalleeName() != "toFloat" || call.valueArguments.isNotEmpty()) continue
             if (!isFloat(qualified)) continue
             qualified.putUserData(FLOAT_PRECISION, "Float")
+        }
+    }
+
+    /**
+     * Stamps every reference Kotlin SMART CASTS with the type it is narrowed to here ([SMART_CAST_TYPE]).
+     *
+     * `is Box -> shape.side` reads a Box's member off something declared a Shape. lua and JS never notice; C++ reads
+     * the member on the base type and does not compile. The frontend is the only thing that knows a reference is
+     * narrowed, and it only knows while the tree is the one it analyzed.
+     */
+    private fun stampSmartCasts(file: KtFile) {
+        for (reference in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (!reference.isValid) continue
+            val narrowed = KtoxAnalysis.smartCastFqnOf(reference) ?: continue
+            reference.putUserData(SMART_CAST_TYPE, narrowed.removeSuffix("?").substringAfterLast('.'))
         }
     }
 

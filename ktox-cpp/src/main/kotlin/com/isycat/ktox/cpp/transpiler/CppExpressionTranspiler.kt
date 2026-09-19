@@ -282,7 +282,7 @@ class CppExpressionTranspiler(
         when (e) {
             is KtConstantExpression -> transpileConstant(e, context)
             is KtStringTemplateExpression -> transpileStringTemplate(e, context)
-            is KtNameReferenceExpression -> transpileName(e, context)
+            is KtNameReferenceExpression -> narrowedToSmartCast(e, transpileName(e, context))
             is KtThisExpression -> transpileThis(e, context)
             is KtSuperExpression -> transpileSuper(e, context)
             is KtDotQualifiedExpression -> transpileDot(e, context)
@@ -1568,6 +1568,25 @@ class CppExpressionTranspiler(
      * Handles method calls on a receiver, mapping Kotlin stdlib methods to their C++ equivalents.
      * This covers scope functions (let, also, apply, run), collection operations, and string methods.
      */
+    /**
+     * [rendered] as the type Kotlin NARROWED this reference to ([KtoxLoweringPass.SMART_CAST_TYPE]).
+     *
+     * `when (shape) { is Box -> shape.side }` reads a Box's member off something declared a Shape — a dynamic target
+     * never notices, and C++ read `shape->side` on the base and did not compile. A narrowed reference IS the derived
+     * handle, so the cast goes on the reference itself rather than on each use of it: it accesses the derived
+     * members, and converts back wherever the base is what is wanted.
+     *
+     * Only a class emitted as a POINTER can be cast this way; a narrowing to anything else is left as it was.
+     */
+    private fun narrowedToSmartCast(
+        e: KtNameReferenceExpression,
+        rendered: String,
+    ): String {
+        val narrowed = e.getUserData(KtoxLoweringPass.SMART_CAST_TYPE) ?: return rendered
+        if (!fileTranspiler.typeModel.isPointer(narrowed)) return rendered
+        return "std::static_pointer_cast<$narrowed>($rendered)"
+    }
+
     private fun transpileDotCall(
         receiver: String,
         funcName: String,
