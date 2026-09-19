@@ -1071,6 +1071,9 @@ class KtoxLoweringPass(
         // And what Kotlin INFERRED a generic call's type arguments to be, since a statically typed target's own
         // inference is not Kotlin's.
         stampResolvedTypeArguments(file)
+        // And, while the frontend can still say which argument fills which slot: a call whose NAMED arguments are
+        // written out of their declared order evaluates them where they are WRITTEN, not where they land.
+        lowerOutOfOrderNamedArguments(file)
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
         stampEnumIdentityReads(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
@@ -4204,6 +4207,85 @@ class KtoxLoweringPass(
         type?.let { reference.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
         return donor
     }
+
+    /**
+     * Rewrites a call whose NAMED arguments are written out of their declared order, so that each is evaluated where
+     * it is WRITTEN.
+     *
+     * Kotlin evaluates a call's arguments in the order they are written, whatever slots they name. Every target
+     * receives them POSITIONALLY, so ktox reorders them into their slots - and reordering the slots reordered the
+     * EVALUATION with them: `taking(c = step("a"), a = step("bb"), b = step("ccc"))` ran step("bb") first in lua, JS
+     * and C++ alike. The values landed in the right places, so nothing ever complained; only the order of the
+     * effects was wrong, and silently.
+     *
+     * Each argument that can have an effect is hoisted into a `val` of its own, in WRITTEN order, ahead of the
+     * statement the call is in. What is left in the argument list is a name, and a name may be reordered freely.
+     *
+     * Only where at least TWO arguments can have an effect: with fewer there is no order to observe. And only where
+     * the call can be lifted at all ([liftStep]) - inside a short-circuit's right operand there is no statement of
+     * its own to land in, and evaluating early would be a worse wrong than evaluating out of order.
+     */
+    private fun lowerOutOfOrderNamedArguments(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid || call.valueArguments.none { it.isNamed() }) continue
+            val supplied = KtoxAnalysis.suppliedArguments(call) ?: continue
+            // The map is keyed by PARAMETER, in declaration order, so its values in order are the slot order.
+            val slotOrder = supplied.values.flatten()
+            val writtenOrder = call.valueArguments.filter { written -> slotOrder.any { it === written } }
+            if (slotOrder.size != writtenOrder.size) continue
+            fun effectfulIn(order: List<org.jetbrains.kotlin.psi.ValueArgument>): List<KtExpression> =
+                order.mapNotNull { it.getArgumentExpression() }.filterNot { isEvaluationFree(it) }
+            val effectful = effectfulIn(writtenOrder)
+            // Only a SWAP is observable. Two arguments that both have effects but keep their order relative to each
+            // other run in the same sequence either way, and everything without an effect can go anywhere.
+            val asSlotted = effectfulIn(slotOrder)
+            if (effectful.size < 2) continue
+            if (effectful.indices.all { effectful[it] === asSlotted[it] }) continue
+            liftArgumentsInWrittenOrder(call, effectful)
+        }
+    }
+
+    /**
+     * Hoists each of [effectful], in the order given, into `val __ktox_argN = <argument>` ahead of the statement
+     * [call] is in, leaving the name in its place — see [lowerOutOfOrderNamedArguments].
+     */
+    private fun liftArgumentsInWrittenOrder(
+        call: KtCallExpression,
+        effectful: List<KtExpression>,
+    ) {
+        var child: PsiElement = call
+        var parent: PsiElement = call.parent ?: return
+        var block: PsiElement? = null
+        while (parent !is KtBlockExpression) {
+            when (liftStep(parent, child)) {
+                LiftStep.THROUGH -> {}
+                LiftStep.UNLIFTABLE -> return
+                LiftStep.BRANCH -> {
+                    block = braced(child)
+                    break
+                }
+            }
+            child = parent
+            parent = parent.parent ?: return
+        }
+        val target = block ?: parent
+        for (argument in effectful) {
+            val name = "__ktox_arg${outOfOrderArgumentTemps++}"
+            val donor = factory.createProperty("val $name = __ktox_x")
+            val placeholder = donor.initializer!!
+            val reference = factory.createExpression(name)
+            KtoxAnalysis.typeFqnOf(argument)?.let { reference.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            val argumentNode = argument.node
+            argumentNode.treeParent.replaceChild(argumentNode, reference.node)
+            placeholder.node.treeParent.replaceChild(placeholder.node, argumentNode)
+            // By node, not `addBefore`: the declaration holds the MOVED argument (see [insertMoved]).
+            insertMoved(target, donor, child)
+            target.addBefore(factory.createNewLine(), child)
+        }
+    }
+
+    /** Numbers the temps [lowerOutOfOrderNamedArguments] writes within one file. */
+    private var outOfOrderArgumentTemps = 0
 
     /** What lifting a jump-elvis up out of [child] into [parent] does to WHEN it runs — see [hoistExpressionJumpElvis]. */
     private enum class LiftStep {
