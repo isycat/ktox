@@ -1022,6 +1022,19 @@ class LuaExpressionTranspiler(
             cls.primaryConstructor?.valueParameters?.any { it.hasValOrVar() && it.name == propName } == true
     }
 
+    /**
+     * The enum a receiver's value belongs to, by simple name.
+     *
+     * Core's answer first ([KtoxLoweringPass.ENUM_IDENTITY_READ], stamped on the READ): it holds for an enum that
+     * arrives in a JAR as readily as for one in this source set, and the two must emit the same thing - a consumer's
+     * shared module is source in its own build and a jar in every other. The source walk below stays for the reads
+     * core does not stamp.
+     */
+    private fun enumClassOfRead(
+        read: KtExpression,
+        receiverExpr: KtExpression,
+    ): String? = read.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_IDENTITY_READ) ?: resolvedEnumClassOf(receiverExpr)
+
     private fun resolvedEnumClassOf(receiverExpr: KtExpression): String? {
         val base =
             inferredReceiverBaseType(receiverExpr)
@@ -3770,14 +3783,14 @@ class LuaExpressionTranspiler(
 
             // Enum `.ordinal`: entry values are their wire STRINGS at runtime, so
             // the declaration index lives in the enum's __ktox_ordinal sidecar.
-            propName == "ordinal" && resolvedEnumClassOf(e.receiverExpression) != null -> {
-                "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_ordinal[$receiver]"
+            propName == "ordinal" && enumClassOfRead(e, e.receiverExpression) != null -> {
+                "${enumClassOfRead(e, e.receiverExpression)}.__ktox_ordinal[$receiver]"
             }
 
             // Enum `.name` (the KOTLIN entry name, "DIAMOND"): same sidecar treatment as ordinal —
             // it is not the wire value and not derivable from it (#225).
-            propName == "name" && resolvedEnumClassOf(e.receiverExpression) != null -> {
-                "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_name[$receiver]"
+            propName == "name" && enumClassOfRead(e, e.receiverExpression) != null -> {
+                "${enumClassOfRead(e, e.receiverExpression)}.__ktox_name[$receiver]"
             }
 
             // Enum CONSTRUCTOR-property reads (`stat.wire`): the entry IS a raw wire

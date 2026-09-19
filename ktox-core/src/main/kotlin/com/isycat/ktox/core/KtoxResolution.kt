@@ -1911,6 +1911,16 @@ class KtoxResolution(
         // rename walk finds no `@NativeName` on such a property and reads every getter-backed one
         // as a field, nil. A property the descriptor reads as a FIELD takes the by-name route; a
         // plain field is a plain field on both.
+        // An ENUM ENTRY is not a renameable field. A program's enum may carry `@NativeName` on its entries, but there
+        // the name is the VALUE the entry holds, and ktox emits the enum as a table whose members are the Kotlin
+        // entry names - so renaming the read here spelled `Type.reserveUnit` for an enum that arrived in a JAR and
+        // `Type.RESERVE_UNIT` for the same enum in source, against a table that only ever had the latter. The HOST's
+        // enums keep their own spelling, which is what [isHostDeclaredEnum] asks.
+        getReceiverFqn(receiverExpr, ownerClass)?.let { fqn ->
+            if (!isHostDeclaredEnum(fqn) && enumEntryNames(fqn).contains(propName)) {
+                return PropertyAccessInfo(propName, isFunctionCall = false)
+            }
+        }
         boundPropertyAccessor(receiverExpr, propName, isSetter)?.let { return PropertyAccessInfo(it, isFunctionCall = true) }
         // A MEMBER always beats a same-named extension, and the frontend has already bound the
         // selector. On `DotaUnit : BaseNPC, PureUnit`, `unit.dota.health` is BaseNPC's member even

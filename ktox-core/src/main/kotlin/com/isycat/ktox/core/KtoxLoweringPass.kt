@@ -5564,9 +5564,15 @@ class KtoxLoweringPass(
                 e.putUserData(ENUM_VALUE, literal)
                 return null
             }
-            resolveEnumEntryNativeName(receiverFqn, propName)?.let { entryNative ->
-                e.putUserData(ENUM_ENTRY, resolveEnumClassNativeName(receiverFqn) to entryNative)
-                return null
+            // Only the HOST's enum spells its entries its own way. A program's enum reached through a JAR renames
+            // the entry's VALUE, not the member anything reads it by - the emitted table's members are the Kotlin
+            // entry names - and reading the rename here made the same Kotlin emit `Type.reserveUnit` from a jar
+            // where it emits `Type.RESERVE_UNIT` from source, against a table that only ever had the latter.
+            if (isHostDeclaredEnum(receiverFqn)) {
+                resolveEnumEntryNativeName(receiverFqn, propName)?.let { entryNative ->
+                    e.putUserData(ENUM_ENTRY, resolveEnumClassNativeName(receiverFqn) to entryNative)
+                    return null
+                }
             }
             if (resolution.resolveValueClassUnderlyingProperty(receiverFqn) == propName) {
                 // A SAFE read of the underlying property drops the SELECTOR entirely in the

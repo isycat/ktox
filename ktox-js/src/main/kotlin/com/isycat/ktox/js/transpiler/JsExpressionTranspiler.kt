@@ -4995,7 +4995,22 @@ class JsExpressionTranspiler(
      * not enum-typed. Mirrors the lua emitter's resolver — the K1 oracle answers for call results
      * (`Prestige.of(tier)`), lambda parameters (`it` in a fromWire find) and locals alike.
      */
+    /**
+     * The enum a receiver's value belongs to, by simple name.
+     *
+     * Core's answer first ([KtoxLoweringPass.ENUM_IDENTITY_READ], stamped on the READ that this receiver belongs to):
+     * it holds for an enum that arrives in a JAR as readily as for one in this source set, and the same Kotlin must
+     * emit the same thing either way - a consumer's shared module is source in its own build and a jar in every
+     * other. The source walk below stays for the reads core does not stamp.
+     */
     private fun resolvedEnumClassOf(receiverExpr: KtExpression?): String? {
+        (receiverExpr?.parent as? KtQualifiedExpression)
+            ?.getUserData(KtoxLoweringPass.ENUM_IDENTITY_READ)
+            ?.let { return it }
+        return resolvedEnumClassOfSource(receiverExpr)
+    }
+
+    private fun resolvedEnumClassOfSource(receiverExpr: KtExpression?): String? {
         if (receiverExpr == null) return null
         val base =
             com.isycat.ktox.core.KtoxAnalysis

@@ -17,7 +17,12 @@ import kotlin.test.assertEquals
  * Every expected value is what the same Kotlin answers in this JVM.
  */
 class LuaEnumStringFormTest {
-    private fun run(source: String): String {
+    private fun run(source: String): String = runWith(null, source)
+
+    private fun runWith(
+        declaring: String?,
+        source: String,
+    ): String {
         val dir = Files.createTempDirectory("ktox-lua-enum-string").toFile()
         val transpiler = KotlinToLuaTranspiler()
         val lua =
@@ -30,6 +35,7 @@ class LuaEnumStringFormTest {
             }
         val globals = JsePlatform.standardGlobals()
         globals.load(checkNotNull(javaClass.getResource("/ktox-lib.lua")).readText(), "ktox-lib.lua").call()
+        declaring?.let { globals.load(it, "declaring.lua").call() }
         val body = lua.lineSequence().filterNot { it.startsWith("require(") }.joinToString("\n")
         return try {
             globals.load(body, "Test.lua").call()
@@ -84,5 +90,37 @@ class LuaEnumStringFormTest {
                 """,
             )
         assertEquals("[FIRST, SECOND],Pick(slot=SECOND, rank=2)", actual)
+    }
+
+    /**
+     * The enum as ktox emits it for the module that DECLARES it: members named by the Kotlin entry name, each holding
+     * what the entry is written as, plus the name table `.name` reads. A consumer's published module is exactly this.
+     */
+    private val declaringModule =
+        """
+        ShopItemType = {}
+        ShopItemType.RESERVE_UNIT = "reserveUnit"
+        ShopItemType.PRESTIGE_UNIT = "prestigeUnit"
+        ShopItemType.__ktox_name = { [ShopItemType.RESERVE_UNIT] = "RESERVE_UNIT", [ShopItemType.PRESTIGE_UNIT] = "PRESTIGE_UNIT" }
+        """.trimIndent()
+
+    @Test
+    fun `an enum that reaches the transpile only through a JAR emits what the same enum in source emits`() {
+        // ShopItemType is on the test CLASSPATH and nothing here emits it - the arrangement every consumer has for a
+        // published module, and the one a single-source test never reaches. The same Kotlin must emit the same thing
+        // either way, against the table the declaring module wrote.
+        val actual =
+            runWith(
+                declaringModule,
+                """
+                import com.isycat.ktox.lua.fixtures.ShopItemType
+
+                fun probe(): String {
+                    val item = ShopItemType.RESERVE_UNIT
+                    return "" + item + "," + listOf(ShopItemType.PRESTIGE_UNIT)
+                }
+                """,
+            )
+        assertEquals("RESERVE_UNIT,[PRESTIGE_UNIT]", actual)
     }
 }

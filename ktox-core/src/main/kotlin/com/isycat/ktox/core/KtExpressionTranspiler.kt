@@ -1685,10 +1685,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         fun resolve(
             enumFqn: String,
             entry: String,
-        ): Pair<String?, String>? =
-            resolveEnumEntryNativeName(enumFqn, entry)?.let { entryNative ->
+        ): Pair<String?, String>? {
+            // The HOST's enum only: a program's enum renames the entry's VALUE, and the table ktox emits for it has
+            // members named by the Kotlin entry names - so reading the rename as a member name emitted one thing
+            // from source and another from a jar, for the same Kotlin.
+            if (!isHostDeclaredEnum(enumFqn)) return null
+            return resolveEnumEntryNativeName(enumFqn, entry)?.let { entryNative ->
                 resolveEnumClassNativeName(enumFqn) to entryNative
             }
+        }
         getReceiverFqn(receiverExpr)?.let { fqn -> resolve(fqn, propName)?.let { return it } }
         // `.value` on an enum entry (`EnumType.ENTRY.value`) is the same constant.
         if (propName == "value" && receiverExpr is KtDotQualifiedExpression) {

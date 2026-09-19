@@ -1772,6 +1772,25 @@ fun isHostDeclaredType(fqn: String): Boolean {
     return clazz.nativeName(null) != null
 }
 
+/**
+ * Whether the HOST declares the enum [fqn] — a class-level `@NativeName`, as every engine enum has. Only such an
+ * enum's ENTRIES are the host's own names (a global, or a member of the host's enum object).
+ *
+ * A PROGRAM's enum may rename its entries too, but there the `@NativeName` is the VALUE each entry holds, not the
+ * name anything reaches it by: ktox emits that enum as a table whose members are the Kotlin entry names. Reading the
+ * rename as a member name is only right for the host's, and it made the same Kotlin emit two different things
+ * depending on whether the enum arrived as SOURCE or in a JAR.
+ */
+fun isHostDeclaredEnum(fqn: String): Boolean = resolveEnumClassNativeName(fqn) != null
+
+/** The Kotlin names of [fqn]'s enum entries, or empty when it is not an enum on the classpath. */
+fun enumEntryNames(fqn: String): Set<String> =
+    runCatching {
+        val clazz = forNameOrPropertyType(fqn) ?: return emptySet()
+        if (!clazz.isEnum) return emptySet()
+        clazz.enumConstants.orEmpty().map { (it as Enum<*>).name }.toSet()
+    }.getOrDefault(emptySet())
+
 fun isBareGlobalEnum(fqn: String): Boolean {
     val clazz = forNameOrPropertyType(fqn) ?: return false
     if (!clazz.isEnum) return false
