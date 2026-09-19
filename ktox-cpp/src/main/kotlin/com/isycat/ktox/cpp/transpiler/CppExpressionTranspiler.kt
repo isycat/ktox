@@ -2942,10 +2942,25 @@ class CppExpressionTranspiler(
         elements: List<KtExpression>,
     ): String = if (elements.all { it is KtStringTemplateExpression }) "$base<std::string>" else base
 
-    private fun buildTypeArgString(e: KtCallExpression): String =
-        e.typeArguments.joinToString(", ") { ta ->
+    /**
+     * A call's type arguments, as C++ types.
+     *
+     * Kotlin usually INFERS them and the source writes none — and C++'s own deduction is not Kotlin's: it cannot
+     * deduce `T` in `fun <T> attempt(block: () -> T)` from a lambda at all, because a lambda is not a std::function
+     * until something converts it, and the conversion is what needs T. Core hands over what Kotlin inferred
+     * ([KtoxLoweringPass.RESOLVED_TYPE_ARGUMENTS]) and the call is written with it.
+     */
+    private fun buildTypeArgString(e: KtCallExpression): String {
+        if (e.typeArguments.isEmpty()) {
+            return e.getUserData(KtoxLoweringPass.RESOLVED_TYPE_ARGUMENTS)
+                ?.split(",")
+                ?.joinToString(", ") { fileTranspiler.mapType(it) }
+                .orEmpty()
+        }
+        return e.typeArguments.joinToString(", ") { ta ->
             ta.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
         }
+    }
 
     override fun isKnownNonConstructorCall(callee: String?): Boolean = false
 

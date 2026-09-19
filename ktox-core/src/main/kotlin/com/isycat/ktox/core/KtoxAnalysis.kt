@@ -308,6 +308,29 @@ object KtoxAnalysis {
      * Null — never an empty map — when [call] is outside the analyzed tree or unresolved, so a
      * caller cannot mistake "not analyzed" for "nothing supplied".
      */
+    /**
+     * The type arguments [call] resolves with, in the callee's own declaration order, or null when the callee has
+     * none or the frontend cannot say.
+     *
+     * Kotlin INFERS these; the source usually writes nothing. A statically typed target has its own inference and it
+     * is not Kotlin's — C++ cannot deduce `T` in `fun <T> attempt(block: () -> T)` from a lambda at all, because a
+     * lambda is not a `std::function` until something converts it. The frontend already decided what T is, so the
+     * call can be written with it.
+     */
+    fun resolvedTypeArgumentsOf(call: KtCallExpression): List<String>? =
+        KtoxTiming.count("KtoxAnalysis.resolvedTypeArgumentsOf") {
+            val context = contextOf(call) ?: return@count null
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            // Keyed by the CANDIDATE's own type parameters: the resulting descriptor is the SUBSTITUTED one, whose
+            // parameters are not the keys this map was built with, so asking it found nothing at all.
+            val parameters = resolved.candidateDescriptor.typeParameters
+            if (parameters.isEmpty()) return@count null
+            parameters.map { parameter ->
+                val argument = resolved.typeArguments[parameter] ?: return@count null
+                fqnOf(argument) ?: return@count null
+            }
+        }
+
     fun suppliedArguments(
         call: KtCallExpression,
     ): Map<String, List<org.jetbrains.kotlin.psi.ValueArgument>>? =

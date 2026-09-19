@@ -263,6 +263,17 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatPrecision")
 
         /**
+         * The TYPE ARGUMENTS a generic call resolves with, comma-separated in the callee's declaration order — on
+         * the call.
+         *
+         * Kotlin infers them and the source writes nothing. A statically typed target has its own inference, and it
+         * is not Kotlin's: C++ cannot deduce `T` in `fun <T> attempt(block: () -> T)` from a lambda at all. The
+         * frontend already decided, so the call is written with what it decided.
+         */
+        val RESOLVED_TYPE_ARGUMENTS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.typeArguments")
+
+        /**
          * The type a reference is SMART CAST to here, by simple name — on the reference.
          *
          * `when (shape) { is Box -> shape.side }` reads a Box's member off something DECLARED a Shape. A dynamic
@@ -1046,6 +1057,9 @@ class KtoxLoweringPass(
         stampNumericConversions(file)
         // And which references Kotlin NARROWED here, which only the frontend knows and only about its own tree.
         stampSmartCasts(file)
+        // And what Kotlin INFERRED a generic call's type arguments to be, since a statically typed target's own
+        // inference is not Kotlin's.
+        stampResolvedTypeArguments(file)
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
         stampEnumIdentityReads(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
@@ -1606,6 +1620,26 @@ class KtoxLoweringPass(
             if (call.sourceCalleeName() != "toFloat" || call.valueArguments.isNotEmpty()) continue
             if (!isFloat(qualified)) continue
             qualified.putUserData(FLOAT_PRECISION, "Float")
+        }
+    }
+
+    /**
+     * Stamps every GENERIC call with the type arguments it resolves with ([RESOLVED_TYPE_ARGUMENTS]).
+     *
+     * A call to a source declaration only: the stdlib and the host's own surface are lowered by name into each
+     * target's own shapes, where Kotlin's type arguments mean nothing.
+     */
+    private fun stampResolvedTypeArguments(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid || call.typeArguments.isNotEmpty()) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            // A SOURCE function only. The stdlib and the host's surface are lowered by name into each target's own
+            // shapes, where Kotlin's type arguments mean nothing and writing them would only get in the way.
+            if (KtoxAnalysis.declarationOfReference(callee) !is org.jetbrains.kotlin.psi.KtNamedFunction) continue
+            val arguments = KtoxAnalysis.resolvedTypeArgumentsOf(call) ?: continue
+            // By SIMPLE name, as every other type a stamp carries: emission is flat, and a package qualifier is a
+            // Kotlin spelling no target writes.
+            call.putUserData(RESOLVED_TYPE_ARGUMENTS, arguments.joinToString(",") { it.substringAfterLast('.') })
         }
     }
 
