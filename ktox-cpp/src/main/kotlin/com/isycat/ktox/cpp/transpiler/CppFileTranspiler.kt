@@ -229,7 +229,7 @@ class CppFileTranspiler(
             if (usings.isNotEmpty()) writer.line()
         }
 
-        for (declaration in file.declarations) {
+        for (declaration in hoistingNestedClassifiers(file.declarations)) {
             transpileElement(declaration)
         }
 
@@ -240,6 +240,34 @@ class CppFileTranspiler(
             }
         }
     }
+
+    /**
+     * [declarations] in emission order, with NESTED classifiers hoisted to the top level, each before its owner.
+     *
+     * Nested scoping is ERASED at emission: core rewrites `Outer.Nested` to `Nested` for every target
+     * ([com.isycat.ktox.core.KtoxLoweringPass] flattens the qualifier), because a nested class emits as a flat
+     * global. C++ emitted the owner and nothing else, so the class simply was not there — `Outer.Nested(3)` named an
+     * undeclared type. Hoisted first, because a C++ translation unit is read in order and the owner may be typed by
+     * one of them.
+     *
+     * Exactly what core flattens is what is hoisted: a companion inlines into its owner, and an enum ENTRY is a
+     * KtClassOrObject in PSI but belongs to its enum.
+     */
+    private fun hoistingNestedClassifiers(declarations: List<org.jetbrains.kotlin.psi.KtDeclaration>):
+        List<org.jetbrains.kotlin.psi.KtDeclaration> =
+        declarations.flatMap { declaration ->
+            if (declaration !is KtClassOrObject) {
+                listOf(declaration)
+            } else {
+                hoistingNestedClassifiers(declaration.declarations.filter { it.isHoistedClassifier() }) +
+                    declaration
+            }
+        }
+
+    private fun org.jetbrains.kotlin.psi.KtDeclaration.isHoistedClassifier(): Boolean =
+        this is KtClassOrObject &&
+            this !is org.jetbrains.kotlin.psi.KtEnumEntry &&
+            (this as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() != true
 
     /**
      * Emits `#include` directives for each imported symbol and collects the corresponding
@@ -307,6 +335,7 @@ class CppFileTranspiler(
             return "std::optional<${mapType(t.dropLast(1), wrapPointer)}>"
         }
         withoutRedundantParens(t)?.let { return mapType(it, wrapPointer) }
+        flattenedNestedTypeName(t)?.let { return mapType(it, wrapPointer) }
         // Function type: (A, B) -> C → std::function<C(A, B)>
         functionTypeParts(t)?.let { (paramsStr, returnStr) ->
             val params =
@@ -564,6 +593,20 @@ class CppFileTranspiler(
          */
         private val FUNCTION_INTERFACE = Regex("""Function\d+""")
 
+        /**
+         * A NESTED classifier's name, flat — `Outer.Nested` is `Nested`, as core flattens the same reference in
+         * code, and as the class is emitted. Null when [t] does not name one.
+         *
+         * The owner is told from a package by its case, which is the only thing a type's TEXT carries: a segment
+         * before the last that begins with a capital is a class, and `com.isycat.Thing` is left alone.
+         */
+        private fun flattenedNestedTypeName(t: String): String? {
+            if (!t.contains('.') || t.contains('<') || t.contains('(')) return null
+            val segments = t.split('.')
+            val owner = segments[segments.size - 2]
+            return if (owner.firstOrNull()?.isUpperCase() == true) segments.last() else null
+        }
+
         /** [t] with the redundant parentheses around a whole type removed — `(() -> Boolean)` is what is inside. */
         private fun withoutRedundantParens(t: String): String? =
             if (t.startsWith("(") && matchingParen(t, 0) == t.length - 1) t.substring(1, t.length - 1).trim() else null
@@ -576,6 +619,7 @@ class CppFileTranspiler(
                 return "std::optional<$inner>"
             }
             withoutRedundantParens(t)?.let { return kotlinTypeToCpp(it) }
+            flattenedNestedTypeName(t)?.let { return kotlinTypeToCpp(it) }
             // Function type: (A, B) -> C → std::function<C(A, B)>
             functionTypeParts(t)?.let { (paramsStr, returnStr) ->
                 val params =
