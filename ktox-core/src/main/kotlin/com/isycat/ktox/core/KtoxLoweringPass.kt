@@ -3556,6 +3556,17 @@ class KtoxLoweringPass(
             (decl is KtProperty && decl.isLocal) ||
                 (decl is org.jetbrains.kotlin.psi.KtParameter && !decl.hasValOrVar()) ||
                 decl is org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry
+        // A TYPE names a type, whatever a local nearby is called: Kotlin keeps types and values in separate
+        // namespaces, so `val byKey: Map<String, Int>` still names Map with `val Map = 4` beside it. Only a VALUE
+        // position renames. Nothing enforced that while the reserved names were all lowercase target keywords; the
+        // moment `Map` and `String` joined them, `Map<String, Int>` was renamed to `Map_<String_, Int>` and the
+        // receiver stopped reading as a Map - a silent wrong, since an index read on a JS Map answers undefined.
+        fun isTypePosition(ref: KtNameReferenceExpression): Boolean =
+            ref.parent is org.jetbrains.kotlin.psi.KtUserType ||
+                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                    .getParentOfType(ref, org.jetbrains.kotlin.psi.KtTypeReference::class.java, true) != null ||
+                (ref.parent as? org.jetbrains.kotlin.psi.KtClassLiteralExpression)?.receiverExpression === ref ||
+                (ref.parent as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression)?.receiverExpression === ref
         // REFERENCES first, while the tree is pristine: a reference renames exactly when the declaration the frontend
         // bound it to renames. A name test alone took a bare member read `then` inside a method for a local, because
         // a constructor `val then` of the same name was in view, and renamed the read but not the property.
@@ -3565,6 +3576,7 @@ class KtoxLoweringPass(
                 .filter { ref ->
                     val name = ref.getReferencedName()
                     name in reserved &&
+                        !isTypePosition(ref) &&
                         (ref.parent as? KtQualifiedExpression)?.selectorExpression !== ref &&
                         ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
                         ref.parent !is org.jetbrains.kotlin.psi.KtImportDirective &&

@@ -11,23 +11,19 @@ import kotlin.test.assertEquals
  * [withValueStamps] too — the JS module's override did, and every converted lambda reached JS as a bare function.
  */
 class LanguageModulesApplyCoreStampsTest {
-    private val repoRoot: File = File("..").absoluteFile.normalize()
-
     private val expressionOverride = Regex("""override\s+fun\s+asExpression\(\s*\w+\s*:\s*KtExpression\?""")
 
     @Test
     fun `every language override of asExpression applies core's expression stamps`() {
         val offenders =
-            repoRoot
-                .listFiles { f -> f.isDirectory && f.name.startsWith("ktox-") && f.name != "ktox-core" }
-                .orEmpty()
+            LanguageModules
+                .all()
                 .map { File(it, "src/main/kotlin") }
-                .filter { it.isDirectory }
                 .flatMap { src -> src.walkTopDown().filter { it.isFile && it.extension == "kt" } }
                 .filter { file ->
                     val text = file.readText()
                     expressionOverride.containsMatchIn(text) && !text.contains("withValueStamps(")
-                }.map { it.relativeTo(repoRoot).invariantSeparatorsPath }
+                }.map { it.relativeTo(LanguageModules.repoRoot).invariantSeparatorsPath }
         assertEquals(emptyList(), offenders)
     }
 }

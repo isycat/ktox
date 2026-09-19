@@ -524,6 +524,14 @@ object KotlinMetadata {
      * - C++: its keywords and alternative operator spellings (`int`, `template`, `typename`, `xor` …), and the standard
      *   library's object-like macros (`errno`, `NULL`, `EOF`, `stdin` …), which would expand over the name.
      *
+     * A target's own RUNTIME NAMES belong here for the same reason, and are the second half of the list. Emitted code
+     * reads them as FREE names in the middle of the user's own scope — Lua's `for _, x in ipairs(xs)`, `type(v) ==
+     * "table"`, `error(__r, 0)`; JavaScript's `Math.trunc`, `new Map(…)`; C++'s `ktox::` and `std::` — so a local of
+     * that name shadows the runtime the emitted line is calling. `val ipairs = 2` next to a `for (x in xs)` loaded and
+     * then died on "attempt to call number". Which names those are is per target and grows with the emitters, so
+     * TargetRuntimeGlobalsAreReservedTest reads each language module's emitted text and fails when one names a runtime
+     * global this set lacks.
+     *
      * Members keep their names: a target reaches a member through its owner, and spells a reserved one in whatever form
      * its grammar allows (Lua's `owner["end"]`).
      */
@@ -547,6 +555,14 @@ object KotlinMetadata {
             "template", "thread_local", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual",
             "volatile", "wchar_t", "xor", "xor_eq",
             "EOF", "NULL", "errno", "stderr", "stdin", "stdout",
+            // Lua runtime names the emitted code reads as free names
+            "debug", "error", "getmetatable", "ipairs", "pairs", "pcall", "rawequal", "rawget", "require",
+            "setmetatable", "table", "type",
+            // JavaScript runtime names the emitted code reads as free names
+            "Array", "Error", "Map", "Math", "Number", "Object", "Set", "String", "parseFloat", "parseInt",
+            "undefined",
+            // C++ namespaces the emitted code qualifies with
+            "ktox", "std",
         )
 
     /**

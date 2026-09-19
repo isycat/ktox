@@ -34,14 +34,7 @@ class LanguageModulesRenderOnlyTest {
             Regex("""\bboundToStandardLibrary\b"""),
         )
 
-    private val repoRoot: File = File("..").absoluteFile.normalize()
-
-    private fun languageModules(): List<File> =
-        repoRoot
-            .listFiles { f -> f.isDirectory && f.name.startsWith("ktox-") && f.name !in NOT_LANGUAGES }
-            .orEmpty()
-            .filter { File(it, "src/main/kotlin").isDirectory }
-            .sortedBy { it.name }
+    private fun languageModules(): List<File> = LanguageModules.all()
 
     private fun count(file: File): Int =
         file.readLines().sumOf { line ->
@@ -100,6 +93,5 @@ class LanguageModulesRenderOnlyTest {
 
     private companion object {
         const val BASELINE = "/language-module-semantic-questions.txt"
-        val NOT_LANGUAGES = setOf("ktox-core", "ktox-annotations")
     }
 }

@@ -86,14 +86,14 @@ class TranspilerAdvancedCollectionsTest {
         val cpp = transpileSource(
             """
             fun test(a: List<Int>, b: List<String>) {
-                val pairs = a.zip(b)
+                val zipped = a.zip(b)
             }
             """.trimIndent(),
         )
         assertContains(
             cpp,
             """
-                const auto pairs = ktox::zip(a, b);
+                const auto zipped = ktox::zip(a, b);
             """.trimIndent(),
         )
     }
@@ -568,15 +568,15 @@ class TranspilerAdvancedCollectionsTest {
     fun `toMap converts list of pairs to unordered_map`() {
         val cpp = transpileSource(
             """
-            fun makeMap(pairs: List<Pair<String, Int>>): Map<String, Int> {
-                return pairs.toMap()
+            fun makeMap(entries: List<Pair<String, Int>>): Map<String, Int> {
+                return entries.toMap()
             }
             """.trimIndent(),
         )
         assertContains(
             cpp,
             """
-                return ktox::toMap(pairs);
+                return ktox::toMap(entries);
             """.trimIndent(),
         )
     }
