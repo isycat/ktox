@@ -76,6 +76,38 @@ class LuaRuntimeGlobalShadowTest {
         return "$total,$setmetatable,$getmetatable"
     }
 
+    private enum class Kind { FIRST, SECOND }
+
+    private data class Node(
+        val type: Kind,
+        val error: Int,
+    ) {
+        fun describe(): String = "$type/$error"
+    }
+
+    @Test
+    fun `a property named like a lua global keeps its name`() {
+        // A MEMBER is reached through its owner, so it never shadows anything and never renames. The rename's
+        // fallback for nodes the frontend never analyzed counted a constructor `val` as a local, so a read it did
+        // not analyze renamed while the property did not. An ENUM property is how that happens in practice: the
+        // enum string form is rewritten into a `__ktox_name` read long after the file was analyzed, and pocket2's
+        // UGraphNode.toString went out reading an undefined `type_` (caught in its staged output, not by a test).
+        assertEquals(
+            Node(Kind.FIRST, 1).describe() + ";" + Node(Kind.SECOND, 2),
+            runProbe(
+                """
+                enum class Kind { FIRST, SECOND }
+
+                data class Node(val type: Kind, val error: Int) {
+                    fun describe(): String = "${'$'}type/${'$'}error"
+                }
+
+                fun probe(): String = Node(Kind.FIRST, 1).describe() + ";" + Node(Kind.SECOND, 2)
+                """,
+            ),
+        )
+    }
+
     private fun stdlibCallBesideLocal(): String {
         val error = "e"
         val require = 1

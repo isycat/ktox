@@ -3548,6 +3548,61 @@ class KtoxLoweringPass(
      * never analyzed, so a renamed nullable local lost its type, and `"x" + end` went out as a bare Lua concatenation
      * of nil.
      */
+    /**
+     * Whether a bare [name] at [ref] is bound by a LOCAL that renames, read off the source's own scopes.
+     *
+     * The frontend answers this wherever it analyzed the reference; this is for the nodes it never saw, which a
+     * lowering builds — a data class's `toString` is written out of its properties long after the file was analyzed.
+     * [isLocalVariableName] is the wrong question for them: it counts a constructor `val` as a local binding (right
+     * for the `invoke()` question it was written for, since a property holding a function is callable that way), so a
+     * bare MEMBER read inside such a class renamed while the property it reads kept its name — pocket2's
+     * `UGraphNode.toString` went out reading an undefined `type_`. A member keeps its name; only a local renames.
+     */
+    private fun bindsARenamableLocal(
+        ref: KtExpression,
+        name: String,
+    ): Boolean {
+        var current: PsiElement? = ref
+        while (current != null) {
+            when (current) {
+                is KtBlockExpression ->
+                    for (stmt in current.statements) {
+                        if (stmt.textOffset >= ref.textOffset) break
+                        // `val x = <init>` does not shadow references WITHIN its own initializer.
+                        if (stmt is KtProperty && stmt.name == name && !stmt.textRange.contains(ref.textOffset)) {
+                            return true
+                        }
+                        if (stmt is org.jetbrains.kotlin.psi.KtDestructuringDeclaration &&
+                            stmt.entries.any { it.name == name }
+                        ) {
+                            return true
+                        }
+                    }
+                is org.jetbrains.kotlin.psi.KtFunctionLiteral ->
+                    if (current.valueParameters.any { it.name == name }) return true
+                is org.jetbrains.kotlin.psi.KtNamedFunction ->
+                    if (current.valueParameters.any { it.name == name }) return true
+                is org.jetbrains.kotlin.psi.KtForExpression -> {
+                    val loop = current.loopParameter
+                    if (loop?.name == name) return true
+                    if (loop?.destructuringDeclaration?.entries?.any { it.name == name } == true) return true
+                }
+                is org.jetbrains.kotlin.psi.KtCatchClause ->
+                    if (current.catchParameter?.name == name) return true
+                is KtClassOrObject -> {
+                    // A MEMBER keeps its name, so a bare read of one is not a local: a body `val`/`var` declares one,
+                    // and so does a constructor `val`/`var`. A PLAIN constructor parameter is a local of the
+                    // constructor's own scope and renames like any other.
+                    if (current.declarations.any { it is KtProperty && it.name == name }) return false
+                    val param = (current as? KtClass)?.primaryConstructorParameters?.firstOrNull { it.name == name }
+                    if (param != null) return !param.hasValOrVar()
+                }
+            }
+            current = current.parent
+        }
+        return false
+    }
+
     private fun renameSelfCollisions(file: KtFile) {
         val reserved = KotlinMetadata.RESERVED_LOCAL_NAMES
         // A declaration that renames: a local, a plain parameter, a destructured local. A constructor's `val`/`var`
@@ -3581,7 +3636,7 @@ class KtoxLoweringPass(
                         ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
                         ref.parent !is org.jetbrains.kotlin.psi.KtImportDirective &&
                         KtoxAnalysis.declarationOfReference(ref).let { target ->
-                            if (target != null) renames(target) else ref.isLocalVariableName(name)
+                            if (target != null) renames(target) else bindsARenamableLocal(ref, name)
                         }
                 }
         val declarations =
