@@ -4180,6 +4180,25 @@ class KtoxLoweringPass(
                     null -> KtoxAnalysis.typeFqnOf(e) == null
                     else -> false
                 }
+            // `step.id` where `id` is a `val` with no getter of its own is a BACKING FIELD read off a receiver that
+            // is itself free: it can have no effect, and nothing can change it between one and the next, so it keeps
+            // its meaning wherever it runs. A `var`, a custom getter or a receiver with an effect is none of that.
+            is KtQualifiedExpression ->
+                e !is org.jetbrains.kotlin.psi.KtSafeQualifiedExpression &&
+                    isEvaluationFree(e.receiverExpression) &&
+                    (e.selectorExpression as? KtNameReferenceExpression)
+                        ?.let { KtoxAnalysis.declarationOfReference(it) }
+                        .let { declaration ->
+                            when (declaration) {
+                                is KtProperty ->
+                                    !declaration.isVar && declaration.getter == null && declaration.delegate == null
+                                // A data class's `val` is a CONSTRUCTOR PARAMETER in PSI, not a property, and that
+                                // is most of them - the first cut asked only for KtProperty and lifted every one.
+                                is org.jetbrains.kotlin.psi.KtParameter ->
+                                    declaration.hasValOrVar() && !declaration.isMutable
+                                else -> false
+                            }
+                        }
             else -> false
         }
 
