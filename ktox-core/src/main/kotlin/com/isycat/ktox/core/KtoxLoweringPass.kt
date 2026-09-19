@@ -263,6 +263,17 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatPrecision")
 
         /**
+         * A property whose INITIALIZER reads a plain constructor parameter — on the property.
+         *
+         * Kotlin lets one: the parameter is in scope for every initializer. A target that initializes its fields
+         * where the parameter is NOT in scope has to do this one somewhere else — C++'s default member initializer
+         * runs outside the constructor, so `class Wrap(n: Int) { val label = "w" + n }` named an undeclared `n`, and
+         * so did every `by` delegate built from a parameter.
+         */
+        val INITIALIZER_READS_CONSTRUCTOR_PARAMETER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.initializerReadsCtorParameter")
+
+        /**
          * The TYPE ARGUMENTS a generic call resolves with, comma-separated in the callee's declaration order — on
          * the call.
          *
@@ -1100,6 +1111,9 @@ class KtoxLoweringPass(
         lowerNonLocalExits(file)
         // LAST: what each `when` answers, the ones the lowerings above wrote included.
         stampWhenValueTypes(file)
+        // And which property initializers read a constructor's own parameter — after every lowering that WRITES a
+        // property, the `by` delegate among them.
+        stampConstructorParameterInitializers(file)
         file.putUserData(LOWERED, true)
     }
 
@@ -1620,6 +1634,39 @@ class KtoxLoweringPass(
             if (call.sourceCalleeName() != "toFloat" || call.valueArguments.isNotEmpty()) continue
             if (!isFloat(qualified)) continue
             qualified.putUserData(FLOAT_PRECISION, "Float")
+        }
+    }
+
+    /**
+     * Stamps every property whose initializer reads a PLAIN constructor parameter
+     * ([INITIALIZER_READS_CONSTRUCTOR_PARAMETER]).
+     *
+     * Kotlin allows it — the parameter is in scope for every initializer — and a `val`/`var` parameter is a member
+     * every target can read anywhere, so only the plain ones are the question. A target that initializes its fields
+     * outside the constructor cannot reach them there.
+     *
+     * Read off the SOURCE rather than the frontend: this runs after the lowerings, so a property a lowering WROTE (a
+     * `by` delegate is one) is covered too, and those are nodes the frontend never saw. A lambda parameter of the
+     * same name inside an initializer stamps it needlessly, which costs the target only the move it would make
+     * anyway.
+     */
+    private fun stampConstructorParameterInitializers(file: KtFile) {
+        for (klass in file.collectDescendantsOfType<KtClass>()) {
+            if (!klass.isValid) continue
+            val plainParameters =
+                klass.primaryConstructorParameters
+                    .filterNot { it.hasValOrVar() }
+                    .mapNotNull { it.name }
+                    .toSet()
+            if (plainParameters.isEmpty()) continue
+            for (property in klass.body?.properties.orEmpty()) {
+                val initializer = property.initializer ?: continue
+                val reads =
+                    initializer
+                        .collectDescendantsOfType<KtNameReferenceExpression>()
+                        .any { it.getReferencedName() in plainParameters }
+                if (reads) property.putUserData(INITIALIZER_READS_CONSTRUCTOR_PARAMETER, true)
+            }
         }
     }
 

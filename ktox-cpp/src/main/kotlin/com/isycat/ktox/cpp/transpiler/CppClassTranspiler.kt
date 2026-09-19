@@ -3,6 +3,7 @@ package com.isycat.ktox.cpp.transpiler
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.KtoxAnalysis
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.cpp.transpiler.CppTypeModel.Companion.isReference
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
@@ -152,8 +153,17 @@ object CppClassTranspiler : KtClassTranspiler {
                             // before the constructor body, so an `init` block still reads the value. Without it the
                             // field was declared and never given one — `val name = "bag"` answered the empty string
                             // and `var total = 0` read an indeterminate int.
+                            //
+                            // Unless it reads a constructor PARAMETER, which core stamps: a default member
+                            // initializer runs where no parameter is in scope, so that one is assigned in the
+                            // constructor instead, first, before any init block that reads it.
                             val initialValue =
-                                decl.initializer?.let { " = ${expr.asExpression(it, context)}" } ?: ""
+                                decl.initializer
+                                    ?.takeUnless {
+                                        decl.getUserData(
+                                            KtoxLoweringPass.INITIALIZER_READS_CONSTRUCTOR_PARAMETER,
+                                        ) == true
+                                    }?.let { " = ${expr.asExpression(it, context)}" } ?: ""
                             writer.line("$pType $pName$initialValue;")
                         }
 
@@ -175,8 +185,16 @@ object CppClassTranspiler : KtClassTranspiler {
         // init list. Params with @set:NativeName function-call setters are initialized via body calls.
         // If there is a super-class, its constructor call is prepended to the init list.
         val hasNativeSetterParams = fieldParams.any { !shouldEmitConstructorParamBackingField(it) }
+        // A property whose initializer reads a constructor PARAMETER is assigned in the constructor, since a default
+        // member initializer runs where no parameter is in scope (core stamps which those are).
+        val parameterInitialized =
+            body
+                ?.declarations
+                ?.filterIsInstance<KtProperty>()
+                ?.filter { it.getUserData(KtoxLoweringPass.INITIALIZER_READS_CONSTRUCTOR_PARAMETER) == true }
+                .orEmpty()
         val needsConstructor = ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() ||
-            initBlocks.isNotEmpty() || hasNativeSetterParams
+            initBlocks.isNotEmpty() || hasNativeSetterParams || parameterInitialized.isNotEmpty()
         if (needsConstructor) {
             val paramList =
                 ctorParams.joinToString(", ") { param ->
@@ -203,7 +221,7 @@ object CppClassTranspiler : KtClassTranspiler {
                 listOfNotNull(superInit.takeIf { it.isNotEmpty() }, fieldInitList.takeIf { it.isNotEmpty() })
             val initList = initParts.joinToString(", ")
             writer.line()
-            val needsBody = initBlocks.isNotEmpty() || hasNativeSetterParams
+            val needsBody = initBlocks.isNotEmpty() || hasNativeSetterParams || parameterInitialized.isNotEmpty()
             if (needsBody) {
                 val ctorHeader =
                     if (ctorParams.isNotEmpty()) {
@@ -213,6 +231,12 @@ object CppClassTranspiler : KtClassTranspiler {
                     }
                 writer.beginBlock(ctorHeader)
                 transpileConstructorParamInits(cls, context)
+                // FIRST, before any init block: Kotlin runs a property's initializer before the code that reads it.
+                for (property in parameterInitialized) {
+                    val fieldName = property.declaredNativeName() ?: property.name ?: continue
+                    val initializer = property.initializer ?: continue
+                    writer.line("this->$fieldName = ${expr.asExpression(initializer, context)};")
+                }
                 for (initBlock in initBlocks) {
                     val blockBody = initBlock.body as? KtBlockExpression ?: continue
                     expr.transpileBlock(blockBody, context)
