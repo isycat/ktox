@@ -70,4 +70,23 @@ class JsDoubleToStringTest {
                 "|" + (0.0 / 0.0) + "," + (1.0 / 0.0) + "," + (-1.0 / 0.0)
         assertEquals(expected, actual)
     }
+
+    @Test
+    fun `a Double inside a collection keeps its fraction`() {
+        val actual =
+            run(
+                """
+                fun probe(): String {
+                    val values = listOf(1.0, 2.5, 3.0)
+                    val byName = mapOf("a" to 1.0)
+                    val pair = 1.0 to 2.0
+                    return "" + values + "," + byName + "," + pair + "," + values.joinToString("|")
+                }
+                """,
+            )
+        val values = listOf(1.0, 2.5, 3.0)
+        val byName = mapOf("a" to 1.0)
+        val pair = 1.0 to 2.0
+        assertEquals("" + values + "," + byName + "," + pair + "," + values.joinToString("|"), actual)
+    }
 }

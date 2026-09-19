@@ -94,6 +94,12 @@ internal class KtoxNativeEnumLowering(
     /** The PROGRAM enum each `<subject>.name` this pass writes reads, by subject text — see [stampNameReads]. */
     private val pendingNames = LinkedHashMap<String, TypeShape>()
 
+    /** The FLOATING subjects this pass writes a conversion of, by subject text — see [stampNameReads]. */
+    private val pendingFloats = LinkedHashMap<String, TypeShape>()
+
+    /** The MAP ENTRY reads this pass writes, by read text, to the member each one answers — see [stampNameReads]. */
+    private val pendingEntryMembers = LinkedHashMap<String, String>()
+
     /** Keeps the lambda parameters of nested conversions apart. */
     private var lambdaCount = 0
 
@@ -125,7 +131,7 @@ internal class KtoxNativeEnumLowering(
                 components.map { parameter ->
                     parameter.typeReference?.let { KtoxAnalysis.typeShapeOfTypeReference(it) }
                 }
-            if (shapes.none { holdsAnEnum(it) }) continue
+            if (shapes.none { holdsWrittenForm(it) }) continue
             val fields =
                 components.zip(shapes).joinToString(", ") { (parameter, shape) ->
                     val name = parameter.name ?: return@joinToString ""
@@ -151,6 +157,9 @@ internal class KtoxNativeEnumLowering(
             stampNameReads(added)
             pending.clear()
             pendingNames.clear()
+            pendingFloats.clear()
+            pendingEntryMembers.clear()
+        pendingEntryMembers.clear()
         }
     }
 
@@ -365,7 +374,7 @@ internal class KtoxNativeEnumLowering(
             if (call.valueArguments.any { it.getArgumentName()?.asName?.asString() == "transform" }) continue
             val receiver = (call.parent as? KtQualifiedExpression)?.receiverExpression ?: continue
             val element = KtoxAnalysis.typeShapeOf(receiver)?.arguments?.firstOrNull() ?: continue
-            if (!holdsAnEnum(element)) continue
+            if (!holdsWrittenForm(element)) continue
             val parameter = "__ktox_e${lambdaCount++}"
             val elementText = stringFormText(parameter, element, receiver)
             rewriteInPlace(receiver, "__ktox_v0.map { $parameter -> $elementText }")
@@ -543,7 +552,24 @@ internal class KtoxNativeEnumLowering(
      */
     private fun holdsAnEnum(shape: TypeShape?): Boolean =
         shape != null &&
-            (holdsNativeEnum(shape) || isProgramEnum(shape) || shape.arguments.any { holdsAnEnum(it) })
+            (holdsNativeEnum(shape) || isProgramEnum(shape) || shape.arguments.any { holdsWrittenForm(it) })
+
+    /**
+     * Whether [shape] is a value this pass must write the printing of when it is NESTED in something printed: an
+     * enum, or a floating value. A BARE floating value is not this pass's - the conversion sites stamp those
+     * directly ([KtoxLoweringPass.FLOATING_STRING_FORM]) - but one inside a list, a map, a pair or a data class is,
+     * because there the conversion happens in the runtime's own printer, which has no type to decide by.
+     */
+    private fun holdsWrittenForm(shape: TypeShape?): Boolean =
+        shape != null &&
+            (holdsNativeEnum(shape) || isProgramEnum(shape) || isFloating(shape) || shape.arguments.any { holdsWrittenForm(it) })
+
+    /**
+     * Whether [shape] is a Double or a Float. Kotlin writes a whole-valued one WITH its fraction ("1.0"), and a
+     * target's own printer writes "1" - inside a collection that is the runtime's list printer, which has no type to
+     * decide by, so the conversion is written out here instead.
+     */
+    private fun isFloating(shape: TypeShape?): Boolean = shape?.fqn == "kotlin.Double" || shape?.fqn == "kotlin.Float"
 
     /** Whether [shape] is an enum the PROGRAM declares rather than the host — the ones [nativeEnumOf] does not claim. */
     private fun isProgramEnum(shape: TypeShape?): Boolean =
@@ -559,7 +585,7 @@ internal class KtoxNativeEnumLowering(
         shape: TypeShape?,
         site: KtExpression,
     ): String {
-        if (shape == null || !holdsAnEnum(shape)) return "\"\${$subjectText}\""
+        if (shape == null || !holdsWrittenForm(shape)) return "\"\${$subjectText}\""
         val enum = nativeEnumOf(shape.fqn)
         if (enum != null) {
             refuseAmbiguous(enum, site, "a string conversion")
@@ -571,6 +597,13 @@ internal class KtoxNativeEnumLowering(
             pendingNames[subjectText] = shape
             return if (shape.nullable) "($subjectText?.name ?: \"null\")" else "$subjectText.name"
         }
+        if (isFloating(shape)) {
+            // Written as a TEMPLATE, which is a string conversion like any other: the read inside it is marked
+            // floating ([KtoxLoweringPass.FLOATING_STRING_FORM]) and each target then writes Kotlin's form of the
+            // value. A null prints "null" there, as Kotlin prints it.
+            pendingFloats[subjectText] = shape
+            return "\"\${$subjectText}\""
+        }
         val access = if (shape.nullable) "$subjectText?." else "$subjectText."
         val tail = if (shape.nullable) " ?: \"null\"" else ""
         val parameter = "__ktox_e${lambdaCount++}"
@@ -580,6 +613,8 @@ internal class KtoxNativeEnumLowering(
                 "(${access}joinToString(\", \", \"[\", \"]\") { $parameter -> $element }$tail)"
             }
             shape.fqn in MAPS -> {
+                pendingEntryMembers["$parameter.key"] = "key"
+                pendingEntryMembers["$parameter.value"] = "value"
                 val key = stringFormText("$parameter.key", shape.arguments.getOrNull(0), site)
                 val value = stringFormText("$parameter.value", shape.arguments.getOrNull(1), site)
                 "(${access}entries.joinToString(\", \", \"{\", \"}\") { $parameter -> \"\${$key}=\${$value}\" }$tail)"
@@ -712,6 +747,8 @@ internal class KtoxNativeEnumLowering(
         stampNameReads(expression)
         pending.clear()
         pendingNames.clear()
+        pendingFloats.clear()
+        pendingEntryMembers.clear()
         return expression
     }
 
@@ -723,6 +760,21 @@ internal class KtoxNativeEnumLowering(
      * stamps lua read a member of a bare value (nil) and C++ had no enum to ask.
      */
     private fun stampNameReads(expression: PsiElement) {
+        if (pendingEntryMembers.isNotEmpty()) {
+            for (read in expression.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+                val member = pendingEntryMembers[read.text] ?: continue
+                read.putUserData(KtoxLoweringPass.MAP_ENTRY_MEMBER, member)
+            }
+        }
+        if (pendingFloats.isNotEmpty()) {
+            // By TEXT, and over every expression rather than only a name: a map's value and a pair's field are read
+            // through a dot (`__ktox_e0.key`), and those are exactly the subjects this pass wrote a conversion for.
+            for (read in expression.collectDescendantsOfType<KtExpression>()) {
+                val shape = pendingFloats[read.text] ?: continue
+                read.putUserData(KtoxLoweringPass.FLOATING_STRING_FORM, shape.fqn.substringAfterLast('.'))
+                read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, shape.fqn)
+            }
+        }
         if (pendingNames.isEmpty()) return
         for (qualified in expression.collectDescendantsOfType<KtDotQualifiedExpression>()) {
             if ((qualified.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() != "name") continue

@@ -63,4 +63,22 @@ class CppDoubleToStringTest {
             "" + tenth + "," + third + "," + 1.0f,
         )
     }
+
+    @Test
+    fun `a Double inside a collection keeps its fraction`() {
+        val values = listOf(1.0, 2.5, 3.0)
+        val byName = mapOf("a" to 1.0)
+        val pair = 1.0 to 2.0
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val values = listOf(1.0, 2.5, 3.0)
+                val byName = mapOf("a" to 1.0)
+                val pair = 1.0 to 2.0
+                return "" + values + "," + byName + "," + pair + "," + values.joinToString("|")
+            }
+            """,
+            "" + values + "," + byName + "," + pair + "," + values.joinToString("|"),
+        )
+    }
 }

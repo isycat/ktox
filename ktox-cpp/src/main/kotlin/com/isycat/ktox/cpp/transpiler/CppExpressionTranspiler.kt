@@ -1549,6 +1549,10 @@ class CppExpressionTranspiler(
                         e.getUserData(KtoxLoweringPass.ENUM_IDENTITY_READ)?.let { enumName ->
                             return "${enumName}_$propName($receiver)"
                         }
+                        // A map entry is a std::pair here, whose members are first and second.
+                        e.getUserData(KtoxLoweringPass.MAP_ENTRY_MEMBER)?.let { member ->
+                            return if (member == "key") "$receiver.first" else "$receiver.second"
+                        }
                         transpileDotProperty(receiver, propName, sep, e.receiverExpression, e.isStdlibEligibleMember())
                     }
                 }

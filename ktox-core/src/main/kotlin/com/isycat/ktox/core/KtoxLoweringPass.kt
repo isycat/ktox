@@ -250,6 +250,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatingStringForm")
 
         /**
+         * A read of a MAP ENTRY's `key` or `value` — on the read, naming which one. A target that holds an entry as
+         * something with other member names (C++'s std::pair, whose members are first and second) needs to be told
+         * which read this is rather than deciding from the member's spelling.
+         */
+        val MAP_ENTRY_MEMBER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.mapEntryMember")
+
+        /**
          * The ENUM whose identity a `name` or `ordinal` read answers, by simple name — on the read. A target whose
          * enum value knows neither (C++'s enumerators) needs the enum named to reach what the enum's own emission
          * carries; asking the frontend again per language is how one language's answer drifts from another's.
