@@ -1651,6 +1651,12 @@ class CppExpressionTranspiler(
 
         // The plain method call — the `else` of the stdlib `when`, and the ONLY path when core
         // classified this call as NOT stdlib-eligible (a user symbol claims the name).
+        // `f.invoke(x)` on a FUNCTION VALUE is the call itself — a std::function has no member named invoke, and
+        // Kotlin's `?.invoke()` reaches here through the safe call's own lambda. Which receivers are function values
+        // is core's ([KtoxLoweringPass.FUNCTION_VALUE_INVOKE]), so a class of the program's own that declares
+        // `operator fun invoke` still gets its method.
+        if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) return "$receiver($args)"
+
         fun plainDotCall(): String {
             // The FINAL callee name, already resolved by CORE against the receiver's type and passed
             // in (null only when this emitter is reached without core resolution — then funcName IS
@@ -2640,9 +2646,12 @@ class CppExpressionTranspiler(
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)
             if (typeArgs.isNotEmpty()) return "ktox::List<$typeArgs>{$args}"
+            // The ELEMENTS: everything but a TRAILING lambda, which is a factory's builder block rather than an
+            // element. A lambda written inside the parentheses is an element like any other value — filtering by
+            // "is a lambda expression" instead made `listOf({ … }, { … })` an EMPTY list, silently.
             val nonLambdaArgExprs =
                 e.valueArguments
-                    .filter { it.getArgumentExpression() !is KtLambdaExpression }
+                    .filter { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }
                     .mapNotNull { it.getArgumentExpression() }
             // No element and no type argument: the declared type this initializes names the element type, and an
             // empty `ktox::List{}` deduces none. The Set and Map factories answer `{}` the same way. A primitive array

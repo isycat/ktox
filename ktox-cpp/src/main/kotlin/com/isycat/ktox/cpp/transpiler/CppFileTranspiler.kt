@@ -306,22 +306,17 @@ class CppFileTranspiler(
         if (t.endsWith("?")) {
             return "std::optional<${mapType(t.dropLast(1), wrapPointer)}>"
         }
+        withoutRedundantParens(t)?.let { return mapType(it, wrapPointer) }
         // Function type: (A, B) -> C → std::function<C(A, B)>
-        if (t.startsWith("(") && t.contains("->")) {
-            val closeParen = t.indexOf(')')
-            val arrowIdx = t.lastIndexOf("->")
-            if (closeParen in 0 until arrowIdx) {
-                val paramsStr = if (closeParen > 1) t.substring(1, closeParen) else ""
-                val returnStr = t.substring(arrowIdx + 2).trim()
-                val params =
-                    if (paramsStr.isBlank()) {
-                        ""
-                    } else {
-                        splitTypeArgs(paramsStr).joinToString(", ") { mapType(it) }
-                    }
-                val returnType = if (returnStr == "Unit") "void" else mapType(returnStr)
-                return "std::function<$returnType($params)>"
-            }
+        functionTypeParts(t)?.let { (paramsStr, returnStr) ->
+            val params =
+                if (paramsStr.isBlank()) {
+                    ""
+                } else {
+                    splitTypeArgs(paramsStr).joinToString(", ") { mapType(it) }
+                }
+            val returnType = if (returnStr == "Unit") "void" else mapType(returnStr)
+            return "std::function<$returnType($params)>"
         }
         // Generic type: Name<...>
         val angleBracket = t.indexOf('<')
@@ -329,6 +324,10 @@ class CppFileTranspiler(
             val baseName = t.substring(0, angleBracket).trim()
             val typeArgsStr = t.substring(angleBracket + 1, t.length - 1)
             val rawArgs = splitTypeArgs(typeArgsStr)
+            if (FUNCTION_INTERFACE.matches(baseName) && rawArgs.isNotEmpty()) {
+                val returnType = rawArgs.last().trim().let { if (it == "Unit") "void" else mapType(it) }
+                return "std::function<$returnType(${rawArgs.dropLast(1).joinToString(", ") { mapType(it) }})>"
+            }
             val typeArgs = rawArgs.joinToString(", ") { mapType(it) }
             KOTLIN_COLLECTION_TO_CPP[baseName]?.let { return "$it<$typeArgs>" }
             val generic = "$baseName<$typeArgs>"
@@ -527,6 +526,48 @@ class CppFileTranspiler(
                 "Triple" to "std::tuple",
             )
 
+        /**
+         * The index of the parenthesis that closes the one at [open], or -1 when nothing does.
+         *
+         * Reading a type by its FIRST `)` is wrong the moment one nests: `(() -> Boolean)` is a function type in
+         * redundant parentheses, and taking the inner `)` for the parameter list's spelt it
+         * `std::function<Boolean)(()>`.
+         */
+        private fun matchingParen(
+            t: String,
+            open: Int,
+        ): Int {
+            var depth = 0
+            for (i in open until t.length) {
+                when (t[i]) {
+                    '(' -> depth++
+                    ')' -> if (--depth == 0) return i
+                }
+            }
+            return -1
+        }
+
+        /** A function type's parameter list and return type, or null when [t] is not one. */
+        private fun functionTypeParts(t: String): Pair<String, String>? {
+            if (!t.startsWith("(")) return null
+            val close = matchingParen(t, 0)
+            if (close < 0 || close == t.length - 1) return null
+            val arrow = t.indexOf("->", close)
+            if (arrow < 0) return null
+            return t.substring(1, close) to t.substring(arrow + 2).trim()
+        }
+
+        /**
+         * Kotlin's own name for a function type, which the frontend answers with where the source wrote an arrow:
+         * `Function1<Int, Int>` IS `(Int) -> Int`, the last argument being what it returns. Mapped verbatim it named
+         * a C++ template nothing declares.
+         */
+        private val FUNCTION_INTERFACE = Regex("""Function\d+""")
+
+        /** [t] with the redundant parentheses around a whole type removed — `(() -> Boolean)` is what is inside. */
+        private fun withoutRedundantParens(t: String): String? =
+            if (t.startsWith("(") && matchingParen(t, 0) == t.length - 1) t.substring(1, t.length - 1).trim() else null
+
         fun kotlinTypeToCpp(kotlinType: String): String {
             val t = kotlinType.trim()
             // Nullable: T? → std::optional<T>
@@ -534,29 +575,30 @@ class CppFileTranspiler(
                 val inner = kotlinTypeToCpp(t.dropLast(1))
                 return "std::optional<$inner>"
             }
+            withoutRedundantParens(t)?.let { return kotlinTypeToCpp(it) }
             // Function type: (A, B) -> C → std::function<C(A, B)>
-            if (t.startsWith("(") && t.contains("->")) {
-                val closeParen = t.indexOf(')')
-                val arrowIdx = t.lastIndexOf("->")
-                if (closeParen in 0 until arrowIdx) {
-                    val paramsStr = if (closeParen > 1) t.substring(1, closeParen) else ""
-                    val returnStr = t.substring(arrowIdx + 2).trim()
-                    val params =
-                        if (paramsStr.isBlank()) {
-                            ""
-                        } else {
-                            splitTypeArgs(paramsStr).joinToString(", ") { kotlinTypeToCpp(it) }
-                        }
-                    val returnType = if (returnStr == "Unit") "void" else kotlinTypeToCpp(returnStr)
-                    return "std::function<$returnType($params)>"
-                }
+            functionTypeParts(t)?.let { (paramsStr, returnStr) ->
+                val params =
+                    if (paramsStr.isBlank()) {
+                        ""
+                    } else {
+                        splitTypeArgs(paramsStr).joinToString(", ") { kotlinTypeToCpp(it) }
+                    }
+                val returnType = if (returnStr == "Unit") "void" else kotlinTypeToCpp(returnStr)
+                return "std::function<$returnType($params)>"
             }
             // Generic type: Name<...>
             val angleBracket = t.indexOf('<')
             if (angleBracket > 0 && t.endsWith('>')) {
                 val baseName = t.substring(0, angleBracket).trim()
                 val typeArgsStr = t.substring(angleBracket + 1, t.length - 1)
-                val typeArgs = splitTypeArgs(typeArgsStr).map { kotlinTypeToCpp(it) }
+                val rawArgs = splitTypeArgs(typeArgsStr)
+                if (FUNCTION_INTERFACE.matches(baseName) && rawArgs.isNotEmpty()) {
+                    val returnType = rawArgs.last().trim().let { if (it == "Unit") "void" else kotlinTypeToCpp(it) }
+                    val params = rawArgs.dropLast(1).joinToString(", ") { kotlinTypeToCpp(it) }
+                    return "std::function<$returnType($params)>"
+                }
+                val typeArgs = rawArgs.map { kotlinTypeToCpp(it) }
                 val cppBase = KOTLIN_COLLECTION_TO_CPP[baseName] ?: baseName
                 return "$cppBase<${typeArgs.joinToString(", ")}>"
             }
