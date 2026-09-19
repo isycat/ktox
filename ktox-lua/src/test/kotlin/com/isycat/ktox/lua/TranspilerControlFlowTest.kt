@@ -771,11 +771,13 @@ class TranspilerControlFlowTest {
             fun test(): Float = 3.14f
             """.trimIndent()
         )
+        // The value a lua number holds is the Float's own: `3.14f` is 3.140000104904175, and the double named
+        // `3.14` is a different number that a comparison would answer false to (LuaFloatPrecisionTest).
         assertContains(
             lua,
             """
             function test()
-                return 3.14
+                return 3.140000104904175
             end
             """.trimIndent().trim()
         )

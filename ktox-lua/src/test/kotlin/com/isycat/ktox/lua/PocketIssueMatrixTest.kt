@@ -3835,7 +3835,8 @@ class PocketIssueMatrixTest {
             )
         assertContains(
             lua,
-            "power >= 1 and power <= 60 and 1.5 or 1",
+            // A Float literal is written as the value it IS, whole-valued ones included (LuaFloatPrecisionTest).
+            "power >= 1.0 and power <= 60.0 and 1.5 or 1.0",
             message = "#181: a conjunction stays unparenthesized:\n$lua",
         )
     }

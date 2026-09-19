@@ -205,6 +205,20 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String = rendered
 
     /**
+     * Hook for a value that must be a Kotlin **Float** ([KtoxLoweringPass.FLOAT_PRECISION]): [rendered] rounded to
+     * IEEE binary32, which is what Kotlin does after every Float operation.
+     *
+     * The default leaves it as it is, which is right for a target that HAS floats — C++ computes a `float` expression
+     * in float precision already. A target whose only number is a double rounds with its own helper, or its
+     * `1.0f / 3` answers the double 0.3333333333333333 where Kotlin answers 0.33333334.
+     */
+    fun roundedToFloat(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = rendered
+
+    /**
      * Hook for a SAM conversion ([SamConversion]): renders [function], the converted function value as the language
      * renders it, as the `fun interface` object Kotlin makes of it. The default refuses, so a language that has not
      * decided how says so rather than handing out a bare function whose method calls fail.

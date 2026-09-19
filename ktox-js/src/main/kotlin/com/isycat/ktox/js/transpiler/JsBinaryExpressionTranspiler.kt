@@ -44,6 +44,42 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
     override fun asExpression(
         e: KtBinaryExpression,
         context: TranspilerContext,
+    ): String = roundedStore(e, renderBinary(e, context), context)
+
+    /**
+     * A compound assignment storing a Kotlin **Float** rounds the value it stores, since a JS number is a double and
+     * Kotlin's Float rounds after every operation ([KtoxLoweringPass.FLOAT_PRECISION]).
+     *
+     * A compound assignment is a STATEMENT, so the value never passes through core's expression stamps — it is inside
+     * the `lvalue = value` this writes. The lvalue is rendered the same way here as there, so the value is exactly
+     * what follows it.
+     */
+    private fun roundedStore(
+        e: KtBinaryExpression,
+        rendered: String,
+        context: TranspilerContext,
+    ): String {
+        if (e.getUserData(KtoxLoweringPass.FLOAT_PRECISION) == null) return rendered
+        if (e.operationToken !in KtTokens.ALL_ASSIGNMENTS) return rendered
+        val left = context.expressionTranspiler.asExpression(e.left, context)
+        // A value this already computed itself (an operator overload, a setter call): round what it stores.
+        val stored = "$left = "
+        if (rendered.startsWith(stored)) return stored + "ktox_fround(" + rendered.removePrefix(stored) + ")"
+        // JS's own `x += v`, where the sum is the operator's and there is nothing to wrap. Writing it out as
+        // `x = fround(x + v)` reads the lvalue a second time, so it is only right where reading does nothing —
+        // a name or a path of names. Anything else keeps its `+=` and its double.
+        val operator = e.operationReference.text
+        val compound = "$left $operator "
+        if (rendered.startsWith(compound) && SIDE_EFFECT_FREE_LVALUE.matches(left)) {
+            val value = rendered.removePrefix(compound)
+            return "$left = ktox_fround($left ${operator.dropLast(1)} $value)"
+        }
+        return rendered
+    }
+
+    private fun renderBinary(
+        e: KtBinaryExpression,
+        context: TranspilerContext,
     ): String {
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return e.text
         val op = e.operationReference.text
@@ -512,6 +548,9 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         expr: JsExpressionTranspiler,
     ): Boolean = expr.producesInteger(e.left) || expr.producesInteger(e.right)
 }
+
+/** An lvalue that reading twice does nothing: a name, or a path of names (`this.x`, `a.b.c`). */
+private val SIDE_EFFECT_FREE_LVALUE = Regex("""[A-Za-z_${'$'}][\w${'$'}]*(\.[A-Za-z_${'$'}][\w${'$'}]*)*""")
 
 /** Kotlin's arithmetic operators, and the member each one calls. */
 private val ARITHMETIC_OPERATOR_METHODS =

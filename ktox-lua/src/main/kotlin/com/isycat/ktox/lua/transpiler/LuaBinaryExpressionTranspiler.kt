@@ -56,6 +56,31 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
     override fun asExpression(
         e: KtBinaryExpression,
         context: TranspilerContext,
+    ): String = roundedStore(e, renderBinary(e, context), context)
+
+    /**
+     * A compound assignment storing a Kotlin **Float** rounds the value it stores, since a lua number is a double and
+     * Kotlin's Float rounds after every operation ([com.isycat.ktox.core.KtoxLoweringPass.FLOAT_PRECISION]).
+     *
+     * A compound assignment is a STATEMENT, so the value never passes through core's expression stamps — it is inside
+     * the `lvalue = value` this writes. The lvalue is rendered the same way here as there, so the value is exactly
+     * what follows it.
+     */
+    private fun roundedStore(
+        e: KtBinaryExpression,
+        rendered: String,
+        context: TranspilerContext,
+    ): String {
+        if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.FLOAT_PRECISION) == null) return rendered
+        if (e.operationToken !in KtTokens.ALL_ASSIGNMENTS) return rendered
+        val store = "${context.expressionTranspiler.asExpression(e.left, context)} = "
+        if (!rendered.startsWith(store)) return rendered
+        return store + "ktox_fround(" + rendered.removePrefix(store) + ")"
+    }
+
+    private fun renderBinary(
+        e: KtBinaryExpression,
+        context: TranspilerContext,
     ): String {
         val expressionTranspiler = context.expressionTranspiler
         val luaTranspiler = expressionTranspiler as? LuaExpressionTranspiler

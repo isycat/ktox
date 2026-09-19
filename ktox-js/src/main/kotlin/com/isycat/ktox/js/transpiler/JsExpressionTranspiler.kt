@@ -757,6 +757,17 @@ class JsExpressionTranspiler(
         return withValueStamps(e, jsDispatch(e, context, Inline.AS_EXPRESSION) ?: "", context)
     }
 
+    /**
+     * A JS number is a double, so a Kotlin Float has to be rounded back to 24 bits after every operation the way
+     * Kotlin's own does — `ktox_fround` is Math.fround, or the same rounding through a Float32Array where the
+     * engine predates it.
+     */
+    override fun roundedToFloat(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_fround($rendered)"
+
     private fun jsDispatch(
         e: KtExpression,
         context: TranspilerContext,
@@ -1269,6 +1280,9 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (constantExpression.text == "null") return "null"
+        // A Float LITERAL is a different number from the decimal that spells it: `0.1f` is
+        // 0.100000001490116119384765625, and JS's own `0.1` is a nearer double. Core named the value.
+        constantExpression.getUserData(KtoxLoweringPass.FLOAT_LITERAL_VALUE)?.let { return it }
         // Digit separators are stripped rather than passed through: ES2021 accepts them, but
         // panorama's engine is not ES2021, and a separator carries no value to lose.
         return when (constantExpression.elementType) {
@@ -1375,9 +1389,12 @@ class JsExpressionTranspiler(
         rendered: String,
     ): String {
         // A FLOATING value prints as Kotlin prints one (core said which those are): JS writes a whole-valued number
-        // without its fraction, so `"" + 1.0` read "1" where Kotlin reads "1.0".
-        if (expression.getUserData(KtoxLoweringPass.FLOATING_STRING_FORM) != null) {
-            return "ktox_tostring_double($rendered)"
+        // without its fraction, so `"" + 1.0` read "1" where Kotlin reads "1.0". A Float is a different number from
+        // the double holding it, and prints with the digits that read back as that same Float.
+        when (expression.getUserData(KtoxLoweringPass.FLOATING_STRING_FORM)) {
+            null -> {}
+            "Float" -> return "ktox_tostring_float($rendered)"
+            else -> return "ktox_tostring_double($rendered)"
         }
         return printedCollection(expression, rendered) ?: rendered
     }

@@ -4760,7 +4760,71 @@ end
 -- string means: LuaJIT's `%.1g` of 0.1 is "0.1" where LuaJ's is Java's own shortest form, and their exponent spelling
 -- differs ("1e+20" against "1.0E20"). Both parse a decimal string the same way, so the loop converges to the same
 -- digits on both, and this reads either spelling back.
-function ktox_tostring_double(v)
+-- Every constant here is written as a power of two, which a double holds exactly, rather than as a decimal.
+local KTOX_FLOAT_SPLIT = 2 ^ 29 + 1               -- Veltkamp's constant for 53 - 24 bits
+local KTOX_FLOAT_MIN_NORMAL = 2 ^ -126
+local KTOX_FLOAT_MAX = (2 - 2 ^ -23) * 2 ^ 127
+local KTOX_FLOAT_OVERFLOW = (2 - 2 ^ -24) * 2 ^ 127 -- halfway to 2^128: above this a Float is infinite
+local KTOX_FLOAT_SUBNORMAL_SCALE = 2 ^ 149        -- puts the smallest subnormal Float on 1
+
+-- Rounds a double to the nearest IEEE binary32, the way Kotlin's Float rounds after every operation.
+--
+-- Lua has one number type and no access to its bits, so this is Veltkamp's splitting: with C = 2^(53-24)+1,
+-- `(v*C) - ((v*C) - v)` is v rounded to 24 significant bits, to nearest and ties to even, exactly - the same
+-- arithmetic double-double libraries split with. It holds for every normal Float; a SUBNORMAL one has fewer than 24
+-- bits, so it is rounded on the integer grid its exponent allows instead, and a magnitude past the last Float is
+-- infinite as it is in Kotlin.
+function ktox_fround(v)
+    if v ~= v or v == math.huge or v == -math.huge or v == 0 then return v end
+    local sign = 1
+    if v < 0 then
+        sign = -1
+        v = -v
+    end
+    if v >= KTOX_FLOAT_OVERFLOW then return sign * math.huge end
+    if v < KTOX_FLOAT_MIN_NORMAL then
+        local scaled = v * KTOX_FLOAT_SUBNORMAL_SCALE
+        local whole = math.floor(scaled)
+        local rest = scaled - whole
+        if rest > 0.5 or (rest == 0.5 and whole % 2 == 1) then whole = whole + 1 end
+        return sign * (whole / KTOX_FLOAT_SUBNORMAL_SCALE)
+    end
+    local split = v * KTOX_FLOAT_SPLIT
+    local rounded = split - (split - v)
+    if rounded > KTOX_FLOAT_MAX then return sign * math.huge end
+    return sign * rounded
+end
+
+-- The shortest run of the significant DIGITS of v that still reads back as v through [readBack].
+--
+-- Kotlin prints a Float with the fewest digits that read back as the same FLOAT, which is fewer than the same value
+-- needs as a double: 1.0f/3 is "0.33333334" where the double it is held in needs "0.3333333432674408". The candidates
+-- are cut from the digits themselves and rounded as a decimal string, because the VMs do not agree about what a
+-- format PRECISION means - LuaJ answers Java's own shortest form whatever it is asked for, which never shortens.
+local function ktox_shorten_digits(digits, exponent, v, readBack)
+    for precision = 1, #digits - 1 do
+        local head = digits:sub(1, precision)
+        local shortened = head
+        local shortenedExponent = exponent
+        if tonumber(digits:sub(precision + 1, precision + 1)) >= 5 then
+            local carried = tostring(tonumber(head) + 1)
+            if #carried > precision then
+                -- 99 rounds up to 100: one digit more than asked for, so one decimal place higher.
+                carried = carried:sub(1, precision)
+                shortenedExponent = shortenedExponent + 1
+            end
+            shortened = carried
+        end
+        if readBack(shortened .. "e" .. tostring(shortenedExponent - precision + 1)) == v then
+            return (shortened:gsub("0+$", "")), shortenedExponent
+        end
+    end
+    return digits, exponent
+end
+
+-- The shared body. A Float and a Double are written the same way and differ only in how many digits "reads back as
+-- the same number" leaves: [shorten] is the Float's rounding, and nil for a Double, which is already shortest.
+local function ktox_floating_string(v, shorten)
     if v ~= v then return "NaN" end
     if v == math.huge then return "Infinity" end
     if v == -math.huge then return "-Infinity" end
@@ -4795,6 +4859,10 @@ function ktox_tostring_double(v)
         digits = "0"
         exponent = 0
     end
+    if shorten ~= nil then
+        digits, exponent = ktox_shorten_digits(digits, exponent, v, shorten)
+        if digits == "" then digits = "0" end
+    end
     if exponent >= -3 and exponent < 7 then
         if exponent >= 0 then
             local head = digits:sub(1, exponent + 1)
@@ -4809,6 +4877,16 @@ function ktox_tostring_double(v)
     local tail = digits:sub(2)
     if tail == "" then tail = "0" end
     return sign .. head .. "." .. tail .. "E" .. tostring(exponent)
+end
+
+function ktox_tostring_double(v)
+    return ktox_floating_string(v, nil)
+end
+
+-- Kotlin's Float is IEEE binary32, so it prints the shortest decimal that reads back as the same FLOAT: 1.0f/3 is
+-- "0.33333334", not the double's "0.3333333432674408" that holds it.
+function ktox_tostring_float(v)
+    return ktox_floating_string(v, function(text) return ktox_fround(tonumber(text)) end)
 end
 
 function ktox_tostring(v)

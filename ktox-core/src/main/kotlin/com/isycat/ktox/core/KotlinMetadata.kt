@@ -1208,6 +1208,23 @@ object KotlinMetadata {
         setOf("kotlin.Int", "kotlin.Long", "kotlin.Short", "kotlin.Byte", "kotlin.Float", "kotlin.Double")
 
     /**
+     * A NUMBER's conversions to another number, by the type each answers.
+     *
+     * The same names read a STRING too, and that is a PARSE rather than a conversion — which is why a target that
+     * decides by the name alone renders the wrong one for one of the two receivers
+     * ([KtoxLoweringPass.NUMERIC_CONVERSION] carries core's answer).
+     */
+    val NUMERIC_CONVERSIONS: Map<String, String> =
+        mapOf(
+            "toInt" to "Int",
+            "toLong" to "Long",
+            "toShort" to "Short",
+            "toByte" to "Byte",
+            "toFloat" to "Float",
+            "toDouble" to "Double",
+        )
+
+    /**
      * Kotlin's named forms of the arithmetic/bitwise/comparison OPERATORS on a numeric receiver
      * (`a.rem(b)`, `a.and(b)`, `a.inv()`). Only the INFIX spellings were ever lowered, so the method
      * spellings emitted a verbatim call on a number — and in lua `a:and(b)` / `a:or(b)` are LOAD-TIME

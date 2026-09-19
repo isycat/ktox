@@ -224,7 +224,8 @@ class NamedArgumentsTest {
         // 32-bit-wrapping accumulation, and identity-based for an arbitrary Any), so the scaffolding
         // moved to a member that HAS a lowering; the reordering assertion is unchanged.
         val expected =
-            "CreateUnitByName(\"npc_dota_hero_antimage\", Vector:new(0, 0, 0), true, player0, player0, " +
+            // A Float literal is written as the value it IS, whole-valued ones included (LuaFloatPrecisionTest).
+            "CreateUnitByName(\"npc_dota_hero_antimage\", Vector:new(0.0, 0.0, 0.0), true, player0, player0, " +
                 "#(ktox_tostring(player0)))"
         // All calls should transpile to the same Lua code because they are just reordered versions of the first
         assertTrue(lua.contains(expected), "Should find call to CreateUnitByName, but found:\n$lua")

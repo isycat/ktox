@@ -231,9 +231,7 @@ class LuaExpressionTranspiler(
         val e = (expr as? KtParenthesizedExpression)?.expression ?: expr ?: return luaConcatOperand(rendered)
         // A FLOATING value prints as Kotlin prints one (core said which those are): lua's own `..` writes a
         // whole-valued double without its fraction, so `"" + 1.0` read "1" where Kotlin reads "1.0".
-        if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.FLOATING_STRING_FORM) != null) {
-            return "ktox_tostring_double($rendered)"
-        }
+        floatingPrinterFor(e)?.let { return "$it($rendered)" }
         val fqn = KtoxAnalysis.typeFqnOf(e) ?: return luaConcatOperand(rendered)
         return if (fqn in concatSafeTypes) luaConcatOperand(rendered) else stringOf(e, rendered)
     }
@@ -247,11 +245,23 @@ class LuaExpressionTranspiler(
         expr: KtExpression?,
         rendered: String,
     ): String {
-        if (expr?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.FLOATING_STRING_FORM) != null) {
-            return "ktox_tostring_double($rendered)"
-        }
+        floatingPrinterFor(expr)?.let { return "$it($rendered)" }
         return stringOfTyped(expr, rendered)
     }
+
+    /**
+     * The printer for a value core stamped as FLOATING, or null when it is not one.
+     *
+     * A Double and a Float print by the same rule but are different numbers: Kotlin writes `1.0f / 3` as
+     * "0.33333334" and the double as "0.3333333333333333", because the shortest decimal that reads back as the same
+     * number depends on which precision reads it. Core's stamp names which type the value is.
+     */
+    private fun floatingPrinterFor(expr: KtExpression?): String? =
+        when (expr?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.FLOATING_STRING_FORM)) {
+            null -> null
+            "Float" -> "ktox_tostring_float"
+            else -> "ktox_tostring_double"
+        }
 
     private fun stringOfTyped(
         expr: KtExpression?,
@@ -3253,6 +3263,16 @@ class LuaExpressionTranspiler(
             else -> super.numericTypeConstant(constant, element)
         }
 
+    /**
+     * A lua number is a double, so a Kotlin Float has to be rounded back to 24 bits after every operation the way
+     * Kotlin's own does — `ktox_fround` is that rounding, written without any bit access lua 5.1 does not have.
+     */
+    override fun roundedToFloat(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_fround($rendered)"
+
     override fun nativeCallValue(
         rendered: String,
         element: KtExpression,
@@ -3332,6 +3352,11 @@ class LuaExpressionTranspiler(
             text == "null" -> {
                 "nil"
             }
+
+            // A Float LITERAL is a different number from the decimal that spells it: `0.1f` is
+            // 0.100000001490116119384765625, and lua's own `0.1` is a nearer double. Core named the value.
+            constantExpression.getUserData(com.isycat.ktox.core.KtoxLoweringPass.FLOAT_LITERAL_VALUE) != null ->
+                checkNotNull(constantExpression.getUserData(com.isycat.ktox.core.KtoxLoweringPass.FLOAT_LITERAL_VALUE))
 
             // A Char is a one-character STRING here, and lua 5.1 has no `\u` escape: a character core decoded
             // ([KotlinMetadata.charLiteralCode]) is written as a decimal escape when it is not plain ASCII, which

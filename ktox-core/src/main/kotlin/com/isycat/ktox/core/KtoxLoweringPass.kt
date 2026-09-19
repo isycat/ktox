@@ -250,6 +250,41 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatingStringForm")
 
         /**
+         * A value that is a Kotlin **Float** and must be ROUNDED to one — on the arithmetic that produces it, and on
+         * the assignment that stores it.
+         *
+         * Kotlin's Float is IEEE binary32 and rounds after every operation: `1.0f / 3` is 0.33333334 and
+         * `0.1f + 0.2f` is 0.3 exactly. A target whose only number is a double computes the same expression in double
+         * precision and answers 0.3333333333333333 and 0.30000000000000004 — a different number, and silent. Only the
+         * static type says a value is a Float, so core says which expressions those are and each target rounds with
+         * its own helper (C++ has real floats and needs none).
+         */
+        val FLOAT_PRECISION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatPrecision")
+
+        /**
+         * A NUMBER converted to another number — `1.9.toInt()`, `wide.toFloat()` — on the CALL, naming the type it
+         * answers.
+         *
+         * The same name reads a STRING in Kotlin (`"12".toInt()` parses), and a target that decides by the name
+         * alone renders the parse for both: C++ emitted `std::stof(wide)` for a Double receiver, which does not even
+         * compile, and the whole family did the same. Which one a call is depends on the RECEIVER's type, so core
+         * answers it once.
+         */
+        val NUMERIC_CONVERSION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.numericConversion")
+
+        /**
+         * A Float LITERAL, as the decimal a double-only target must write for it.
+         *
+         * `0.1f` is 0.100000001490116119384765625, and a target that writes `0.1` holds
+         * 0.1000000000000000055511151231257827 instead — the literal itself was already a different number before any
+         * arithmetic touched it. The value is the shortest decimal that names the Float's own value as a double.
+         */
+        val FLOAT_LITERAL_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatLiteralValue")
+
+        /**
          * A read of a MAP ENTRY's `key` or `value` — on the read, naming which one. A target that holds an entry as
          * something with other member names (C++'s std::pair, whose members are first and second) needs to be told
          * which read this is rather than deciding from the member's spelling.
@@ -993,6 +1028,12 @@ class KtoxLoweringPass(
         stampNumericTypeConstants(file)
         // And which values print as FLOATING ones, which only the static type says.
         stampFloatingStringForms(file)
+        // And which of those are FLOATS, whose every operation rounds to 24 bits where a double-only target would
+        // keep 53 — the same question about the static type, asked while the tree still carries it.
+        stampFloatPrecision(file)
+        // And which `toInt`/`toFloat` calls CONVERT a number rather than parse a string, which is the receiver's
+        // type and nothing else.
+        stampNumericConversions(file)
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
         stampEnumIdentityReads(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
@@ -1488,6 +1529,91 @@ class KtoxLoweringPass(
             val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
             if (callee.getReferencedName() != "toString") continue
             stamp(qualified.receiverExpression)
+        }
+    }
+
+    /** The operators whose Float result Kotlin rounds back to a Float. */
+    private val FLOAT_ROUNDING_OPERATORS: Set<org.jetbrains.kotlin.com.intellij.psi.tree.IElementType> =
+        setOf(
+            org.jetbrains.kotlin.lexer.KtTokens.PLUS,
+            org.jetbrains.kotlin.lexer.KtTokens.MINUS,
+            org.jetbrains.kotlin.lexer.KtTokens.MUL,
+            org.jetbrains.kotlin.lexer.KtTokens.DIV,
+            org.jetbrains.kotlin.lexer.KtTokens.PERC,
+        )
+
+    /** Their assigning spellings, whose rounded value is the one STORED, so the left side's type is what says. */
+    private val FLOAT_ROUNDING_ASSIGNMENTS: Set<org.jetbrains.kotlin.com.intellij.psi.tree.IElementType> =
+        setOf(
+            org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.MULTEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.DIVEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.PERCEQ,
+        )
+
+    /**
+     * Stamps every value that is a Kotlin **Float** ([FLOAT_PRECISION]) and every Float LITERAL with the decimal a
+     * double-only target must write ([FLOAT_LITERAL_VALUE]).
+     *
+     * Kotlin's Float is IEEE binary32: it rounds to 24 significant bits after every operation, so `1.0f / 3` is
+     * 0.33333334 and `0.1f + 0.2f` is 0.3 exactly. Lua and JS have only doubles and computed the same expressions in
+     * double precision — 0.3333333333333333 and 0.30000000000000004. Neither threw; both were simply a different
+     * number from the one the same Kotlin answers.
+     *
+     * The sites are the ones that PRODUCE a Float. A plain read of one does not: whatever produced the value rounded
+     * it already. That keeps the rounding where Kotlin's own is, one per operation, rather than on every mention.
+     */
+    private fun stampFloatPrecision(file: KtFile) {
+        fun isFloat(expression: KtExpression?): Boolean =
+            expression != null && KtoxAnalysis.typeFqnOf(expression)?.removeSuffix("?") == "kotlin.Float"
+        // A literal is a different number before any arithmetic touches it, so it carries its own value.
+        for (constant in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtConstantExpression>()) {
+            if (!constant.isValid) continue
+            val text = constant.text
+            if (!text.endsWith("f") && !text.endsWith("F")) continue
+            val value = text.dropLast(1).replace("_", "").toFloatOrNull() ?: continue
+            // The Float's own value, named as the shortest decimal that is that same number as a double.
+            constant.putUserData(FLOAT_LITERAL_VALUE, value.toDouble().toString())
+        }
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid) continue
+            val producesAFloat =
+                when (binary.operationToken) {
+                    in FLOAT_ROUNDING_OPERATORS -> isFloat(binary)
+                    // An assignment answers Unit; the value it STORES is what has to be a Float.
+                    in FLOAT_ROUNDING_ASSIGNMENTS -> isFloat(binary.left)
+                    else -> false
+                }
+            if (producesAFloat) binary.putUserData(FLOAT_PRECISION, "Float")
+        }
+        // `x.toFloat()` narrows a wider value, and the narrowing IS the rounding.
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            if (call.sourceCalleeName() != "toFloat" || call.valueArguments.isNotEmpty()) continue
+            if (!isFloat(qualified)) continue
+            qualified.putUserData(FLOAT_PRECISION, "Float")
+        }
+    }
+
+    /**
+     * Stamps a NUMBER's conversion to another number with the type it answers ([NUMERIC_CONVERSION]).
+     *
+     * `toInt`, `toFloat` and their siblings read a STRING in Kotlin as well as a number, and the two are nothing
+     * alike: one parses, one converts. A target that decides by the name renders the parse for both, which in C++ is
+     * `std::stof(aDouble)` — it does not compile, and the whole family did it. The receiver's type is what says
+     * which, so core says it once for every target.
+     */
+    private fun stampNumericConversions(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            if (call.valueArguments.isNotEmpty()) continue
+            val answers = KotlinMetadata.NUMERIC_CONVERSIONS[call.sourceCalleeName()] ?: continue
+            val receiverFqn = KtoxAnalysis.typeFqnOf(qualified.receiverExpression)?.removeSuffix("?") ?: continue
+            if (receiverFqn !in KotlinMetadata.NUMERIC_TYPE_FQNS) continue
+            call.putUserData(NUMERIC_CONVERSION, answers)
         }
     }
 

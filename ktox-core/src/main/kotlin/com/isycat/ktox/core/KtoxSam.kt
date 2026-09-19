@@ -52,8 +52,9 @@ data class SamHandoff(
 
 /**
  * [rendered], the language's rendering of [e], as the value core decided it is: a native call's one value
- * ([KtoxLoweringPass.NATIVE_CALL_VALUE]), converted to a `fun interface` object ([KtoxLoweringPass.SAM_CONVERSION])
- * and handed to a native as a function ([KtoxLoweringPass.SAM_HANDOFF]).
+ * ([KtoxLoweringPass.NATIVE_CALL_VALUE]), rounded to a Float ([KtoxLoweringPass.FLOAT_PRECISION]), converted to a
+ * `fun interface` object ([KtoxLoweringPass.SAM_CONVERSION]) and handed to a native as a function
+ * ([KtoxLoweringPass.SAM_HANDOFF]).
  *
  * Every expression-position rendering goes through this: [KtExpressionTranspiler.asExpression] does, and a language
  * that overrides it must too (LanguageModulesApplyCoreStampsTest holds them to it).
@@ -64,7 +65,18 @@ fun KtExpressionTranspiler.withValueStamps(
     context: TranspilerContext,
 ): String {
     val single = if (e.getUserData(KtoxLoweringPass.NATIVE_CALL_VALUE) == true) nativeCallValue(rendered, e, context) else rendered
-    val converted = e.getUserData(KtoxLoweringPass.SAM_CONVERSION)?.let { samConversion(single, it, e, context) } ?: single
+    // An ASSIGNMENT carries the stamp for the value it STORES, which is inside the statement the language writes
+    // for it, not around it — rounding here would wrap the assignment itself.
+    val storesRatherThanAnswers =
+        e is org.jetbrains.kotlin.psi.KtBinaryExpression &&
+            e.operationToken in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS
+    val rounded =
+        if (!storesRatherThanAnswers && e.getUserData(KtoxLoweringPass.FLOAT_PRECISION) != null) {
+            roundedToFloat(single, e, context)
+        } else {
+            single
+        }
+    val converted = e.getUserData(KtoxLoweringPass.SAM_CONVERSION)?.let { samConversion(rounded, it, e, context) } ?: rounded
     return e.getUserData(KtoxLoweringPass.SAM_HANDOFF)?.let { samHandoff(converted, it, e, context) } ?: converted
 }
 

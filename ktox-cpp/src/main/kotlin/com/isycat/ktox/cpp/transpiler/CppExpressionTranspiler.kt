@@ -2257,9 +2257,23 @@ class CppExpressionTranspiler(
                 "ktox::str_repeat($receiver, $args)"
             }
 
-            "toInt" -> {
-                // Not std::stoi: it reads a numeric PREFIX, where Kotlin reads the whole string or throws.
-                "ktox::toInt($receiver)"
+            // A NUMBER's conversion is a CAST, not a parse — core said which calls those are, since the same name
+            // reads a string too and a string parse of a double does not even compile. C++ truncates toward zero on
+            // a narrowing cast, which is what Kotlin's own conversions do.
+            in KotlinMetadata.NUMERIC_CONVERSIONS.keys,
+            -> {
+                call.getUserData(com.isycat.ktox.core.KtoxLoweringPass.NUMERIC_CONVERSION)?.let { answers ->
+                    return "static_cast<${CPP_NUMERIC_TYPES.getValue(answers)}>($receiver)"
+                }
+                when (funcName) {
+                    // Not std::stoi: it reads a numeric PREFIX, where Kotlin reads the whole string or throws.
+                    "toInt" -> "ktox::toInt($receiver)"
+                    // Not std::stol: it is 32-bit on Windows, and reads a prefix as std::stoi does.
+                    "toLong" -> "ktox::toLong($receiver)"
+                    "toDouble" -> "std::stod($receiver)"
+                    "toFloat" -> "std::stof($receiver)"
+                    else -> "static_cast<${CPP_NUMERIC_TYPES.getValue(KotlinMetadata.NUMERIC_CONVERSIONS.getValue(funcName))}>($receiver)"
+                }
             }
 
             // The OrNull forms answer null where those throw, which is the whole of the difference.
@@ -2269,19 +2283,6 @@ class CppExpressionTranspiler(
 
             "toLongOrNull" -> {
                 "ktox::toLongOrNull($receiver)"
-            }
-
-            "toDouble" -> {
-                "std::stod($receiver)"
-            }
-
-            "toFloat" -> {
-                "std::stof($receiver)"
-            }
-
-            "toLong" -> {
-                // Not std::stol: it is 32-bit on Windows, and reads a prefix as std::stoi does.
-                "ktox::toLong($receiver)"
             }
 
             "toString" -> {

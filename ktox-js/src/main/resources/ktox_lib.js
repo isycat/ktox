@@ -521,7 +521,21 @@ function ktox_split(s, delimiters, ignoreCase, limit) {
 // "0.0"/"-0.0"; a magnitude in [1e-3, 1e7) is written plainly with at least one digit after the point; anything else
 // is d.dddEn, the mantissa in [1, 10) with at least one fraction digit. toExponential() with no argument gives the
 // shortest digits that read back as the same number, which is what Kotlin prints.
-function ktox_tostring_double(v) {
+// Rounds a double to the nearest IEEE binary32, the way Kotlin's Float rounds after every operation. Math.fround is
+// exactly that; a Float32Array store is the same rounding for an engine whose V8 predates it. Which one is decided
+// once, at load, rather than on every call.
+var ktox_fround_native = Math.fround || null;
+var ktox_fround_cell = ktox_fround_native === null ? new Float32Array(1) : null;
+
+function ktox_fround(v) {
+    if (ktox_fround_native !== null) return ktox_fround_native(v);
+    ktox_fround_cell[0] = v;
+    return ktox_fround_cell[0];
+}
+
+// The shared body. A Float and a Double are written the same way and differ only in how many digits "reads back as
+// the same number" leaves: Kotlin writes 1.0f/3 as "0.33333334" and the double holding it as "0.3333333432674408".
+function ktox_floating_string(v, isFloat) {
     if (v !== v) return "NaN";
     if (v === Infinity) return "Infinity";
     if (v === -Infinity) return "-Infinity";
@@ -532,6 +546,17 @@ function ktox_tostring_double(v) {
     }
     if (v === 0) return sign + "0.0";
     var parts = v.toExponential().split("e");
+    if (isFloat) {
+        // Nine digits always suffice for a binary32, and the shortest of them that reads back as this same Float is
+        // what Kotlin prints.
+        for (var precision = 0; precision < 9; precision++) {
+            var candidate = v.toExponential(precision);
+            if (ktox_fround(Number(candidate)) === v) {
+                parts = candidate.split("e");
+                break;
+            }
+        }
+    }
     var digits = parts[0].replace(".", "").replace(/0+$/, "");
     if (digits === "") digits = "0";
     var exponent = parseInt(parts[1], 10);
@@ -549,6 +574,14 @@ function ktox_tostring_double(v) {
     var lead = digits.slice(0, 1);
     var rest = digits.slice(1);
     return sign + lead + "." + (rest === "" ? "0" : rest) + "E" + exponent;
+}
+
+function ktox_tostring_double(v) {
+    return ktox_floating_string(v, false);
+}
+
+function ktox_tostring_float(v) {
+    return ktox_floating_string(v, true);
 }
 
 function ktox_toString(v) {
@@ -627,7 +660,10 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_entryBy = ktox_entryBy;
     globalThis.ktox_dedupeBy = ktox_dedupeBy;
     globalThis.ktox_entriesDedupeBy = ktox_entriesDedupeBy;
+    globalThis.ktox_fround = ktox_fround;
+    globalThis.ktox_floating_string = ktox_floating_string;
     globalThis.ktox_tostring_double = ktox_tostring_double;
+    globalThis.ktox_tostring_float = ktox_tostring_float;
     globalThis.ktox_toString = ktox_toString;
     globalThis.ktox_tupleToString = ktox_tupleToString;
 }

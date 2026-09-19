@@ -65,7 +65,9 @@ class JsIssue24FacesTest {
                 """,
             )
         assertTrue(!js.contains("0.03f"), "the Kotlin `f` suffix must not survive into JS:\n$js")
-        assertTrue(js.contains("0.03"), "the numeric default must survive:\n$js")
+        // The value a JS number holds is the Float's own: `0.03f` is 0.029999999329447746, and the double named
+        // `0.03` is a different number that a comparison would answer false to (JsFloatPrecisionTest).
+        assertTrue(js.contains("0.029999999329447746"), "the numeric default must survive:\n$js")
     }
 
     @Test
