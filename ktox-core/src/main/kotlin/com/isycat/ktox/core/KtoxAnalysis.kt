@@ -205,6 +205,17 @@ object KtoxAnalysis {
         }
 
     /**
+     * The simple name of the ENUM [expr]'s type is, or null when it is not an enum. The frontend's own classifier
+     * answers it, which is the only thing that knows a source enum from any other class.
+     */
+    fun enumTypeName(expr: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.enumTypeName") {
+            val descriptor = typeOf(expr)?.constructor?.declarationDescriptor as? ClassDescriptor ?: return@count null
+            if (descriptor.kind != ClassKind.ENUM_CLASS) return@count null
+            descriptor.name.asString().takeUnless { descriptor.name.isSpecial }
+        }
+
+    /**
      * The PROVEN type of [expr] as a Kotlin FQN string with `?` for nullable
      * (`com.isycat.pocket.shared.PlayerScore?`) and no type arguments — the SMART-CAST
      * (narrowed) type when the frontend recorded one, else the expression type. Null when
@@ -2514,6 +2525,7 @@ object KtoxAnalysis {
             nullable = type.isMarkedNullable,
             arguments = type.arguments.map { if (it.isStarProjection) null else shapeOf(it.type) },
             isTypeParameter = isTypeParameter,
+            isEnum = (descriptor as? ClassDescriptor)?.kind == ClassKind.ENUM_CLASS,
             sourceDeclared =
                 isTypeParameter ||
                     org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor) != null,
@@ -2555,6 +2567,11 @@ data class TypeShape(
      * type does — its `toString` included — is ktox's to emit and a lowering's to change; a classpath type's is not.
      */
     val sourceDeclared: Boolean = true,
+    /**
+     * Whether the classifier is an ENUM. Kotlin prints one by its entry's NAME, whatever value the target holds for
+     * the entry, and only the frontend's classifier tells an enum from any other class.
+     */
+    val isEnum: Boolean = false,
 )
 
 /**

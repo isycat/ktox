@@ -1462,18 +1462,48 @@ inline std::string reversed(std::string s) {
     return s;
 }
 
-// joinToString
+// joinToString: Kotlin's takes a separator, a prefix and a postfix, and may take a TRANSFORM for each element -
+// which is how a list of anything the target does not print by itself (an enum, whose entry name only Kotlin knows)
+// reaches its Kotlin form. The stream form is the default for everything else, so `toString` overloads still decide.
 template<typename C>
-std::string joinToString(const C& container, const std::string& separator = ", ") {
+std::string joinToString(
+    const C& container,
+    const std::string& separator = ", ",
+    const std::string& prefix = "",
+    const std::string& postfix = ""
+) {
     std::ostringstream oss;
+    oss << prefix;
     bool first = true;
     for (const auto& item : container) {
         if (!first) oss << separator;
-        oss << item;
+        oss << toString(item);
         first = false;
     }
+    oss << postfix;
     return oss.str();
 }
+
+template<typename C, typename F>
+std::string joinToString(
+    const C& container,
+    const std::string& separator,
+    const std::string& prefix,
+    const std::string& postfix,
+    F transform
+) {
+    std::ostringstream oss;
+    oss << prefix;
+    bool first = true;
+    for (const auto& item : container) {
+        if (!first) oss << separator;
+        oss << transform(item);
+        first = false;
+    }
+    oss << postfix;
+    return oss.str();
+}
+
 
 // String utilities
 inline std::string to_upper(std::string s) {

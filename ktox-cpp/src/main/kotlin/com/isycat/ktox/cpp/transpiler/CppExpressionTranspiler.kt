@@ -1543,6 +1543,12 @@ class CppExpressionTranspiler(
                     }
 
                     else -> {
+                        // An enum's identity, which core named ([KtoxLoweringPass.ENUM_IDENTITY_READ]): a C++
+                        // enumerator knows neither its name nor its position, and the enum's own emission carries
+                        // both.
+                        e.getUserData(KtoxLoweringPass.ENUM_IDENTITY_READ)?.let { enumName ->
+                            return "${enumName}_$propName($receiver)"
+                        }
                         transpileDotProperty(receiver, propName, sep, e.receiverExpression, e.isStdlibEligibleMember())
                     }
                 }
@@ -1787,8 +1793,19 @@ class CppExpressionTranspiler(
             }
 
             "joinToString" -> {
-                val sep = if (args.isNotEmpty()) args else "\", \""
-                "ktox::joinToString($receiver, $sep)"
+                // Kotlin's separator, prefix and postfix are positional, and a trailing lambda transforms each
+                // element - which is how a list of enums reaches its Kotlin form.
+                if (trailingLambda != null) {
+                    // The transform is LAST in C++, so the three text arguments before it are filled from what
+                    // Kotlin was given - counted as ARGUMENTS, since a separator may itself contain a comma.
+                    val written = regularArgs.mapNotNull { it.getArgumentExpression() }.map { asExpression(it, context) }
+                    val defaults = listOf("\", \"", "\"\"", "\"\"")
+                    val three = (0..2).map { written.getOrNull(it) ?: defaults[it] }
+                    val lambda = lambdaStr("auto&& it", implicitReturn = true)
+                    "ktox::joinToString($receiver, ${three.joinToString(", ")}, $lambda)"
+                } else {
+                    "ktox::joinToString($receiver, ${if (args.isNotEmpty()) args else "\", \""})"
+                }
             }
 
             "count" -> {

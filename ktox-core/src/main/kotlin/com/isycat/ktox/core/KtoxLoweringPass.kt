@@ -250,6 +250,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatingStringForm")
 
         /**
+         * The ENUM whose identity a `name` or `ordinal` read answers, by simple name — on the read. A target whose
+         * enum value knows neither (C++'s enumerators) needs the enum named to reach what the enum's own emission
+         * carries; asking the frontend again per language is how one language's answer drifts from another's.
+         */
+        val ENUM_IDENTITY_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.enumIdentityRead")
+
+        /**
          * A read of a numeric type's CONSTANT — `Int.MAX_VALUE`, `Double.NaN`, `Float.SIZE_BITS`. The constant is a
          * member of a type no target has, so the read emitted verbatim and named nothing: an index into a nil global
          * in lua, an undefined name in JS, an unknown type in C++. Core says WHICH value it is
@@ -977,6 +985,8 @@ class KtoxLoweringPass(
         stampNumericTypeConstants(file)
         // And which values print as FLOATING ones, which only the static type says.
         stampFloatingStringForms(file)
+        // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
+        stampEnumIdentityReads(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
         // writes is a `throw`.
         lowerThrowingStandardCalls(file)
@@ -985,6 +995,9 @@ class KtoxLoweringPass(
         // types — and written as the `when` a person would write, which every target already renders. AFTER the
         // throwing calls, whose message template is a string conversion like any other.
         KtoxNativeEnumLowering(file, factory).lower()
+        // Again, because that pass WRITES `name` reads of its own (an enum prints by its entry's name), and a target
+        // that needs the enum named reads the stamp rather than asking.
+        stampEnumIdentityReads(file)
         // A PRE-pass because what it writes are ordinary members: every rewrite below, the `self`
         // rename included, has to see the forwarders as the hand-written overrides they stand in for.
         lowerSupertypeDelegation(file)
@@ -1467,6 +1480,23 @@ class KtoxLoweringPass(
             val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
             if (callee.getReferencedName() != "toString") continue
             stamp(qualified.receiverExpression)
+        }
+    }
+
+    /**
+     * Stamps every `name` and `ordinal` read on an ENUM value with the enum's simple name ([ENUM_IDENTITY_READ]).
+     *
+     * A C++ enumerator knows neither, so the enum's emission carries them and the read calls into that - but which
+     * reads those are is a question about the program, and core answers it once for every target.
+     */
+    private fun stampEnumIdentityReads(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: continue
+            val member = selector.getReferencedName()
+            if (member != "name" && member != "ordinal") continue
+            val enumName = KtoxAnalysis.enumTypeName(qualified.receiverExpression) ?: continue
+            qualified.putUserData(ENUM_IDENTITY_READ, enumName)
         }
     }
 

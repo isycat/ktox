@@ -91,6 +91,9 @@ internal class KtoxNativeEnumLowering(
     /** The enums the text being built refers to, by the receiver name that stands for each. */
     private val pending = LinkedHashMap<String, NativeEnum>()
 
+    /** The PROGRAM enum each `<subject>.name` this pass writes reads, by subject text — see [stampNameReads]. */
+    private val pendingNames = LinkedHashMap<String, TypeShape>()
+
     /** Keeps the lambda parameters of nested conversions apart. */
     private var lambdaCount = 0
 
@@ -122,7 +125,7 @@ internal class KtoxNativeEnumLowering(
                 components.map { parameter ->
                     parameter.typeReference?.let { KtoxAnalysis.typeShapeOfTypeReference(it) }
                 }
-            if (shapes.none { holdsNativeEnum(it) }) continue
+            if (shapes.none { holdsAnEnum(it) }) continue
             val fields =
                 components.zip(shapes).joinToString(", ") { (parameter, shape) ->
                     val name = parameter.name ?: return@joinToString ""
@@ -145,7 +148,9 @@ internal class KtoxNativeEnumLowering(
             // PSI's add inserts a COPY: the stamps go on what is now in the tree, not on what was handed over.
             added.putUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION, true)
             stampEntryReferences(added)
+            stampNameReads(added)
             pending.clear()
+            pendingNames.clear()
         }
     }
 
@@ -360,7 +365,7 @@ internal class KtoxNativeEnumLowering(
             if (call.valueArguments.any { it.getArgumentName()?.asName?.asString() == "transform" }) continue
             val receiver = (call.parent as? KtQualifiedExpression)?.receiverExpression ?: continue
             val element = KtoxAnalysis.typeShapeOf(receiver)?.arguments?.firstOrNull() ?: continue
-            if (!holdsNativeEnum(element)) continue
+            if (!holdsAnEnum(element)) continue
             val parameter = "__ktox_e${lambdaCount++}"
             val elementText = stringFormText(parameter, element, receiver)
             rewriteInPlace(receiver, "__ktox_v0.map { $parameter -> $elementText }")
@@ -527,9 +532,22 @@ internal class KtoxNativeEnumLowering(
         subjectText: String,
     ): String? {
         val shape = KtoxAnalysis.typeShapeOf(expr) ?: return null
-        if (!holdsNativeEnum(shape)) return null
+        if (!holdsAnEnum(shape)) return null
         return stringFormText(subjectText, shape, expr)
     }
+
+    /**
+     * Whether [shape] is an enum, or holds one — a NATIVE enum, whose value is the host's, or a PROGRAM's own, whose
+     * value is whatever the target holds for the entry (its `@NativeName`, where it has one). Kotlin prints both by
+     * the ENTRY's name, so both are this pass's business.
+     */
+    private fun holdsAnEnum(shape: TypeShape?): Boolean =
+        shape != null &&
+            (holdsNativeEnum(shape) || isProgramEnum(shape) || shape.arguments.any { holdsAnEnum(it) })
+
+    /** Whether [shape] is an enum the PROGRAM declares rather than the host — the ones [nativeEnumOf] does not claim. */
+    private fun isProgramEnum(shape: TypeShape?): Boolean =
+        shape != null && shape.isEnum && nativeEnumOf(shape.fqn) == null
 
     /**
      * The Kotlin that prints [shape]'s value, read through [subjectText], the way Kotlin prints it: a native enum by
@@ -541,11 +559,17 @@ internal class KtoxNativeEnumLowering(
         shape: TypeShape?,
         site: KtExpression,
     ): String {
-        if (shape == null || !holdsNativeEnum(shape)) return "\"\${$subjectText}\""
+        if (shape == null || !holdsAnEnum(shape)) return "\"\${$subjectText}\""
         val enum = nativeEnumOf(shape.fqn)
         if (enum != null) {
             refuseAmbiguous(enum, site, "a string conversion")
             return nameText(enum, subjectText, nullBranch = if (shape.nullable) "\"null\"" else null)
+        }
+        // A PROGRAM's own enum: Kotlin prints the ENTRY's name, and `.name` is exactly that in every target - the
+        // emitted enum already carries it. Writing the Kotlin a person would write keeps every language out of it.
+        if (isProgramEnum(shape)) {
+            pendingNames[subjectText] = shape
+            return if (shape.nullable) "($subjectText?.name ?: \"null\")" else "$subjectText.name"
         }
         val access = if (shape.nullable) "$subjectText?." else "$subjectText."
         val tail = if (shape.nullable) " ?: \"null\"" else ""
@@ -685,8 +709,29 @@ internal class KtoxNativeEnumLowering(
             slot.node.treeParent.replaceChild(slot.node, moving)
         }
         stampEntryReferences(expression)
+        stampNameReads(expression)
         pending.clear()
+        pendingNames.clear()
         return expression
+    }
+
+    /**
+     * Stamps every `<subject>.name` this pass wrote with what the subject IS ([KtoxAnalysis.SYNTHESIZED_TYPE]) and
+     * with the enum the read answers for ([KtoxLoweringPass.ENUM_IDENTITY_READ]).
+     *
+     * The frontend never saw these nodes, and a target decides a `name` read by the receiver's type: without the
+     * stamps lua read a member of a bare value (nil) and C++ had no enum to ask.
+     */
+    private fun stampNameReads(expression: PsiElement) {
+        if (pendingNames.isEmpty()) return
+        for (qualified in expression.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if ((qualified.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() != "name") continue
+            val receiver = qualified.receiverExpression
+            val shape = pendingNames[receiver.text] ?: continue
+            receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, shape.fqn)
+            qualified.putUserData(KtoxLoweringPass.ENUM_IDENTITY_READ, shape.fqn.substringAfterLast('.'))
+            qualified.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.String")
+        }
     }
 
     private fun stampEntryReferences(expression: PsiElement) {

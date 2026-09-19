@@ -599,6 +599,28 @@ object CppClassTranspiler : KtClassTranspiler {
         }
         writer.endBlock(";")
         writer.line()
+
+        // What Kotlin knows about an entry and a C++ enumerator does not: its NAME and its position. `name`,
+        // `ordinal` and every string form of an enum read these, and without them the emitted code did not compile
+        // at all ("member reference base type is not a structure or union"). An entry written under a
+        // `@NativeName` keeps answering the name Kotlin declared, which is what Kotlin prints.
+        val declared = entries.map { (it.declaredNativeName() ?: it.name) to (it.name ?: "") }
+        if (declared.isNotEmpty()) {
+            writer.beginBlock("inline std::string ${name}_name($name value)")
+            writer.beginBlock("switch (value)")
+            declared.forEach { (enumerator, kotlinName) -> writer.line("case $name::$enumerator: return \"$kotlinName\";") }
+            writer.endBlock()
+            writer.line("return \"\";")
+            writer.endBlock()
+            writer.line()
+            writer.beginBlock("inline int32_t ${name}_ordinal($name value)")
+            writer.beginBlock("switch (value)")
+            declared.forEachIndexed { index, (enumerator, _) -> writer.line("case $name::$enumerator: return $index;") }
+            writer.endBlock()
+            writer.line("return -1;")
+            writer.endBlock()
+            writer.line()
+        }
     }
 
     override fun transpileConstructorCall(
