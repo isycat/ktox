@@ -56,9 +56,20 @@ class CppFileTranspiler(
      */
     internal val settablePropertyNames: Set<String> by lazy { collectSettablePropertyNames() }
 
-    /** Names of `enum class` declarations in this file. */
+    /**
+     * Every declaration this file EMITS, in emission order, with nested classifiers hoisted to the top level.
+     *
+     * The registries below answer questions about what the emitted file contains, so they ask this rather than
+     * `file.declarations`: a nested enum is emitted as a flat one, and a registry that never saw it spelt
+     * `Outer.Kind.SECOND` as a member read on a value instead of `Kind::SECOND`.
+     */
+    private val emittedDeclarations: List<org.jetbrains.kotlin.psi.KtDeclaration> by lazy {
+        hoistingNestedClassifiers(file.declarations)
+    }
+
+    /** Names of `enum class` declarations this file emits, a nested one included. */
     internal val enumClassNames: Set<String> by lazy {
-        file.declarations
+        emittedDeclarations
             .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
             .filter { it.isEnum() }
             .mapNotNull { it.name }
@@ -99,7 +110,7 @@ class CppFileTranspiler(
 
     private fun collectComputedPropertyNames(): Set<String> {
         val result = mutableSetOf<String>()
-        for (decl in file.declarations) {
+        for (decl in emittedDeclarations) {
             if (decl is org.jetbrains.kotlin.psi.KtClass) {
                 for (member in decl.body?.declarations ?: continue) {
                     if (member is org.jetbrains.kotlin.psi.KtProperty) {
@@ -120,7 +131,7 @@ class CppFileTranspiler(
 
     private fun collectSettablePropertyNames(): Set<String> {
         val result = mutableSetOf<String>()
-        for (decl in file.declarations) {
+        for (decl in emittedDeclarations) {
             if (decl is org.jetbrains.kotlin.psi.KtClass) {
                 for (member in decl.body?.declarations ?: continue) {
                     if (member is org.jetbrains.kotlin.psi.KtProperty &&
@@ -229,7 +240,7 @@ class CppFileTranspiler(
             if (usings.isNotEmpty()) writer.line()
         }
 
-        for (declaration in hoistingNestedClassifiers(file.declarations)) {
+        for (declaration in emittedDeclarations) {
             transpileElement(declaration)
         }
 

@@ -1930,6 +1930,38 @@ auto sum(const C& container) {
                            typename C::value_type{});
 }
 
+// firstOrNull / lastOrNull / minOrNull / maxOrNull: a value, or nothing.
+//
+// Written out at the call site as `c.empty() ? std::nullopt : std::optional{c.front()}` these did not compile at
+// all - the two branches of a ternary must share a type, and nullopt_t is not an optional<T> - and they named the
+// container TWICE, so a receiver with a side effect had it twice and a literal one was rebuilt. A function takes it
+// once, by reference, and says what it answers.
+template<typename C>
+auto firstOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (container.begin() == container.end()) return std::nullopt;
+    return *container.begin();
+}
+
+template<typename C>
+auto lastOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (container.begin() == container.end()) return std::nullopt;
+    auto last = container.begin();
+    for (auto it = container.begin(); it != container.end(); ++it) last = it;
+    return *last;
+}
+
+template<typename C>
+auto minOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (container.begin() == container.end()) return std::nullopt;
+    return *std::min_element(container.begin(), container.end());
+}
+
+template<typename C>
+auto maxOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (container.begin() == container.end()) return std::nullopt;
+    return *std::max_element(container.begin(), container.end());
+}
+
 // sumOf: sum of projected values
 template<typename C, typename F>
 auto sumOf(const C& container, F selector) {

@@ -15,6 +15,8 @@ import kotlin.test.Test
 class CppNestedClassTest {
     private class Outer {
         class Nested(val n: Int)
+
+        enum class Kind { FIRST, SECOND }
     }
 
     private class Owner {
@@ -32,6 +34,41 @@ class CppNestedClassTest {
             fun probe(): String = "${'$'}{Outer.Nested(3).n}"
             """,
             Outer.Nested(3).n.toString(),
+        )
+    }
+
+    @Test
+    fun `a nested enum's entry is the enum's, not a member of a value`() {
+        // The registries that answer "is this name an enum" read the file's TOP-LEVEL declarations, so a nested one
+        // was not an enum to them and `Outer.Kind.SECOND` - which core flattens to `Kind.SECOND` - went out as a
+        // member read on a value rather than `Kind::SECOND`. They read what the file EMITS now, hoisting included.
+        CppExecutionHarness.assertProbe(
+            """
+            class Outer {
+                enum class Kind { FIRST, SECOND }
+            }
+
+            fun probe(): String = "${'$'}{Outer.Kind.SECOND}"
+            """,
+            Outer.Kind.SECOND.toString(),
+        )
+    }
+
+    @Test
+    fun `a nested enum's entry initializes a field`() {
+        CppExecutionHarness.assertProbe(
+            """
+            class Outer {
+                enum class Kind { FIRST, SECOND }
+            }
+
+            class Owner {
+                val kind: Outer.Kind = Outer.Kind.SECOND
+            }
+
+            fun probe(): String = "${'$'}{Owner().kind}"
+            """,
+            Outer.Kind.SECOND.toString(),
         )
     }
 

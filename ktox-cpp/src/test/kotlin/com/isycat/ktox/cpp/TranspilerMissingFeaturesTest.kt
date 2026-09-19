@@ -53,11 +53,14 @@ class TranspilerMissingFeaturesTest {
             fun last(items: List<Int>): Int? = items.lastOrNull()
             """.trimIndent(),
         )
+        // This golden used to pin `items.empty() ? std::nullopt : std::optional{items.back()}`, which does not
+        // compile - a ternary's branches must share a type - and named `items` twice. Nothing executed it until
+        // CppOptionalAnswerTest did.
         assertContains(
             cpp,
             """
             std::optional<int32_t> last(ktox::List<int32_t> items) {
-                return items.empty() ? std::nullopt : std::optional{items.back()};
+                return ktox::lastOrNull(items);
             }
             """.trimIndent(),
         )

@@ -258,12 +258,26 @@ class CppExpressionTranspiler(
         val result = cppDispatch(element, context, Inline.AS_STATEMENT)
         if (result != null && result.isNotEmpty()) {
             val trimmed = result.trimEnd()
-            if (trimmed.endsWith(";") || trimmed.endsWith("}")) {
+            if (trimmed.endsWith(";") || isBlockStatement(trimmed)) {
                 writer.line(trimmed)
             } else {
                 writer.line("$trimmed;")
             }
         }
+    }
+
+    /**
+     * Whether [statement] is a braced BLOCK, which closes itself, rather than an expression that happens to end in a
+     * brace.
+     *
+     * The rule was "ends with `}`", and a braced initializer ends with one too: `return ktox::List<int32_t>{4, 9, 2}`
+     * went out without its semicolon and the translation unit stopped there. What closes itself is a block, and a
+     * block is what the statement STARTS as.
+     */
+    private fun isBlockStatement(statement: String): Boolean {
+        if (!statement.endsWith("}")) return false
+        val head = statement.takeWhile { it.isLetter() || it == '{' }
+        return head in BLOCK_STATEMENT_HEADS
     }
 
     override fun asExpression(
@@ -1347,6 +1361,9 @@ class CppExpressionTranspiler(
     }
 
     private companion object {
+        /** The statement forms that are a braced block, and so carry no semicolon of their own. */
+        val BLOCK_STATEMENT_HEADS = setOf("{", "if", "else", "for", "while", "do", "switch", "try", "catch")
+
         /** The C++ type each Kotlin numeric type is, for the limits its constants come from. */
         val CPP_NUMERIC_TYPES: Map<String, String> =
             mapOf("Int" to "int32_t", "Short" to "int16_t", "Byte" to "int8_t", "Long" to "int64_t", "Float" to "float", "Double" to "double")
@@ -1877,13 +1894,13 @@ class CppExpressionTranspiler(
                     val lambda = lambdaStr("auto&& it")
                     "([&]() -> std::optional<std::decay_t<decltype($receiver.front())>> { auto __it = std::find_if($receiver.begin(), $receiver.end(), $lambda); return __it != $receiver.end() ? std::optional{*__it} : std::nullopt; })()"
                 } else {
-                    "$receiver.empty() ? std::nullopt : std::optional{$receiver.front()}"
+                    "ktox::firstOrNull($receiver)"
                 }
             }
 
             "lastOrNull" -> {
                 if (trailingLambda == null) {
-                    "$receiver.empty() ? std::nullopt : std::optional{$receiver.back()}"
+                    "ktox::lastOrNull($receiver)"
                 } else {
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
                     "([&]() -> std::optional<std::decay_t<decltype($receiver.back())>> { auto __it = std::find_if($receiver.rbegin(), $receiver.rend(), $lambda); return __it != $receiver.rend() ? std::optional{*__it} : std::nullopt; })()"
@@ -1896,11 +1913,11 @@ class CppExpressionTranspiler(
             }
 
             "minOrNull" -> {
-                "$receiver.empty() ? std::nullopt : std::optional{*std::min_element($receiver.begin(), $receiver.end())}"
+                "ktox::minOrNull($receiver)"
             }
 
             "maxOrNull" -> {
-                "$receiver.empty() ? std::nullopt : std::optional{*std::max_element($receiver.begin(), $receiver.end())}"
+                "ktox::maxOrNull($receiver)"
             }
 
             "contains" -> {
