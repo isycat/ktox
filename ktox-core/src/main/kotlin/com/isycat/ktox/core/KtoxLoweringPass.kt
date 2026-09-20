@@ -4055,6 +4055,72 @@ class KtoxLoweringPass(
      * not at all on the path that returned, in every target. Each such operand ([evaluatedBefore]) is hoisted too, into
      * a `val` of its own ahead of the elvis's, in the order Kotlin evaluates them ([liftEarlier]).
      */
+    /**
+     * Writes the compound assignment around [bin] out in full — `x += rhs` becomes `x = x + rhs` — so that the READ
+     * of its target keeps its turn when the elvis inside `rhs` is lifted out.
+     *
+     * Kotlin reads the target FIRST: `total += side() ?: return` takes `total`, then runs `side()`, then stores the
+     * sum. The lift moves the elvis into a statement of its own above, and the target was still being read after it,
+     * so a `side()` that changes `total` was counted twice - 13 where Kotlin answers 3. Written out, the target's
+     * read is an ordinary left operand, and [evaluatedBefore] already knows those keep their turn.
+     *
+     * Only where NAMING the target twice is the same program. A bare variable always is - the read is what has to
+     * keep its turn, and the hoist is what gives it one - while a receiver or an index is an expression of its own,
+     * and writing it out twice would run it twice.
+     */
+    /**
+     * Whether writing [target] out twice — once read, once written — is the same program. A bare variable is: naming
+     * it costs nothing, and it is the READ that has to keep its turn. A receiver or an index is an expression, and
+     * naming it twice would run it twice, so it has to be free of effects itself.
+     */
+    private fun namesTheSameTargetTwice(target: KtExpression): Boolean =
+        when (val e = org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(target)) {
+            is KtNameReferenceExpression -> true
+            is KtQualifiedExpression ->
+                e !is org.jetbrains.kotlin.psi.KtSafeQualifiedExpression &&
+                    isEvaluationFree(e.receiverExpression) &&
+                    e.selectorExpression is KtNameReferenceExpression
+            is org.jetbrains.kotlin.psi.KtArrayAccessExpression ->
+                e.arrayExpression?.let { isEvaluationFree(it) } == true &&
+                    e.indexExpressions.all { isEvaluationFree(it) }
+            else -> false
+        }
+
+    private fun expandCompoundAssignmentAround(bin: KtBinaryExpression): Boolean {
+        var child: PsiElement = bin
+        var parent: PsiElement? = bin.parent
+        while (parent != null && parent !is KtBlockExpression) {
+            if (parent is KtBinaryExpression && parent.right === child) {
+                val operator = COMPOUND_OPS[parent.operationToken]
+                if (operator != null) {
+                    val target = parent.left ?: return false
+                    if (!namesTheSameTargetTwice(target)) return false
+                    val rhs = parent.right ?: return false
+                    val targetText = target.text
+                    val skeleton =
+                        factory.createExpression("$targetText = $targetText $operator __ktox_r") as KtBinaryExpression
+                    val sum = skeleton.right as KtBinaryExpression
+                    val placeholder = sum.right ?: return false
+                    // The right side is MOVED, never rebuilt from text (see [insertMoved]); the target is a name a
+                    // copy says the same thing, and it carries the type the frontend gave the original.
+                    KtoxAnalysis.typeFqnOf(target)?.let { fqn ->
+                        skeleton.left?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, fqn)
+                        sum.left?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, fqn)
+                    }
+                    val rhsNode = rhs.node
+                    parent.node.removeChild(rhsNode)
+                    placeholder.node.treeParent.replaceChild(placeholder.node, rhsNode)
+                    parent.parent.node.replaceChild(parent.node, skeleton.node)
+                    return true
+                }
+                return false
+            }
+            child = parent
+            parent = parent.parent
+        }
+        return false
+    }
+
     private fun hoistExpressionJumpElvis(bin: KtBinaryExpression): PsiElement? {
         if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.ELVIS) return null
         val jump = bin.right ?: return null
@@ -4066,6 +4132,8 @@ class KtoxLoweringPass(
         }
         // Statement position and `val v = x ?: return` both already lower; leave them be.
         if (bin.parent is KtBlockExpression) return null
+        // A compound assignment around it is written out first, so its target's READ keeps its turn.
+        expandCompoundAssignmentAround(bin)
         (bin.parent as? org.jetbrains.kotlin.psi.KtProperty)?.let { if (it.initializer === bin) return null }
         if (bin.left == null) return null
 
