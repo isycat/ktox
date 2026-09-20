@@ -2225,13 +2225,13 @@ function ktox_random(t)
     if n == 0 then
         ktox_throw("NoSuchElementException", "Collection is empty.")
     end
-    return t[ktox_randint(n)]
+    return unbox(t[ktox_randint(n)])
 end
 
 function ktox_randomOrNull(t)
     local n = #t
     if n == 0 then return nil end
-    return t[ktox_randint(n)]
+    return unbox(t[ktox_randint(n)])
 end
 
 -- single: returns the single element (or single element matching fn), throws if not exactly one.
@@ -2274,24 +2274,24 @@ end
 function ktox_elementAt(t, index)
     local v = t[index + 1]
     if v == nil then ktox_throw("IndexOutOfBoundsException", "Index out of bounds: " .. tostring(index)) end
-    return v
+    return unbox(v)
 end
 
 -- elementAtOrElse: returns the element at 0-based index, or defaultFn(index) if out of bounds.
 function ktox_elementAtOrElse(t, index, defaultFn)
     local v = t[index + 1]
     if v == nil then return defaultFn(index) end
-    return v
+    return unbox(v)
 end
 
 -- elementAtOrNull: returns the element at 0-based index, or nil if out of bounds.
 function ktox_elementAtOrNull(t, index)
-    return t[index + 1]
+    return unbox(t[index + 1])
 end
 
 -- getOrNull: returns the element at 0-based index, or nil if out of bounds.
 function ktox_getOrNull(t, index)
-    return t[index + 1]
+    return unbox(t[index + 1])
 end
 
 -- indexOfFirst: returns the 0-based index of the first element matching fn, or -1.

@@ -267,14 +267,18 @@ class LuaNullElementTest {
     fun `the element accessors answer the null they hold`() {
         val xs = listOf("a", null, "b")
         assertEquals(
-            "${xs.first()}|${xs.last()}|${xs.getOrNull(1)}|${xs.elementAt(1)}|${xs.first { it == null }}|" +
-                "${xs.indexOfFirst { it == null }}|${xs.single { it == null }}",
+            "${xs.first()}|${xs.last()}|${xs.getOrNull(1) == null}|${xs.elementAt(1) == null}|" +
+                "${xs.first { it == null } == null}|${xs.indexOfFirst { it == null }}|" +
+                "${xs.single { it == null } == null}|${xs.elementAtOrNull(1) == null}|" +
+                "${xs.getOrElse(1) { "d" }}|${xs.lastOrNull { it == null } == null}",
             probe(
                 """
                 val xs = listOf("a", null, "b")
-                return "${'$'}{xs.first()}|${'$'}{xs.last()}|${'$'}{xs.getOrNull(1)}|${'$'}{xs.elementAt(1)}|" +
-                    "${'$'}{xs.first { it == null }}|${'$'}{xs.indexOfFirst { it == null }}|" +
-                    "${'$'}{xs.single { it == null }}"
+                return "${'$'}{xs.first()}|${'$'}{xs.last()}|${'$'}{xs.getOrNull(1) == null}|" +
+                    "${'$'}{xs.elementAt(1) == null}|${'$'}{xs.first { it == null } == null}|" +
+                    "${'$'}{xs.indexOfFirst { it == null }}|${'$'}{xs.single { it == null } == null}|" +
+                    "${'$'}{xs.elementAtOrNull(1) == null}|${'$'}{xs.getOrElse(1) { "d" }}|" +
+                    "${'$'}{xs.lastOrNull { it == null } == null}"
                 """,
             ),
         )
