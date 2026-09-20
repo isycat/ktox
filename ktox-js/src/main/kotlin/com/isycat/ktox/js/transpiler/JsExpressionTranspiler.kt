@@ -3159,6 +3159,105 @@ class JsExpressionTranspiler(
                 "((__a, __i) => __i >= 0 && __i < __a.length ? __a[__i] : null)($listReceiver, $args)"
             }
 
+            // Kotlin's elementAt family. None of the three had a lowering at all, so `xs.elementAt(1)` was refused
+            // at transpile time - valid Kotlin that JS simply would not take. elementAt THROWS out of range, which
+            // is the one thing the getOrNull shape above cannot stand in for.
+            "elementAt" -> {
+                val outOfBounds =
+                    ktoxExceptionValue(
+                        "IndexOutOfBoundsException",
+                        "\"Index out of bounds: \" + __i",
+                    )
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __i) => { if (__i < 0 || __i >= __a.length) throw $outOfBounds; return __a[__i]; })" +
+                        "($listReceiver, $args)"
+                }
+            }
+
+            "elementAtOrNull" -> {
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __i) => __i >= 0 && __i < __a.length ? __a[__i] : null)($listReceiver, $args)"
+                }
+            }
+
+            "elementAtOrElse" -> {
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __i, __f) => (__i >= 0 && __i < __a.length) ? __a[__i] : __f(__i))" +
+                        "($listReceiver, ${paramArg("index", 0) ?: "0"}, ${funcExpr("it")})"
+                }
+            }
+
+            // Kotlin's single: one element or a throw, and the throw is a DIFFERENT type for each way it can fail -
+            // empty or no match is a NoSuchElementException, more than one is an IllegalArgumentException, and a
+            // catch clause naming either has to take only its own.
+            "single", "singleOrNull" -> {
+                val orNull = funcName == "singleOrNull"
+                val empty = ktoxExceptionValue("NoSuchElementException", "\"Collection is empty.\"")
+                val many = ktoxExceptionValue("IllegalArgumentException", "\"Collection has more than one element.\"")
+                val noMatch =
+                    ktoxExceptionValue(
+                        "NoSuchElementException",
+                        "\"Collection contains no element matching the predicate.\"",
+                    )
+                val manyMatches =
+                    ktoxExceptionValue(
+                        "IllegalArgumentException",
+                        "\"Collection contains more than one matching element.\"",
+                    )
+                when {
+                    receiverIsSequence -> plainDotCall()
+                    trailingLambda != null || hasFuncArg ->
+                        "((__a, __f) => { let __s = null; let __seen = false; " +
+                            "for (let __i = 0; __i < __a.length; __i++) { if (!__f(__a[__i])) continue; " +
+                            "if (__seen) ${if (orNull) "return null;" else "throw $manyMatches;"} " +
+                            "__s = __a[__i]; __seen = true; } " +
+                            "if (!__seen) ${if (orNull) "return null;" else "throw $noMatch;"} return __s; })" +
+                            "($listReceiver, ${funcExpr("it")})"
+                    else ->
+                        "((__a) => { if (__a.length === 0) ${if (orNull) "return null;" else "throw $empty;"} " +
+                            "if (__a.length > 1) ${if (orNull) "return null;" else "throw $many;"} " +
+                            "return __a[0]; })($listReceiver)"
+                }
+            }
+
+            // Kotlin's partition: the matching elements and the rest, as a Pair - a two-element array here, which
+            // is what the destructuring lowering and `.first`/`.second` both read.
+            "partition" -> {
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __f) => { const __y = []; const __n = []; " +
+                        "for (let __i = 0; __i < __a.length; __i++) { (__f(__a[__i]) ? __y : __n).push(__a[__i]); } " +
+                        "return [__y, __n]; })($listReceiver, ${funcExpr("it")})"
+                }
+            }
+
+            // Kotlin's zip: pairs up to the SHORTER of the two, or the transform of each pair. zipWithNext beside it
+            // already did this for adjacent elements; the two-collection form had no lowering at all.
+            "zip" -> {
+                val transform = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else "null"
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __b, __f) => { const __r = []; const __n = Math.min(__a.length, __b.length); " +
+                        "for (let __i = 0; __i < __n; __i++) { " +
+                        "__r.push(__f ? __f(__a[__i], __b[__i]) : [__a[__i], __b[__i]]); } return __r; })" +
+                        "($listReceiver, ${paramArg("other", 0) ?: "[]"}, $transform)"
+                }
+            }
+
+            // Kotlin's flatten: ONE level, which is what a bare `flat()` is. Only the Kotlin name was missing, and
+            // a name with no lowering is refused rather than emitted, so `xss.flatten()` did not transpile at all.
+            "flatten" -> {
+                if (receiverIsSequence) plainDotCall() else "$listReceiver.flat()"
+            }
+
             // JS Array.sort() with NO comparator is lexicographic, so listOf(3,10,2).sorted() would be
             // [10,2,3]. Kotlin's sorted() is natural order. Spread first: Kotlin's sortedX returns a
             // copy; JS .sort() mutates in place. Array.prototype.sort has been spec-stable since
