@@ -183,9 +183,16 @@ class LuaExpressionTranspiler(
         when (val e = (expr as? KtParenthesizedExpression)?.expression ?: expr) {
             null -> false
             is KtStringTemplateExpression -> true
+            // A `+` chain is read through, because its own operands are what make it a String and one of them may be
+            // a shape no type is known for. Every OTHER binary is asked about by type - an elvis answering a String
+            // is the ordinary one (`(name ?: "-") + count`), and answering "not a String" for it emitted lua
+            // ARITHMETIC on a string.
             is KtBinaryExpression ->
-                e.operationToken == KtTokens.PLUS &&
-                    (producesString(e.left, nonNullOnly) || producesString(e.right, nonNullOnly))
+                if (e.operationToken == KtTokens.PLUS) {
+                    producesString(e.left, nonNullOnly) || producesString(e.right, nonNullOnly)
+                } else {
+                    producesStringByType(e, nonNullOnly)
+                }
             is KtDotQualifiedExpression -> {
                 val selector = e.selectorExpression
                 (
