@@ -659,9 +659,8 @@ object KotlinMetadata {
      * element-driven [LIST_CONSTRUCTORS] rendering cannot express. It emitted as a bare call to a
      * global that exists in neither runtime.
      *
-     * NOTE for lua: a table of nils has an UNDEFINED `#`, so the lua emission fills a sized table
-     * whose length is only meaningful once the caller writes into it — the honest limit of the
-     * representation.
+     * NOTE for lua: a table of nils has an UNDEFINED `#`, so the lua emission fills the slots with the null
+     * sentinel ([KtoxLoweringPass.NULL_SLOT_WRITE]) — the length is right and every unwritten slot reads null.
      */
     const val ARRAY_OF_NULLS: String = "arrayOfNulls"
 

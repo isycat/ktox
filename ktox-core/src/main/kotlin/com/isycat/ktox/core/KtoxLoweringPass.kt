@@ -317,6 +317,24 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatLiteralValue")
 
         /**
+         * A value going INTO a container slot that can hold a null — on the value.
+         *
+         * A lua table has no nil slot: the slot is simply absent, `#` stops at it and `pairs` never sees the key, so
+         * every `List<T?>`, `Array<T?>` and `Map<K, V?>` silently LOST its nulls. Which collections have to hold one
+         * is the static type of what holds it, so core says it once and lua writes the sentinel; JS and C++ hold a
+         * real null and ignore both stamps.
+         */
+        val NULL_SLOT_WRITE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nullSlotWrite")
+
+        /**
+         * A read of a container slot that can hold a null — on the read, or on a loop parameter bound to one. The
+         * other half of [NULL_SLOT_WRITE]: what a slot holds is not what Kotlin code reads out of it.
+         */
+        val NULL_SLOT_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nullSlotRead")
+
+        /**
          * A read of a MAP ENTRY's `key` or `value` — on the read, naming which one. A target that holds an entry as
          * something with other member names (C++'s std::pair, whose members are first and second) needs to be told
          * which read this is rather than deciding from the member's spelling.
@@ -1066,6 +1084,8 @@ class KtoxLoweringPass(
         // And which `toInt`/`toFloat` calls CONVERT a number rather than parse a string, which is the receiver's
         // type and nothing else.
         stampNumericConversions(file)
+        // And which containers can hold a NULL, for a target whose own container cannot represent one.
+        stampNullableSlots(file)
         // And which references Kotlin NARROWED here, which only the frontend knows and only about its own tree.
         stampSmartCasts(file)
         // And what Kotlin INFERRED a generic call's type arguments to be, since a statically typed target's own
@@ -1637,6 +1657,67 @@ class KtoxLoweringPass(
             if (call.sourceCalleeName() != "toFloat" || call.valueArguments.isNotEmpty()) continue
             if (!isFloat(qualified)) continue
             qualified.putUserData(FLOAT_PRECISION, "Float")
+        }
+    }
+
+    /**
+     * Stamps every value going INTO a container slot that can hold a null ([NULL_SLOT_WRITE]) and every read of one
+     * ([NULL_SLOT_READ]).
+     *
+     * A lua table cannot hold a nil. The slot is simply ABSENT: `#` stops at it, `pairs` never sees the key and the
+     * next insert takes its place — so `listOf("a", null, "b")` had ONE element, `mutableListOf<String?>()` stored
+     * nothing for an added null, and a map entry with a null value was not in the map at all. Nothing threw anywhere.
+     *
+     * Which containers have to hold a null is the STATIC type of the container, and only that: Kotlin's own `Map.get`
+     * answers `V?` whatever the map holds, so a read's own type would have every map read boxed. The runtime helpers
+     * need no stamp — they see the values they are given — so these are exactly the places the emitted code touches a
+     * table itself: a collection LITERAL, an indexed read and write, and the variable a `for` binds.
+     */
+    private fun stampNullableSlots(file: KtFile) {
+        fun holdsNulls(container: KtExpression?): Boolean =
+            container != null && KtoxAnalysis.heldValueIsNullable(container) == true
+
+        fun canBeNull(value: KtExpression?): Boolean =
+            value != null && (value is org.jetbrains.kotlin.psi.KtConstantExpression && value.text == "null" || KtoxAnalysis.typeShapeOf(value)?.nullable == true)
+
+        // A collection built from the elements written out: `listOf("a", null, "b")`, `arrayOf(a, b)`.
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            if (call.sourceCalleeName() !in KotlinMetadata.LIST_CONSTRUCTORS) continue
+            if (KtoxAnalysis.heldValueIsNullable(call) != true) continue
+            for (argument in call.valueArguments) {
+                val value = argument.getArgumentExpression() ?: continue
+                if (canBeNull(value)) value.putUserData(NULL_SLOT_WRITE, true)
+            }
+        }
+        // An indexed read, and the value an indexed write stores.
+        for (access in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtArrayAccessExpression>()) {
+            if (!access.isValid) continue
+            if (!holdsNulls(access.arrayExpression)) continue
+            val assignment =
+                (access.parent as? KtBinaryExpression)
+                    ?.takeIf { it.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ && it.left === access }
+            if (assignment == null) {
+                access.putUserData(NULL_SLOT_READ, true)
+            } else if (canBeNull(assignment.right)) {
+                assignment.right?.putUserData(NULL_SLOT_WRITE, true)
+            }
+        }
+        // The variable a `for` binds walks the slots themselves. A DESTRUCTURED one over a map walks both halves,
+        // and a map's KEY can be null as much as its value can.
+        for (loop in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtForExpression>()) {
+            if (!loop.isValid) continue
+            val range = loop.loopRange ?: continue
+            val destructured = loop.loopParameter?.destructuringDeclaration
+            if (destructured != null) {
+                val shape = KtoxAnalysis.typeShapeOf(range) ?: continue
+                if (shape.fqn != "kotlin.collections.Map" && shape.fqn != "kotlin.collections.MutableMap") continue
+                for ((index, entry) in destructured.entries.withIndex()) {
+                    if (shape.arguments.getOrNull(index)?.nullable == true) entry.putUserData(NULL_SLOT_READ, true)
+                }
+                continue
+            }
+            if (holdsNulls(range)) loop.loopParameter?.putUserData(NULL_SLOT_READ, true)
         }
     }
 

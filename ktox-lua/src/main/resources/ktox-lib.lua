@@ -18,6 +18,79 @@ if _G.ktox_lib_loaded then return end
 _G.ktox_lib_loaded = true
 
 -- -------------------------------------------------------------------------
+-- The null element
+-- -------------------------------------------------------------------------
+-- A lua table cannot hold a nil. The slot is simply ABSENT: `#` stops at it, `pairs` never sees the
+-- key, and the next `table.insert` takes its place. So every Kotlin collection whose elements can be
+-- null lost them: `listOf("a", null, "b")` had ONE element, `mutableListOf<String?>()` stored nothing
+-- for an added null, and a map entry with a null value was not in the map at all. Nothing threw.
+--
+-- A null element is a VALUE here: one unique table, shared by every collection. It goes INTO a slot
+-- through ktox_box and comes OUT of one through ktox_unbox, so nothing outside a collection ever
+-- holds it: transpiled code reads and writes a plain nil, exactly as the Kotlin writes `null`.
+--
+-- Its metatable answers for the shapes a leak would otherwise make unreadable: it PRINTS as "null",
+-- which is what Kotlin prints, and every other use of it is the NullPointerException Kotlin throws
+-- for the same use of a null.
+local function _ktox_null_npe(what)
+    return function()
+        ktox_throw("NullPointerException", what)
+    end
+end
+
+ktox_null =
+    setmetatable({}, {
+        __tostring = function()
+            return "null"
+        end,
+        __index = _ktox_null_npe("a null value has no members"),
+        __newindex = _ktox_null_npe("a null value has no members"),
+        __concat = _ktox_null_npe("a null value is not a string"),
+        __call = _ktox_null_npe("a null value is not a function"),
+        __add = _ktox_null_npe("a null value is not a number"),
+        __sub = _ktox_null_npe("a null value is not a number"),
+        __mul = _ktox_null_npe("a null value is not a number"),
+        __div = _ktox_null_npe("a null value is not a number"),
+        __mod = _ktox_null_npe("a null value is not a number"),
+        __pow = _ktox_null_npe("a null value is not a number"),
+        __unm = _ktox_null_npe("a null value is not a number"),
+        __lt = _ktox_null_npe("a null value does not compare"),
+        __le = _ktox_null_npe("a null value does not compare"),
+    })
+
+local ktox_null = ktox_null
+
+--- The value that goes INTO a collection slot: a null becomes the sentinel, everything else is itself.
+function ktox_box(v)
+    if v == nil then
+        return ktox_null
+    end
+    return v
+end
+
+--- The value that comes OUT of a collection slot: the sentinel becomes a null, everything else is itself.
+function ktox_unbox(v)
+    if v == ktox_null then
+        return nil
+    end
+    return v
+end
+
+--- Whether a SLOT holds the given value. Both sides are boxed, so two nulls are the one sentinel and
+--- compare equal by identity; a structural comparer is only asked about two values that are there.
+function ktox_slotEq(slot, boxed, eq)
+    if slot == boxed then
+        return true
+    end
+    if slot == ktox_null or boxed == ktox_null then
+        return false
+    end
+    return eq ~= nil and eq(slot, boxed)
+end
+
+local box, unbox, slotEq = ktox_box, ktox_unbox, ktox_slotEq
+
+-- -------------------------------------------------------------------------
 -- Require deduplication
 -- -------------------------------------------------------------------------
 
@@ -736,12 +809,12 @@ function ktox_repeat_n(times, fn)
     end
 end
 function ktox_forEach(t, fn)
-    for i = 1, #t do fn(t[i]) end
+    for i = 1, #t do fn(unbox(t[i])) end
 end
 
 -- forEachIndexed: calls fn(index, value) for each element (KOTLIN 0-based index, #93).
 function ktox_forEachIndexed(t, fn)
-    for i = 1, #t do fn(i - 1, t[i]) end
+    for i = 1, #t do fn(i - 1, unbox(t[i])) end
 end
 
 -- -------------------------------------------------------------------------
@@ -750,11 +823,14 @@ end
 
 -- add: MutableList.add(element) or add(index, element). The index form is
 -- 0-based in Kotlin, so it is shifted to Lua's 1-based table.insert. Returns true.
-function ktox_add(t, a, b)
-    if b == nil then
-        table.insert(t, a)
+-- The two forms are told apart by how many arguments were PASSED, not by whether the second one is
+-- nil: `add(0, null)` inserts a null at 0, and reading the arity as "one argument" appended the INDEX.
+function ktox_add(t, ...)
+    local a, b = ...
+    if select("#", ...) < 2 then
+        table.insert(t, box(a))
     else
-        table.insert(t, a + 1, b)
+        table.insert(t, a + 1, box(b))
     end
     return true
 end
@@ -763,10 +839,11 @@ end
 -- insertion-ordered array representation). Returns true when the element was added.
 -- The optional trailing `eq` is the structural comparer gated sites pass (see ktox_hasBy).
 function ktox_addUnique(t, value, eq)
+    local v = box(value)
     for i = 1, #t do
-        if t[i] == value or (eq ~= nil and eq(t[i], value)) then return false end
+        if slotEq(t[i], v, eq) then return false end
     end
-    table.insert(t, value)
+    table.insert(t, v)
     return true
 end
 
@@ -788,11 +865,12 @@ end
 function ktox_plusUnique(t, elem, eq)
     local n = #t
     local r = {}
+    local v = box(elem)
     for i = 1, n do r[i] = t[i] end
     for i = 1, n do
-        if r[i] == elem or (eq ~= nil and eq(r[i], elem)) then return r end
+        if slotEq(r[i], v, eq) then return r end
     end
-    r[n + 1] = elem
+    r[n + 1] = v
     return r
 end
 
@@ -806,7 +884,7 @@ function ktox_setOf(input, eq)
         local v = input[i]
         local seen = false
         for j = 1, n do
-            if r[j] == v or (eq ~= nil and eq(r[j], v)) then seen = true; break end
+            if slotEq(r[j], v, eq) then seen = true; break end
         end
         if not seen then n = n + 1; r[n] = v end
     end
@@ -817,9 +895,10 @@ end
 -- structurally. The lua twin of the JS runtime's ktox_hasBy: the comparer's own first leg is
 -- identity, so one scan answers both faces. Gated sites pass the emitted `<Class>.__ktox_eq`
 -- (or ktox_deepEquals for collection-typed elements); ungated sites never route here.
-function ktox_hasBy(t, v, eq)
+function ktox_hasBy(t, value, eq)
+    local v = box(value)
     for i = 1, #t do
-        if eq(t[i], v) then return true end
+        if slotEq(t[i], v, eq) then return true end
     end
     return false
 end
@@ -904,7 +983,7 @@ function ktox_containsAll(t, other, eq)
     for i = 1, #other do
         local found = false
         for j = 1, #t do
-            if t[j] == other[i] or (eq ~= nil and eq(t[j], other[i])) then found = true; break end
+            if slotEq(t[j], other[i], eq) then found = true; break end
         end
         if not found then return false end
     end
@@ -918,7 +997,7 @@ function ktox_listOfNotNull(...)
     local r, n = {}, 0
     for i = 1, select("#", ...) do
         local v = select(i, ...)
-        if v ~= nil then n = n + 1; r[n] = v end
+        if v ~= nil and v ~= ktox_null then n = n + 1; r[n] = v end
     end
     return r
 end
@@ -931,8 +1010,9 @@ end
 
 -- remove: removes the first element equal to `value`. Returns true if found.
 function ktox_remove(t, value, eq)
+    local v = box(value)
     for i = 1, #t do
-        if t[i] == value or (eq ~= nil and eq(t[i], value)) then
+        if slotEq(t[i], v, eq) then
             table.remove(t, i)
             return true
         end
@@ -945,26 +1025,26 @@ end
 -- the OrNull variants answer nil.
 function ktox_removeFirst(t)
     if #t == 0 then ktox_throw("NoSuchElementException", "List is empty.") end
-    return table.remove(t, 1)
+    return unbox(table.remove(t, 1))
 end
 
 function ktox_removeFirstOrNull(t)
     if #t == 0 then return nil end
-    return table.remove(t, 1)
+    return unbox(table.remove(t, 1))
 end
 
 function ktox_removeLast(t)
     if #t == 0 then ktox_throw("NoSuchElementException", "List is empty.") end
-    return table.remove(t)
+    return unbox(table.remove(t))
 end
 
 function ktox_removeLastOrNull(t)
     if #t == 0 then return nil end
-    return table.remove(t)
+    return unbox(table.remove(t))
 end
 
 function ktox_removeAt(t, index)
-    return table.remove(t, index + 1)
+    return unbox(table.remove(t, index + 1))
 end
 
 -- removeKey: Kotlin MutableMap.remove(key) — deletes BY KEY and returns the previous value
@@ -976,7 +1056,7 @@ function ktox_removeKey(t, key, eq)
         if k == nil then return nil end
         key = k
     end
-    local prev = t[key]
+    local prev = unbox(t[key])
     t[key] = nil
     -- Compact the ordered-map sidecar, so a re-added key APPENDS — remove-then-re-put moves
     -- the key to the end, which is LinkedHashMap's contract. O(n) list scan; maps are small.
@@ -1012,7 +1092,7 @@ end
 function ktox_map(t, fn)
     local n = #t
     local r = {}
-    for i = 1, n do r[i] = fn(t[i]) end
+    for i = 1, n do r[i] = box(fn(unbox(t[i]))) end
     return r
 end
 
@@ -1020,7 +1100,7 @@ end
 function ktox_mapIndexed(t, fn)
     local n = #t
     local r = {}
-    for i = 1, n do r[i] = fn(i - 1, t[i]) end
+    for i = 1, n do r[i] = box(fn(i - 1, unbox(t[i]))) end
     return r
 end
 
@@ -1029,7 +1109,7 @@ function ktox_filter(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
         local v = t[i]
-        if fn(v) then n = n + 1; r[n] = v end
+        if fn(unbox(v)) then n = n + 1; r[n] = v end
     end
     return r
 end
@@ -1039,7 +1119,7 @@ function ktox_filterIndexed(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
         local v = t[i]
-        if fn(i - 1, v) then n = n + 1; r[n] = v end
+        if fn(i - 1, unbox(v)) then n = n + 1; r[n] = v end
     end
     return r
 end
@@ -1049,7 +1129,7 @@ function ktox_filterNotNull(t)
     local r, n = {}, 0
     for i = 1, #t do
         local v = t[i]
-        if v ~= nil then n = n + 1; r[n] = v end
+        if v ~= nil and v ~= ktox_null then n = n + 1; r[n] = v end
     end
     return r
 end
@@ -1058,7 +1138,7 @@ end
 function ktox_mapNotNull(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
-        local v = fn(t[i])
+        local v = fn(unbox(t[i]))
         if v ~= nil then n = n + 1; r[n] = v end
     end
     return r
@@ -1068,7 +1148,7 @@ end
 function ktox_flatMap(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
-        local inner = fn(t[i])
+        local inner = fn(unbox(t[i]))
         for j = 1, #inner do n = n + 1; r[n] = inner[j] end
     end
     return r
@@ -1092,7 +1172,7 @@ end
 -- fn receives (accumulator, value).
 function ktox_fold(t, init, fn)
     local acc = init
-    for i = 1, #t do acc = fn(acc, t[i]) end
+    for i = 1, #t do acc = fn(acc, unbox(t[i])) end
     return acc
 end
 
@@ -1105,7 +1185,7 @@ function ktox_reduce(t, fn)
         ktox_throw("UnsupportedOperationException", "Empty collection can't be reduced.")
     end
     local acc = t[1]
-    for i = 2, #t do acc = fn(acc, t[i]) end
+    for i = 2, #t do acc = fn(acc, unbox(t[i])) end
     return acc
 end
 
@@ -1119,7 +1199,7 @@ end
 -- sumOf: sum of fn(element) over the sequence.
 function ktox_sumOf(t, fn)
     local s = 0
-    for i = 1, #t do s = s + fn(t[i]) end
+    for i = 1, #t do s = s + fn(unbox(t[i])) end
     return s
 end
 
@@ -1137,13 +1217,13 @@ function ktox_any(t, fn)
         if type(t) == "string" then return #t > 0 end
         return next(t) ~= nil
     end
-    for i = 1, #t do if fn(t[i]) then return true end end
+    for i = 1, #t do if fn(unbox(t[i])) then return true end end
     return false
 end
 
 -- all: true if fn(value) is truthy for every element.
 function ktox_all(t, fn)
-    for i = 1, #t do if not fn(t[i]) then return false end end
+    for i = 1, #t do if not fn(unbox(t[i])) then return false end end
     return true
 end
 
@@ -1154,7 +1234,7 @@ function ktox_none(t, fn)
         if type(t) == "string" then return #t == 0 end
         return next(t) == nil
     end
-    for i = 1, #t do if fn(t[i]) then return false end end
+    for i = 1, #t do if fn(unbox(t[i])) then return false end end
     return true
 end
 
@@ -1170,7 +1250,7 @@ function ktox_count(t, fn)
         return n
     end
     local n = 0
-    for i = 1, #t do if fn(t[i]) then n = n + 1 end end
+    for i = 1, #t do if fn(unbox(t[i])) then n = n + 1 end end
     return n
 end
 
@@ -1184,13 +1264,14 @@ function ktox_contains(t, value, ignoreCase)
         return t:find(value, 1, true) ~= nil
     end
     local n = #t
+    local bv = box(value)
     if n > 0 then
-        for i = 1, n do if t[i] == value then return true end end
+        for i = 1, n do if t[i] == bv then return true end end
         return false
     end
     -- Empty table → false; non-empty string-keyed map → key existence check.
     if next(t) == nil then return false end
-    return t[value] ~= nil
+    return t[bv] ~= nil
 end
 
 -- -------------------------------------------------------------------------
@@ -1203,7 +1284,7 @@ end
 function ktox_find(t, fn)
     if fn == nil then return t[1] end
     for i = 1, #t do
-        local v = t[i]
+        local v = unbox(t[i])
         if fn(v) then return v end
     end
     return nil
@@ -1217,10 +1298,10 @@ ktox_firstOrNull = ktox_find
 function ktox_first(t, fn)
     if fn == nil then
         if #t == 0 then ktox_throw("NoSuchElementException", "List is empty.") end
-        return t[1]
+        return unbox(t[1])
     end
     for i = 1, #t do
-        local v = t[i]
+        local v = unbox(t[i])
         if fn(v) then return v end
     end
     ktox_throw("NoSuchElementException", "Collection contains no element matching the predicate.")
@@ -1231,10 +1312,10 @@ function ktox_last(t, fn)
     local n = #t
     if fn == nil then
         if n == 0 then ktox_throw("NoSuchElementException", "List is empty.") end
-        return t[n]
+        return unbox(t[n])
     end
     for i = n, 1, -1 do
-        local v = t[i]
+        local v = unbox(t[i])
         if fn(v) then return v end
     end
     ktox_throw("NoSuchElementException", "Collection contains no element matching the predicate.")
@@ -1243,9 +1324,9 @@ end
 -- lastOrNull: last element matching fn, or nil.
 function ktox_lastOrNull(t, fn)
     local n = #t
-    if fn == nil then return t[n] end
+    if fn == nil then return unbox(t[n]) end
     for i = n, 1, -1 do
-        local v = t[i]
+        local v = unbox(t[i])
         if fn(v) then return v end
     end
     return nil
@@ -1273,9 +1354,10 @@ end
 function ktox_minByOrNull(t, fn)
     local n = #t
     if n == 0 then return nil end
-    local best, bestKey = t[1], fn(t[1])
+    local best = unbox(t[1])
+    local bestKey = fn(best)
     for i = 2, n do
-        local v = t[i]; local k = fn(v)
+        local v = unbox(t[i]); local k = fn(v)
         if k < bestKey then best = v; bestKey = k end
     end
     return best
@@ -1285,9 +1367,10 @@ end
 function ktox_maxByOrNull(t, fn)
     local n = #t
     if n == 0 then return nil end
-    local best, bestKey = t[1], fn(t[1])
+    local best = unbox(t[1])
+    local bestKey = fn(best)
     for i = 2, n do
-        local v = t[i]; local k = fn(v)
+        local v = unbox(t[i]); local k = fn(v)
         if k > bestKey then best = v; bestKey = k end
     end
     return best
@@ -1308,7 +1391,7 @@ function ktox_distinct(t, eq)
     for i = 1, #t do
         local v, found = t[i], false
         for j = 1, n do
-            if r[j] == v or (eq ~= nil and eq(r[j], v)) then found = true break end
+            if slotEq(r[j], v, eq) then found = true break end
         end
         if not found then n = n + 1; r[n] = v end
     end
@@ -1374,7 +1457,7 @@ end
 function ktox_groupBy(t, fn, eq)
     local r = ktox_mapOf()
     for i = 1, #t do
-        local v = t[i]; local k = fn(v)
+        local v = t[i]; local k = box(fn(unbox(v)))
         if eq ~= nil then k = ktox_entryBy(r, k, eq) or k end
         local g = r[k]
         if g == nil then g = {}; r[k] = g end
@@ -1386,7 +1469,7 @@ end
 -- associateBy: creates a table mapping fn(element) → element.
 function ktox_associateBy(t, fn, eq)
     local r = ktox_mapOf()
-    for i = 1, #t do local v = t[i]; ktox_put(r, fn(v), v, eq) end
+    for i = 1, #t do local v = t[i]; ktox_put(r, fn(unbox(v)), v, eq) end
     return r
 end
 
@@ -1396,9 +1479,10 @@ function ktox_zip(t1, t2, fn)
     local n = math.min(#t1, #t2)
     local r = {}
     if fn == nil then
-        for i = 1, n do r[i] = {t1[i], t2[i]} end
+        -- A Pair is a Kotlin value, not a slot: it holds the null itself, and its arity is what prints it.
+        for i = 1, n do r[i] = {unbox(t1[i]), unbox(t2[i])} end
     else
-        for i = 1, n do r[i] = fn(t1[i], t2[i]) end
+        for i = 1, n do r[i] = box(fn(unbox(t1[i]), unbox(t2[i]))) end
     end
     return r
 end
@@ -1492,7 +1576,7 @@ function ktox_listAppend(t, v)
     local n = #t
     local r = {}
     for i = 1, n do r[i] = t[i] end
-    r[n + 1] = v
+    r[n + 1] = box(v)
     return r
 end
 
@@ -1502,7 +1586,7 @@ function ktox_plus(t1, t2)
         local n = #t1
         local r = {}
         for i = 1, n do r[i] = t1[i] end
-        r[n + 1] = t2
+        r[n + 1] = box(t2)
         return r
     end
     local t1_is_map = #t1 == 0 and next(t1) ~= nil
@@ -1514,7 +1598,7 @@ function ktox_plus(t1, t2)
         for k, v in ktox_mpairs(t1) do r[k] = v end
         if #t2 > 0 then
             -- t2 is a Pair represented as {key, value}.
-            r[t2[1]] = t2[2]
+            r[box(t2[1])] = box(t2[2])
         else
             for k, v in ktox_mpairs(t2) do r[k] = v end
         end
@@ -1556,8 +1640,9 @@ function ktox_minus(t, elem, eq)
     if #t == 0 then
         -- Map: remove key.
         local r = ktox_mapOf()
+        local be = box(elem)
         for k, v in ktox_mpairs(t) do
-            if k ~= elem and not (eq ~= nil and eq(k, elem)) then r[k] = v end
+            if not slotEq(k, be, eq) then r[k] = v end
         end
         return r
     end
@@ -1684,7 +1769,7 @@ end
 function ktox_takeLastWhile(t, fn)
     local len = #t
     local i = len
-    while i >= 1 and fn(t[i]) do i = i - 1 end
+    while i >= 1 and fn(unbox(t[i])) do i = i - 1 end
     local r, j = {}, 0
     for k = i + 1, len do j = j + 1; r[j] = t[k] end
     return r
@@ -1693,7 +1778,7 @@ end
 function ktox_dropLastWhile(t, fn)
     local len = #t
     local i = len
-    while i >= 1 and fn(t[i]) do i = i - 1 end
+    while i >= 1 and fn(unbox(t[i])) do i = i - 1 end
     local r = {}
     for k = 1, i do r[k] = t[k] end
     return r
@@ -1748,7 +1833,7 @@ function ktox_get_index(t, i)
     if i < 0 or i >= #t then
         ktox_throw("IndexOutOfBoundsException", "Index " .. tostring(i) .. " out of bounds for length " .. tostring(#t))
     end
-    return t[i + 1]
+    return unbox(t[i + 1])
 end
 
 -- getOrElse for a LIST receiver: Kotlin passes the INDEX to the default lambda, and the lambda is
@@ -1760,7 +1845,7 @@ end
 function ktox_getOrElseIndex(t, i, fn)
     if i >= 0 and i < #t then
         local v = t[i + 1]
-        if v ~= nil then return v end
+        if v ~= nil then return unbox(v) end
     end
     return fn(i)
 end
@@ -1842,7 +1927,7 @@ function ktox_initList(n, fn, negativeType)
         ktox_throwNegativeSize(n, negativeType)
     end
     local r = {}
-    for i = 1, n do r[i] = fn(i - 1) end
+    for i = 1, n do r[i] = box(fn(i - 1)) end
     return r
 end
 
@@ -1888,7 +1973,7 @@ function ktox_iter(t)
         i = i + 1
         local v = t[i]
         if v == nil then return nil end
-        return i, v
+        return i, unbox(v)
     end
 end
 
@@ -1943,7 +2028,8 @@ end
 
 -- fill: overwrite every slot with v (Unit in Kotlin).
 function ktox_fill(t, v)
-    for i = 1, #t do t[i] = v end
+    local bv = box(v)
+    for i = 1, #t do t[i] = bv end
 end
 
 -- set: Kotlin's `MutableList.set(i, v)` answers the PREVIOUS element, and takes a 0-based index.
@@ -1952,8 +2038,8 @@ function ktox_set(t, i, v)
         ktox_throw("IndexOutOfBoundsException", "Index " .. tostring(i) .. " out of bounds for length " .. tostring(#t))
     end
     local old = t[i + 1]
-    t[i + 1] = v
-    return old
+    t[i + 1] = box(v)
+    return unbox(old)
 end
 
 -- removeAll / retainAll: BOTH overloads. The second argument is either a PREDICATE or a COLLECTION,
@@ -1995,15 +2081,15 @@ end
 
 -- replaceAll: rewrite each element through fn, in place (Unit in Kotlin).
 function ktox_replaceAll(t, fn)
-    for i = 1, #t do t[i] = fn(t[i]) end
+    for i = 1, #t do t[i] = box(fn(unbox(t[i]))) end
 end
 
 function ktox_addFirst(t, v)
-    table.insert(t, 1, v)
+    table.insert(t, 1, box(v))
 end
 
 function ktox_addLast(t, v)
-    t[#t + 1] = v
+    t[#t + 1] = box(v)
 end
 
 -- swap: Kotlin's Collections.swap — both indices are 0-based.
@@ -2029,7 +2115,9 @@ function ktox_joinToString(t, separator, prefix, postfix, limit, truncated, tran
     if limit >= 0 and limit < count then count = limit end
     local parts = {}
     for i = 1, count do
-        parts[i] = transform ~= nil and tostring(transform(t[i])) or tostring(t[i])
+        local v = unbox(t[i])
+        if transform ~= nil then v = transform(v) end
+        parts[i] = ktox_tostring(v)
     end
     local body = table.concat(parts, separator)
     if limit >= 0 and n > limit then
@@ -2043,7 +2131,9 @@ function ktox_joinTo(t, buffer, separator, fn)
     if separator == nil then separator = ", " end
     local n = #t
     for i = 1, n do
-        local s = fn and tostring(fn(t[i])) or tostring(t[i])
+        local v = unbox(t[i])
+        if fn ~= nil then v = fn(v) end
+        local s = ktox_tostring(v)
         buffer[#buffer + 1] = s
         if i < n then buffer[#buffer + 1] = separator end
     end
@@ -2057,7 +2147,7 @@ end
 -- findLast: returns the last element where fn(value) is truthy, or nil.
 function ktox_findLast(t, fn)
     for i = #t, 1, -1 do
-        if fn(t[i]) then return t[i] end
+        if fn(unbox(t[i])) then return unbox(t[i]) end
     end
     return nil
 end
@@ -2066,7 +2156,7 @@ end
 -- Throws an error if no such element exists.
 function ktox_firstNotNullOf(t, fn)
     for i = 1, #t do
-        local v = fn(t[i])
+        local v = fn(unbox(t[i]))
         if v ~= nil then return v end
     end
     ktox_throw("NoSuchElementException", "No element of the collection was transformed to a non-null value.")
@@ -2075,7 +2165,7 @@ end
 -- firstNotNullOfOrNull: like firstNotNullOf but returns nil instead of throwing.
 function ktox_firstNotNullOfOrNull(t, fn)
     for i = 1, #t do
-        local v = fn(t[i])
+        local v = fn(unbox(t[i]))
         if v ~= nil then return v end
     end
     return nil
@@ -2089,13 +2179,13 @@ end
 -- the wrong value, and the arithmetic ran clean on it.
 function ktox_foldRight(t, initial, fn)
     local acc = initial
-    for i = #t, 1, -1 do acc = fn(t[i], acc) end
+    for i = #t, 1, -1 do acc = fn(unbox(t[i]), acc) end
     return acc
 end
 
 function ktox_foldRightIndexed(t, initial, fn)
     local acc = initial
-    for i = #t, 1, -1 do acc = fn(i - 1, t[i], acc) end
+    for i = #t, 1, -1 do acc = fn(i - 1, unbox(t[i]), acc) end
     return acc
 end
 
@@ -2105,7 +2195,7 @@ function ktox_reduceRight(t, fn)
         ktox_throw("UnsupportedOperationException", "Empty collection can't be reduced.")
     end
     local acc = t[n]
-    for i = n - 1, 1, -1 do acc = fn(t[i], acc) end
+    for i = n - 1, 1, -1 do acc = fn(unbox(t[i]), acc) end
     return acc
 end
 
@@ -2120,7 +2210,7 @@ function ktox_reduceRightIndexed(t, fn)
         ktox_throw("UnsupportedOperationException", "Empty collection can't be reduced.")
     end
     local acc = t[n]
-    for i = n - 1, 1, -1 do acc = fn(i - 1, t[i], acc) end
+    for i = n - 1, 1, -1 do acc = fn(i - 1, unbox(t[i]), acc) end
     return acc
 end
 
@@ -2149,17 +2239,17 @@ function ktox_single(t, fn)
     if fn then
         local found = nil
         for i = 1, #t do
-            if fn(t[i]) then
+            if fn(unbox(t[i])) then
                 if found ~= nil then ktox_throw("IllegalArgumentException", "Collection contains more than one matching element.") end
                 found = t[i]
             end
         end
         if found == nil then ktox_throw("NoSuchElementException", "Collection contains no element matching the predicate.") end
-        return found
+        return unbox(found)
     else
         if #t ~= 1 then ktox_throw(#t == 0 and "NoSuchElementException" or "IllegalArgumentException",
             #t == 0 and "Collection is empty." or "Collection has more than one element.") end
-        return t[1]
+        return unbox(t[1])
     end
 end
 
@@ -2168,15 +2258,15 @@ function ktox_singleOrNull(t, fn)
     if fn then
         local found = nil
         for i = 1, #t do
-            if fn(t[i]) then
+            if fn(unbox(t[i])) then
                 if found ~= nil then return nil end
                 found = t[i]
             end
         end
-        return found
+        return unbox(found)
     else
         if #t ~= 1 then return nil end
-        return t[1]
+        return unbox(t[1])
     end
 end
 
@@ -2207,7 +2297,7 @@ end
 -- indexOfFirst: returns the 0-based index of the first element matching fn, or -1.
 function ktox_indexOfFirst(t, fn)
     for i = 1, #t do
-        if fn(t[i]) then return i - 1 end
+        if fn(unbox(t[i])) then return i - 1 end
     end
     return -1
 end
@@ -2215,7 +2305,7 @@ end
 -- indexOfLast: returns the 0-based index of the last element matching fn, or -1.
 function ktox_indexOfLast(t, fn)
     for i = #t, 1, -1 do
-        if fn(t[i]) then return i - 1 end
+        if fn(unbox(t[i])) then return i - 1 end
     end
     return -1
 end
@@ -2228,7 +2318,7 @@ end
 function ktox_filterNot(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
-        if not fn(t[i]) then n = n + 1; r[n] = t[i] end
+        if not fn(unbox(t[i])) then n = n + 1; r[n] = t[i] end
     end
     return r
 end
@@ -2280,7 +2370,7 @@ end
 function ktox_filterTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        if fn(t[i]) then n = n + 1; dst[n] = t[i] end
+        if fn(unbox(t[i])) then n = n + 1; dst[n] = t[i] end
     end
     return dst
 end
@@ -2289,7 +2379,7 @@ end
 function ktox_filterNotTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        if not fn(t[i]) then n = n + 1; dst[n] = t[i] end
+        if not fn(unbox(t[i])) then n = n + 1; dst[n] = t[i] end
     end
     return dst
 end
@@ -2307,7 +2397,7 @@ end
 function ktox_filterIndexedTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        if fn(i - 1, t[i]) then n = n + 1; dst[n] = t[i] end
+        if fn(i - 1, unbox(t[i])) then n = n + 1; dst[n] = t[i] end
     end
     return dst
 end
@@ -2332,14 +2422,14 @@ end
 -- mapTo: applies fn to each element, appending results to dst, and returns dst.
 function ktox_mapTo(t, dst, fn)
     local n = #dst
-    for i = 1, #t do n = n + 1; dst[n] = fn(t[i]) end
+    for i = 1, #t do n = n + 1; dst[n] = box(fn(unbox(t[i]))) end
     return dst
 end
 
 -- mapIndexedTo: like mapIndexed, appending results to dst, and returns dst.
 function ktox_mapIndexedTo(t, dst, fn)
     local n = #dst
-    for i = 1, #t do n = n + 1; dst[n] = fn(i - 1, t[i]) end
+    for i = 1, #t do n = n + 1; dst[n] = box(fn(i - 1, unbox(t[i]))) end
     return dst
 end
 
@@ -2347,7 +2437,7 @@ end
 function ktox_mapNotNullTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        local v = fn(t[i])
+        local v = fn(unbox(t[i]))
         if v ~= nil then n = n + 1; dst[n] = v end
     end
     return dst
@@ -2357,7 +2447,7 @@ end
 function ktox_mapIndexedNotNull(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
-        local v = fn(i - 1, t[i])
+        local v = fn(i - 1, unbox(t[i]))
         if v ~= nil then n = n + 1; r[n] = v end
     end
     return r
@@ -2367,7 +2457,7 @@ end
 function ktox_mapIndexedNotNullTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        local v = fn(i - 1, t[i])
+        local v = fn(i - 1, unbox(t[i]))
         if v ~= nil then n = n + 1; dst[n] = v end
     end
     return dst
@@ -2377,7 +2467,7 @@ end
 function ktox_flatMapTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        local sub = fn(t[i])
+        local sub = fn(unbox(t[i]))
         for j = 1, #sub do n = n + 1; dst[n] = sub[j] end
     end
     return dst
@@ -2387,7 +2477,7 @@ end
 function ktox_flatMapIndexed(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
-        local sub = fn(i - 1, t[i])
+        local sub = fn(i - 1, unbox(t[i]))
         for j = 1, #sub do n = n + 1; r[n] = sub[j] end
     end
     return r
@@ -2397,7 +2487,7 @@ end
 function ktox_flatMapIndexedTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        local sub = fn(i - 1, t[i])
+        local sub = fn(i - 1, unbox(t[i]))
         for j = 1, #sub do n = n + 1; dst[n] = sub[j] end
     end
     return dst
@@ -2410,7 +2500,7 @@ end
 -- foldIndexed: fold with the KOTLIN 0-based index passed as first lambda argument (#93).
 function ktox_foldIndexed(t, init, fn)
     local acc = init
-    for i = 1, #t do acc = fn(i - 1, acc, t[i]) end
+    for i = 1, #t do acc = fn(i - 1, acc, unbox(t[i])) end
     return acc
 end
 
@@ -2418,7 +2508,7 @@ end
 function ktox_reduceOrNull(t, fn)
     if #t == 0 then return nil end
     local acc = t[1]
-    for i = 2, #t do acc = fn(acc, t[i]) end
+    for i = 2, #t do acc = fn(acc, unbox(t[i])) end
     return acc
 end
 
@@ -2427,7 +2517,7 @@ function ktox_reduceIndexed(t, fn)
     local n = #t
     if n == 0 then ktox_throw("UnsupportedOperationException", "Empty collection can't be reduced.") end
     local acc = t[1]
-    for i = 2, n do acc = fn(i - 1, acc, t[i]) end
+    for i = 2, n do acc = fn(i - 1, acc, unbox(t[i])) end
     return acc
 end
 
@@ -2435,7 +2525,7 @@ end
 function ktox_reduceIndexedOrNull(t, fn)
     if #t == 0 then return nil end
     local acc = t[1]
-    for i = 2, #t do acc = fn(i - 1, acc, t[i]) end
+    for i = 2, #t do acc = fn(i - 1, acc, unbox(t[i])) end
     return acc
 end
 
@@ -2443,7 +2533,7 @@ end
 function ktox_runningFold(t, init, fn)
     local r = {init}
     local acc = init
-    for i = 1, #t do acc = fn(acc, t[i]); r[i + 1] = acc end
+    for i = 1, #t do acc = fn(acc, unbox(t[i])); r[i + 1] = box(acc) end
     return r
 end
 
@@ -2451,7 +2541,7 @@ end
 function ktox_runningFoldIndexed(t, init, fn)
     local r = {init}
     local acc = init
-    for i = 1, #t do acc = fn(i - 1, acc, t[i]); r[i + 1] = acc end
+    for i = 1, #t do acc = fn(i - 1, acc, unbox(t[i])); r[i + 1] = box(acc) end
     return r
 end
 
@@ -2460,7 +2550,7 @@ function ktox_runningReduce(t, fn)
     if #t == 0 then return {} end
     local r = {t[1]}
     local acc = t[1]
-    for i = 2, #t do acc = fn(acc, t[i]); r[i] = acc end
+    for i = 2, #t do acc = fn(acc, unbox(t[i])); r[i] = box(acc) end
     return r
 end
 
@@ -2472,7 +2562,7 @@ function ktox_runningReduceIndexed(t, fn)
     if #t == 0 then return {} end
     local r = {t[1]}
     local acc = t[1]
-    for i = 2, #t do acc = fn(i - 1, acc, t[i]); r[i] = acc end
+    for i = 2, #t do acc = fn(i - 1, acc, unbox(t[i])); r[i] = box(acc) end
     return r
 end
 
@@ -2501,14 +2591,14 @@ end
 -- sumBy: sum of Integer-valued fn(element) (deprecated in Kotlin, equivalent to sumOf).
 function ktox_sumBy(t, fn)
     local s = 0
-    for i = 1, #t do s = s + fn(t[i]) end
+    for i = 1, #t do s = s + fn(unbox(t[i])) end
     return s
 end
 
 -- sumByDouble: sum of Double-valued fn(element) (deprecated in Kotlin, equivalent to sumOf).
 function ktox_sumByDouble(t, fn)
     local s = 0.0
-    for i = 1, #t do s = s + fn(t[i]) end
+    for i = 1, #t do s = s + fn(unbox(t[i])) end
     return s
 end
 
@@ -2541,7 +2631,7 @@ function ktox_maxOf(t, fn)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(t[i]); if v > m then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if v > m then m = v end end
     return m
 end
 
@@ -2550,7 +2640,7 @@ function ktox_maxOfOrNull(t, fn)
     local n = #t
     if n == 0 then return nil end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(t[i]); if v > m then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if v > m then m = v end end
     return m
 end
 
@@ -2559,7 +2649,7 @@ function ktox_minOf(t, fn)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(t[i]); if v < m then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if v < m then m = v end end
     return m
 end
 
@@ -2568,7 +2658,7 @@ function ktox_minOfOrNull(t, fn)
     local n = #t
     if n == 0 then return nil end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(t[i]); if v < m then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if v < m then m = v end end
     return m
 end
 
@@ -2614,7 +2704,7 @@ function ktox_maxOfWith(t, cmp, fn)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(t[i]); if cmp(m, v) < 0 then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if cmp(m, v) < 0 then m = v end end
     return m
 end
 
@@ -2623,7 +2713,7 @@ function ktox_maxOfWithOrNull(t, cmp, fn)
     local n = #t
     if n == 0 then return nil end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(t[i]); if cmp(m, v) < 0 then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if cmp(m, v) < 0 then m = v end end
     return m
 end
 
@@ -2632,7 +2722,7 @@ function ktox_minOfWith(t, cmp, fn)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(t[i]); if cmp(m, v) > 0 then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if cmp(m, v) > 0 then m = v end end
     return m
 end
 
@@ -2641,7 +2731,7 @@ function ktox_minOfWithOrNull(t, cmp, fn)
     local n = #t
     if n == 0 then return nil end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(t[i]); if cmp(m, v) > 0 then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if cmp(m, v) > 0 then m = v end end
     return m
 end
 
@@ -2784,14 +2874,14 @@ function ktox_distinctBy(t, fn, eq)
     if eq ~= nil then
         local keys, r, n = {}, {}, 0
         for i = 1, #t do
-            local k = fn(t[i])
+            local k = box(fn(unbox(t[i])))
             if not ktox_hasBy(keys, k, eq) then keys[n + 1] = k; n = n + 1; r[n] = t[i] end
         end
         return r
     end
     local seen, r, n = {}, {}, 0
     for i = 1, #t do
-        local k = fn(t[i])
+        local k = box(fn(unbox(t[i])))
         if not seen[k] then seen[k] = true; n = n + 1; r[n] = t[i] end
     end
     return r
@@ -2805,7 +2895,7 @@ end
 function ktox_associate(t, fn, eq)
     local m = ktox_mapOf()
     for i = 1, #t do
-        local pair = fn(t[i])
+        local pair = fn(unbox(t[i]))
         ktox_put(m, pair[1], pair[2], eq)
     end
     return m
@@ -2814,14 +2904,14 @@ end
 -- associateWith: creates a map from each element to fn(element).
 function ktox_associateWith(t, fn, eq)
     local m = ktox_mapOf()
-    for i = 1, #t do ktox_put(m, t[i], fn(t[i]), eq) end
+    for i = 1, #t do ktox_put(m, t[i], fn(unbox(t[i])), eq) end
     return m
 end
 
 -- associateTo: like associate but puts results into an existing map dst.
 function ktox_associateTo(t, dst, fn)
     for i = 1, #t do
-        local pair = fn(t[i])
+        local pair = fn(unbox(t[i]))
         dst[pair[1]] = pair[2]
     end
     return dst
@@ -2831,22 +2921,22 @@ end
 -- Optional valueFn transforms the value; defaults to the element itself.
 function ktox_associateByTo(t, dst, keyFn, valueFn)
     for i = 1, #t do
-        local key = keyFn(t[i])
-        dst[key] = valueFn and valueFn(t[i]) or t[i]
+        local key = box(keyFn(unbox(t[i])))
+        dst[key] = valueFn and box(valueFn(unbox(t[i]))) or t[i]
     end
     return dst
 end
 
 -- associateWithTo: like associateWith but puts results into an existing map dst.
 function ktox_associateWithTo(t, dst, fn)
-    for i = 1, #t do dst[t[i]] = fn(t[i]) end
+    for i = 1, #t do dst[t[i]] = box(fn(unbox(t[i]))) end
     return dst
 end
 
 -- groupByTo: like groupBy but puts results into an existing map dst.
 function ktox_groupByTo(t, dst, fn)
     for i = 1, #t do
-        local k = fn(t[i])
+        local k = box(fn(unbox(t[i])))
         if dst[k] == nil then dst[k] = {} end
         local g = dst[k]; g[#g + 1] = t[i]
     end
@@ -2928,7 +3018,7 @@ end
 function ktox_takeWhile(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
-        if not fn(t[i]) then break end
+        if not fn(unbox(t[i])) then break end
         n = n + 1; r[n] = t[i]
     end
     return r
@@ -2937,7 +3027,7 @@ end
 -- dropWhile: drops elements while fn(element) is truthy, then returns the rest.
 function ktox_dropWhile(t, fn)
     local i, len = 1, #t
-    while i <= len and fn(t[i]) do i = i + 1 end
+    while i <= len and fn(unbox(t[i])) do i = i + 1 end
     local r, n = {}, 0
     for j = i, len do n = n + 1; r[n] = t[j] end
     return r
@@ -3002,8 +3092,9 @@ end
 function ktox_zipWithNext(t, fn)
     local r, n, len = {}, 0, #t
     for i = 1, len - 1 do
+        local a, b = unbox(t[i]), unbox(t[i + 1])
         n = n + 1
-        r[n] = fn and fn(t[i], t[i + 1]) or {t[i], t[i + 1]}
+        r[n] = fn ~= nil and box(fn(a, b)) or {a, b}
     end
     return r
 end
@@ -3015,14 +3106,20 @@ end
 -- or the other depending on the receiver.
 function ktox_withIndex(t)
     local r, n = {}, #t
-    for i = 1, n do r[i] = {[1] = i - 1, [2] = t[i], index = i - 1, value = t[i]} end
+    for i = 1, n do
+        local v = unbox(t[i])
+        r[i] = {[1] = i - 1, [2] = v, index = i - 1, value = v}
+    end
     return r
 end
 
 -- unzip: splits a list of {first, second} pairs into two separate lists.
 function ktox_unzip(t)
     local first, second, n = {}, {}, #t
-    for i = 1, n do first[i] = t[i][1]; second[i] = t[i][2] end
+    for i = 1, n do
+        local p = unbox(t[i])
+        first[i] = box(p[1]); second[i] = box(p[2])
+    end
     return {first, second}
 end
 
@@ -3050,7 +3147,7 @@ function ktox_partition(t, fn)
     local yes, no = {}, {}
     local yn, nn = 0, 0
     for i = 1, #t do
-        if fn(t[i]) then yn = yn + 1; yes[yn] = t[i]
+        if fn(unbox(t[i])) then yn = yn + 1; yes[yn] = t[i]
         else nn = nn + 1; no[nn] = t[i] end
     end
     return {yes, no}
@@ -3058,7 +3155,7 @@ end
 
 -- onEach: calls fn(element) for each element and returns the original collection.
 function ktox_onEach(t, fn)
-    for i = 1, #t do fn(t[i]) end
+    for i = 1, #t do fn(unbox(t[i])) end
     return t
 end
 
@@ -3068,7 +3165,7 @@ end
 -- `onEachIndexed { i, _ -> seen.add(i) }` answered 1|2 where Kotlin answers 0|1 — no error, just an
 -- index wrong by one everywhere it travels.
 function ktox_onEachIndexed(t, fn)
-    for i = 1, #t do fn(i - 1, t[i]) end
+    for i = 1, #t do fn(i - 1, unbox(t[i])) end
     return t
 end
 
@@ -3077,7 +3174,7 @@ function ktox_plusElement(t, elem)
     local n = #t
     local r = {}
     for i = 1, n do r[i] = t[i] end
-    r[n + 1] = elem
+    r[n + 1] = box(elem)
     return r
 end
 
@@ -3085,7 +3182,7 @@ end
 function ktox_minusElement(t, elem, eq)
     local r, n, removed = {}, 0, false
     for i = 1, #t do
-        if not removed and (t[i] == elem or (eq ~= nil and eq(t[i], elem))) then removed = true
+        if not removed and slotEq(t[i], box(elem), eq) then removed = true
         else n = n + 1; r[n] = t[i] end
     end
     return r
@@ -3126,7 +3223,9 @@ end
 -- requireNoNulls: asserts that no element is nil and returns the collection unchanged.
 function ktox_requireNoNulls(t)
     for i = 1, #t do
-        if t[i] == nil then ktox_throw("IllegalArgumentException", "null element found at index " .. tostring(i) .. ".") end
+        if t[i] == nil or t[i] == ktox_null then
+            ktox_throw("IllegalArgumentException", "null element found at index " .. tostring(i) .. ".")
+        end
     end
     return t
 end
@@ -3232,7 +3331,7 @@ function ktox_mapOf(entries)
     if entries ~= nil then
         for i = 1, #entries do
             local p = entries[i]
-            m[p[1]] = p[2]
+            m[box(p[1])] = box(p[2])
         end
     end
     return m
@@ -3262,9 +3361,10 @@ end
 -- indexing is raw identity, so a structurally-equal record key is only findable by scanning. The
 -- raw index stays the fast path — a map never holds a nil value, so `m[key] ~= nil` IS presence.
 function ktox_entryBy(m, key, eq)
-    if m[key] ~= nil then return key end
+    local bk = box(key)
+    if m[bk] ~= nil then return bk end
     for k in pairs(m) do
-        if eq(k, key) then return k end
+        if slotEq(k, bk, eq) then return k end
     end
     return nil
 end
@@ -3275,60 +3375,62 @@ end
 -- record key structurally held read nil — the quietest failure available, because an absent entry
 -- is exactly what every Kotlin-shaped consumer expects nil to mean.
 function ktox_get(m, key, eq)
-    local v = m[key]
-    if v ~= nil or eq == nil then return v end
+    local v = m[box(key)]
+    if v ~= nil or eq == nil then return unbox(v) end
     local k = ktox_entryBy(m, key, eq)
     if k == nil then return nil end
-    return m[k]
+    return unbox(m[k])
+end
+
+--- Whether the map HAS the key, which is not whether its value reads as something: an entry holding
+--- a null is an entry, and every face that asks about presence rather than about the value asks here.
+function ktox_hasKey(m, key, eq)
+    if m[box(key)] ~= nil then return true end
+    return eq ~= nil and ktox_entryBy(m, key, eq) ~= nil
 end
 
 -- getValue: Kotlin Map.getValue -- LOUD on a missing key (Kotlin throws NoSuchElementException).
 function ktox_getValue(m, key, eq)
-    local v = ktox_get(m, key, eq)
-    if v == nil then
+    if not ktox_hasKey(m, key, eq) then
         ktox_throw("NoSuchElementException", "Key " .. tostring(key) .. " is missing in the map.")
     end
-    return v
+    return ktox_get(m, key, eq)
 end
 
 -- put: Kotlin MutableMap.put — writes the key, returning the PREVIOUS value (Kotlin contract).
 -- With a comparer the write lands on the EXISTING structural key (LinkedHashMap's contract:
 -- the first insertion keeps the slot).
 function ktox_put(m, key, value, eq)
-    if eq ~= nil then
-        key = ktox_entryBy(m, key, eq) or key
-    end
-    local old = m[key]
-    m[key] = value
-    return old
+    local k = eq ~= nil and ktox_entryBy(m, key, eq) or box(key)
+    local old = m[k]
+    m[k] = box(value)
+    return unbox(old)
 end
 
 -- putIfAbsent: Kotlin MutableMap.putIfAbsent — writes only when the key is absent, answering the
 -- PREVIOUS value (nil when it wrote).
 function ktox_putIfAbsent(m, key, value, eq)
-    local v = ktox_get(m, key, eq)
-    if v ~= nil then return v end
+    if ktox_hasKey(m, key, eq) then return ktox_get(m, key, eq) end
     ktox_put(m, key, value, eq)
     return nil
 end
 
 function ktox_containsKey(m, key, eq)
-    if eq == nil then return m[key] ~= nil end
-    return ktox_entryBy(m, key, eq) ~= nil
+    return ktox_hasKey(m, key, eq)
 end
 
 -- containsValue: true if any value in the map equals value.
 function ktox_containsValue(m, value)
+    local bv = box(value)
     for _, v in pairs(m) do
-        if v == value then return true end
+        if v == bv then return true end
     end
     return false
 end
 
 -- getOrDefault: returns m[key] when present, otherwise default.
 function ktox_getOrDefault(m, key, default, eq)
-    local v = ktox_get(m, key, eq)
-    if v ~= nil then return v end
+    if ktox_hasKey(m, key, eq) then return ktox_get(m, key, eq) end
     return default
 end
 
@@ -3346,7 +3448,8 @@ end
 -- and [1]/[2] — so either destructuring stamp resolves against it. Built per entry inside the
 -- helper, so there is no double-evaluation exposure.
 function ktox_entryRecord(k, v)
-    return {key = k, value = v, k, v}
+    local rk, rv = unbox(k), unbox(v)
+    return {key = rk, value = rv, rk, rv}
 end
 
 -- mapValues: creates a new map with the same keys but fn(entry) as values.
@@ -3358,14 +3461,14 @@ end
 -- entry-taking op over a map (mapNotNull/sortedBy/maxByOrNull/sumOf) correct for free.
 function ktox_mapValues(m, fn)
     local r = ktox_mapOf()
-    for k, v in ktox_mpairs(m) do r[k] = fn(ktox_entryRecord(k, v)) end
+    for k, v in ktox_mpairs(m) do r[k] = box(fn(ktox_entryRecord(k, v))) end
     return r
 end
 
 -- mapKeys: creates a new map with fn(entry) as keys and the same values.
 function ktox_mapKeys(m, fn)
     local r = ktox_mapOf()
-    for k, v in ktox_mpairs(m) do r[fn(ktox_entryRecord(k, v))] = v end
+    for k, v in ktox_mpairs(m) do r[box(fn(ktox_entryRecord(k, v)))] = v end
     return r
 end
 
@@ -3462,7 +3565,7 @@ end
 function ktox_filterKeys(m, fn)
     local r = ktox_mapOf()
     for k, v in ktox_mpairs(m) do
-        if fn(k) then r[k] = v end
+        if fn(unbox(k)) then r[k] = v end
     end
     return r
 end
@@ -3471,7 +3574,7 @@ end
 function ktox_filterValues(m, fn)
     local r = ktox_mapOf()
     for k, v in ktox_mpairs(m) do
-        if fn(v) then r[k] = v end
+        if fn(unbox(v)) then r[k] = v end
     end
     return r
 end
@@ -3520,7 +3623,7 @@ end
 
 -- mapForEach: calls fn(key, value) for each map entry.
 function ktox_mapForEach(m, fn)
-    for k, v in ktox_mpairs(m) do fn(k, v) end
+    for k, v in ktox_mpairs(m) do fn(unbox(k), unbox(v)) end
 end
 
 -- mapFilter: returns a new map keeping entries where fn(key, value) is truthy.
@@ -3557,7 +3660,7 @@ end
 -- mapTransform: collects fn(key, value) results into a list.
 function ktox_mapTransform(m, fn)
     local r, n = {}, 0
-    for k, v in ktox_mpairs(m) do n = n + 1; r[n] = fn(k, v) end
+    for k, v in ktox_mpairs(m) do n = n + 1; r[n] = box(fn(unbox(k), unbox(v))) end
     return r
 end
 
@@ -3565,7 +3668,7 @@ end
 function ktox_mapFlatMap(m, fn)
     local r, n = {}, 0
     for k, v in ktox_mpairs(m) do
-        local inner = fn(k, v)
+        local inner = fn(unbox(k), unbox(v))
         for i = 1, #inner do n = n + 1; r[n] = inner[i] end
     end
     return r
@@ -3573,19 +3676,19 @@ end
 
 -- mapAny: true if fn(key, value) is truthy for at least one entry.
 function ktox_mapAny(m, fn)
-    for k, v in pairs(m) do if fn(k, v) then return true end end
+    for k, v in pairs(m) do if fn(unbox(k), unbox(v)) then return true end end
     return false
 end
 
 -- mapAll: true if fn(key, value) is truthy for every entry.
 function ktox_mapAll(m, fn)
-    for k, v in pairs(m) do if not fn(k, v) then return false end end
+    for k, v in pairs(m) do if not fn(unbox(k), unbox(v)) then return false end end
     return true
 end
 
 -- mapNone: true if fn(key, value) is falsy for every entry.
 function ktox_mapNone(m, fn)
-    for k, v in pairs(m) do if fn(k, v) then return false end end
+    for k, v in pairs(m) do if fn(unbox(k), unbox(v)) then return false end end
     return true
 end
 
@@ -3595,7 +3698,7 @@ function ktox_mapCount(m, fn)
     if fn == nil then
         for _ in pairs(m) do n = n + 1 end
     else
-        for k, v in pairs(m) do if fn(k, v) then n = n + 1 end end
+        for k, v in pairs(m) do if fn(unbox(k), unbox(v)) then n = n + 1 end end
     end
     return n
 end
@@ -3787,8 +3890,9 @@ function ktox_indexOf(s, sub, startIndex, ignoreCase)
         -- On a LIST receiver the third slot carries the optional element COMPARER — a list
         -- indexOf has no startIndex overload, so the slots cannot collide with the string face.
         local eq = type(startIndex) == "function" and startIndex or nil
+        local bv = box(sub)
         for i = 1, #s do
-            if s[i] == sub or (eq ~= nil and eq(s[i], sub)) then return i - 1 end
+            if slotEq(s[i], bv, eq) then return i - 1 end
         end
         return -1
     end
@@ -3816,8 +3920,9 @@ function ktox_lastIndexOf(s, sub, startIndex, ignoreCase)
     if type(s) == "table" then
         -- Same comparer slot as ktox_indexOf's table branch.
         local eq = type(startIndex) == "function" and startIndex or nil
+        local bv = box(sub)
         for i = #s, 1, -1 do
-            if s[i] == sub or (eq ~= nil and eq(s[i], sub)) then return i - 1 end
+            if slotEq(s[i], bv, eq) then return i - 1 end
         end
         return -1
     end

@@ -321,15 +321,14 @@ fun keyComparerExpression(
 
 /**
  * The value `copyOf(n)` pads an array with, which only the receiver's type knows: the element default core names for
- * a primitive array, and for an `Array<T>` — whose copy Kotlin pads with null — the `false` placeholder lua's
- * `arrayOfNulls` already uses, because a table cannot end in nil and keep its length. The pad used to be the runtime's
- * default of 0 whatever the array held, so a BooleanArray padded with 0. A receiver analysis cannot type is refused
- * rather than padded with a guess.
+ * a primitive array, and for an `Array<T>` — whose copy Kotlin pads with null — the null sentinel, since a lua table
+ * cannot end in nil and keep its length. The pad used to be the runtime's default of 0 whatever the array held, so a
+ * BooleanArray padded with 0. A receiver analysis cannot type is refused rather than padded with a guess.
  */
 fun arrayPaddingArg(call: KtCallExpression): String {
     val type = callReceiver(call)?.let { com.isycat.ktox.core.KtoxAnalysis.expressionTypeText(it) }?.removeSuffix("?")
     return when {
-        type != null && type.startsWith("Array<") -> "false"
+        type != null && type.startsWith("Array<") -> "ktox_null"
         type != null -> KotlinMetadata.SIZED_COLLECTION_FACTORIES[type]
         else -> null
     } ?: throw com.isycat.ktox.core.KtoxUnsupportedException(

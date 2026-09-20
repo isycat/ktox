@@ -2553,6 +2553,24 @@ object KtoxAnalysis {
             typeOf(expr)?.let { shapeOf(it) }
         }
 
+    /**
+     * Whether a container-typed [expr] holds values that can be NULL — the element of a List, Set, Array or
+     * Iterable, the VALUE of a Map. Null when analysis cannot say, and false for anything that is not one of those.
+     *
+     * A target whose collection cannot represent a null needs to know which collections have to: a lua table has no
+     * nil slot at all, so a `List<T?>` is stored with a sentinel and read back through it, while a `List<T>` stays
+     * exactly what it was. Kotlin's own `Map.get` answers `V?` whatever the map holds, so the question is the
+     * RECEIVER's value type and never the read's own.
+     */
+    fun heldValueIsNullable(expr: KtExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.heldValueIsNullable") {
+            val shape = typeShapeOf(expr) ?: return@count null
+            if (shape.fqn != "kotlin.Array" && !shape.fqn.startsWith("kotlin.collections.")) return@count false
+            // The value a container holds is its LAST type argument in every one of them: T of List<T> and Array<T>,
+            // V of Map<K, V>.
+            (shape.arguments.lastOrNull() ?: return@count null).nullable
+        }
+
     private fun shapeOf(type: KotlinType): TypeShape? {
         val descriptor = type.constructor.declarationDescriptor ?: return null
         if (descriptor.name.isSpecial) return null

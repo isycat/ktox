@@ -170,26 +170,6 @@ hold, and all three backends throw what Kotlin throws.
 - **Workaround:** treat the result as a snapshot. To change the backing list, index it directly
   (`xs[1] = 99`); re-take the slice after a change to the receiver.
 
-### Lua: a null array slot reads `false`
-
-```kotlin
-val slots = arrayOfNulls<String>(2)
-slots[0] == null                 // Kotlin: true; lua: false
-arrayOf("a").copyOf(3)[2] == null // Kotlin: true; lua: false
-```
-
-A lua table cannot end in `nil` and keep its length: `#` on a table with trailing nils is undefined.
-So where Kotlin makes an array whose slots start out null — `arrayOfNulls<T>(n)`, and the padding
-`copyOf(n)` adds to an `Array<T>` — lua fills them with the `false` placeholder instead. The length is
-right and a slot written later reads back what was written, but an unwritten slot compares unequal to
-`null` and reads falsy rather than null.
-
-- **Backend:** Lua. JS and C++ hold a real null.
-- **Workaround:** write every slot before reading it. A lua list cannot hold a null element in any
-  form, so a `List<T?>` of nulls is no way round it.
-
----
-
 ## 🟠 Invalid output (caught by the output check, not by the transpiler)
 
 ### C++ parameter default that references another parameter

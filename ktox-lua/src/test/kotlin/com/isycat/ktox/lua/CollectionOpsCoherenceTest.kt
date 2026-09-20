@@ -160,9 +160,11 @@ class CollectionOpsCoherenceTest {
                 .readText()
         // One record builder now serves EVERY entry-taking map op (entries, mapValues, mapKeys,
         // mapFilterEntry), and it carries both faces — the named fields the emission reads AND
-        // [1]/[2], so a `(k, v)` destructured lambda resolves against the same object.
+        // [1]/[2], so a `(k, v)` destructured lambda resolves against the same object. The key and
+        // the value are the SLOTS opened (a null in a map is the sentinel, and an entry hands the
+        // Kotlin value over), which is what rk/rv are.
         assertTrue(
-            lib.contains("return {key = k, value = v, k, v}"),
+            lib.contains("return {key = rk, value = rv, rk, rv}"),
             "ktox_entryRecord must carry key/value AND positional faces:\n" +
                 lib.lines().filter { "entryRecord" in it }.joinToString("\n"),
         )

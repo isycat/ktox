@@ -219,6 +219,31 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String = rendered
 
     /**
+     * Hook for a value going INTO a container slot that can hold a null ([KtoxLoweringPass.NULL_SLOT_WRITE]):
+     * [rendered] as the target stores a null element.
+     *
+     * The default leaves it as it is, which is right for a target whose container holds a real null — JS and C++ both
+     * do. A lua table has no nil slot at all, so lua puts a sentinel there instead, or the element is not in the
+     * collection and its length disagrees with the program.
+     */
+    fun heldInASlot(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = rendered
+
+    /**
+     * Hook for a read of a container slot that can hold a null ([KtoxLoweringPass.NULL_SLOT_READ]): [rendered] as the
+     * Kotlin value the slot stands for. The other half of [heldInASlot], and the default is unchanged for the same
+     * reason.
+     */
+    fun readFromASlot(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = rendered
+
+    /**
      * Hook for a SAM conversion ([SamConversion]): renders [function], the converted function value as the language
      * renders it, as the `fun interface` object Kotlin makes of it. The default refuses, so a language that has not
      * decided how says so rather than handing out a bare function whose method calls fail.

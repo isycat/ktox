@@ -4092,16 +4092,19 @@ class JsExpressionTranspiler(
                 "ktox_getValue($receiver, $args)"
             }
 
-            // `has` rather than `??` so a stored null/false is not treated as absent, and the default
-            // stays LAZY — Kotlin evaluates it only on a miss.
+            // Kotlin's map getOrElse IS `get(key) ?: defaultValue()`, so a stored NULL takes the default as much as an
+            // absent key does — asking `has` answered the stored null instead. A stored `false` is not null and keeps
+            // its own value, which is why the test is against null rather than truthiness, and `??` is not written
+            // because panorama's V8 does not have it. The default stays LAZY: Kotlin runs it only on the miss.
             "getOrElse" -> {
                 if (receiverIsMap) {
                     keyComparer(receiverExpr)?.let { eq ->
                         return "((__m, __k, __f) => { const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
-                            "return __e === undefined ? __f() : __e[1]; })" +
+                            "return (__e === undefined || __e[1] === null || __e[1] === undefined) ? __f() : __e[1]; })" +
                             "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${funcExpr(null)})"
                     }
-                    "((__m, __k, __f) => __m.has(__k) ? __m.get(__k) : __f())" +
+                    "((__m, __k, __f) => { const __v = __m.get(__k); " +
+                        "return (__v === null || __v === undefined) ? __f() : __v; })" +
                         "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${funcExpr(null)})"
                 } else {
                     // The LIST overload: registered only for maps, it fell through verbatim

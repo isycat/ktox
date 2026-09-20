@@ -2158,6 +2158,7 @@ class LuaExpressionTranspiler(
                 writer.beginBlock(
                     "for $params in ktox_mpairs(${transpileExpression(range, context)}) do",
                 )
+                openNullSlots(destr.entries)
             } else {
                 writer.beginBlock(
                     "for _, __ktox_e in ipairs(${transpileExpression(range, context)}) do",
@@ -2175,6 +2176,9 @@ class LuaExpressionTranspiler(
 
         val param = loopParam?.name ?: "_"
         val range = expression.loopRange
+        // The variable walks the SLOTS, and a slot holding a null holds the sentinel. Opening it once at the top of
+        // the body is the whole body's read: a loop variable is an ordinary local and nothing else writes it.
+        val opensItsElement = loopParam?.getUserData(KtoxLoweringPass.NULL_SLOT_READ) == true
 
         // The COUNTED loop, from core's one decomposition of the range (#238): which bound is
         // exclusive, which way it counts and what the stride is. Each backend used to decide that for
@@ -2240,10 +2244,19 @@ class LuaExpressionTranspiler(
                 }
             }
         }
+        if (opensItsElement) writer.line("$param = ktox_unbox($param)")
         expression.body?.let { transpile(it, context) }
         writeLoopBodyLabels(expression)
         writer.endBlock()
         writeLabelAfterLoop(expression)
+    }
+
+    /** Opens every destructured name core marked as reading a slot that can hold a null. */
+    private fun openNullSlots(entries: List<org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry>) {
+        for (entry in entries) {
+            val name = entry.name ?: continue
+            if (entry.getUserData(KtoxLoweringPass.NULL_SLOT_READ) == true) writer.line("$name = ktox_unbox($name)")
+        }
     }
 
     /**
@@ -3272,6 +3285,20 @@ class LuaExpressionTranspiler(
         element: KtExpression,
         context: TranspilerContext,
     ): String = "ktox_fround($rendered)"
+
+    // A lua table cannot hold a nil, so a null element IS a value here: ktox_null, put in on the way to a slot and
+    // taken out on the way back. A `null` written out in the source is the sentinel itself rather than a boxed nil.
+    override fun heldInASlot(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = if (rendered == "nil") "ktox_null" else "ktox_box($rendered)"
+
+    override fun readFromASlot(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_unbox($rendered)"
 
     override fun nativeCallValue(
         rendered: String,
@@ -4442,11 +4469,11 @@ class LuaExpressionTranspiler(
         // `arrayOfNulls<T>(n)` is LENGTH-driven, so it cannot render as the element list every other
         // factory does. It emitted the bare name — a nil global call.
         //
-        // A lua table of nils has an UNDEFINED `#`, so the honest representation is a table sized with
-        // `false` placeholders: the length is meaningful and every slot reads falsy until written.
+        // A lua table of nils has an UNDEFINED `#`, so the slots are filled with the null sentinel: the length is
+        // right and every unwritten slot reads back as the null Kotlin put there.
         if (calleeRef != null && resolvedCallee == KotlinMetadata.ARRAY_OF_NULLS && e.isStdlibEligibleCall()) {
             val negative = KotlinMetadata.NEGATIVE_SIZE_EXCEPTIONS.getValue(KotlinMetadata.ARRAY_OF_NULLS)
-            return "ktox_filledList($args, false, \"$negative\")"
+            return "ktox_filledList($args, ktox_null, \"$negative\")"
         }
 
         // Kotlin collection / array constructors → Lua table literal {args}.
