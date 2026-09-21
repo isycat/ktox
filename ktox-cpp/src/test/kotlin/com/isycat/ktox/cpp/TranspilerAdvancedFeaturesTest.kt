@@ -149,7 +149,7 @@ class TranspilerAdvancedFeaturesTest {
             """
             auto test() {
                 const auto multiply = [&](int32_t x, int32_t y) {
-                return x * y;
+                return ktox::mul32(x, y);
             };
                 const auto result = multiply(3, 4);
             }
@@ -173,7 +173,7 @@ class TranspilerAdvancedFeaturesTest {
             """
             auto test() {
                 const auto double_ = [&](int32_t n) {
-                return n * 2;
+                return ktox::mul32(n, 2);
             };
             }
             """.trimIndent(),
@@ -217,7 +217,7 @@ class TranspilerAdvancedFeaturesTest {
             """
             ktox::List<int32_t> test(ktox::List<int32_t> items) {
                 return ktox::map(items, [&](auto&& it) {
-                return it * 3;
+                return ktox::mul32(it, 3);
             });
             }
             """.trimIndent(),
@@ -427,7 +427,7 @@ class TranspilerAdvancedFeaturesTest {
             auto test() {
                 auto x = 0;
                 do {
-                    x++;
+                    ktox::postInc32(x);
                 }while (x < 5);
             }
             """.trimIndent(),
@@ -526,7 +526,7 @@ class TranspilerAdvancedFeaturesTest {
                 }
 
                 auto add(int32_t n) {
-                    total += n;
+                    ktox::addAssign32(total, n);
                 }
 
             };

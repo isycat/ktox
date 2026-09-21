@@ -89,7 +89,7 @@ class TranspilerStringInterpolationTest {
             cpp,
             """
             std::string test(int32_t a, int32_t b) {
-                return "sum is " + ktox::toString(a + b) + "";
+                return "sum is " + ktox::toString(ktox::add32(a, b)) + "";
             }
             """.trimIndent(),
         )

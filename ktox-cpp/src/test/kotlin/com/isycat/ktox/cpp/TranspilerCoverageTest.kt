@@ -309,7 +309,7 @@ class TranspilerCoverageTest {
             cpp,
             """
             int32_t add(int32_t a, int32_t b = 0) {
-                return a + b;
+                return ktox::add32(a, b);
             }
             """.trimIndent(),
         )
@@ -353,7 +353,7 @@ class TranspilerCoverageTest {
             cpp,
             """
             inline int32_t twice(int32_t x) {
-                return x * 2;
+                return ktox::mul32(x, 2);
             }
             """.trimIndent(),
         )
@@ -383,7 +383,7 @@ class TranspilerCoverageTest {
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
                 std::shared_ptr<Vec> plus(std::shared_ptr<Vec> other) {
-                    return std::make_shared<Vec>(x + other->x, y + other->y);
+                    return std::make_shared<Vec>(ktox::add32(x, other->x), ktox::add32(y, other->y));
                 }
 
             };
@@ -412,7 +412,7 @@ class TranspilerCoverageTest {
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
                 std::shared_ptr<Vec> minus(std::shared_ptr<Vec> other) {
-                    return std::make_shared<Vec>(x - other->x, y - other->y);
+                    return std::make_shared<Vec>(ktox::sub32(x, other->x), ktox::sub32(y, other->y));
                 }
 
             };
@@ -441,7 +441,7 @@ class TranspilerCoverageTest {
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
                 std::shared_ptr<Vec> unaryMinus() {
-                    return std::make_shared<Vec>(-x, -y);
+                    return std::make_shared<Vec>(ktox::neg32(x), ktox::neg32(y));
                 }
 
             };
@@ -495,7 +495,7 @@ class TranspilerCoverageTest {
                 Score(int32_t value) : value(value) {}
 
                 int32_t compareTo(std::shared_ptr<Score> other) {
-                    return value - other->value;
+                    return ktox::sub32(value, other->value);
                 }
 
             };
@@ -526,7 +526,7 @@ class TranspilerCoverageTest {
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
                 std::shared_ptr<Vec> times(int32_t scalar) {
-                    return std::make_shared<Vec>(x * scalar, y * scalar);
+                    return std::make_shared<Vec>(ktox::mul32(x, scalar), ktox::mul32(y, scalar));
                 }
 
             };

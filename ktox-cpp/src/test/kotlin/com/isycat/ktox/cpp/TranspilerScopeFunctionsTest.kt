@@ -75,7 +75,7 @@ class TranspilerScopeFunctionsTest {
             """
             int32_t test(int32_t n) {
                 return ktox::let(n, [&](auto x) {
-                return x * 2;
+                return ktox::mul32(x, 2);
             });
             """.trimIndent(),
         )

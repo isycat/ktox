@@ -419,7 +419,7 @@ class TranspilerClassTest {
                     const auto c = this->getCounter();
                     this->setCounter(5);
                     const auto v = this->getComputed();
-                    return c + v;
+                    return ktox::add32(c, v);
                 }
 
             };

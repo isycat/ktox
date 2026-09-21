@@ -278,6 +278,11 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.MUL -> {
+                    // An Int product wraps at 32 bits, and its exact value can exceed what a double holds, so it is
+                    // multiplied in halves rather than wrapped after the fact (core's INT_ARITHMETIC).
+                    if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INT_ARITHMETIC) == "mul") {
+                        return "ktox_imul($left, $right)"
+                    }
                     "*"
                 }
 
@@ -287,7 +292,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     if (expressionTranspiler.producesInteger(e.left) &&
                         expressionTranspiler.producesInteger(e.right)
                     ) {
-                        return "ktox_idiv($left, $right)"
+                        return wrappedInt(e, "ktox_idiv($left, $right)")
                     }
                     "/"
                 }
@@ -386,6 +391,8 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.PLUSEQ -> {
+                    // An Int's `+=` is a number's, wrapped at 32 bits; it has no overload and no collection face.
+                    wrappedIntStore(e, left, right)?.let { return it }
                     val methodName =
                         KotlinMetadata.COMPOUND_ASSIGN_MAP[e.operationReference.text]
                             ?: KotlinInfix.PLUS_ASSIGN
@@ -514,6 +521,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             }
                         }
                     }
+                    wrappedIntStore(e, left, right)?.let { return it }
                     return when (e.operationToken) {
                         KtTokens.MINUSEQ -> "$left = ktox_minusAssign($left, $right)"
                         KtTokens.MULTEQ -> "$left = $left * $right"
@@ -733,8 +741,36 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     }
                 }
             }
-        return "$left $op $right"
+        return wrappedInt(e, "$left $op $right")
     }
+
+    /**
+     * [rendered], the value of an Int operation, wrapped at 32 bits where core says the operation is an Int's
+     * ([com.isycat.ktox.core.KtoxLoweringPass.INT_ARITHMETIC]). A multiplication never reaches here: it is rendered
+     * as a product in halves at its own branch, which already answers an int32.
+     */
+    private fun wrappedInt(
+        e: KtBinaryExpression,
+        rendered: String,
+    ): String =
+        when (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INT_ARITHMETIC)) {
+            "add", "sub", "div" -> "ktox_wrap32($rendered)"
+            else -> rendered
+        }
+
+    /** The compound assignment of an Int, written out as the wrapped store it is - or null where it is not one. */
+    private fun wrappedIntStore(
+        e: KtBinaryExpression,
+        left: String,
+        right: String,
+    ): String? =
+        when (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INT_ARITHMETIC)) {
+            "add" -> "$left = ktox_wrap32($left + $right)"
+            "sub" -> "$left = ktox_wrap32($left - $right)"
+            "mul" -> "$left = ktox_imul($left, $right)"
+            "div" -> "$left = ktox_wrap32(ktox_idiv($left, $right))"
+            else -> null
+        }
 
     /**
      * A named infix the frontend bound to a user function ([KtoxLoweringPass.RESOLVED_CALLEE]),

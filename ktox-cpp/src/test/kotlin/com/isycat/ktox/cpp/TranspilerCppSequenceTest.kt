@@ -110,7 +110,7 @@ class TranspilerCppSequenceTest {
             """
             ktox::List<int32_t> test(ktox::List<int32_t> t) {
                 return ktox::toList(ktox::map(ktox::asSequence(t), [&](auto&& it) {
-                return it * 2;
+                return ktox::mul32(it, 2);
             }));
             }
             """.trimIndent()
@@ -132,7 +132,7 @@ class TranspilerCppSequenceTest {
                 return ktox::toList(ktox::map(ktox::filter(ktox::asSequence(t), [&](auto&& it) {
                 return it % 2 == 0;
             }), [&](auto&& it) {
-                return it * 10;
+                return ktox::mul32(it, 10);
             }));
             }
             """.trimIndent()

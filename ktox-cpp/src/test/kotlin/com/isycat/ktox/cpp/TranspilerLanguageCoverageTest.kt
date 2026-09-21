@@ -68,7 +68,7 @@ class TranspilerLanguageCoverageTest {
                 static inline int32_t count = 0;
 
                 auto add() {
-                    count++;
+                    ktox::postInc32(count);
                 }
 
             };
@@ -253,7 +253,7 @@ class TranspilerLanguageCoverageTest {
                 }
             """.trimIndent(),
         )
-        assertContains(cpp, "const auto doubled = x * 2;")
+        assertContains(cpp, "const auto doubled = ktox::mul32(x, 2);")
         assertContains(cpp, "doubled == 4")
     }
 

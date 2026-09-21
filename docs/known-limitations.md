@@ -93,31 +93,12 @@ cannot be written at all); the quiet middle is what this entry is about.
 - **Backends:** Lua and JS/panorama. C++ has a real `int64_t` and is exact.
 - **Workaround:** keep values that must be exact inside 2⁵³ (≈ 9.0 × 10¹⁵), or carry them as
   strings. A Kotlin `Int` is always exact in a double; only `Long` overflows the mantissa.
-- **Not the same thing** as `Int` arithmetic failing to WRAP, which is a ktox gap rather than a
-  representation limit — see "Int arithmetic does not wrap at 32 bits" below.
+- **Not the same thing** as `Int` arithmetic, which wraps at 32 bits as Kotlin's does on every
+  backend (a sum is wrapped, a product is multiplied in halves so a double never rounds it first).
 
 ---
 
 ## 🔴 Silent miscompilation
-
-### Int arithmetic does not wrap at 32 bits
-
-```kotlin
-Int.MAX_VALUE + 1     // Kotlin: -2147483648; lua and panorama: 2147483648
-100000 * 100000       // Kotlin: 1410065408;  lua and panorama: 10000000000
-```
-
-Kotlin's `Int` is 32 bits and its arithmetic wraps on overflow. Lua and JS compute in doubles, which
-hold the un-wrapped result exactly up to 2⁵³, so the answer is a plausible number that Kotlin never
-produces. Nothing throws and no check fires.
-
-This one is ktox's, not the target's: a double can hold every 32-bit result, and the wrap is
-computable (`((x + 2³¹) mod 2³²) - 2³¹`; in JS `| 0` is the same thing). It is not done.
-
-- **Backends:** Lua and JS/panorama. C++ has a real `int32_t` and wraps as Kotlin does, so the three
-  backends disagree with each other on the same source.
-- **Workaround:** keep intermediate results inside `Int` range, or use `Long` where the value can
-  grow (and mind the 2⁵³ limit above).
 
 ### `as?` on an extern/engine class — a pass-through that never yields null
 

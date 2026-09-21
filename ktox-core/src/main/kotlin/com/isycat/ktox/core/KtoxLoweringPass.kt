@@ -354,6 +354,21 @@ class KtoxLoweringPass(
         val NULL_SEEKING_CALLS: Set<String> = setOf("filterNotNull", "filterNotNullTo", "requireNoNulls")
 
         /**
+         * An operation on Kotlin **Int**s whose result must WRAP at 32 bits — on the expression, naming the operation
+         * (`add`, `sub`, `mul`, `div`, `neg`, `inc`, `dec`).
+         *
+         * Kotlin's Int is 32 bits and its arithmetic wraps: `Int.MAX_VALUE + 1` is -2147483648 and `100000 * 100000`
+         * is 1410065408. A target computing in doubles holds the un-wrapped result exactly (up to 2^53) and answers a
+         * plausible number Kotlin never produces - silently, in lua and panorama alike - while C++'s int32_t
+         * overflow is undefined behaviour that happened to wrap. Only the static type says an operation is an Int's,
+         * so core says which they are and each target wraps in its own way. A multiplication is named apart from the
+         * rest: its exact product can exceed 2^53, so a double-only target has to multiply in halves rather than
+         * wrap a product it already rounded.
+         */
+        val INT_ARITHMETIC: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.intArithmetic")
+
+        /**
          * A read of a MAP ENTRY's `key` or `value` — on the read, naming which one. A target that holds an entry as
          * something with other member names (C++'s std::pair, whose members are first and second) needs to be told
          * which read this is rather than deciding from the member's spelling.
@@ -1100,6 +1115,8 @@ class KtoxLoweringPass(
         // And which of those are FLOATS, whose every operation rounds to 24 bits where a double-only target would
         // keep 53 — the same question about the static type, asked while the tree still carries it.
         stampFloatPrecision(file)
+        // And which are INTS, whose every `+ - * /` wraps at 32 bits where a double-only target would not.
+        stampIntArithmetic(file)
         // And which `toInt`/`toFloat` calls CONVERT a number rather than parse a string, which is the receiver's
         // type and nothing else.
         stampNumericConversions(file)
@@ -1800,6 +1817,65 @@ class KtoxLoweringPass(
                 val value = argument.getArgumentExpression() ?: continue
                 if (holdsNulls(value)) value.putUserData(NULL_BOUNDARY, NullBoundary("hands", typeText(value)))
             }
+        }
+    }
+
+    private val INT_WRAPPING_OPERATORS: Map<org.jetbrains.kotlin.com.intellij.psi.tree.IElementType, String> =
+        mapOf(
+            org.jetbrains.kotlin.lexer.KtTokens.PLUS to "add",
+            org.jetbrains.kotlin.lexer.KtTokens.MINUS to "sub",
+            org.jetbrains.kotlin.lexer.KtTokens.MUL to "mul",
+            org.jetbrains.kotlin.lexer.KtTokens.DIV to "div",
+        )
+
+    private val INT_WRAPPING_ASSIGNMENTS: Map<org.jetbrains.kotlin.com.intellij.psi.tree.IElementType, String> =
+        mapOf(
+            org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ to "add",
+            org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ to "sub",
+            org.jetbrains.kotlin.lexer.KtTokens.MULTEQ to "mul",
+            org.jetbrains.kotlin.lexer.KtTokens.DIVEQ to "div",
+        )
+
+    /**
+     * Stamps every operation on Kotlin **Int**s whose result must wrap at 32 bits ([INT_ARITHMETIC]).
+     *
+     * The sites are the ones that PRODUCE an Int from Ints: `+ - * /` and their compound assignments, unary minus,
+     * and `++`/`--`. A plain read does not (whatever produced the value wrapped it), `%` cannot leave the range, and a
+     * negated LITERAL is a number the source already names. Like [stampFloatPrecision], this keeps the wrapping where
+     * Kotlin's own is - one per operation - rather than on every mention. A Long is deliberately not here: a target
+     * whose only number is a double cannot hold one past 2^53 at all (docs/known-limitations.md), and wrapping at 64
+     * bits would only dress that up.
+     */
+    private fun stampIntArithmetic(file: KtFile) {
+        fun isInt(expression: KtExpression?): Boolean =
+            expression != null && KtoxAnalysis.typeFqnOf(expression)?.removeSuffix("?") == "kotlin.Int"
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid) continue
+            val kind =
+                INT_WRAPPING_OPERATORS[binary.operationToken]?.takeIf { isInt(binary) }
+                    // An assignment answers Unit; the value it STORES is what has to be an Int.
+                    ?: INT_WRAPPING_ASSIGNMENTS[binary.operationToken]?.takeIf { isInt(binary.left) }
+                    ?: continue
+            binary.putUserData(INT_ARITHMETIC, kind)
+        }
+        for (unary in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>()) {
+            if (!unary.isValid) continue
+            val operand = unary.baseExpression ?: continue
+            val kind =
+                when (unary.operationToken) {
+                    org.jetbrains.kotlin.lexer.KtTokens.MINUS ->
+                        if (unary is org.jetbrains.kotlin.psi.KtPrefixExpression &&
+                            operand !is org.jetbrains.kotlin.psi.KtConstantExpression && isInt(unary)
+                        ) {
+                            "neg"
+                        } else {
+                            null
+                        }
+                    org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS -> "inc".takeIf { isInt(operand) }
+                    org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS -> "dec".takeIf { isInt(operand) }
+                    else -> null
+                } ?: continue
+            unary.putUserData(INT_ARITHMETIC, kind)
         }
     }
 

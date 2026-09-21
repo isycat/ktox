@@ -75,7 +75,7 @@ class TranspilerDestructuringAndTypeAliasTest {
             """
             auto test(std::tuple<int32_t, int32_t, int32_t> t) {
                 auto [x, y, z] = t;
-                x = x + 1;
+                x = ktox::add32(x, 1);
             }
             """.trimIndent(),
         )

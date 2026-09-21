@@ -44,7 +44,84 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
     override fun asExpression(
         e: KtBinaryExpression,
         context: TranspilerContext,
-    ): String = roundedStore(e, renderBinary(e, context), context)
+    ): String = wrappedStore(e, roundedStore(e, renderBinary(e, context), context), context)
+
+    /**
+     * A compound assignment storing a Kotlin **Int** wraps the value it stores at 32 bits, since a JS number is a
+     * double and Kotlin's Int wraps ([KtoxLoweringPass.INT_ARITHMETIC]) - the sibling of [roundedStore], with the
+     * same reach: a value this already computed itself is wrapped as stored, and JS's own `x += v` is written out as
+     * `x = (x + v) | 0` only where reading the lvalue a second time does nothing.
+     */
+    private fun wrappedStore(
+        e: KtBinaryExpression,
+        rendered: String,
+        context: TranspilerContext,
+    ): String {
+        val kind = e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) ?: return rendered
+        if (e.operationToken !in KtTokens.ALL_ASSIGNMENTS) return rendered
+        val left = context.expressionTranspiler.asExpression(e.left, context)
+        val stored = "$left = "
+        if (rendered.startsWith(stored)) return stored + wrappedInt(kind, rendered.removePrefix(stored))
+        val operator = e.operationReference.text
+        val compound = "$left $operator "
+        if (!rendered.startsWith(compound)) return rendered
+        val value = rendered.removePrefix(compound)
+        // JS's own `x += v` reads the lvalue once. Written out as `x = (x + v) | 0` it is read twice, which is only
+        // the same program where reading does nothing: a name, a path of names, an index by a name or a literal.
+        // Anything else - `f().x`, `xs[next()]` - binds its object and its key ONCE, in an arrow, and stores through
+        // them, so the effect runs once as Kotlin runs it.
+        if (PLAIN_LVALUE.matches(left)) return "$left = " + wrappedIntOperation(kind, left, value)
+        val keyStart = if (left.endsWith("]")) matchingOpenBracket(left) else -1
+        if (keyStart > 0) {
+            val holder = left.substring(0, keyStart)
+            val key = left.substring(keyStart + 1, left.length - 1)
+            return "((__o, __k) => __o[__k] = " + wrappedIntOperation(kind, "__o[__k]", value) + ")($holder, $key)"
+        }
+        val dot = left.lastIndexOf('.')
+        if (dot > 0) {
+            val holder = left.substring(0, dot)
+            val member = left.substring(dot + 1)
+            return "((__o) => __o.$member = " + wrappedIntOperation(kind, "__o.$member", value) + ")($holder)"
+        }
+        return "$left = " + wrappedIntOperation(kind, left, value)
+    }
+
+    /** The index of the `[` that closes at [left]'s final `]`, or -1 when the brackets do not pair. */
+    private fun matchingOpenBracket(left: String): Int {
+        var depth = 0
+        for (i in left.indices.reversed()) {
+            when (left[i]) {
+                ']' -> depth++
+                '[' -> {
+                    depth--
+                    if (depth == 0) return i
+                }
+            }
+        }
+        return -1
+    }
+
+    /** An lvalue whose every read is free of effects: a name, a path of names, indexes by a name or a number. */
+    private val PLAIN_LVALUE = Regex("""[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*|\[(?:[A-Za-z_$][\w$]*|\d+)\])*""")
+
+    /** [rendered], an Int result that is already computed, wrapped at 32 bits. */
+    private fun wrappedInt(
+        kind: String,
+        rendered: String,
+    ): String = if (kind == "mul") rendered else "($rendered) | 0"
+
+    /** The Int operation [kind] over [left] and [right], answering an int32: a product through Math.imul, the rest wrapped. */
+    private fun wrappedIntOperation(
+        kind: String,
+        left: String,
+        right: String,
+    ): String =
+        when (kind) {
+            "add" -> "($left + $right) | 0"
+            "sub" -> "($left - $right) | 0"
+            "mul" -> "Math.imul($left, $right)"
+            else -> "Math.trunc($left / $right) | 0"
+        }
 
     /**
      * A compound assignment storing a Kotlin **Float** rounds the value it stores, since a JS number is a double and
@@ -308,6 +385,15 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
         // Integer division: Kotlin truncates toward zero, but JS `/` is always floating-point. When both
         // operands are statically integer-typed, truncate (Math.trunc matches Kotlin's toward-zero result).
+        // An Int operation answers an int32 (core's INT_ARITHMETIC): the sum wrapped, the product through Math.imul,
+        // since a double already rounded a product past 2^53 and wrapping it afterwards is wrapping the wrong number.
+        // The compound forms are statements and are written out by [wrappedStore].
+        when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
+            "add", "sub", "mul", "div" ->
+                if (e.operationToken !in KtTokens.ALL_ASSIGNMENTS) {
+                    return wrappedIntOperation(e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)!!, left, right)
+                }
+        }
         if (expr.producesInteger(e.left) && expr.producesInteger(e.right)) {
             if (e.operationToken == KtTokens.DIV) return "Math.trunc($left / $right)"
             if (e.operationToken == KtTokens.DIVEQ) return "$left = Math.trunc($left / $right)"

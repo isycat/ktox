@@ -1502,6 +1502,30 @@ end
 -- idiv: Kotlin integer division (Int / Int). Lua's `/` is always floating-point, but Kotlin truncates
 -- toward zero (7/2 == 3, -7/2 == -3). Emitted by the transpiler only when both operands are statically
 -- integer-typed, so the inputs are whole numbers; this just removes the fractional part toward zero.
+-- Kotlin's Int is 32 bits and its arithmetic WRAPS: `Int.MAX_VALUE + 1` is -2147483648 and `100000 * 100000`
+-- is 1410065408. A lua number is a double, which holds the un-wrapped result exactly up to 2^53 and so answered a
+-- plausible number Kotlin never produces - silently. The emitter wraps every Int `+ - /`, unary minus and `++`/`--`
+-- through this (core says which operations are an Int's); a sum or difference of two int32s is exact in a double,
+-- so wrapping it is exact too.
+function ktox_wrap32(x)
+    x = x % 4294967296
+    if x >= 2147483648 then return x - 4294967296 end
+    return x
+end
+
+-- An Int PRODUCT can reach 2^62, past what a double holds exactly, so it cannot be wrapped after the fact: the
+-- rounding has already happened. Multiplying in 16-bit halves keeps every partial product below 2^32, exact, and
+-- the low 32 bits of the true product fall out of them - which is what Kotlin keeps.
+function ktox_imul(a, b)
+    a = a % 4294967296
+    b = b % 4294967296
+    local ah, al = math.floor(a / 65536), a % 65536
+    local bh, bl = math.floor(b / 65536), b % 65536
+    local low = al * bl
+    local mid = ((ah * bl + al * bh) % 65536) * 65536
+    return ktox_wrap32(low + mid)
+end
+
 function ktox_idiv(a, b)
     -- Kotlin's Int `/ 0` throws ArithmeticException. `a / 0` in lua is inf, and math.floor(inf) is
     -- inf, so the old body answered a value that poisons every downstream computation and prints

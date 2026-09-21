@@ -4932,6 +4932,12 @@ class LuaExpressionTranspiler(
         return null
     }
 
+    /** [step], an Int's `++`/`--` or unary minus, wrapped at 32 bits where core says it is an Int's. */
+    private fun wrappedIntStep(
+        e: org.jetbrains.kotlin.psi.KtUnaryExpression,
+        step: String,
+    ): String = if (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) != null) "ktox_wrap32($step)" else step
+
     /**
      * Transpiles a prefix expression.
      * Example: `!flag` -> `not flag`
@@ -4960,7 +4966,8 @@ class LuaExpressionTranspiler(
 
         return when (e.operationToken) {
             KtTokens.MINUS -> {
-                "-$operand"
+                // `-Int.MIN_VALUE` is Int.MIN_VALUE: the one negation that wraps.
+                wrappedIntStep(e, "-$operand")
             }
 
             KtTokens.PLUS -> {
@@ -4972,11 +4979,11 @@ class LuaExpressionTranspiler(
             }
 
             KtTokens.PLUSPLUS -> {
-                "$operand = $operand + 1"
+                "$operand = ${wrappedIntStep(e, "$operand + 1")}"
             }
 
             KtTokens.MINUSMINUS -> {
-                "$operand = $operand - 1"
+                "$operand = ${wrappedIntStep(e, "$operand - 1")}"
             }
 
             else -> {
@@ -5013,11 +5020,11 @@ class LuaExpressionTranspiler(
 
         return when (e.operationToken) {
             KtTokens.PLUSPLUS -> {
-                "$operand = $operand + 1"
+                "$operand = ${wrappedIntStep(e, "$operand + 1")}"
             }
 
             KtTokens.MINUSMINUS -> {
-                "$operand = $operand - 1"
+                "$operand = ${wrappedIntStep(e, "$operand - 1")}"
             }
 
             // Kotlin's `!!` CONTRACT is throw-on-null; the old no-op turned a guaranteed NPE

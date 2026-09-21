@@ -392,7 +392,7 @@ class TranspilerMissingFeaturesTest {
                 Adder(int32_t n) : n(n) {}
 
                 int32_t operator()(int32_t x) {
-                    return x + n;
+                    return ktox::add32(x, n);
                 }
 
             };
@@ -425,7 +425,7 @@ class TranspilerMissingFeaturesTest {
                 int32_t count = 0;
 
                 int32_t operator()() {
-                    count++;
+                    ktox::postInc32(count);
                     return count;
                 }
 
@@ -450,7 +450,7 @@ class TranspilerMissingFeaturesTest {
             """
             ktox::List<int32_t> sortDesc(ktox::List<int32_t> items) {
                 return ktox::sortedWith(items, [&](auto a, auto b) {
-                return b - a;
+                return ktox::sub32(b, a);
             });
             }
             """.trimIndent(),

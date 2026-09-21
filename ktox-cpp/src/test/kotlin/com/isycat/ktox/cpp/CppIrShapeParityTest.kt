@@ -159,6 +159,6 @@ class CppIrShapeParityTest {
         assertFalse(cpp.contains("__labelled_field"), "a string literal is not a slot:\n$cpp")
         assertTrue(cpp.contains("return field(3);"), "the method call keeps its name:\n$cpp")
         assertTrue(cpp.contains("""return "field";"""), "the string literal survives:\n$cpp")
-        assertTrue(cpp.contains("return __real_field + 1;"), "the backing read renders as the slot:\n$cpp")
+        assertTrue(cpp.contains("return ktox::add32(__real_field, 1);"), "the backing read renders as the slot:\n$cpp")
     }
 }

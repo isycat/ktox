@@ -61,7 +61,7 @@ class TranspilerPropertiesAndFunctionsTest {
                 Box(int32_t width, int32_t height) : width(width), height(height) {}
 
                 int32_t getArea() const {
-                    return width * height;
+                    return ktox::mul32(width, height);
                 }
 
             };
@@ -210,7 +210,7 @@ class TranspilerPropertiesAndFunctionsTest {
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
                 int32_t dot(std::shared_ptr<Vec> other) {
-                    return x * other->x + y * other->y;
+                    return ktox::add32(ktox::mul32(x, other->x), ktox::mul32(y, other->y));
                 }
 
             };
@@ -302,11 +302,11 @@ class TranspilerPropertiesAndFunctionsTest {
                 int32_t __x_field;
 
                 int32_t getX() const {
-                    return __x_field * 2;
+                    return ktox::mul32(__x_field, 2);
                 }
 
                 void setX(int32_t value) {
-                    __x_field = value / 2;
+                    __x_field = ktox::div32(value, 2);
                 }
 
             };

@@ -109,7 +109,7 @@ class TranspilerCollectionOperationsTest {
             """
             ktox::List<int32_t> doubled(ktox::List<int32_t> items) {
                 return ktox::map(items, [&](auto&& it) {
-                return it * 2;
+                return ktox::mul32(it, 2);
             });
             """.trimIndent(),
         )

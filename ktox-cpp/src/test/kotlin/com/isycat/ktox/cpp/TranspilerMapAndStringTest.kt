@@ -578,7 +578,7 @@ class TranspilerMapAndStringTest {
             """
             int32_t test(int32_t n) {
                 return ktox::with(n, [&](auto& self) {
-                return self * 2;
+                return ktox::mul32(self, 2);
             });
             }
             """.trimIndent(),

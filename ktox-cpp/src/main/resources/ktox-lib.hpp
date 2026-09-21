@@ -377,6 +377,28 @@ inline bool parseWholeNumber(const std::string& text, int64_t& answer) {
     return true;
 }
 
+// Kotlin's Int is 32 bits and its arithmetic WRAPS. A C++ int32_t overflow is undefined behaviour - it happened
+// to wrap, and an optimizer is free to assume it never happens - so every Int `+ - * /`, negation and step is
+// computed in 64 bits and brought back into range arithmetically, which every standard defines. The compound
+// forms and the steps take the lvalue by REFERENCE, so `f().x += 1` evaluates `f()` once, as Kotlin does.
+inline int32_t wrap32(int64_t v) {
+    v &= 0xFFFFFFFFLL;
+    return static_cast<int32_t>(v >= 0x80000000LL ? v - 0x100000000LL : v);
+}
+inline int32_t add32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) + b); }
+inline int32_t sub32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) - b); }
+inline int32_t mul32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) * b); }
+inline int32_t div32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) / b); }
+inline int32_t neg32(int32_t a) { return wrap32(-static_cast<int64_t>(a)); }
+inline int32_t& addAssign32(int32_t& l, int32_t r) { return l = add32(l, r); }
+inline int32_t& subAssign32(int32_t& l, int32_t r) { return l = sub32(l, r); }
+inline int32_t& mulAssign32(int32_t& l, int32_t r) { return l = mul32(l, r); }
+inline int32_t& divAssign32(int32_t& l, int32_t r) { return l = div32(l, r); }
+inline int32_t preInc32(int32_t& x) { return x = add32(x, 1); }
+inline int32_t preDec32(int32_t& x) { return x = sub32(x, 1); }
+inline int32_t postInc32(int32_t& x) { const int32_t was = x; x = add32(x, 1); return was; }
+inline int32_t postDec32(int32_t& x) { const int32_t was = x; x = sub32(x, 1); return was; }
+
 inline int32_t toInt(const std::string& text) {
     int64_t answer = 0;
     if (!parseWholeNumber(text, answer) || answer < INT32_MIN || answer > INT32_MAX) {

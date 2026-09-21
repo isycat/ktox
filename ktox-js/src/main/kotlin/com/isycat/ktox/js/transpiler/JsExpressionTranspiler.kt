@@ -5595,6 +5595,13 @@ class JsExpressionTranspiler(
     ): String {
         val op = e.operationReference.text
         val base = asExpression(e.baseExpression ?: return "", context)
+        // An Int's `-x` and `++x`/`--x` wrap at 32 bits (core's INT_ARITHMETIC); the steps are statements here, as
+        // the lua and C++ emissions of the same node are.
+        when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
+            "neg" -> return "(-$base) | 0"
+            "inc" -> return "$base = ($base + 1) | 0"
+            "dec" -> return "$base = ($base - 1) | 0"
+        }
         return "$op$base"
     }
 
@@ -5604,6 +5611,10 @@ class JsExpressionTranspiler(
     ): String {
         val op = e.operationReference.text
         val base = asExpression(e.baseExpression ?: return "", context)
+        when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
+            "inc" -> return "$base = ($base + 1) | 0"
+            "dec" -> return "$base = ($base - 1) | 0"
+        }
         return when (op) {
             // Kotlin's `!!` CONTRACT is throw-on-null, and dropping it turned a guaranteed NPE
             // into silent undefined propagation: `ModelScales[unitId]!!.pow(1.4f)` reached

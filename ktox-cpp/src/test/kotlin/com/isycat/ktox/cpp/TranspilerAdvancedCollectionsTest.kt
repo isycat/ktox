@@ -269,7 +269,7 @@ class TranspilerAdvancedCollectionsTest {
             """
             int32_t sumFold(ktox::List<int32_t> items) {
                 return ktox::fold(items, 0, [&](auto acc, auto it) {
-                return acc + it;
+                return ktox::add32(acc, it);
             });
             """.trimIndent(),
         )
@@ -289,7 +289,7 @@ class TranspilerAdvancedCollectionsTest {
             """
             int32_t product(ktox::List<int32_t> items) {
                 return ktox::reduce(items, [&](auto acc, auto it) {
-                return acc * it;
+                return ktox::mul32(acc, it);
             });
             """.trimIndent(),
         )
@@ -333,7 +333,7 @@ class TranspilerAdvancedCollectionsTest {
             """
             ktox::List<int32_t> withIndices(ktox::List<std::string> items) {
                 return ktox::mapIndexed(items, [&](auto index, auto __1) {
-                return index * 2;
+                return ktox::mul32(index, 2);
             });
             """.trimIndent(),
         )
@@ -681,9 +681,11 @@ class TranspilerAdvancedCollectionsTest {
     }
 
     @Test
-    fun `Int plus Int stays a bare addition`() {
+    fun `Int plus Int is a wrapped addition, never the collection plus`() {
+        // Kotlin's Int wraps at 32 bits and a C++ int32_t overflow is undefined, so the sum is computed in 64 bits
+        // and brought back into range (core's INT_ARITHMETIC) - which is still an addition, not a collection op.
         val cpp = transpileSource("fun test(a: Int, b: Int): Int = a + b")
-        assertContains(cpp, "return a + b;")
+        assertContains(cpp, "return ktox::add32(a, b);")
         assertFalse(cpp.contains("ktox::plus"), "numeric addition must not route through ktox::plus:\n$cpp")
     }
 }

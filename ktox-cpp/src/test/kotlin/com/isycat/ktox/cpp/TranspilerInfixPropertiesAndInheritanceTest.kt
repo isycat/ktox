@@ -97,7 +97,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
                 int32_t dot(std::shared_ptr<Vec> other) {
-                    return x * other->x + y * other->y;
+                    return ktox::add32(ktox::mul32(x, other->x), ktox::mul32(y, other->y));
                 }
 
             };
@@ -143,7 +143,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
                 Rect(int32_t width, int32_t height) : width(width), height(height) {}
 
                 int32_t getArea() const {
-                    return width * height;
+                    return ktox::mul32(width, height);
                 }
 
             };
@@ -381,7 +381,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
                 const auto result = ktox::run([&]() {
                 const auto a = 10;
                 const auto b = 20;
-                return a + b;
+                return ktox::add32(a, b);
             });
                 return result;
             }

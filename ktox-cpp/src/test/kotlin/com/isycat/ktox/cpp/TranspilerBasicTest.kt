@@ -116,7 +116,7 @@ class TranspilerBasicTest {
             cpp,
             """
             int32_t add(int32_t a, int32_t b) {
-                return a + b;
+                return ktox::add32(a, b);
             }
             """.trimIndent(),
         )
@@ -200,7 +200,7 @@ class TranspilerBasicTest {
             """
             int32_t abs(int32_t x) {
                 if (x < 0) {
-                    return -x;
+                    return ktox::neg32(x);
                 }
                 else {
                     return x;
@@ -251,7 +251,7 @@ class TranspilerBasicTest {
             auto countdown(int32_t n) {
                 auto i = n;
                 while (i > 0) {
-                    i--;
+                    ktox::postDec32(i);
                 }
             }
             """.trimIndent(),

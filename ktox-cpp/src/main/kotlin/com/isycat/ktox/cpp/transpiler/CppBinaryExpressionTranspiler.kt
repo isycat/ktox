@@ -75,6 +75,18 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 else -> "static_cast<char>($left - $right)"
             }
         }
+        // An Int operation is computed in 64 bits and wrapped (core's INT_ARITHMETIC): an int32_t overflow is
+        // undefined behaviour in C++, and Kotlin's Int wraps. The compound forms bind the lvalue by reference.
+        e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INT_ARITHMETIC)?.let { kind ->
+            val helper =
+                when (kind) {
+                    "add" -> "add"
+                    "sub" -> "sub"
+                    "mul" -> "mul"
+                    else -> "div"
+                }
+            return if (op.endsWith("=")) "ktox::${helper}Assign32($left, $right)" else "ktox::${helper}32($left, $right)"
+        }
         return when (op) {
             "==", "!=" -> {
                 // A reference operand routes through ktox::eq/neq — null-safe, structural when
