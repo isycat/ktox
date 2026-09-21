@@ -17,8 +17,8 @@ import kotlin.test.assertEquals
  * every sized factory threw IllegalArgumentException — right for `List(n) { … }`, whose ArrayList checks its capacity,
  * and wrong for an array, which Kotlin/JVM reports as NegativeArraySizeException.
  *
- * Not pinned here: an `Array<T>` padded past its end. A lua table cannot hold a trailing nil and keep its length, so
- * the pad is the `false` placeholder `arrayOfNulls` already uses (docs/known-limitations.md).
+ * An `Array<T>`'s pad is Kotlin's null, which a lua table cannot hold as a trailing nil and keep its length - it is
+ * the null sentinel, and LuaNullElementTest is what pins it reading back as a null.
  *
  * Each expected value is what the same Kotlin answers in this JVM.
  */

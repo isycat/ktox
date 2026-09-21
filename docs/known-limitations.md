@@ -14,6 +14,57 @@ Legend:
 - 🟢 **Rejected** — ktox throws `KtoxUnsupportedException` with a clickable location. Working as
   intended; listed so the boundary is explicit.
 
+One entry comes first and is not any of those three, because it is not a gap in ktox: it is the one
+place where a target language's own data model cannot represent Kotlin's.
+
+---
+
+## ⬛ The target's own limit: a lua table cannot hold a nil
+
+**This is the only known place where lua itself cannot represent what Kotlin means.** Everything
+else on this page is something ktox does not do yet, or does not do well enough; this one is a
+property of the language ktox emits.
+
+In lua a table slot holding `nil` is not a slot holding nothing — it is **absent**. `#` on a table
+with a hole in it is undefined, `pairs` never yields the key, `next` skips it and `table.insert`
+puts the next value in its place. There is no value that is both `nil` and occupies a slot, so
+there is nothing a `List<T?>`, an `Array<T?>` or a `Map<K, V?>` could put there.
+
+### What ktox does about it
+
+A null element inside a ktox-owned collection is **`ktox_null`**, one sentinel value shared by every
+collection, put into a slot by `ktox_box` and taken out of one by `ktox_unbox`. Core says which
+containers need it — the static type of the container, not of the read — and the runtime opens a
+slot for every element it hands a lambda or answers, and closes one around every value it stores.
+
+**Inside transpiled Kotlin this is complete and invisible.** Length, iteration, indexing, insertion,
+removal, equality, printing, sorting, grouping and the rest of the collection surface all answer
+what the same Kotlin answers in a JVM (`LuaNullElementTest` executes them; `Js`/`CppNullElementTest`
+run the same shapes on the targets that hold a real null). A Kotlin author writes `null` and reads
+`null`, and never sees the sentinel. If ktox ever hands one out, that is a bug in ktox, not this
+limitation.
+
+### What is left, and it is only the boundary
+
+The sentinel is **ktox's own**. Nothing outside the emitted program knows what it is.
+
+1. **A collection with a null in it, handed to something ktox does not emit** — an engine API, the
+   wire (`CustomGameEventManager`), a Valve script, any hand-written lua — carries the sentinel
+   **table** where Kotlin meant null. The receiver sees a table, not a missing value.
+   - *Workaround:* do not put nulls in a collection that crosses that boundary; map them to
+     something the receiver understands (a sentinel of its own, an empty string, `-1`) before
+     handing it over.
+
+2. **A table ktox RECEIVES from the engine has real absent slots**, so a `List<T?>` or `Map<K, V?>`
+   typed over engine data still has lua's undefined `#`: `size` can be wrong, and iteration can stop
+   early. ktox reads an absent slot as `null`, which is right; what it cannot know is how long the
+   engine meant the table to be.
+   - *Workaround:* read engine data by key, or by a count the engine itself gives you, rather than
+     by `size` over a table that may have holes.
+
+- **Backend:** Lua only. A JS array and a JS `Map` hold a real `null`; C++ holds an empty
+  `std::optional` or an empty handle. Neither needs a sentinel and neither has this boundary.
+
 ---
 
 ## 🔴 Silent miscompilation
