@@ -62,8 +62,17 @@ The sentinel is **ktox's own**. Nothing outside the emitted program knows what i
    - *Workaround:* read engine data by key, or by a count the engine itself gives you, rather than
      by `size` over a table that may have holes.
 
+Neither case is detectable at run time — a table the engine built and a table ktox built look
+exactly alike — so **the transpiler warns at each of them**, at the line, in a normal build and under
+`dev` alike: a cast that says a table holds nulls (`params as Map<String, Float?>`), a
+`filterNotNull`/`filterNotNullTo`/`requireNoNulls` over a table that came in through such a cast or
+a native call, and a collection that can hold a null handed to a native call. A cast that is
+deliberate — the table is ktox's own — is accepted with `@Suppress("UNCHECKED_CAST")`, the same way
+an opaque `as?` is.
+
 - **Backend:** Lua only. A JS array and a JS `Map` hold a real `null`; C++ holds an empty
-  `std::optional` or an empty handle. Neither needs a sentinel and neither has this boundary.
+  `std::optional` or an empty handle. Neither needs a sentinel, neither has this boundary, and
+  neither warns.
 
 ### 🔴 A lua or panorama number is a double — a `Long` past 2⁵³ is a different number
 

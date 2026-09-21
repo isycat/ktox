@@ -65,6 +65,7 @@ fun KtExpressionTranspiler.withValueStamps(
     rendered: String,
     context: TranspilerContext,
 ): String {
+    e.getUserData(KtoxLoweringPass.NULL_BOUNDARY)?.let { nullBoundary(it, e, context) }
     val single = if (e.getUserData(KtoxLoweringPass.NATIVE_CALL_VALUE) == true) nativeCallValue(rendered, e, context) else rendered
     // An ASSIGNMENT carries the stamp for the value it STORES, which is inside the statement the language writes
     // for it, not around it — rounding here would wrap the assignment itself.

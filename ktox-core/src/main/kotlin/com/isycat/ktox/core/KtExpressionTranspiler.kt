@@ -244,6 +244,19 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String = rendered
 
     /**
+     * Hook for a place where a collection that can hold a null meets code ktox does not emit
+     * ([KtoxLoweringPass.NULL_BOUNDARY]; [boundary] names which way, and the type). Not a rendering: a chance to
+     * WARN, for a target that stores a sentinel for a null and so is blind at exactly these places. The default does
+     * nothing, which is right for a target whose collection holds a real null.
+     */
+    fun nullBoundary(
+        boundary: NullBoundary,
+        element: KtExpression,
+        context: TranspilerContext,
+    ) {
+    }
+
+    /**
      * Hook for a SAM conversion ([SamConversion]): renders [function], the converted function value as the language
      * renders it, as the `fun interface` object Kotlin makes of it. The default refuses, so a language that has not
      * decided how says so rather than handing out a bare function whose method calls fail.

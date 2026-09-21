@@ -3307,6 +3307,39 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String = "ktox_unbox($rendered)"
 
+    /** The boundary expressions already warned about: an expression can be rendered more than once. */
+    private val warnedNullBoundaries = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<KtExpression, Boolean>())
+
+    // The sentinel is complete inside the emitted program and unknown outside it: a table the engine built has no
+    // null slot at all, and a table handed to the engine carries the sentinel where it expects nothing. Both look
+    // like a perfectly good table at run time, so the author is told at transpile time, at the line.
+    override fun nullBoundary(
+        boundary: com.isycat.ktox.core.NullBoundary,
+        element: KtExpression,
+        context: TranspilerContext,
+    ) {
+        if (!warnedNullBoundaries.add(element)) return
+        val type = boundary.type
+        val what =
+            when (boundary.kind) {
+                "asserts" ->
+                    "`${element.text}` says a table holds nulls. A lua table cannot hold a nil: if this table is the " +
+                        "engine's, an absent slot is not an element in it - `size` does not count it, iteration skips " +
+                        "it and `filterNotNull` finds nothing - so read it by key. If it is ktox's own, a null in it is " +
+                        "a value ktox stores and reads back; accept the cast with @Suppress(\"UNCHECKED_CAST\")."
+                "seeks" ->
+                    "`${element.text}` looks for nulls in a table that came in through a cast or a native call. A lua " +
+                        "table the engine built has no null slot at all - an absent slot is not an element - so there " +
+                        "is nothing here to find, and its `size` was already blind to them. Only a table ktox built " +
+                        "holds a null this can see."
+                else ->
+                    "$type is handed to a native call. A null in it is ktox's own sentinel, a table, which the " +
+                        "receiver cannot read as a missing value. Map every null to something the receiver " +
+                        "understands before handing it over."
+            }
+        com.isycat.ktox.core.KtoxDiagnostics.warnAt(element, "ktox-lua: $what")
+    }
+
     override fun nativeCallValue(
         rendered: String,
         element: KtExpression,

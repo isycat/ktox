@@ -335,6 +335,25 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nullSlotRead")
 
         /**
+         * A place where a collection that can hold a null meets code ktox does not emit — on the expression, naming
+         * which way the boundary is crossed. A target whose collection holds a real null has no such boundary; one
+         * that stores a SENTINEL for a null ([NULL_SLOT_WRITE]) has three, and only it warns:
+         *
+         * - `"asserts"`: a cast says a table holds nulls (`params as Map<String, Float?>`). If the table is the
+         *   engine's it holds none - an absent slot is not an element - so its size, its iteration and every
+         *   `filterNotNull` over it are blind to what the cast claims is there.
+         * - `"seeks"`: `filterNotNull`/`filterNotNullTo`/`requireNoNulls` on a table that came in through such a cast
+         *   or straight from a native call, looking for a null the engine never stored.
+         * - `"hands"`: a collection that can hold a null is handed to a native call; a null in it crosses as the
+         *   sentinel, which the receiver cannot read as a missing value.
+         */
+        val NULL_BOUNDARY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<NullBoundary> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nullBoundary")
+
+        /** The calls that look for nulls ALREADY IN a collection's slots, rather than producing or dropping their own. */
+        val NULL_SEEKING_CALLS: Set<String> = setOf("filterNotNull", "filterNotNullTo", "requireNoNulls")
+
+        /**
          * A read of a MAP ENTRY's `key` or `value` — on the read, naming which one. A target that holds an entry as
          * something with other member names (C++'s std::pair, whose members are first and second) needs to be told
          * which read this is rather than deciding from the member's spelling.
@@ -1086,6 +1105,8 @@ class KtoxLoweringPass(
         stampNumericConversions(file)
         // And which containers can hold a NULL, for a target whose own container cannot represent one.
         stampNullableSlots(file)
+        // And where such a container meets code ktox does not emit, which is where that target is blind.
+        stampNullBoundaries(file)
         // And which references Kotlin NARROWED here, which only the frontend knows and only about its own tree.
         stampSmartCasts(file)
         // And what Kotlin INFERRED a generic call's type arguments to be, since a statically typed target's own
@@ -1718,6 +1739,67 @@ class KtoxLoweringPass(
                 continue
             }
             if (holdsNulls(range)) loop.loopParameter?.putUserData(NULL_SLOT_READ, true)
+        }
+    }
+
+    /**
+     * Stamps every place a collection that can hold a null meets code ktox does not emit ([NULL_BOUNDARY]).
+     *
+     * A target that stores a sentinel for a null ([NULL_SLOT_WRITE]) is complete inside the emitted program and
+     * blind at its edge: a table the ENGINE built has no null slots at all (an absent slot is not an element), and a
+     * table handed TO the engine carries the sentinel where the engine expects nothing. Neither is detectable at run
+     * time - both look like a perfectly good table - so the places are named here, from the types, and the target
+     * that has the boundary warns at them ([KtExpressionTranspiler.nullBoundary]).
+     *
+     * A cast under `@Suppress("UNCHECKED_CAST")` is accepted as deliberate, the way an opaque `as?` is: the author
+     * is saying the table is ktox's own, and a null in ktox's own table is a value it stores and reads back.
+     */
+    private fun stampNullBoundaries(file: KtFile) {
+        fun unparenthesized(e: KtExpression?): KtExpression? =
+            generateSequence(e) { (it as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression }.last()
+
+        fun holdsNulls(e: KtExpression?): Boolean = e != null && KtoxAnalysis.heldValueIsNullable(e) == true
+
+        fun typeText(e: KtExpression): String = KtoxAnalysis.expressionTypeText(e) ?: "a collection that can hold a null"
+
+        // A cast that INTRODUCES the nullability: the operand was not a container that can hold a null, the result is.
+        fun assertsNullsIn(e: KtExpression?): Boolean {
+            val cast = unparenthesized(e) as? org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS ?: return false
+            return holdsNulls(cast) && !holdsNulls(cast.left) && !isUncheckedCastSuppressed(cast)
+        }
+
+        fun isNativeCall(e: KtExpression?): Boolean {
+            val call =
+                when (val bare = unparenthesized(e)) {
+                    is KtCallExpression -> bare
+                    is KtQualifiedExpression -> bare.selectorExpression as? KtCallExpression
+                    else -> null
+                } ?: return false
+            return KtoxAnalysis.callsNative(call)
+        }
+
+        for (cast in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS>()) {
+            if (!cast.isValid) continue
+            if (assertsNullsIn(cast)) cast.putUserData(NULL_BOUNDARY, NullBoundary("asserts", typeText(cast)))
+        }
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            val name = call.sourceCalleeName()
+            if (name in NULL_SEEKING_CALLS) {
+                // The stamp goes on the QUALIFIED expression: that is the node a target renders as a value, where the
+                // call alone is its selector and never passes through the value stamps by itself.
+                val qualified = (call.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === call } ?: continue
+                val receiver = qualified.receiverExpression
+                if (assertsNullsIn(receiver) || isNativeCall(receiver)) {
+                    qualified.putUserData(NULL_BOUNDARY, NullBoundary("seeks", typeText(qualified)))
+                }
+                continue
+            }
+            if (!KtoxAnalysis.callsNative(call)) continue
+            for (argument in call.valueArguments) {
+                val value = argument.getArgumentExpression() ?: continue
+                if (holdsNulls(value)) value.putUserData(NULL_BOUNDARY, NullBoundary("hands", typeText(value)))
+            }
         }
     }
 
@@ -7879,4 +7961,13 @@ class NonLocalExitTarget(
     val id: Int,
     val kinds: Set<JumpKind>,
     val valueTypeText: String?,
+)
+
+/**
+ * A [KtoxLoweringPass.NULL_BOUNDARY] stamp: which way the boundary is crossed ([kind], one of `asserts`, `seeks`,
+ * `hands`) and the Kotlin type of the expression it is on, as the warning names it.
+ */
+data class NullBoundary(
+    val kind: String,
+    val type: String,
 )
