@@ -14,23 +14,23 @@ Legend:
 - 🟢 **Rejected** — ktox throws `KtoxUnsupportedException` with a clickable location. Working as
   intended; listed so the boundary is explicit.
 
-One entry comes first and is not any of those three, because it is not a gap in ktox: it is the one
-place where a target language's own data model cannot represent Kotlin's.
+Two entries come first and are none of those three, because they are not gaps in ktox: they are the
+places where a target language's own representation cannot hold what Kotlin means. A workaround is
+possible for each — a value that stands for the thing the target cannot store — and only one of them
+has one today.
 
 ---
 
-## ⬛ The target's own limit: a lua table cannot hold a nil
+## ⬛ The target's own limits
 
-**This is the only known place where lua itself cannot represent what Kotlin means.** Everything
-else on this page is something ktox does not do yet, or does not do well enough; this one is a
-property of the language ktox emits.
+### A lua table cannot hold a nil — worked around, visible at the boundary
 
 In lua a table slot holding `nil` is not a slot holding nothing — it is **absent**. `#` on a table
 with a hole in it is undefined, `pairs` never yields the key, `next` skips it and `table.insert`
 puts the next value in its place. There is no value that is both `nil` and occupies a slot, so
 there is nothing a `List<T?>`, an `Array<T?>` or a `Map<K, V?>` could put there.
 
-### What ktox does about it
+#### What ktox does about it
 
 A null element inside a ktox-owned collection is **`ktox_null`**, one sentinel value shared by every
 collection, put into a slot by `ktox_box` and taken out of one by `ktox_unbox`. Core says which
@@ -44,7 +44,7 @@ run the same shapes on the targets that hold a real null). A Kotlin author write
 `null`, and never sees the sentinel. If ktox ever hands one out, that is a bug in ktox, not this
 limitation.
 
-### What is left, and it is only the boundary
+#### What is left, and it is only the boundary
 
 The sentinel is **ktox's own**. Nothing outside the emitted program knows what it is.
 
@@ -65,9 +65,50 @@ The sentinel is **ktox's own**. Nothing outside the emitted program knows what i
 - **Backend:** Lua only. A JS array and a JS `Map` hold a real `null`; C++ holds an empty
   `std::optional` or an empty handle. Neither needs a sentinel and neither has this boundary.
 
+### 🔴 A lua or panorama number is a double — a `Long` past 2⁵³ is a different number
+
+```kotlin
+val big = 9007199254740993L   // lua and panorama: 9007199254740992
+```
+
+Lua 5.1 and panorama's JS have exactly one numeric type, an IEEE double, whose mantissa is 53 bits.
+Kotlin's `Long` is 64. Every `Long` up to 2⁵³ is exact and every one past it is rounded — the
+LITERAL above is already a different number before any arithmetic touches it, and nothing throws.
+
+Unlike the nil case there is **no workaround in place**: a `Long` is emitted as the target's own
+number. One is possible — a boxed pair of 32-bit halves with arithmetic through helpers, which is
+what a lua 64-bit integer library is — and it is not built, so this is a silent wrong answer today
+rather than a represented value. `Long.MAX_VALUE` and `Long.MIN_VALUE` are refused loudly (they
+cannot be written at all); the quiet middle is what this entry is about.
+
+- **Backends:** Lua and JS/panorama. C++ has a real `int64_t` and is exact.
+- **Workaround:** keep values that must be exact inside 2⁵³ (≈ 9.0 × 10¹⁵), or carry them as
+  strings. A Kotlin `Int` is always exact in a double; only `Long` overflows the mantissa.
+- **Not the same thing** as `Int` arithmetic failing to WRAP, which is a ktox gap rather than a
+  representation limit — see "Int arithmetic does not wrap at 32 bits" below.
+
 ---
 
 ## 🔴 Silent miscompilation
+
+### Int arithmetic does not wrap at 32 bits
+
+```kotlin
+Int.MAX_VALUE + 1     // Kotlin: -2147483648; lua and panorama: 2147483648
+100000 * 100000       // Kotlin: 1410065408;  lua and panorama: 10000000000
+```
+
+Kotlin's `Int` is 32 bits and its arithmetic wraps on overflow. Lua and JS compute in doubles, which
+hold the un-wrapped result exactly up to 2⁵³, so the answer is a plausible number that Kotlin never
+produces. Nothing throws and no check fires.
+
+This one is ktox's, not the target's: a double can hold every 32-bit result, and the wrap is
+computable (`((x + 2³¹) mod 2³²) - 2³¹`; in JS `| 0` is the same thing). It is not done.
+
+- **Backends:** Lua and JS/panorama. C++ has a real `int32_t` and wraps as Kotlin does, so the three
+  backends disagree with each other on the same source.
+- **Workaround:** keep intermediate results inside `Int` range, or use `Long` where the value can
+  grow (and mind the 2⁵³ limit above).
 
 ### `as?` on an extern/engine class — a pass-through that never yields null
 
