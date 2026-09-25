@@ -355,8 +355,7 @@ class KtoxLoweringPass(
 
         /**
          * An operation on Kotlin **Int**s whose result must WRAP at 32 bits — on the expression, naming the operation
-         * (`add`, `sub`, `mul`, `div`, `neg`, `inc`, `dec`; a step whose VALUE is used is `preIncValue`,
-         * `postIncValue`, `preDecValue` or `postDecValue`, since `c++` answers the old value and `++c` the new).
+         * (`add`, `sub`, `mul`, `div`, `neg`, `inc`, `dec`; whether a step's value is read is [STEP_VALUE_READ]).
          *
          * Kotlin's Int is 32 bits and its arithmetic wraps: `Int.MAX_VALUE + 1` is -2147483648 and `100000 * 100000`
          * is 1410065408. A target computing in doubles holds the un-wrapped result exactly (up to 2^53) and answers a
@@ -368,6 +367,20 @@ class KtoxLoweringPass(
          */
         val INT_ARITHMETIC: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.intArithmetic")
+
+        /**
+         * A `++`/`--` whose VALUE is read where it stands — on the step, `true`.
+         *
+         * `c++` answers the old value and `++c` the new, and a target that writes a step out as the statement
+         * `c = c + 1` has to answer the right one wherever something reads it: an initializer, an argument, an operand,
+         * a return value, a lambda's answer, the branch of an `if` or `when` that is a value. Where nothing reads it —
+         * a statement of a block, a loop body, the tail of a lambda the frontend typed Unit — the statement is the
+         * whole of it, and a value form there is at best waste and at worst (lua) a load error. Decided by POSITION,
+         * not by the frontend's used-as-expression answer, which counts the last statement of every block; the one
+         * thing the frontend is asked is whether a lambda answers anything ([KtoxAnalysis.returnsUnit]).
+         */
+        val STEP_VALUE_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.stepValueRead")
 
         /**
          * A read of a MAP ENTRY's `key` or `value` — on the read, naming which one. A target that holds an entry as
@@ -1050,17 +1063,27 @@ class KtoxLoweringPass(
 
     /**
      * Hoists a COMPLEX receiver into a synthesized local (`val __ktox_recvN = <receiver>`) inserted
-     * before [statement] in its enclosing block, replacing the receiver in place with a reference to
+     * before the statement [anchor] is in, replacing the receiver in place with a reference to
      * the local. Rewrites that must mention the receiver twice (compound writes, inc/dec) keep
-     * Kotlin's evaluate-ONCE receiver semantics this way. Returns the replacement name reference, or
-     * null when [statement] is not directly inside a block (nothing to insert into).
+     * Kotlin's evaluate-ONCE receiver semantics this way. The statement is reached through nodes
+     * that always evaluate [anchor] ([liftStep]); an effectful receiver was already lifted by
+     * [lowerEffectfulCompoundTargets], so what arrives here is a path of reads, whose one mention
+     * ahead of the statement is the same program. Returns the replacement name reference, or null
+     * when there is no statement to insert before (a braceless branch, a short-circuit operand).
      */
     private fun hoistReceiver(
-        statement: KtExpression,
+        anchor: KtExpression,
         receiverExpr: KtExpression,
         owner: KtClassOrObject?,
     ): KtExpression? {
-        val block = statement.parent as? org.jetbrains.kotlin.psi.KtBlockExpression ?: return null
+        var statement: PsiElement = anchor
+        var parent: PsiElement = anchor.parent ?: return null
+        while (parent !is org.jetbrains.kotlin.psi.KtBlockExpression) {
+            if (liftStep(parent, statement) != LiftStep.THROUGH) return null
+            statement = parent
+            parent = parent.parent ?: return null
+        }
+        val block: org.jetbrains.kotlin.psi.KtBlockExpression = parent
         val name = "__ktox_recv${hoistCounter++}"
         val property = factory.createProperty("val $name = __ktox_e")
         val init = property.initializer ?: return null
@@ -1113,6 +1136,8 @@ class KtoxLoweringPass(
         stampNumericTypeConstants(file)
         // And which values print as FLOATING ones, which only the static type says.
         stampFloatingStringForms(file)
+        // And which steps (`c++`, `--c`) have their VALUE read, which is a question about where they stand.
+        stampStepValues(file)
         // And which of those are FLOATS, whose every operation rounds to 24 bits where a double-only target would
         // keep 53 — the same question about the static type, asked while the tree still carries it.
         stampFloatPrecision(file)
@@ -1692,6 +1717,11 @@ class KtoxLoweringPass(
                 }
             if (producesAFloat) binary.putUserData(FLOAT_PRECISION, "Float")
         }
+        // A step on a Float rounds what it stores, as its compound assignment does: `f++` at 2^24 stays at 2^24.
+        for (unary in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>()) {
+            if (!unary.isValid || !unary.isStep()) continue
+            if (isFloat(unary.baseExpression)) unary.putUserData(FLOAT_PRECISION, "Float")
+        }
         // `x.toFloat()` narrows a wider value, and the narrowing IS the rounding.
         for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
             if (!qualified.isValid) continue
@@ -1851,25 +1881,6 @@ class KtoxLoweringPass(
      * bits would only dress that up.
      */
     private fun stampIntArithmetic(file: KtFile) {
-        // Whether a step's VALUE is read: by where it STANDS, since the frontend's used-as-expression answer counts
-        // the last statement of any block. A step that is a statement of a block or the body of a control structure
-        // is a statement - except the last statement of a LAMBDA body, which is the lambda's value when that is
-        // used; anywhere else (an operand, an argument, an initializer, a return value) the value is read.
-        fun valueIsRead(step: org.jetbrains.kotlin.psi.KtUnaryExpression): Boolean =
-            when (val parent = step.parent) {
-                is KtBlockExpression ->
-                    parent.statements.lastOrNull() === step &&
-                        parent.parent is org.jetbrains.kotlin.psi.KtFunctionLiteral &&
-                        KtoxAnalysis.isUsedAsExpression(step) == true
-                is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody -> false
-                else -> true
-            }
-        fun stepKind(step: org.jetbrains.kotlin.psi.KtUnaryExpression, base: String): String =
-            when {
-                !valueIsRead(step) -> base
-                step is org.jetbrains.kotlin.psi.KtPrefixExpression -> "pre" + base.replaceFirstChar { it.uppercase() } + "Value"
-                else -> "post" + base.replaceFirstChar { it.uppercase() } + "Value"
-            }
         fun isInt(expression: KtExpression?): Boolean =
             expression != null && KtoxAnalysis.typeFqnOf(expression)?.removeSuffix("?") == "kotlin.Int"
         for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
@@ -1894,14 +1905,89 @@ class KtoxLoweringPass(
                         } else {
                             null
                         }
-                    // A step whose VALUE is used is named by its side - `c++` answers the old value, `++c` the new -
-                    // since a target that writes a step out as a statement has to answer the right one.
-                    org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS -> stepKind(unary, "inc").takeIf { isInt(operand) }
-                    org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS -> stepKind(unary, "dec").takeIf { isInt(operand) }
+                    org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS -> "inc".takeIf { isInt(operand) }
+                    org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS -> "dec".takeIf { isInt(operand) }
                     else -> null
                 } ?: continue
             unary.putUserData(INT_ARITHMETIC, kind)
         }
+    }
+
+    /** Whether [this] is a `++` or a `--`. */
+    private fun org.jetbrains.kotlin.psi.KtUnaryExpression.isStep(): Boolean =
+        operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS ||
+            operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS
+
+    /** Stamps every `++`/`--` whose value is read where it stands ([STEP_VALUE_READ]) — see [valueIsRead]. */
+    private fun stampStepValues(file: KtFile) {
+        for (unary in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>()) {
+            if (!unary.isValid || !unary.isStep()) continue
+            if (valueIsRead(unary)) unary.putUserData(STEP_VALUE_READ, true)
+        }
+    }
+
+    /**
+     * Whether [expression]'s value is read where it STANDS.
+     *
+     * A statement of a block is not — unless it is the last statement of a lambda that answers something (the
+     * frontend's used-as-expression answer counts the last statement of every block, so it is not asked; whether the
+     * lambda answers anything, [KtoxAnalysis.returnsUnit], is). The last statement of a braced branch, an `if` branch,
+     * a `when` branch, a `try` block and a `catch` block are read exactly when the construct's own value is. A loop
+     * body's, a function body's, an init block's and a `finally`'s never are. Anywhere else — an initializer, an
+     * argument, an operand, a return value, a condition, a receiver — it is.
+     */
+    private fun valueIsRead(expression: KtExpression): Boolean =
+        when (val parent = expression.parent) {
+            is KtBlockExpression ->
+                parent.statements.lastOrNull() === expression &&
+                    when (val holder = parent.parent) {
+                        is org.jetbrains.kotlin.psi.KtFunctionLiteral -> KtoxAnalysis.returnsUnit(holder) != true
+                        is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody,
+                        is org.jetbrains.kotlin.psi.KtWhenEntry,
+                        is org.jetbrains.kotlin.psi.KtTryExpression,
+                        is org.jetbrains.kotlin.psi.KtCatchClause,
+                        -> valueIsRead(parent)
+                        else -> false
+                    }
+            is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody ->
+                when (val structure = parent.parent) {
+                    is org.jetbrains.kotlin.psi.KtIfExpression -> structure.`else` != null && valueIsRead(structure)
+                    else -> false
+                }
+            is org.jetbrains.kotlin.psi.KtWhenEntry ->
+                (parent.parent as? org.jetbrains.kotlin.psi.KtWhenExpression)?.let { valueIsRead(it) } == true
+            is org.jetbrains.kotlin.psi.KtTryExpression -> valueIsRead(parent)
+            is org.jetbrains.kotlin.psi.KtCatchClause ->
+                (parent.parent as? org.jetbrains.kotlin.psi.KtTryExpression)?.let { valueIsRead(it) } == true
+            is org.jetbrains.kotlin.psi.KtFinallySection -> false
+            is org.jetbrains.kotlin.psi.KtParenthesizedExpression,
+            is org.jetbrains.kotlin.psi.KtLabeledExpression,
+            is org.jetbrains.kotlin.psi.KtAnnotatedExpression,
+            -> valueIsRead(parent)
+            else -> true
+        }
+
+    /**
+     * The arithmetic stamps of [original] — an Int's wrap ([INT_ARITHMETIC]), a Float's rounding ([FLOAT_PRECISION])
+     * — carried onto [synthesized], the operation a rewrite wrote to compute the same value. The frontend never typed
+     * the synthesized node, so nothing else would stamp it, and an accessor-backed Int (`h.hp += 5`, `h.hp++`, written
+     * as `SetHp(GetHp() + 5)`) went unwrapped. A step becomes the addition or subtraction it is.
+     */
+    private fun carryArithmeticStamps(
+        original: KtExpression,
+        synthesized: KtExpression,
+    ) {
+        original.getUserData(INT_ARITHMETIC)?.let { kind ->
+            synthesized.putUserData(
+                INT_ARITHMETIC,
+                when (kind) {
+                    "inc" -> "add"
+                    "dec" -> "sub"
+                    else -> kind
+                },
+            )
+        }
+        original.getUserData(FLOAT_PRECISION)?.let { synthesized.putUserData(FLOAT_PRECISION, it) }
     }
 
     /**
@@ -5048,6 +5134,7 @@ class KtoxLoweringPass(
                     ?: return null
             val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
             val vPlaceholder = argBinary.right ?: return null
+            carryArithmeticStamps(bin, argBinary)
             receiverNode.treeParent.removeChild(receiverNode)
             bin.node.removeChild(rhsNode)
             skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
@@ -5065,6 +5152,7 @@ class KtoxLoweringPass(
         val rhsBinary = skeleton.right as? KtBinaryExpression ?: return null
         val getterQualified = rhsBinary.left as? KtDotQualifiedExpression ?: return null
         val vPlaceholder = rhsBinary.right ?: return null
+        carryArithmeticStamps(bin, rhsBinary)
         receiverNode.treeParent.removeChild(receiverNode)
         bin.node.removeChild(rhsNode)
         writeLhs.node.replaceChild(writeLhs.receiverExpression.node, receiverNode)
@@ -5106,8 +5194,10 @@ class KtoxLoweringPass(
         // MIXED property (one CALL side, one renamed-FIELD side) in STATEMENT position: re-express
         // as `recv.prop OP= 1` and return it — the walker re-dispatches the replacement and the
         // compound MATRIX owns the mixed shapes (evaluate-once receiver hoisting included).
-        if ((!setter.isFunctionCall || !getter.isFunctionCall) && isValueDiscarded(unary)) {
+        val valueRead = unary.getUserData(STEP_VALUE_READ) == true
+        if ((!setter.isFunctionCall || !getter.isFunctionCall) && !valueRead) {
             val skeleton = factory.createExpression("__ktox_l ${op}= 1") as KtBinaryExpression
+            carryArithmeticStamps(unary, skeleton)
             val skeletonLhs = skeleton.left ?: return null
             val lhsNode = lhs.node
             unary.node.removeChild(lhsNode)
@@ -5115,7 +5205,7 @@ class KtoxLoweringPass(
             unary.parent.node.replaceChild(unary.node, skeleton.node)
             return skeleton
         }
-        if (setter.isFunctionCall && getter.isFunctionCall && isValueDiscarded(unary)) {
+        if (setter.isFunctionCall && getter.isFunctionCall && !valueRead) {
             // STATEMENT position: the value is discarded -> a plain get-op-set call. Complex
             // receivers hoist into a local first (evaluate-once; see hoistReceiver) when a block is
             // available to insert into; otherwise the hooks keep the shape.
@@ -5134,6 +5224,7 @@ class KtoxLoweringPass(
                 skeletonCall.valueArguments.single().getArgumentExpression() as? KtBinaryExpression
                     ?: return null
             val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
+            carryArithmeticStamps(unary, argBinary)
             val receiverCopy = effectiveReceiver.copy()
             val receiverNode = effectiveReceiver.node
             receiverNode.treeParent.removeChild(receiverNode)
@@ -5144,9 +5235,15 @@ class KtoxLoweringPass(
         }
         // EXPRESSION position: the value matters (post yields the OLD value, pre the NEW), so the
         // rewrite pipes it through a synthesized stdlib `let` -- the setter's return value is NOT the
-        // property value (the retired hook read it and produced nil). Restricted to a simple-name /
-        // `this` receiver: it is mentioned twice (getter arg + setter call inside the lambda).
-        if (receiverExpr !is KtNameReferenceExpression && receiverExpr !is KtThisExpression) return null
+        // property value (the retired hook read it and produced nil). The receiver is mentioned twice
+        // (getter arg + setter call inside the lambda), so anything but a simple name / `this` is
+        // hoisted into a local first, as the statement forms do.
+        val effectiveReceiver =
+            if (receiverExpr is KtNameReferenceExpression || receiverExpr is KtThisExpression) {
+                receiverExpr
+            } else {
+                hoistReceiver(unary, receiverExpr, owner) ?: return null
+            }
         val postfix = unary is org.jetbrains.kotlin.psi.KtPostfixExpression
         // Each side is independently a CALL or a renamed FIELD (the mixed matrix, same as compounds).
         val readPart = if (getter.isFunctionCall) "__ktox_g.${getter.name}()" else "__ktox_g.${getter.name}"
@@ -5183,51 +5280,29 @@ class KtoxLoweringPass(
                     (setterStmt as? KtBinaryExpression)?.left as? KtDotQualifiedExpression
                 }
             ) ?: return null
-        val receiverCopy = receiverExpr.copy()
-        val receiverNode = receiverExpr.node
+        // The `+ 1` the rewrite wrote is the step's arithmetic: postfix inside the write, prefix as the `let` receiver.
+        val stepping: KtBinaryExpression? =
+            if (postfix) {
+                when (setterStmt) {
+                    is KtDotQualifiedExpression ->
+                        (setterStmt.selectorExpression as? KtCallExpression)
+                            ?.valueArguments
+                            ?.singleOrNull()
+                            ?.getArgumentExpression() as? KtBinaryExpression
+                    is KtBinaryExpression -> setterStmt.right as? KtBinaryExpression
+                    else -> null
+                }
+            } else {
+                (skeleton.receiverExpression as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression as? KtBinaryExpression
+            }
+        stepping?.let { carryArithmeticStamps(unary, it) }
+        val receiverCopy = effectiveReceiver.copy()
+        val receiverNode = effectiveReceiver.node
         lhs.node.removeChild(receiverNode)
         getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverNode)
         setterQualified.node.replaceChild(setterQualified.receiverExpression.node, receiverCopy.node)
         unary.parent.node.replaceChild(unary.node, skeleton.node)
         return skeleton
-    }
-
-    /**
-     * Whether [e]'s VALUE provably cannot be observed (statement position): a non-last block
-     * statement, a block-bodied function's or a loop body's last statement, a braceless loop body,
-     * or an if-branch whose `if` is itself value-discarded. A LAMBDA's last statement is NOT
-     * discarded (it may be the lambda's implicit result), so those get the value-preserving form.
-     */
-    private fun isValueDiscarded(e: KtExpression): Boolean {
-        var cur: PsiElement = e
-        while (true) {
-            when (val parent = cur.parent ?: return false) {
-                is org.jetbrains.kotlin.psi.KtBlockExpression -> {
-                    if (parent.statements.lastOrNull() !== cur) return true
-                    cur = parent
-                }
-                is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody -> {
-                    when (val structure = parent.parent) {
-                        is org.jetbrains.kotlin.psi.KtWhileExpression,
-                        is org.jetbrains.kotlin.psi.KtDoWhileExpression,
-                        is org.jetbrains.kotlin.psi.KtForExpression,
-                        -> return true
-                        is org.jetbrains.kotlin.psi.KtIfExpression ->
-                            // An `if` WITHOUT an `else` is Unit-typed - its branch values are
-                            // ALWAYS discarded, regardless of where the `if` itself stands.
-                            if (structure.`else` == null) return true else cur = structure
-                        else -> return false
-                    }
-                }
-                is org.jetbrains.kotlin.psi.KtFunctionLiteral -> return false
-                is KtNamedFunction -> return parent.bodyBlockExpression === cur
-                is org.jetbrains.kotlin.psi.KtWhileExpression,
-                is org.jetbrains.kotlin.psi.KtDoWhileExpression,
-                is org.jetbrains.kotlin.psi.KtForExpression,
-                -> return true
-                else -> return false
-            }
-        }
     }
 
     /**

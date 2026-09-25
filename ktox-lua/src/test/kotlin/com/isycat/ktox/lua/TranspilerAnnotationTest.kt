@@ -210,8 +210,8 @@ class TranspilerAnnotationTest {
                 """.trimIndent(),
             )
         // Must use the setter; `e:GetHealth() = e:GetHealth() + 1` is invalid Lua (assign to a call).
-        assertContains(lua, "e:SetHealth(e:GetHealth() + 1)")
-        assertContains(lua, "e:SetHealth(e:GetHealth() - 1)")
+        assertContains(lua, "e:SetHealth(ktox_wrap32(e:GetHealth() + 1))")
+        assertContains(lua, "e:SetHealth(ktox_wrap32(e:GetHealth() - 1))")
         assertFalse(lua.contains("e:GetHealth() ="), "must not assign to the getter call:\n$lua")
     }
 

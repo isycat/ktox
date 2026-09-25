@@ -5595,15 +5595,19 @@ class JsExpressionTranspiler(
     ): String {
         val op = e.operationReference.text
         val base = asExpression(e.baseExpression ?: return "", context)
-        // An Int's `-x` and `++x`/`--x` wrap at 32 bits (core's INT_ARITHMETIC); the steps are statements here, as
-        // the lua and C++ emissions of the same node are.
+        // A prefix step whose value is read (core's STEP_VALUE_READ) answers the NEW value, which the assignment
+        // expression does once parenthesized.
+        val valueRead = e.getUserData(KtoxLoweringPass.STEP_VALUE_READ) == true
+        fun stepped(stored: String): String = "$base = $stored".let { if (valueRead) "($it)" else it }
+        // An Int's `-x` and `++x`/`--x` wrap at 32 bits (core's INT_ARITHMETIC).
         when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
             "neg" -> return "((-$base) | 0)"
-            "inc" -> return "$base = (($base + 1) | 0)"
-            "dec" -> return "$base = (($base - 1) | 0)"
-            // A prefix step whose value is used answers the NEW value, which an assignment expression does.
-            "preIncValue" -> return "($base = (($base + 1) | 0))"
-            "preDecValue" -> return "($base = (($base - 1) | 0))"
+            "inc" -> return stepped("(($base + 1) | 0)")
+            "dec" -> return stepped("(($base - 1) | 0)")
+        }
+        // A Float's step rounds what it stores (core's FLOAT_PRECISION).
+        if (e.getUserData(KtoxLoweringPass.FLOAT_PRECISION) != null && (op == "++" || op == "--")) {
+            return stepped("ktox_fround($base ${op.take(1)} 1)")
         }
         return "$op$base"
     }
@@ -5614,13 +5618,23 @@ class JsExpressionTranspiler(
     ): String {
         val op = e.operationReference.text
         val base = asExpression(e.baseExpression ?: return "", context)
+        // A postfix step whose value is read (core's STEP_VALUE_READ) answers the OLD value.
+        val valueRead = e.getUserData(KtoxLoweringPass.STEP_VALUE_READ) == true
         when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
-            "inc" -> return "$base = (($base + 1) | 0)"
-            "dec" -> return "$base = (($base - 1) | 0)"
-            // A postfix step whose value is used answers the OLD value: the step, then the new value stepped back,
-            // which wraps back exactly (`(MIN - 1) | 0` is MAX).
-            "postIncValue" -> return "(($base = (($base + 1) | 0)), (($base - 1) | 0))"
-            "postDecValue" -> return "(($base = (($base - 1) | 0)), (($base + 1) | 0))"
+            // An Int's step wraps at 32 bits: the step, then - where the old value is read - the new value stepped
+            // back, which wraps back exactly (`(MIN - 1) | 0` is MAX).
+            "inc" -> return if (valueRead) "(($base = (($base + 1) | 0)), (($base - 1) | 0))" else "$base = (($base + 1) | 0)"
+            "dec" -> return if (valueRead) "(($base = (($base - 1) | 0)), (($base + 1) | 0))" else "$base = (($base - 1) | 0)"
+        }
+        // A Float's step rounds what it stores (core's FLOAT_PRECISION). Stepping back cannot recover the old value
+        // once rounded (2^24 + 1 rounds to 2^24), so where it is read it is bound first.
+        if (e.getUserData(KtoxLoweringPass.FLOAT_PRECISION) != null && (op == "++" || op == "--")) {
+            val sign = op.take(1)
+            return if (valueRead) {
+                "((__ktox_old) => ($base = ktox_fround(__ktox_old $sign 1), __ktox_old))($base)"
+            } else {
+                "$base = ktox_fround($base $sign 1)"
+            }
         }
         return when (op) {
             // Kotlin's `!!` CONTRACT is throw-on-null, and dropping it turned a guaranteed NPE

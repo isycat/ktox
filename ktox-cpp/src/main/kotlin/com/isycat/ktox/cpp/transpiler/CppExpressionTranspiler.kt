@@ -3036,8 +3036,8 @@ class CppExpressionTranspiler(
         // through int32_t overflow, which is undefined behaviour; the steps bind the lvalue by reference.
         when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
             "neg" -> return "ktox::neg32($base)"
-            "inc", "preIncValue" -> return "ktox::preInc32($base)"
-            "dec", "preDecValue" -> return "ktox::preDec32($base)"
+            "inc" -> return "ktox::preInc32($base)"
+            "dec" -> return "ktox::preDec32($base)"
         }
         return when (op) {
             "!" -> "!$base"
@@ -3056,8 +3056,8 @@ class CppExpressionTranspiler(
         val op = e.operationReference.text
         val base = e.baseExpression?.let { asExpression(it, context) } ?: return ""
         when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
-            "inc", "postIncValue" -> return "ktox::postInc32($base)"
-            "dec", "postDecValue" -> return "ktox::postDec32($base)"
+            "inc" -> return "ktox::postInc32($base)"
+            "dec" -> return "ktox::postDec32($base)"
         }
         return when (op) {
             "++" -> "$base++"

@@ -60,25 +60,25 @@ class LoweringRareShapeTest {
             }
         val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
         assertTrue(
-            lua.contains("if hn ~= nil then hn:SetHp(hn:GetHp() + 5) end"),
+            lua.contains("if hn ~= nil then hn:SetHp(ktox_wrap32(hn:GetHp() + 5)) end"),
             "safe compound must colon-call the getter inside the guarded setter:\n$lua",
         )
         assertTrue(
-            lua.contains("h.mana_field = h:GetMana() + 3"),
+            lua.contains("h.mana_field = ktox_wrap32(h:GetMana() + 3)"),
             "call-getter + field-setter must read the getter and write the field:\n$lua",
         )
         assertTrue(
-            lua.contains("h:SetGold(h.gold_field + 2)"),
+            lua.contains("h:SetGold(ktox_wrap32(h.gold_field + 2))"),
             "field-getter + call-setter must read the field and call the setter:\n$lua",
         )
         assertTrue(
             lua.contains("local old = ktox_let(h:GetHp(), function(__ktox_old)") &&
-                lua.contains("h:SetHp(__ktox_old + 1)") &&
+                lua.contains("h:SetHp(ktox_wrap32(__ktox_old + 1))") &&
                 lua.contains("return __ktox_old"),
             "postfix ++ in value position must yield the OLD value:\n$lua",
         )
         assertTrue(
-            lua.contains("local fresh = ktox_let((h:GetHp() + 1), function(__ktox_new)") &&
+            lua.contains("local fresh = ktox_let((ktox_wrap32(h:GetHp() + 1)), function(__ktox_new)") &&
                 lua.contains("h:SetHp(__ktox_new)") &&
                 lua.contains("return __ktox_new"),
             "prefix ++ in value position must yield the NEW value:\n$lua",
@@ -122,16 +122,16 @@ class LoweringRareShapeTest {
             "the same write through a scope-function `it` must rename too:\n$lua",
         )
         assertTrue(
-            lua.contains("h.mana_field = h:GetMana() + 1"),
+            lua.contains("h.mana_field = ktox_wrap32(h:GetMana() + 1)"),
             "statement ++ on call-getter/field-setter must read the getter, write the field:\n$lua",
         )
         assertTrue(
-            lua.contains("h:SetGold(h.gold_field - 1)"),
+            lua.contains("h:SetGold(ktox_wrap32(h.gold_field - 1))"),
             "statement -- on field-getter/call-setter must read the field, call the setter:\n$lua",
         )
         assertTrue(
             lua.contains("local old = ktox_let(h:GetMana(), function(__ktox_old)") &&
-                lua.contains("h.mana_field = __ktox_old + 1"),
+                lua.contains("h.mana_field = ktox_wrap32(__ktox_old + 1)"),
             "value-position ++ on a mixed property must run the let-shape with a field write:\n$lua",
         )
     }

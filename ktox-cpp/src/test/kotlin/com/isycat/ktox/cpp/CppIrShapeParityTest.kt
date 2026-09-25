@@ -65,9 +65,9 @@ class CppIrShapeParityTest {
                     }
                     """.trimIndent(),
             )
-        assertTrue(cpp.contains("h->SetHp(h->GetHp() + 5)"), "call+call compound:\n$cpp")
-        assertTrue(cpp.contains("h->mana_field = h->GetMana() + 3"), "call-getter + field-setter:\n$cpp")
-        assertTrue(cpp.contains("h->SetGold(h->gold_field + 2)"), "field-getter + call-setter:\n$cpp")
+        assertTrue(cpp.contains("h->SetHp(ktox::add32(h->GetHp(), 5));"), "call+call compound:\n$cpp")
+        assertTrue(cpp.contains("h->mana_field = ktox::add32(h->GetMana(), 3);"), "call-getter + field-setter:\n$cpp")
+        assertTrue(cpp.contains("h->SetGold(ktox::add32(h->gold_field, 2));"), "field-getter + call-setter:\n$cpp")
     }
 
     @Test
@@ -85,7 +85,7 @@ class CppIrShapeParityTest {
             )
         assertTrue(cpp.contains("__ktox_old"), "postfix must capture the OLD value:\n$cpp")
         assertTrue(cpp.contains("__ktox_new"), "prefix must capture the NEW value:\n$cpp")
-        assertTrue(cpp.contains("SetHp(__ktox_old + 1)"), "postfix writes old+1:\n$cpp")
+        assertTrue(cpp.contains("h->SetHp(ktox::add32(__ktox_old, 1));"), "postfix writes old+1:\n$cpp")
         assertTrue(cpp.contains("SetHp(__ktox_new)"), "prefix writes the new value:\n$cpp")
     }
 

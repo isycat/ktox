@@ -778,7 +778,7 @@ class TranspilerRequireTest {
 
         val lua = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
 
-        assertContains(lua, "b:SetHealth(b:GetHealth() + 25)")
+        assertContains(lua, "b:SetHealth(ktox_wrap32(b:GetHealth() + 25))")
         assertFalse(lua.contains("b.health"), "direct field access must not appear")
         assertFalse(lua.contains("b:GetHealth() ="), "getter result must not be an assignment target")
     }
@@ -812,8 +812,8 @@ class TranspilerRequireTest {
 
         val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
 
-        assertContains(lua, "e:SetMana(e:GetMana() + 50)")
-        assertContains(lua, "e:SetMana(e:GetMana() - 10)")
+        assertContains(lua, "e:SetMana(ktox_wrap32(e:GetMana() + 50))")
+        assertContains(lua, "e:SetMana(ktox_wrap32(e:GetMana() - 10))")
         assertFalse(lua.contains("e.mana"), "direct field access must not appear")
     }
 

@@ -56,12 +56,12 @@ class LoweringReceiverHoistTest {
         val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
         assertTrue(
             lua.contains("local __ktox_recv0 = Registry.Find()") &&
-                lua.contains("__ktox_recv0:SetHp(__ktox_recv0:GetHp() + 5)"),
+                lua.contains("__ktox_recv0:SetHp(ktox_wrap32(__ktox_recv0:GetHp() + 5))"),
             "compound write must hoist the complex receiver:\n$lua",
         )
         assertTrue(
             lua.contains("local __ktox_recv1 = Registry.Find()") &&
-                lua.contains("__ktox_recv1:SetHp(__ktox_recv1:GetHp() + 1)"),
+                lua.contains("__ktox_recv1:SetHp(ktox_wrap32(__ktox_recv1:GetHp() + 1))"),
             "statement ++ must hoist the complex receiver:\n$lua",
         )
         // Count CALLS only — the bodied @NativeName member also (correctly) emits its

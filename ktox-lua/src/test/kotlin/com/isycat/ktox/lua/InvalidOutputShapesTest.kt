@@ -35,7 +35,7 @@ class InvalidOutputShapesTest {
     }
 
     @Test
-    fun `return postfix increment hoists the mutation - issue 22`() {
+    fun `return postfix increment runs the mutation in place and answers the old value - issue 22`() {
         val lua =
             transpileSource(
                 """
@@ -45,9 +45,9 @@ class InvalidOutputShapesTest {
                 }
                 """,
             )
-        assertContains(lua, "local __ktox_old = x")
-        assertContains(lua, "x = x + 1")
-        assertContains(lua, "return __ktox_old")
+        // The step runs in a closure called where it stands (core's STEP_VALUE_READ): the old value is kept, the
+        // wrapped step stored, the old value answered.
+        assertContains(lua, "local __ktox_old = x; x = ktox_wrap32(x + 1); return __ktox_old end)()")
         assertFalse(lua.contains("return x = "), "no assignment in return position:\n$lua")
     }
 
@@ -62,8 +62,7 @@ class InvalidOutputShapesTest {
                 }
                 """,
             )
-        assertContains(lua, "x = x - 1")
-        assertContains(lua, "return x")
+        assertContains(lua, "x = ktox_wrap32(x - 1); return x end)()")
         assertFalse(lua.contains("return x = "), "no assignment in return position:\n$lua")
     }
 

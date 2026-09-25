@@ -371,7 +371,7 @@ class TranspilerNativeNameTest {
             cpp,
             """
             auto test(Base b) {
-                b.SetHealth(b.GetHealth() + 25);
+                b.SetHealth(ktox::add32(b.GetHealth(), 25));
             }
             """.trimIndent(),
         )
@@ -397,7 +397,7 @@ class TranspilerNativeNameTest {
             cpp,
             """
             auto test(Base b) {
-                b.SetHealth(b.GetHealth() - 5);
+                b.SetHealth(ktox::sub32(b.GetHealth(), 5));
             }
             """.trimIndent(),
         )

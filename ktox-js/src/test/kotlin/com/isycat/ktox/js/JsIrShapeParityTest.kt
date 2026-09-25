@@ -53,9 +53,9 @@ class JsIrShapeParityTest {
                     }
                     """.trimIndent(),
             )
-        assertTrue(js.contains("h.SetHp(h.GetHp() + 5)"), "call+call compound:\n$js")
-        assertTrue(js.contains("h.mana_field = h.GetMana() + 3"), "call-getter + field-setter:\n$js")
-        assertTrue(js.contains("h.SetGold(h.gold_field + 2)"), "field-getter + call-setter:\n$js")
+        assertTrue(js.contains("h.SetHp(((h.GetHp() + 5) | 0));"), "call+call compound:\n$js")
+        assertTrue(js.contains("h.mana_field = ((h.GetMana() + 3) | 0);"), "call-getter + field-setter:\n$js")
+        assertTrue(js.contains("h.SetGold(((h.gold_field + 2) | 0));"), "field-getter + call-setter:\n$js")
     }
 
     @Test
@@ -90,7 +90,7 @@ class JsIrShapeParityTest {
             )
         assertTrue(js.contains("__ktox_old"), "postfix must capture the OLD value:\n$js")
         assertTrue(js.contains("__ktox_new"), "prefix must capture the NEW value:\n$js")
-        assertTrue(js.contains("SetHp(__ktox_old + 1)"), "postfix writes old+1:\n$js")
+        assertTrue(js.contains("h.SetHp(((__ktox_old + 1) | 0));"), "postfix writes old+1:\n$js")
         assertTrue(js.contains("SetHp(__ktox_new)"), "prefix writes the new value:\n$js")
     }
 

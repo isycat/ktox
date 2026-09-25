@@ -427,7 +427,7 @@ class JsNativeNameTest {
             js,
             """
             function test(b) {
-                b.SetHealth(b.GetHealth() + 25);
+                b.SetHealth(((b.GetHealth() + 25) | 0));
             }
             """.trimIndent(),
         )

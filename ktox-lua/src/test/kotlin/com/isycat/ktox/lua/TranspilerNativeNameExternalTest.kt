@@ -274,7 +274,7 @@ class TranspilerNativeNameExternalTest {
             """.trimIndent(),
         )
         assertTrue(
-            lua.contains("b:SetHealth(b:GetHealth() + 25)"),
+            lua.contains("b:SetHealth(ktox_wrap32(b:GetHealth() + 25))"),
             "Should emit SetHealth(GetHealth() + 25), got:\n$lua",
         )
         assertFalse(lua.contains("ktox_plusAssign"), "Should not use ktox_plusAssign, got:\n$lua")
@@ -291,7 +291,7 @@ class TranspilerNativeNameExternalTest {
             """.trimIndent(),
         )
         assertTrue(
-            lua.contains("b:SetHealth(b:GetHealth() - 5)"),
+            lua.contains("b:SetHealth(ktox_wrap32(b:GetHealth() - 5))"),
             "Should emit SetHealth(GetHealth() - 5), got:\n$lua",
         )
     }
@@ -433,7 +433,7 @@ class TranspilerNativeNameExternalTest {
                 if hero ~= nil then
                     Msg("First hero found: " .. hero:GetUnitName())
                     local hp = hero:GetHealth()
-                    hero:SetHealth(hero:GetHealth() + 25)
+                    hero:SetHealth(ktox_wrap32(hero:GetHealth() + 25))
                     Msg("Hero health is now " .. ktox_tostring(hp))
                 end
                 ListenToGameEvent("player_chat", function(event)

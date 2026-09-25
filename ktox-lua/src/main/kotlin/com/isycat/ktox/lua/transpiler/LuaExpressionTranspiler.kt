@@ -1597,6 +1597,16 @@ class LuaExpressionTranspiler(
         // emit, and a bare name is not a lua STATEMENT — it emitted as one and the module failed
         // to load with a bare "syntax error" (pocket2 KTOX-ISSUES #261).
         if ((element as? KtNameReferenceExpression)?.getReferencedName() == "Unit") return
+        // A `++`/`--` standing as a statement is the assignment, whatever core says of its value (the tail of a
+        // `run { … }` written as `do … end` is one whose value nothing here reads): its in-place closure would start
+        // the line with `(`, which lua 5.1 reads as a call continuing the previous statement.
+        if (element is KtUnaryExpression &&
+            (element.operationToken == KtTokens.PLUSPLUS || element.operationToken == KtTokens.MINUSMINUS)
+        ) {
+            getTranspilerWriter().sourceLineHint = element.kotlinLine()
+            writer.line(stepStatement(element, context).second)
+            return
+        }
         if (element is KtSafeQualifiedExpression && element.isStatementOfItsBody()) {
             getTranspilerWriter().sourceLineHint = element.kotlinLine()
             if (transpileSafeDotAsStatement(element, context)) return
@@ -3139,36 +3149,7 @@ class LuaExpressionTranspiler(
             return if (wrapInDo) "do $statement end" else statement
         }
 
-        incDecReturnValue(value, context)?.let { return render(it) }
         return render(value?.let { transpileExpression(it, context) })
-    }
-
-    /**
-     * Inc/dec whose VALUE a return carries is an assignment in lua — `return x = x + 1` is a syntax
-     * error (KTOX-ISSUES #22). Writes the mutation as statements and answers the value to return:
-     * postfix the OLD one, prefix the new. Null for any other [value].
-     */
-    private fun incDecReturnValue(
-        value: KtExpression?,
-        context: TranspilerContext,
-    ): String? {
-        if (value !is KtUnaryExpression) return null
-        val op =
-            when (value.operationReference.text) {
-                "++" -> "+"
-                "--" -> "-"
-                else -> return null
-            }
-        val base = value.baseExpression as? KtNameReferenceExpression ?: return null
-        val name = transpileExpression(base, context)
-        return if (value is KtPostfixExpression) {
-            writer.line("local __ktox_old = $name")
-            writer.line("$name = $name $op 1")
-            "__ktox_old"
-        } else {
-            writer.line("$name = $name $op 1")
-            name
-        }
     }
 
     /**
@@ -4932,11 +4913,58 @@ class LuaExpressionTranspiler(
         return null
     }
 
-    /** [step], an Int's `++`/`--` or unary minus, wrapped at 32 bits where core says it is an Int's. */
-    private fun wrappedIntStep(
+    /**
+     * [step], the value a `++`/`--` (or an Int's unary minus) computes, brought back into its type where core says
+     * so: wrapped at 32 bits for an Int ([KtoxLoweringPass.INT_ARITHMETIC]), rounded for a Float
+     * ([KtoxLoweringPass.FLOAT_PRECISION]).
+     */
+    private fun steppedValue(
         e: org.jetbrains.kotlin.psi.KtUnaryExpression,
         step: String,
-    ): String = if (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) != null) "ktox_wrap32($step)" else step
+    ): String =
+        when {
+            e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) != null -> "ktox_wrap32($step)"
+            e.getUserData(KtoxLoweringPass.FLOAT_PRECISION) != null -> "ktox_fround($step)"
+            else -> step
+        }
+
+    /**
+     * The `++`/`--` [e] as lua's statement for it: the operand's rendering and `operand = <stepped>`, through an
+     * `inc`/`dec` operator overload where the operand's class declares one, a setter where one answers for the
+     * property, else the arithmetic.
+     */
+    private fun stepStatement(
+        e: org.jetbrains.kotlin.psi.KtUnaryExpression,
+        context: TranspilerContext,
+    ): Pair<String, String> {
+        val operand = transpileExpression(e.baseExpression, context)
+        val increment = e.operationToken == KtTokens.PLUSPLUS
+        val methodName = KotlinMetadata.UNARY_OPERATOR_MAP[e.operationReference.text]
+        val overload = methodName?.let { resolveUnaryOverload(it, operand, e.baseExpression) }
+        if (overload != null) return operand to "$operand = $overload"
+        incrementDecrementViaSetter(e.baseExpression, increment, context)?.let { return operand to it }
+        return operand to "$operand = ${steppedValue(e, if (increment) "$operand + 1" else "$operand - 1")}"
+    }
+
+    /**
+     * The `++`/`--` [e] where it stands. A statement is [stepStatement]'s. Where core says the step's VALUE is read
+     * ([KtoxLoweringPass.STEP_VALUE_READ]) — an initializer, an argument, an operand, a return, a lambda's answer —
+     * lua, which cannot assign inside an expression, runs the statement in a closure called in place, answering the
+     * old value for a postfix step and the new one for a prefix step: evaluated exactly where the step stands, and
+     * once.
+     */
+    private fun stepInPlace(
+        e: org.jetbrains.kotlin.psi.KtUnaryExpression,
+        context: TranspilerContext,
+    ): String {
+        val (operand, statement) = stepStatement(e, context)
+        if (e.getUserData(KtoxLoweringPass.STEP_VALUE_READ) != true) return statement
+        return if (e is KtPostfixExpression) {
+            "(function() local __ktox_old = $operand; $statement; return __ktox_old end)()"
+        } else {
+            "(function() $statement; return $operand end)()"
+        }
+    }
 
     /**
      * Transpiles a prefix expression.
@@ -4946,28 +4974,17 @@ class LuaExpressionTranspiler(
         e: KtPrefixExpression,
         context: TranspilerContext,
     ): String {
+        if (e.operationToken == KtTokens.PLUSPLUS || e.operationToken == KtTokens.MINUSMINUS) return stepInPlace(e, context)
         val operand = transpileExpression(e.baseExpression, context)
         val methodName = KotlinMetadata.UNARY_OPERATOR_MAP[e.operationReference.text]
         if (methodName != null) {
-            val overload = resolveUnaryOverload(methodName, operand, e.baseExpression)
-            if (overload != null) {
-                return if (methodName == "inc" || methodName == "dec") {
-                    "$operand = $overload"
-                } else {
-                    overload
-                }
-            }
-        }
-
-        if (e.operationToken == KtTokens.PLUSPLUS || e.operationToken == KtTokens.MINUSMINUS) {
-            incrementDecrementViaSetter(e.baseExpression, e.operationToken == KtTokens.PLUSPLUS, context)
-                ?.let { return it }
+            resolveUnaryOverload(methodName, operand, e.baseExpression)?.let { return it }
         }
 
         return when (e.operationToken) {
             KtTokens.MINUS -> {
                 // `-Int.MIN_VALUE` is Int.MIN_VALUE: the one negation that wraps.
-                wrappedIntStep(e, "-$operand")
+                steppedValue(e, "-$operand")
             }
 
             KtTokens.PLUS -> {
@@ -4976,14 +4993,6 @@ class LuaExpressionTranspiler(
 
             KtTokens.EXCL -> {
                 "not $operand"
-            }
-
-            KtTokens.PLUSPLUS -> {
-                "$operand = ${wrappedIntStep(e, "$operand + 1")}"
-            }
-
-            KtTokens.MINUSMINUS -> {
-                "$operand = ${wrappedIntStep(e, "$operand - 1")}"
             }
 
             else -> {
@@ -5000,33 +5009,14 @@ class LuaExpressionTranspiler(
         e: KtPostfixExpression,
         context: TranspilerContext,
     ): String {
+        if (e.operationToken == KtTokens.PLUSPLUS || e.operationToken == KtTokens.MINUSMINUS) return stepInPlace(e, context)
         val operand = transpileExpression(e.baseExpression, context)
         val methodName = KotlinMetadata.UNARY_OPERATOR_MAP[e.operationReference.text]
         if (methodName != null) {
-            val overload = resolveUnaryOverload(methodName, operand, e.baseExpression)
-            if (overload != null) {
-                return if (methodName == "inc" || methodName == "dec") {
-                    "$operand = $overload"
-                } else {
-                    overload
-                }
-            }
-        }
-
-        if (e.operationToken == KtTokens.PLUSPLUS || e.operationToken == KtTokens.MINUSMINUS) {
-            incrementDecrementViaSetter(e.baseExpression, e.operationToken == KtTokens.PLUSPLUS, context)
-                ?.let { return it }
+            resolveUnaryOverload(methodName, operand, e.baseExpression)?.let { return it }
         }
 
         return when (e.operationToken) {
-            KtTokens.PLUSPLUS -> {
-                "$operand = ${wrappedIntStep(e, "$operand + 1")}"
-            }
-
-            KtTokens.MINUSMINUS -> {
-                "$operand = ${wrappedIntStep(e, "$operand - 1")}"
-            }
-
             // Kotlin's `!!` CONTRACT is throw-on-null; the old no-op turned a guaranteed NPE
             // into nil flowing on into arithmetic and concats far from the cause (#226).
             KtTokens.EXCLEXCL -> {
@@ -5507,12 +5497,6 @@ class LuaExpressionTranspiler(
                     writer.line("return $finalVar")
                 }
             }
-            return
-        }
-
-        // An increment the lambda answers: the mutation as statements, then its value (#22's form).
-        incDecReturnValue(expression, context)?.let {
-            writer.line("return $it")
             return
         }
 

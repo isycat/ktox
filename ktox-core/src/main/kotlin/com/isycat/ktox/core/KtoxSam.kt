@@ -67,11 +67,20 @@ fun KtExpressionTranspiler.withValueStamps(
 ): String {
     e.getUserData(KtoxLoweringPass.NULL_BOUNDARY)?.let { nullBoundary(it, e, context) }
     val single = if (e.getUserData(KtoxLoweringPass.NATIVE_CALL_VALUE) == true) nativeCallValue(rendered, e, context) else rendered
-    // An ASSIGNMENT carries the stamp for the value it STORES, which is inside the statement the language writes
-    // for it, not around it — rounding here would wrap the assignment itself.
+    // An ASSIGNMENT or a STEP carries the stamp for the value it STORES, which is inside the statement the language
+    // writes for it, not around it — rounding here would wrap the assignment itself.
     val storesRatherThanAnswers =
-        e is org.jetbrains.kotlin.psi.KtBinaryExpression &&
-            e.operationToken in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS
+        (
+            e is org.jetbrains.kotlin.psi.KtBinaryExpression &&
+                e.operationToken in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS
+        ) ||
+            (
+                e is org.jetbrains.kotlin.psi.KtUnaryExpression &&
+                    (
+                        e.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS ||
+                            e.operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS
+                    )
+            )
     val rounded =
         if (!storesRatherThanAnswers && e.getUserData(KtoxLoweringPass.FLOAT_PRECISION) != null) {
             roundedToFloat(single, e, context)
