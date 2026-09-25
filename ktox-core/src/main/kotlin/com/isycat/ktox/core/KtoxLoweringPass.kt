@@ -1132,6 +1132,9 @@ class KtoxLoweringPass(
         // And, while the frontend can still say which argument fills which slot: a call whose NAMED arguments are
         // written out of their declared order evaluates them where they are WRITTEN, not where they land.
         lowerOutOfOrderNamedArguments(file)
+        // And a compound assignment's TARGET runs its effect once, whatever `target = target op value` a language
+        // writes for it.
+        lowerEffectfulCompoundTargets(file)
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
         stampEnumIdentityReads(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
@@ -4578,9 +4581,22 @@ class KtoxLoweringPass(
     private fun liftArgumentsInWrittenOrder(
         call: KtCallExpression,
         effectful: List<KtExpression>,
+    ) = liftBeforeStatement(call, effectful, "__ktox_arg")
+
+    /**
+     * Moves each of [effectful] - in order - into a `val` of its own ahead of the statement [anchor] sits in, leaving
+     * a reference in its place, so each runs exactly once and in that order. Where [anchor] is inside a branch that
+     * runs only sometimes, the branch is given a block to land them in; where nothing can be lifted (a short-circuit
+     * operand, say) nothing is moved. [prefix] names the temps.
+     */
+    private fun liftBeforeStatement(
+        anchor: KtExpression,
+        effectful: List<KtExpression>,
+        prefix: String,
+        next: () -> Int = { outOfOrderArgumentTemps++ },
     ) {
-        var child: PsiElement = call
-        var parent: PsiElement = call.parent ?: return
+        var child: PsiElement = anchor
+        var parent: PsiElement = anchor.parent ?: return
         var block: PsiElement? = null
         while (parent !is KtBlockExpression) {
             when (liftStep(parent, child)) {
@@ -4596,7 +4612,7 @@ class KtoxLoweringPass(
         }
         val target = block ?: parent
         for (argument in effectful) {
-            val name = "__ktox_arg${outOfOrderArgumentTemps++}"
+            val name = "$prefix${next()}"
             val donor = factory.createProperty("val $name = __ktox_x")
             val placeholder = donor.initializer!!
             val reference = factory.createExpression(name)
@@ -4610,8 +4626,58 @@ class KtoxLoweringPass(
         }
     }
 
-    /** Numbers the temps [lowerOutOfOrderNamedArguments] writes within one file. */
+    /** Numbers the temps [liftBeforeStatement] writes within one file. */
     private var outOfOrderArgumentTemps = 0
+
+    /**
+     * A compound assignment or a `++`/`--` whose TARGET has an effect in it evaluates that effect once.
+     *
+     * Kotlin reads `f().x += 1` as: evaluate `f()` once, read `x` off it, add, store back through the same receiver.
+     * Every target writes such a statement out as `target = target op value` in some form, which evaluates the
+     * receiver TWICE - so `pick()[0] += 2` counted two picks, and a receiver with a side effect (a spawn, a pop, a
+     * log line) had it twice. The value was right; only the effect ran again, which is the silent kind.
+     *
+     * The receiver of a qualified target and each index of an indexed one are lifted into a `val` ahead of the
+     * statement when they are not [isEvaluationFree]; the target then names only temps and free reads, which a
+     * second evaluation cannot change. The same machinery as the named-argument lift, for the same reason.
+     */
+    private fun lowerEffectfulCompoundTargets(file: KtFile) {
+        fun targetParts(target: KtExpression?): List<KtExpression> =
+            when (val t = target?.let { org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(it) }) {
+                is org.jetbrains.kotlin.psi.KtArrayAccessExpression -> listOfNotNull(t.arrayExpression) + t.indexExpressions
+                is KtQualifiedExpression -> listOfNotNull(t.receiverExpression)
+                else -> emptyList()
+            }
+
+        val statements = mutableListOf<Pair<KtExpression, KtExpression?>>()
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid || binary.operationToken !in COMPOUND_ASSIGNMENT_TOKENS) continue
+            statements += binary to binary.left
+        }
+        for (unary in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>()) {
+            if (!unary.isValid) continue
+            val token = unary.operationToken
+            if (token != org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS && token != org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS) continue
+            statements += unary to unary.baseExpression
+        }
+        for ((statement, target) in statements) {
+            if (!statement.isValid) continue
+            val effectful = targetParts(target).filterNot { isEvaluationFree(it) }
+            if (effectful.isEmpty()) continue
+            // Named as the receiver hoist always named them: the accessor lowering hoisted a complex receiver of
+            // its own get+set pair as `__ktox_recvN`, and this is the same hoist for every target.
+            liftBeforeStatement(statement, effectful, "__ktox_recv") { hoistCounter++ }
+        }
+    }
+
+    private val COMPOUND_ASSIGNMENT_TOKENS: Set<org.jetbrains.kotlin.com.intellij.psi.tree.IElementType> =
+        setOf(
+            org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.MULTEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.DIVEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.PERCEQ,
+        )
 
     /** What lifting a jump-elvis up out of [child] into [parent] does to WHEN it runs — see [hoistExpressionJumpElvis]. */
     private enum class LiftStep {
