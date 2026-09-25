@@ -254,6 +254,23 @@ hold, and all three backends throw what Kotlin throws.
 
 ## 🟠 Invalid output (caught by the output check, not by the transpiler)
 
+### Lua: a `++`/`--` used as a VALUE is written as a statement
+
+```kotlin
+val old = c++          // lua: `c = ktox_wrap32(c + 1)` where an expression was expected — does not load
+f(i++)
+```
+
+Lua cannot assign inside an expression, and ktox writes a step out as the statement `c = c + 1` wherever
+it stands. In statement position that is right; as an operand it is invalid lua and the file does not
+load. JS answers the old or new value as Kotlin does (`postIncValue`/`preIncValue`), C++ through its
+reference helpers; lua needs a lowering that moves the step around the statement without changing when
+it runs.
+
+- **Backend:** Lua.
+- **Workaround:** write the step as its own statement: `val old = c; c++`.
+
+
 ### C++ parameter default that references another parameter
 
 ```kotlin
