@@ -46,7 +46,7 @@ class JsClassTest {
                     this.count = count;
                 }
                 increment() {
-                    this.count++;
+                    this.count = ((this.count + 1) | 0);
                 }
             }
             """.trimIndent(),

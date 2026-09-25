@@ -1274,10 +1274,10 @@ class PocketIssueMatrixTest {
             )
         assertContains(
             js,
-            "return r.component1() + r.component2() + r.component3();",
+            "return ((((r.component1() + r.component2()) | 0) + r.component3()) | 0);",
             message = "#248: a declared record's componentN is a member call: $js",
         )
-        assertContains(js, "return e[0].length + e[1];", message = "#248: an entry's componentN is an index read: $js")
+        assertContains(js, "return ((e[0].length + e[1]) | 0);", message = "#248: an entry's componentN is an index read: $js")
         // An UNTYPED receiver is neither shape. Emitting the member call blind is the #234 shape: it
         // parses, and it is `componentN is not a function` the first time it runs. Rejected at EVERY
         // arity — the lua guard's registry named only 1 and 2, and this emitter rejected none at all.
@@ -1915,8 +1915,8 @@ class PocketIssueMatrixTest {
                 }
                 """,
             )
-        assertContains(js, "return this.quantity + 1;", message = "#244: the getter reads the field: $js")
-        assertContains(js, "this.quantity = value * 2;", message = "#244: the setter writes the field: $js")
+        assertContains(js, "return ((this.quantity + 1) | 0);", message = "#244: the getter reads the field: $js")
+        assertContains(js, "this.quantity = Math.imul(value, 2);", message = "#244: the setter writes the field: $js")
         assertFalse(js.contains("field"), "#244: no bare `field` may survive: $js")
         assertFalse(js.contains("this.getQuantity()"), "#244: the getter must not call itself: $js")
 
@@ -1991,7 +1991,7 @@ class PocketIssueMatrixTest {
                 }
                 """,
             )
-        assertContains(js, "return this.field(3) + this.strength;", message = "#251: call, then field: $js")
+        assertContains(js, "return ((this.field(3) + this.strength) | 0);", message = "#251: call, then field: $js")
     }
 
     @Test
@@ -2019,8 +2019,8 @@ class PocketIssueMatrixTest {
         assertContains(js, """const prefix = "field";""", message = "#244: a string literal is not code: $js")
         assertContains(js, "return prefix + this.label;", message = "#244: the real read still lowers: $js")
         assertContains(js, "[1, 2, 3].map((field) => {", message = "#244: the parameter keeps its name: $js")
-        assertContains(js, "return field * 2;", message = "#244: and its uses read the parameter: $js")
-        assertContains(js, "return this.count + doubled.length;", message = "#244: the real read still lowers: $js")
+        assertContains(js, "return Math.imul(field, 2);", message = "#244: and its uses read the parameter: $js")
+        assertContains(js, "return ((this.count + doubled.length) | 0);", message = "#244: the real read still lowers: $js")
     }
 
     @Test

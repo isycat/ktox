@@ -182,7 +182,7 @@ class JsCrossFileExtensionTest {
                         """,
                 ),
             )
-        assertTrue(js.contains("Int_N_ext_pretty((a + b))"), "the frontend's receiver type picks the extension:\n$js")
+        assertTrue(js.contains("return Int_N_ext_pretty((((a + b) | 0)));"), "the frontend's receiver type picks the extension:\n$js")
     }
 
     @Test

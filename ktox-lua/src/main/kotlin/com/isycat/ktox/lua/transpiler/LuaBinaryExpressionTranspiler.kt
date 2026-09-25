@@ -391,13 +391,14 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.PLUSEQ -> {
-                    // An Int's `+=` is a number's, wrapped at 32 bits; it has no overload and no collection face.
-                    wrappedIntStore(e, left, right)?.let { return it }
                     val methodName =
                         KotlinMetadata.COMPOUND_ASSIGN_MAP[e.operationReference.text]
                             ?: KotlinInfix.PLUS_ASSIGN
                     resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                         ?.let { return it }
+                    // An Int's `+=` is a number's, wrapped at 32 bits - AFTER the overload and setter resolution,
+                    // which a property with an accessor of its own still goes through.
+                    wrappedIntStore(e, left, right)?.let { return it }
                     val rhs = e.right
                     val resolution = expressionTranspiler.resolution()
                     // The gated comparers, rendered as the helpers' optional trailing argument —

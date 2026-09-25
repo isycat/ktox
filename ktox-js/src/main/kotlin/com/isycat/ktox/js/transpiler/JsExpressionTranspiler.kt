@@ -5598,9 +5598,12 @@ class JsExpressionTranspiler(
         // An Int's `-x` and `++x`/`--x` wrap at 32 bits (core's INT_ARITHMETIC); the steps are statements here, as
         // the lua and C++ emissions of the same node are.
         when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
-            "neg" -> return "(-$base) | 0"
-            "inc" -> return "$base = ($base + 1) | 0"
-            "dec" -> return "$base = ($base - 1) | 0"
+            "neg" -> return "((-$base) | 0)"
+            "inc" -> return "$base = (($base + 1) | 0)"
+            "dec" -> return "$base = (($base - 1) | 0)"
+            // A prefix step whose value is used answers the NEW value, which an assignment expression does.
+            "preIncValue" -> return "($base = (($base + 1) | 0))"
+            "preDecValue" -> return "($base = (($base - 1) | 0))"
         }
         return "$op$base"
     }
@@ -5612,8 +5615,12 @@ class JsExpressionTranspiler(
         val op = e.operationReference.text
         val base = asExpression(e.baseExpression ?: return "", context)
         when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
-            "inc" -> return "$base = ($base + 1) | 0"
-            "dec" -> return "$base = ($base - 1) | 0"
+            "inc" -> return "$base = (($base + 1) | 0)"
+            "dec" -> return "$base = (($base - 1) | 0)"
+            // A postfix step whose value is used answers the OLD value: the step, then the new value stepped back,
+            // which wraps back exactly (`(MIN - 1) | 0` is MAX).
+            "postIncValue" -> return "(($base = (($base + 1) | 0)), (($base - 1) | 0))"
+            "postDecValue" -> return "(($base = (($base - 1) | 0)), (($base + 1) | 0))"
         }
         return when (op) {
             // Kotlin's `!!` CONTRACT is throw-on-null, and dropping it turned a guaranteed NPE

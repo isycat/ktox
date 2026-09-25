@@ -115,7 +115,7 @@ class TranspilerClassOrObjectTest {
         // Object methods are emitted as `Counter.bump()` (dot, no `self` parameter), so the
         // implicit receiver must be the object's table, not `self` (which would be nil), and
         // an internal method call must be qualified rather than emitted as a bare global.
-        assertContains(lua, "Counter.n = ktox_plusAssign(Counter.n, 1)")
+        assertContains(lua, "Counter.n = ktox_wrap32(Counter.n + 1)")
         assertContains(lua, "Counter.log()")
         assertFalse(lua.contains("self.n"), "object member read must not use the nil `self`")
         assertFalse(

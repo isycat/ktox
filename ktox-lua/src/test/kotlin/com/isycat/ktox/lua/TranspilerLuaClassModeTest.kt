@@ -214,7 +214,7 @@ class TranspilerLuaClassModeTest {
 
             ---@param amount number
             function DamageTracker:add(amount)
-                self.total = self.total + amount
+                self.total = ktox_wrap32(self.total + amount)
             end
 
             ---@return number

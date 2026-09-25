@@ -174,4 +174,23 @@ class LuaIntWrapTest {
             ),
         )
     }
+
+    // A step used as a VALUE (`val old = c++`) is not here: lua cannot assign inside an expression, and ktox writes the
+    // step out as a statement wherever it stands - which does not load. Loud, pre-existing, and its own fix;
+    // Js/CppIntWrapTest pin the value-position shapes on the targets that have them.
+    @Test
+    fun `a wrapped sum inside a comparison keeps its meaning`() {
+        val x = 5
+        val y = 3
+        assertEquals(
+            "${x + 1 > y}|${x - 9 > y}|${if (x + y > 7) "big" else "small"}",
+            probe(
+                """
+                val x = 5
+                val y = 3
+                return "${'$'}{x + 1 > y}|${'$'}{x - 9 > y}|${'$'}{if (x + y > 7) "big" else "small"}"
+                """,
+            ),
+        )
+    }
 }

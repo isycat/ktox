@@ -621,7 +621,7 @@ class TranspilerClassTest {
                 local c = self:getCounter()
                 self:setCounter(5)
                 local v = self:getComputed()
-                return c + v
+                return ktox_wrap32(c + v)
             end
             """.trimIndent().trim(),
         )

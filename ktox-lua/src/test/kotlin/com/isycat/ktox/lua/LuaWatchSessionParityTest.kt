@@ -157,7 +157,7 @@ class LuaWatchSessionParityTest {
 
         val use = File(out, "Use.lua").readText()
         assertFalse(File(out, "Slots.lua").exists(), "a resolution source emits nothing:\n$use")
-        assertContains(use, "return slot + 1", message = "the value class erases to its value:\n$use")
+        assertContains(use, "return ktox_wrap32(slot + 1)", message = "the value class erases to its value:\n$use")
         assertContains(use, "bump(4)", message = "its construction is the value itself:\n$use")
         val globals = JsePlatform.standardGlobals()
         globals.load(File(out, "ktox-lib.lua").readText(), "ktox-lib.lua").call()

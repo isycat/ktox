@@ -92,7 +92,7 @@ class TranspilerIterableFunctionsTest {
             """.trimIndent()
         )
         assertContains(lua, "ktox_map(t, function(it)")
-        assertContains(lua, "return it * 2")
+        assertContains(lua, "return ktox_imul(it, 2)")
     }
 
     @Test
@@ -187,7 +187,7 @@ class TranspilerIterableFunctionsTest {
             """.trimIndent()
         )
         assertContains(lua, "ktox_fold(t, 0, function(acc, v)")
-        assertContains(lua, "return acc + v")
+        assertContains(lua, "return ktox_wrap32(acc + v)")
     }
 
     @Test
@@ -1219,7 +1219,7 @@ class TranspilerIterableFunctionsTest {
             lua, """
             function test(t)
                 return ktox_reduceOrNull(t, function(a, b)
-                    return a + b
+                    return ktox_wrap32(a + b)
                 end)
             end
             """.trimIndent().trim()
@@ -1237,7 +1237,7 @@ class TranspilerIterableFunctionsTest {
             lua, """
             function test(t)
                 return ktox_runningFold(t, 0, function(acc, v)
-                    return acc + v
+                    return ktox_wrap32(acc + v)
                 end)
             end
             """.trimIndent().trim()
@@ -1255,7 +1255,7 @@ class TranspilerIterableFunctionsTest {
             lua, """
             function test(t)
                 return ktox_scan(t, 0, function(acc, v)
-                    return acc + v
+                    return ktox_wrap32(acc + v)
                 end)
             end
             """.trimIndent().trim()
@@ -1524,7 +1524,7 @@ class TranspilerIterableFunctionsTest {
             lua, """
             function test(t)
                 return ktox_foldIndexed(t, 0, function(i, acc, v)
-                    return acc + v
+                    return ktox_wrap32(acc + v)
                 end)
             end
             """.trimIndent().trim()

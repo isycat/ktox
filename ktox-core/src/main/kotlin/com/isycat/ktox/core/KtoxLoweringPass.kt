@@ -355,7 +355,8 @@ class KtoxLoweringPass(
 
         /**
          * An operation on Kotlin **Int**s whose result must WRAP at 32 bits — on the expression, naming the operation
-         * (`add`, `sub`, `mul`, `div`, `neg`, `inc`, `dec`).
+         * (`add`, `sub`, `mul`, `div`, `neg`, `inc`, `dec`; a step whose VALUE is used is `preIncValue`,
+         * `postIncValue`, `preDecValue` or `postDecValue`, since `c++` answers the old value and `++c` the new).
          *
          * Kotlin's Int is 32 bits and its arithmetic wraps: `Int.MAX_VALUE + 1` is -2147483648 and `100000 * 100000`
          * is 1410065408. A target computing in doubles holds the un-wrapped result exactly (up to 2^53) and answers a
@@ -1850,6 +1851,25 @@ class KtoxLoweringPass(
      * bits would only dress that up.
      */
     private fun stampIntArithmetic(file: KtFile) {
+        // Whether a step's VALUE is read: by where it STANDS, since the frontend's used-as-expression answer counts
+        // the last statement of any block. A step that is a statement of a block or the body of a control structure
+        // is a statement - except the last statement of a LAMBDA body, which is the lambda's value when that is
+        // used; anywhere else (an operand, an argument, an initializer, a return value) the value is read.
+        fun valueIsRead(step: org.jetbrains.kotlin.psi.KtUnaryExpression): Boolean =
+            when (val parent = step.parent) {
+                is KtBlockExpression ->
+                    parent.statements.lastOrNull() === step &&
+                        parent.parent is org.jetbrains.kotlin.psi.KtFunctionLiteral &&
+                        KtoxAnalysis.isUsedAsExpression(step) == true
+                is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody -> false
+                else -> true
+            }
+        fun stepKind(step: org.jetbrains.kotlin.psi.KtUnaryExpression, base: String): String =
+            when {
+                !valueIsRead(step) -> base
+                step is org.jetbrains.kotlin.psi.KtPrefixExpression -> "pre" + base.replaceFirstChar { it.uppercase() } + "Value"
+                else -> "post" + base.replaceFirstChar { it.uppercase() } + "Value"
+            }
         fun isInt(expression: KtExpression?): Boolean =
             expression != null && KtoxAnalysis.typeFqnOf(expression)?.removeSuffix("?") == "kotlin.Int"
         for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
@@ -1874,8 +1894,10 @@ class KtoxLoweringPass(
                         } else {
                             null
                         }
-                    org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS -> "inc".takeIf { isInt(operand) }
-                    org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS -> "dec".takeIf { isInt(operand) }
+                    // A step whose VALUE is used is named by its side - `c++` answers the old value, `++c` the new -
+                    // since a target that writes a step out as a statement has to answer the right one.
+                    org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS -> stepKind(unary, "inc").takeIf { isInt(operand) }
+                    org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS -> stepKind(unary, "dec").takeIf { isInt(operand) }
                     else -> null
                 } ?: continue
             unary.putUserData(INT_ARITHMETIC, kind)

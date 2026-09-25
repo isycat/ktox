@@ -106,7 +106,7 @@ class TranspilerUserInfixTest {
             lua,
             """
             function Vec:dot(other)
-                return self.x * other.x + self.y * other.y
+                return ktox_wrap32(ktox_imul(self.x, other.x) + ktox_imul(self.y, other.y))
             end
             """.trimIndent().trim()
         )

@@ -408,7 +408,7 @@ class TranspilerInfixAndExtensionTest {
             """
             function test(x)
                 return (function(self)
-                    return self + 1
+                    return ktox_wrap32(self + 1)
                 end)(x)
             end
             """.trimIndent(),
@@ -866,7 +866,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function Vec2:plus(other)
-                return Vec2:new(self.x + other.x, self.y + other.y)
+                return Vec2:new(ktox_wrap32(self.x + other.x), ktox_wrap32(self.y + other.y))
             end
             """.trimIndent(),
         )
@@ -1159,7 +1159,7 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `numeric plusAssign emits full ktox_plusAssign assignment`() {
+    fun `numeric plusAssign is a wrapped re-assignment`() {
         val lua =
             transpileSource(
                 """
@@ -1175,16 +1175,16 @@ class TranspilerInfixAndExtensionTest {
             """
             function test()
                 local x = 0
-                x = ktox_plusAssign(x, 5)
+                x = ktox_wrap32(x + 5)
             end
             """.trimIndent(),
         )
         assertFalse(lua.contains("x += "), "augmented-assign syntax must not appear in Lua")
-        assertFalse(lua.contains("x + 5"), "raw arithmetic must not appear")
+        assertFalse(lua.contains("x = x + 5"), "the sum must be wrapped at 32 bits, not stored bare")
     }
 
     @Test
-    fun `numeric minusAssign emits full ktox_minusAssign assignment`() {
+    fun `numeric minusAssign is a wrapped re-assignment`() {
         val lua =
             transpileSource(
                 """
@@ -1200,12 +1200,12 @@ class TranspilerInfixAndExtensionTest {
             """
             function test()
                 local x = 10
-                x = ktox_minusAssign(x, 3)
+                x = ktox_wrap32(x - 3)
             end
             """.trimIndent(),
         )
         assertFalse(lua.contains("x -= "), "augmented-assign syntax must not appear in Lua")
-        assertFalse(lua.contains("x - 3"), "raw arithmetic must not appear")
+        assertFalse(lua.contains("x = x - 3"), "the difference must be wrapped at 32 bits, not stored bare")
     }
 
     // -------------------------------------------------------------------------
@@ -1284,7 +1284,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function string_lastChar(self)
-                return ktox_substring(self, #(self) - 1)
+                return ktox_substring(self, ktox_wrap32(#(self) - 1))
             end
             """.trimIndent(),
         )
@@ -1638,10 +1638,10 @@ class TranspilerInfixAndExtensionTest {
             """
             function demo()
                 local x = 10
-                x = ktox_plusAssign(x, 1)
-                x = ktox_minusAssign(x, 2)
-                x = x * 3
-                x = ktox_idiv(x, 4)
+                x = ktox_wrap32(x + 1)
+                x = ktox_wrap32(x - 2)
+                x = ktox_imul(x, 3)
+                x = ktox_wrap32(ktox_idiv(x, 4))
                 x = ktox_rem(x, 5)
             end
             """.trimIndent(),

@@ -80,7 +80,7 @@ class TranspilerControlFlowTest {
             function loop()
                 local i = 0
                 while i < 10 do
-                    i = i + 1
+                    i = ktox_wrap32(i + 1)
                 end
             end
         """.trimIndent().trim()
@@ -463,7 +463,7 @@ class TranspilerControlFlowTest {
             """.trimIndent()
         )
         assertContains(lua, "function(x)")
-        assertContains(lua, "return x * x")
+        assertContains(lua, "return ktox_imul(x, x)")
     }
 
     @Test
@@ -478,8 +478,8 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local doubled = x * 2")
-        assertContains(lua, "return doubled + 1")
+        assertContains(lua, "local doubled = ktox_imul(x, 2)")
+        assertContains(lua, "return ktox_wrap32(doubled + 1)")
     }
 
     @Test
@@ -567,7 +567,7 @@ class TranspilerControlFlowTest {
             function test()
                 local i = 0
                 while i < 10 do
-                    i = i + 1
+                    i = ktox_wrap32(i + 1)
                     if i == 5 then
                         goto continue
                     end
@@ -718,7 +718,7 @@ class TranspilerControlFlowTest {
                 local __ktox_d = pair
                 local a = __ktox_d[1]
                 local b = __ktox_d[2]
-                println(a + b)
+                println(ktox_wrap32(a + b))
             end
             """.trimIndent().trim()
         )

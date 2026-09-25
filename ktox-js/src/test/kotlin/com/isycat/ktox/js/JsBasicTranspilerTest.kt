@@ -211,7 +211,7 @@ class JsBasicTranspilerTest {
             """
             function abs(x) {
                 if (x < 0) {
-                    return -x;
+                    return ((-x) | 0);
                 }
                 else {
                     return x;
@@ -285,7 +285,7 @@ class JsBasicTranspilerTest {
             function countdown(n) {
                 let i = n;
                 while (i > 0) {
-                    i--;
+                    i = ((i - 1) | 0);
                 }
             }
             """.trimIndent(),
@@ -949,7 +949,7 @@ class JsBasicTranspilerTest {
                 }
             """.trimIndent(),
         )
-        assertContains(js, "const doubled = x * 2")
+        assertContains(js, "const doubled = Math.imul(x, 2)")
         assertContains(js, "doubled === 4")
     }
 

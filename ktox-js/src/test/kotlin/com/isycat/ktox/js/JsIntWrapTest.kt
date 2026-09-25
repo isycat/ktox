@@ -209,4 +209,28 @@ class JsIntWrapTest {
             ),
         )
     }
+
+    @Test
+    fun `a wrapped sum inside a comparison and a step used as a value keep their meaning`() {
+        val x = 5
+        val y = 3
+        var c = Int.MAX_VALUE
+        val old = c++
+        var d = Int.MAX_VALUE
+        val new = ++d
+        assertEquals(
+            "${x + 1 > y}|${x - 9 > y}|${if (x + y > 7) "big" else "small"}|$old|$c|$new|$d",
+            probe(
+                """
+                val x = 5
+                val y = 3
+                var c = Int.MAX_VALUE
+                val old = c++
+                var d = Int.MAX_VALUE
+                val new = ++d
+                return "${'$'}{x + 1 > y}|${'$'}{x - 9 > y}|${'$'}{if (x + y > 7) "big" else "small"}|${'$'}old|${'$'}c|${'$'}new|${'$'}d"
+                """,
+            ),
+        )
+    }
 }

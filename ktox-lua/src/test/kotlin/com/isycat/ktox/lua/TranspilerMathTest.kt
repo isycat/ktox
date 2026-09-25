@@ -657,7 +657,7 @@ class TranspilerMathTest {
             fun test(a: Int, b: Int): Int = a / b
             """.trimIndent()
         )
-        assertContains(lua, "return ktox_idiv(a, b)")
+        assertContains(lua, "return ktox_wrap32(ktox_idiv(a, b))")
     }
 
     @Test
@@ -667,7 +667,7 @@ class TranspilerMathTest {
             fun test(): Int = 7 / 2
             """.trimIndent()
         )
-        assertContains(lua, "return ktox_idiv(7, 2)")
+        assertContains(lua, "return ktox_wrap32(ktox_idiv(7, 2))")
     }
 
     @Test

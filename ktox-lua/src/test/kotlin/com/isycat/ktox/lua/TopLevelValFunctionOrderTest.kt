@@ -68,7 +68,7 @@ class TopLevelValFunctionOrderTest {
                 """,
             )
         val aIdx = lua.indexOf("A = base()")
-        val bIdx = lua.indexOf("B = A + 1")
+        val bIdx = lua.indexOf("B = ktox_wrap32(A + 1)")
         val funIdx = lua.indexOf("function base(")
         assertTrue(funIdx in 0 until aIdx, "function first:\n$lua")
         assertTrue(aIdx in 0 until bIdx, "vals keep their relative source order:\n$lua")

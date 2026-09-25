@@ -75,7 +75,7 @@ class TranspilerPackageAndFunctionTest {
         assertContains(
             lua, """
             function add(a, b)
-                return a + b
+                return ktox_wrap32(a + b)
             end
         """.trimIndent().trim()
         )
@@ -150,7 +150,7 @@ class TranspilerPackageAndFunctionTest {
                 ---@param x number
                 ---@return number
                 local function inner(x)
-                    return x + 1
+                    return ktox_wrap32(x + 1)
                 end
 
                 inner(42)
@@ -174,7 +174,7 @@ class TranspilerPackageAndFunctionTest {
             function outer()
                 ---@param x number
                 local function double(x)
-                    return x * 2
+                    return ktox_imul(x, 2)
                 end
 
                 double(5)
@@ -290,10 +290,10 @@ class TranspilerPackageAndFunctionTest {
                     ---@param y number
                     ---@return number
                     local function innermost(y)
-                        return y * 2
+                        return ktox_imul(y, 2)
                     end
 
-                    return innermost(x) + 1
+                    return ktox_wrap32(innermost(x) + 1)
                 end
 
                 middle(10)

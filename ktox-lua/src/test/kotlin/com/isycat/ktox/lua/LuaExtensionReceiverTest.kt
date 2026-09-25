@@ -189,7 +189,7 @@ class LuaExtensionReceiverTest {
                 }
                 """,
             )
-        assertTrue("self.count = self.count + 1" in lua, "the bare member write escaped to a global:\n$lua")
+        assertTrue("self.count = ktox_wrap32(self.count + 1)" in lua, "the bare member write escaped to a global:\n$lua")
     }
 
     @Test

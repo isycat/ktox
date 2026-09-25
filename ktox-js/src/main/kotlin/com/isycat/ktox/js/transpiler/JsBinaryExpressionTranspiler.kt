@@ -108,7 +108,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
     private fun wrappedInt(
         kind: String,
         rendered: String,
-    ): String = if (kind == "mul") rendered else "($rendered) | 0"
+    ): String = if (kind == "mul") rendered else "(($rendered) | 0)"
 
     /** The Int operation [kind] over [left] and [right], answering an int32: a product through Math.imul, the rest wrapped. */
     private fun wrappedIntOperation(
@@ -116,11 +116,13 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         left: String,
         right: String,
     ): String =
+        // Parenthesized as a whole: `|` binds BELOW `+` and every comparison, so a bare `(a + b) | 0 > c` is
+        // `(a + b) | (0 > c)` - a number where a boolean was meant, and the wrong number where a sum was.
         when (kind) {
-            "add" -> "($left + $right) | 0"
-            "sub" -> "($left - $right) | 0"
+            "add" -> "(($left + $right) | 0)"
+            "sub" -> "(($left - $right) | 0)"
             "mul" -> "Math.imul($left, $right)"
-            else -> "Math.trunc($left / $right) | 0"
+            else -> "(Math.trunc($left / $right) | 0)"
         }
 
     /**

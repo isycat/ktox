@@ -1048,7 +1048,7 @@ class PocketIssueMatrixTest {
             lua.contains("function Spot:getTarget() end") || lua.contains("function Spot:setLabel"),
             "#59: plain init-assigned property emitted a dead stub accessor:\n$lua",
         )
-        assertContains(lua, "self.target = self.id + 1", message = "#59: init assignment must be a plain field write:\n$lua")
+        assertContains(lua, "self.target = ktox_wrap32(self.id + 1)", message = "#59: init assignment must be a plain field write:\n$lua")
     }
 
     @Test
@@ -5394,10 +5394,10 @@ class PocketIssueMatrixTest {
             )
         assertContains(
             lua,
-            "return r:component1() + r:component2() + r:component3()",
+            "return ktox_wrap32(ktox_wrap32(r:component1() + r:component2()) + r:component3())",
             message = "#248: a declared record's componentN is a member call:$NL$lua",
         )
-        assertContains(lua, "return #(e[1]) + e[2]", message = "#248: an entry's componentN is an index read:$NL$lua")
+        assertContains(lua, "return ktox_wrap32(#(e[1]) + e[2])", message = "#248: an entry's componentN is an index read:$NL$lua")
         assertLoads(lua, "#248")
         // An UNTYPED receiver is neither shape, and the guard must say so at EVERY arity — arity 3 used
         // to emit `v:component3()`, a nil method the first time it runs.
@@ -6141,7 +6141,7 @@ class PocketIssueMatrixTest {
                 }
                 """,
             )
-        assertContains(lua, "return self:field(3) + self.strength", message = "#251: the call keeps its name:$NL$lua")
+        assertContains(lua, "return ktox_wrap32(self:field(3) + self.strength)", message = "#251: the call keeps its name:$NL$lua")
         assertFalse(lua.contains("self:self."), "#251: the callee must not be rewritten:$NL$lua")
         assertLoads(lua, "#251")
     }
@@ -6186,8 +6186,8 @@ class PocketIssueMatrixTest {
                 """,
             )
         assertContains(lua, "function(field)", message = "#244: the parameter keeps its name:$NL$lua")
-        assertContains(lua, "return field * 2", message = "#244: and its uses read the parameter:$NL$lua")
-        assertContains(lua, "return self.count + #(doubled)", message = "#244: the real read still lowers:$NL$lua")
+        assertContains(lua, "return ktox_imul(field, 2)", message = "#244: and its uses read the parameter:$NL$lua")
+        assertContains(lua, "return ktox_wrap32(self.count + #(doubled))", message = "#244: the real read still lowers:$NL$lua")
         assertLoads(lua, "#244")
     }
 
@@ -6213,10 +6213,10 @@ class PocketIssueMatrixTest {
                 }
                 """,
             )
-        assertContains(lua, "return self.quantity + 1", message = "#244: the getter reads the field:$NL$lua")
-        assertContains(lua, "self.quantity = value * 2", message = "#244: the setter writes the field:$NL$lua")
+        assertContains(lua, "return ktox_wrap32(self.quantity + 1)", message = "#244: the getter reads the field:$NL$lua")
+        assertContains(lua, "self.quantity = ktox_imul(value, 2)", message = "#244: the setter writes the field:$NL$lua")
         // The compound and the increment write STORAGE too — every write shape, not just plain `=`.
-        assertContains(lua, "self.quantity = self.quantity + 1", message = "#244: compound writes storage:$NL$lua")
+        assertContains(lua, "self.quantity = ktox_wrap32(self.quantity + 1)", message = "#244: compound writes storage:$NL$lua")
         assertFalse(lua.contains("self:getQuantity()"), "#244: the getter must not call itself:$NL$lua")
         assertFalse(lua.contains("self:setQuantity("), "#244: the setter must not call itself:$NL$lua")
         assertLoads(lua, "#244")

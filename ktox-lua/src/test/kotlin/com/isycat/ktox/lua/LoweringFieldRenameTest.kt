@@ -58,10 +58,10 @@ class LoweringFieldRenameTest {
             )
         assertTrue(lua.contains("c.hits_total = 5"), "plain write must use the native field:\n$lua")
         assertTrue(
-            lua.contains("c.hits_total = ktox_plusAssign(c.hits_total, 2)"),
+            lua.contains("c.hits_total = ktox_wrap32(c.hits_total + 2)"),
             "compound write must use the native field on both sides:\n$lua",
         )
-        assertTrue(lua.contains("c.hits_total = c.hits_total + 1"), "++ must use the native field:\n$lua")
+        assertTrue(lua.contains("c.hits_total = ktox_wrap32(c.hits_total + 1)"), "++ must use the native field:\n$lua")
         assertTrue(lua.contains("return c.hits_total"), "read must use the native field:\n$lua")
         assertFalse(lua.contains("c.hits\n") || lua.contains("c.hits "), "the source field name must not survive:\n$lua")
     }

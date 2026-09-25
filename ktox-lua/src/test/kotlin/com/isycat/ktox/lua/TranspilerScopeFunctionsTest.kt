@@ -219,7 +219,7 @@ class TranspilerScopeFunctionsTest {
             """
             function test(x)
                 return ktox_let(x, function(it)
-                    return it * 2
+                    return ktox_imul(it, 2)
                 end)
             end
             """.trimIndent(),
@@ -240,7 +240,7 @@ class TranspilerScopeFunctionsTest {
             """
             function test(x)
                 return ktox_let(x, function(n)
-                    return n + 1
+                    return ktox_wrap32(n + 1)
                 end)
             end
             """.trimIndent(),
@@ -261,7 +261,7 @@ class TranspilerScopeFunctionsTest {
             """
             function test(x)
                 return ktox_elvis(x ~= nil and ktox_let(x, function(it)
-                    return it * 2
+                    return ktox_imul(it, 2)
                 end) or nil, 0)
             end
             """.trimIndent(),

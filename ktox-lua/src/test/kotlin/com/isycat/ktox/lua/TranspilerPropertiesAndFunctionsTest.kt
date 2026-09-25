@@ -182,7 +182,7 @@ class TranspilerPropertiesAndFunctionsTest {
             lua,
             """
             function Box:getWidth()
-                return self.width * 2
+                return ktox_imul(self.width, 2)
             end
             """.trimIndent(),
         )
@@ -204,7 +204,7 @@ class TranspilerPropertiesAndFunctionsTest {
             lua,
             """
             function Box:setWidth(value)
-                self.width = ktox_idiv(value, 2)
+                self.width = ktox_wrap32(ktox_idiv(value, 2))
             end
             """.trimIndent(),
         )
@@ -490,7 +490,7 @@ class TranspilerPropertiesAndFunctionsTest {
                 obj:setCounter(5)
                 local p = obj.plainProp
                 obj.plainProp = "world"
-                return v + c
+                return ktox_wrap32(v + c)
             end
             """.trimIndent(),
         )

@@ -105,7 +105,7 @@ class NamedArgsDefaultSlotsTest {
         )
         val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
         assertTrue(
-            lua.contains("if max == nil then max = min + 10 end"),
+            lua.contains("if max == nil then max = ktox_wrap32(min + 10) end"),
             "sibling ctor param must be bare, not self.min:\n$lua",
         )
         assertFalse(lua.contains("max = self.min"), "must not read self before it exists:\n$lua")
@@ -138,7 +138,7 @@ class NamedArgsDefaultSlotsTest {
             """.trimIndent(),
         )
         val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
-        assertTrue(lua.contains("if other == nil then other = id + 1 end"), "getter param must be bare:\n$lua")
+        assertTrue(lua.contains("if other == nil then other = ktox_wrap32(id + 1) end"), "getter param must be bare:\n$lua")
         assertFalse(lua.contains("self:GetId"), "must not call the getter before self exists:\n$lua")
     }
 

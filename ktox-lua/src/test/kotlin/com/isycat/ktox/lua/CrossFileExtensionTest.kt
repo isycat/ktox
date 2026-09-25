@@ -146,7 +146,7 @@ class CrossFileExtensionTest {
                 ),
             )
         assertTrue(
-            Regex("""\w+_pretty\(\(?a \+ b\)?\)""").containsMatchIn(lua) && !lua.contains(":pretty("),
+            Regex("""\w+_pretty\(\(?ktox_wrap32\(a \+ b\)\)?\)""").containsMatchIn(lua) && !lua.contains(":pretty("),
             "the frontend's receiver type picks the Int extension's free face:\n$lua",
         )
     }
