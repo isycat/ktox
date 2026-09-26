@@ -50,7 +50,7 @@ namespace com {
 
             std::string demoSubstring() {
                 const std::string s = "Hello, World!";
-                return s.substr(7, 12 - 7);
+                return ktox::substring(s, 7, 12);
             }
 
             int32_t demoIndexOf() {

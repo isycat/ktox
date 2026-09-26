@@ -35,7 +35,7 @@ namespace com {
                     throw ktox::IllegalArgumentException("bad input");
                 }
                 catch (ktox::IllegalArgumentException& e) {
-                    const auto msg = e.what();
+                    const auto msg = e.message();
                     return "caught: " + ktox::toString(msg) + "";
                 }
                 return "no exception";

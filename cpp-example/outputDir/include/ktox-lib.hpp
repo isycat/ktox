@@ -87,11 +87,16 @@ struct NonLocalExit {
 // the message std::exception has no constructor for.
 class Throwable : public std::exception {
 public:
-    explicit Throwable(std::string message = "") : message_(std::move(message)) {}
+    Throwable() : message_(), hasMessage_(false) {}
+    explicit Throwable(std::string message) : message_(std::move(message)), hasMessage_(true) {}
     const char* what() const noexcept override { return message_.c_str(); }
+    // Kotlin's `message`: a String?, null when the exception was given none - what() is a const char* and read as
+    // Kotlin's property it neither took `?:` nor `?.`.
+    std::optional<std::string> message() const { return hasMessage_ ? std::optional<std::string>(message_) : std::nullopt; }
 
 private:
     std::string message_;
+    bool hasMessage_;
 };
 
 class Exception : public Throwable { public: using Throwable::Throwable; };
@@ -709,8 +714,15 @@ public:
     size_type size() const { return items_->size(); }
     bool empty() const { return items_->empty(); }
     reference operator[](size_type index) const { return (*items_)[index]; }
-    reference front() const { return items_->front(); }
-    reference back() const { return items_->back(); }
+    // Kotlin's first()/last() throw NoSuchElementException on an empty list; std::vector's front() is undefined there.
+    reference front() const {
+        if (items_->empty()) throw NoSuchElementException("List is empty.");
+        return items_->front();
+    }
+    reference back() const {
+        if (items_->empty()) throw NoSuchElementException("List is empty.");
+        return items_->back();
+    }
 
     void push_back(const T& element) const { items_->push_back(element); }
 
@@ -850,8 +862,14 @@ public:
     void clear() const { items_->clear(); }
     const_iterator begin() const { return items_->cbegin(); }
     const_iterator end() const { return items_->cend(); }
-    const T& front() const { return items_->front(); }
-    const T& back() const { return items_->back(); }
+    const T& front() const {
+        if (items_->empty()) throw NoSuchElementException("List is empty.");
+        return items_->front();
+    }
+    const T& back() const {
+        if (items_->empty()) throw NoSuchElementException("List is empty.");
+        return items_->back();
+    }
 
     // Kotlin's Set equality: the same elements, in any order.
     friend bool operator==(const LinkedSet& a, const LinkedSet& b) {
@@ -948,6 +966,16 @@ public:
 
     iterator begin() const { return entries_->begin(); }
     iterator end() const { return entries_->end(); }
+    // `entries.first()` / `entries.last()`: the first and the last entry in insertion order, or Kotlin's
+    // NoSuchElementException when there is none.
+    const value_type& front() const {
+        if (entries_->empty()) throw NoSuchElementException("Collection is empty.");
+        return entries_->front();
+    }
+    const value_type& back() const {
+        if (entries_->empty()) throw NoSuchElementException("Collection is empty.");
+        return entries_->back();
+    }
     size_type size() const { return entries_->size(); }
     bool empty() const { return entries_->empty(); }
     void clear() const { entries_->clear(); }
@@ -1945,6 +1973,42 @@ ListResult<C> take(const C& container, std::ptrdiff_t n) {
     return result;
 }
 
+// takeLast: the last n elements (a String's last n characters), all of them when n is larger.
+template<typename C>
+ListResult<C> takeLast(const C& container, std::ptrdiff_t n) {
+    ListResult<C> result;
+    auto size = static_cast<std::ptrdiff_t>(container.size());
+    auto it = container.begin();
+    std::advance(it, size - std::min(std::max(n, static_cast<std::ptrdiff_t>(0)), size));
+    while (it != container.end()) result.push_back(*it++);
+    return result;
+}
+
+// windowed(size, step = 1, partialWindows = false) and chunked(size): the windows, as Kotlin lists them - a partial
+// window at the end only when asked for, which chunked always does.
+template<typename C>
+List<ListResult<C>> windowed(const C& container, int32_t size, int32_t step = 1, bool partialWindows = false) {
+    if (size <= 0 || step <= 0) {
+        throw IllegalArgumentException(
+            size != step ? "Both size " + std::to_string(size) + " and step " + std::to_string(step) + " must be greater than zero."
+                         : "size " + std::to_string(size) + " must be greater than zero.");
+    }
+    List<ListResult<C>> result;
+    auto n = static_cast<std::ptrdiff_t>(container.size());
+    for (std::ptrdiff_t start = 0; start < n; start += step) {
+        auto end = std::min(start + size, n);
+        if (end - start < size && !partialWindows) break;
+        ListResult<C> window;
+        auto it = container.begin();
+        std::advance(it, start);
+        for (std::ptrdiff_t i = start; i < end; ++i, ++it) window.push_back(*it);
+        result.push_back(window);
+    }
+    return result;
+}
+template<typename C>
+List<ListResult<C>> chunked(const C& container, int32_t size) { return windowed(container, size, size, true); }
+
 // drop: skip first n elements
 template<typename C>
 ListResult<C> drop(const C& container, std::ptrdiff_t n) {
@@ -1989,11 +2053,18 @@ ListResult<C> distinct(const C& container) {
     return result;
 }
 
-// sum: sum all numeric elements
+// sum: sum all numeric elements. An Int sum wraps at 32 bits as each Kotlin Int addition does
+// (`listOf(Int.MAX_VALUE, 1).sum()` is Int.MIN_VALUE); accumulated in 64 bits, since an int32_t overflow is undefined.
 template<typename C>
 auto sum(const C& container) {
-    return std::accumulate(container.begin(), container.end(),
-                           typename C::value_type{});
+    using V = typename C::value_type;
+    if constexpr (std::is_same_v<V, int32_t>) {
+        int64_t total = 0;
+        for (const auto& v : container) total = wrap32(total + v);
+        return static_cast<int32_t>(total);
+    } else {
+        return std::accumulate(container.begin(), container.end(), V{});
+    }
 }
 
 // firstOrNull / lastOrNull / minOrNull / maxOrNull: a value, or nothing.
@@ -2032,9 +2103,15 @@ auto maxOrNull(const C& container) -> std::optional<std::decay_t<decltype(*conta
 template<typename C, typename F>
 auto sumOf(const C& container, F selector) {
     using R = std::decay_t<decltype(selector(*container.begin()))>;
-    R total{};
-    for (const auto& item : container) total += selector(item);
-    return total;
+    if constexpr (std::is_same_v<R, int32_t>) {
+        int64_t total = 0;
+        for (const auto& item : container) total = wrap32(total + selector(item));
+        return static_cast<int32_t>(total);
+    } else {
+        R total{};
+        for (const auto& item : container) total += selector(item);
+        return total;
+    }
 }
 
 // fold: accumulate with initial value and binary operation
@@ -2122,6 +2199,16 @@ auto associateBy(const C& container, F keySelector) {
     using V = typename C::value_type;
     LinkedMap<K, V> result;
     for (const auto& item : container) result[keySelector(item)] = item;
+    return result;
+}
+
+// associateWith: each element to the value the selector gives it, in the elements' order.
+template<typename C, typename F>
+auto associateWith(const C& container, F valueSelector) {
+    using K = typename C::value_type;
+    using V = std::decay_t<decltype(valueSelector(*container.begin()))>;
+    LinkedMap<K, V> result;
+    for (const auto& item : container) result[item] = valueSelector(item);
     return result;
 }
 
@@ -2274,6 +2361,20 @@ inline std::string str_repeat(const std::string& s, int32_t n) {
     result.reserve(s.size() * n);
     for (int32_t i = 0; i < n; ++i) result += s;
     return result;
+}
+
+// substring(start[, end]): Kotlin's bounds - begin <= end <= length - or StringIndexOutOfBoundsException, where
+// std::string::substr clamped the end (`"abc".substr(0, 5)` was "abc") and threw std::out_of_range past it.
+inline std::string substring(const std::string& s, int32_t start, int32_t end) {
+    auto length = static_cast<int32_t>(s.size());
+    if (start < 0 || end > length || start > end) {
+        throw StringIndexOutOfBoundsException(
+            "begin " + std::to_string(start) + ", end " + std::to_string(end) + ", length " + std::to_string(length));
+    }
+    return s.substr(static_cast<size_t>(start), static_cast<size_t>(end - start));
+}
+inline std::string substring(const std::string& s, int32_t start) {
+    return substring(s, start, static_cast<int32_t>(s.size()));
 }
 
 // String contains (substring check) — also accepts const char* to avoid generic template mismatch
