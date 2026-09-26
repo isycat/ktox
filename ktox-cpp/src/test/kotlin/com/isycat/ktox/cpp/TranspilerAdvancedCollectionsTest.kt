@@ -604,7 +604,7 @@ class TranspilerAdvancedCollectionsTest {
     }
 
     @Test
-    fun `Triple constructor maps to std-make_tuple`() {
+    fun `Triple constructor maps to ktox-makeTriple`() {
         val cpp = transpileSource(
             """
             fun makeTriple(a: Int, b: String, c: Boolean) {
@@ -615,10 +615,10 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-                const auto t = std::make_tuple(a, b, c);
+                const auto t = ktox::makeTriple(a, b, c);
             """.trimIndent(),
         )
-        assertFalse(cpp.contains("Triple(a, b, c)"), "Triple constructor must be replaced with std::make_tuple")
+        assertFalse(cpp.contains("= Triple(a, b, c)"), "the Kotlin constructor must not survive as a bare call")
     }
 
     // ------------------------------------------------------------------

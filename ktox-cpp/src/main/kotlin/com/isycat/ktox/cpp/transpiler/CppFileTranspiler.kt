@@ -567,7 +567,7 @@ class CppFileTranspiler(
                 "LinkedHashMap" to "ktox::LinkedMap",
                 "Array" to "ktox::List",
                 "Pair" to "std::pair",
-                "Triple" to "std::tuple",
+                "Triple" to "ktox::Triple",
             )
 
         /**

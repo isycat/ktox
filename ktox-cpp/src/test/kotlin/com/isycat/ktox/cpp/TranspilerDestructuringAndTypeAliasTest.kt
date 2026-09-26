@@ -73,7 +73,7 @@ class TranspilerDestructuringAndTypeAliasTest {
         assertContains(
             cpp,
             """
-            auto test(std::tuple<int32_t, int32_t, int32_t> t) {
+            auto test(ktox::Triple<int32_t, int32_t, int32_t> t) {
                 auto [x, y, z] = t;
                 x = ktox::add32(x, 1);
             }

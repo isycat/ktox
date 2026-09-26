@@ -3120,8 +3120,8 @@ class CppExpressionTranspiler(
 
         // `Pair(a, b)` → `std::make_pair(a, b)`
         if (callee == "Pair") return "std::make_pair($args)"
-        // `Triple(a, b, c)` → `std::make_tuple(a, b, c)`
-        if (callee == "Triple") return "std::make_tuple($args)"
+        // `Triple(a, b, c)` → `ktox::makeTriple(a, b, c)`: a struct with first, second and third.
+        if (callee == "Triple") return "ktox::makeTriple($args)"
 
         // Map Kotlin exception constructors to the runtime's exception classes. Keyed on the EXCEPTION map rather
         // than on the target's spelling: the general table also maps `Any` to a ktox type, and a prefix test would

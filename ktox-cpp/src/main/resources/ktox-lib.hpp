@@ -578,6 +578,25 @@ std::string toString(const std::pair<A, B>& p) {
     return "(" + toString(p.first) + ", " + toString(p.second) + ")";
 }
 
+// Kotlin's Triple: first, second and third by name, as a Pair's are (a std::tuple has no such members, and
+// `t.third` did not compile).
+template<typename A, typename B, typename C>
+struct Triple {
+    A first;
+    B second;
+    C third;
+    bool operator==(const Triple& other) const { return first == other.first && second == other.second && third == other.third; }
+    bool operator!=(const Triple& other) const { return !(*this == other); }
+};
+template<typename A, typename B, typename C>
+Triple<std::decay_t<A>, std::decay_t<B>, std::decay_t<C>> makeTriple(A&& a, B&& b, C&& c) {
+    return Triple<std::decay_t<A>, std::decay_t<B>, std::decay_t<C>>{std::forward<A>(a), std::forward<B>(b), std::forward<C>(c)};
+}
+template<typename A, typename B, typename C>
+std::string toString(const Triple<A, B, C>& t) {
+    return "(" + toString(t.first) + ", " + toString(t.second) + ", " + toString(t.third) + ")";
+}
+
 template<typename... Ts>
 std::string toString(const std::tuple<Ts...>& t) {
     std::string out = "(";
