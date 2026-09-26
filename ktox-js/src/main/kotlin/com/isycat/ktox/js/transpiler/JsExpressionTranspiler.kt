@@ -2568,7 +2568,9 @@ class JsExpressionTranspiler(
                     call.valueArguments.firstOrNull()?.getArgumentExpression()?.let { exp ->
                         return "Math.pow($receiver, ${asExpression(exp, context)})"
                     }
-                "roundToInt", "roundToLong" -> if (call.valueArguments.isEmpty()) return "Math.round($receiver)"
+                // Half up like Math.round, but SATURATED and refusing NaN (Kotlin throws IllegalArgumentException).
+                "roundToInt" -> if (call.valueArguments.isEmpty()) return "ktox_roundToInt32($receiver)"
+                "roundToLong" -> if (call.valueArguments.isEmpty()) return "ktox_roundToInt64($receiver)"
             }
         }
         // Individual-argument transpile for lowerings that place args in distinct slots. NEVER

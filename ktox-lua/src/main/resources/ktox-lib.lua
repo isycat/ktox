@@ -4456,7 +4456,7 @@ end
 
 -- Parses a STRING as a Kotlin Int, or nil when the string is not one. Shared by the throwing and
 -- the OrNull spellings so the two contracts cannot drift apart.
-local function _ktox_parse_int(s, radix)
+local function _ktox_parse_int(s, radix, limit)
     if type(s) ~= "string" then return nil end
     local class = _ktox_radix_class(radix)
     if s:match("^[+-]?" .. class .. "+$") == nil then return nil end
@@ -4469,8 +4469,10 @@ local function _ktox_parse_int(s, radix)
     local n = tonumber(digits, radix or 10)
     if n == nil then return nil end
     n = sign * n
-    -- Kotlin's Int parser answers null on OVERFLOW; the old body had no range test at all.
-    if n > 2147483647 or n < -2147483648 then return nil end
+    -- Kotlin's Int parser answers null on OVERFLOW; the old body had no range test at all. A Long parse passes
+    -- its own limit: 2^53 - 1, the last integer a lua number holds exactly.
+    local hi = limit or 2147483647
+    if n > hi or n < -hi - 1 then return nil end
     return n
 end
 
@@ -4491,14 +4493,34 @@ function ktox_toInt(v, radix)
     end
     return n
 end
-ktox_toLong = ktox_toInt
+
+-- toLong: Kotlin's `String.toLong(radix)` AND `Number.toLong()`. An ALIAS of ktox_toInt until 2026-09-26, so
+-- `1e10.toLong()` SATURATED at the Int bound (2147483647, silently) and "3000000000".toLong() threw. The numeric
+-- half truncates toward zero and saturates at Long's bounds (held as 2^63 in a lua number); the parse answers up
+-- to 2^53 - 1, the last integer a double holds exactly (docs/known-limitations.md, the Long).
+function ktox_toLong(v, radix)
+    if type(v) == "number" then
+        if v ~= v then return 0 end
+        if v >= 9223372036854775807 then return 9223372036854775807 end
+        if v <= -9223372036854775808 then return -9223372036854775808 end
+        return v >= 0 and math.floor(v) or math.ceil(v)
+    end
+    local n = _ktox_parse_int(v, radix, 9007199254740991)
+    if n == nil then
+        ktox_throw("NumberFormatException", "For input string: \"" .. tostring(v) .. "\"")
+    end
+    return n
+end
 
 -- toIntOrNull / toLongOrNull: the same parse, answering nil instead of throwing.
 function ktox_toIntOrNull(v, radix)
     if type(v) == "number" then return ktox_toInt(v) end
     return _ktox_parse_int(v, radix)
 end
-ktox_toLongOrNull = ktox_toIntOrNull
+function ktox_toLongOrNull(v, radix)
+    if type(v) == "number" then return ktox_toLong(v) end
+    return _ktox_parse_int(v, radix, 9007199254740991)
+end
 
 -- The shape Kotlin's Double parser accepts. `tonumber` additionally accepts hex ("0x10" → 16) and
 -- surrounding whitespace ("   " → nil but " 1 " → 1), neither of which Kotlin does.

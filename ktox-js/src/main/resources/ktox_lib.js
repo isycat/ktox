@@ -556,6 +556,18 @@ function ktox_round(v) {
     return r;
 }
 
+// Kotlin's roundToInt()/roundToLong(): half UP (2.5 is 3, -2.5 is -2), SATURATED at the bounds, and NaN throws
+// IllegalArgumentException - where Math.round passed 1e10 and NaN straight through.
+var _KTOX_ARGUMENT_SUPERTYPES = { IllegalArgumentException: true, RuntimeException: true, Exception: true, Throwable: true };
+function ktox_roundToInt32(v) {
+    if (v !== v) throw ktox_exception("IllegalArgumentException", "Cannot round NaN value.", _KTOX_ARGUMENT_SUPERTYPES);
+    return ktox_toInt32(Math.floor(v + 0.5));
+}
+function ktox_roundToInt64(v) {
+    if (v !== v) throw ktox_exception("IllegalArgumentException", "Cannot round NaN value.", _KTOX_ARGUMENT_SUPERTYPES);
+    return Math.floor(v + 0.5);
+}
+
 function ktox_fround(v) {
     if (ktox_fround_native !== null) return ktox_fround_native(v);
     ktox_fround_cell[0] = v;
@@ -672,6 +684,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_charRange = ktox_charRange;
     globalThis.ktox_toInt32 = ktox_toInt32;
     globalThis.ktox_toInt64 = ktox_toInt64;
+    globalThis.ktox_roundToInt32 = ktox_roundToInt32;
+    globalThis.ktox_roundToInt64 = ktox_roundToInt64;
     globalThis.ktox_round = ktox_round;
     globalThis.ktox_rangeUntil = ktox_rangeUntil;
     globalThis.ktox_rangeDownTo = ktox_rangeDownTo;
