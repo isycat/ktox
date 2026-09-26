@@ -937,6 +937,16 @@ class KtoxLoweringPass(
          * indices, …). Absent on a LOWERED tree = a user member claims the name; the language must emit
          * a plain member access instead of a stdlib guess (fixes the `val size` shadow-hijack class).
          */
+        /**
+         * A member call or a property read on a RUNTIME CLASS's value - a StringBuilder's `append`, `length` - which
+         * every target renders as the plain member it is (`sb:append(x)`, `sb.length`), never through a name-based
+         * stdlib lowering: `sb.isEmpty()` measured a table's array part in lua and `sb.clear()` set a JS array's
+         * length. Such a call is bound to the standard library and carries no [STDLIB_ELIGIBLE], which would
+         * otherwise make it a refused "unlowered" call.
+         */
+        val RUNTIME_CLASS_MEMBER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.runtimeClassMember")
+
         val STDLIB_ELIGIBLE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.stdlibEligible")
 
@@ -1246,6 +1256,8 @@ class KtoxLoweringPass(
         lowerNumericCompareTo(file)
         // And what says an ordering compares ENUM values, which order by ordinal in every target.
         lowerEnumComparisons(file)
+        // `buildString { }` is `StringBuilder().apply { }.toString()`, which every target renders piecewise.
+        lowerBuildString(file)
         // And the NAMED forms of the numeric operators (`a.rem(b)`, `a.and(b)`, `a.inv()`, `a.mod(b)`), which only
         // Kotlin spells as calls.
         lowerNamedNumericOperators(file)
@@ -2458,9 +2470,43 @@ class KtoxLoweringPass(
         }
     }
 
+    /** Whether [expr] is a value of a class every runtime defines itself (a StringBuilder, [KotlinMetadata.STRING_BUILDER_FQNS]). */
+    private fun isRuntimeClassValue(expr: KtExpression): Boolean =
+        KtoxAnalysis.typeFqnOf(expr)?.removeSuffix("?") in KotlinMetadata.STRING_BUILDER_FQNS
+
     /** Whether [expr] is a value of an enum the HOST declares (see [isHostDeclaredEnum]), never of a source enum. */
     private fun isHostDeclaredEnumValue(expr: KtExpression): Boolean =
         KtoxAnalysis.typeFqnOf(expr)?.removeSuffix("?")?.let { isHostDeclaredEnum(it) } == true
+
+    /**
+     * Rewrites `buildString { ... }` to what Kotlin defines it as, `StringBuilder().apply { ... }.toString()`: a
+     * StringBuilder every target's runtime has, a scope function every target renders, and the string. The block goes
+     * over by node - its bare `append` calls are the builder's, which the frontend bound - and the three calls the
+     * template adds are stamped stdlib-eligible, since no frontend saw them. A capacity argument is dropped: every
+     * target's builder grows on its own. No target had a lowering for the call itself.
+     */
+    private fun lowerBuildString(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "buildString") continue
+            if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.text.buildString") continue
+            val block =
+                call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                    ?: call.valueArguments.lastOrNull()?.getArgumentExpression() as? org.jetbrains.kotlin.psi.KtLambdaExpression
+                    ?: continue
+            val rewritten = factory.createExpression("StringBuilder().apply {}.toString()")
+            val own = rewritten.collectDescendantsOfType<KtCallExpression>()
+            val slot = rewritten.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtLambdaExpression>().single()
+            val blockNode = block.node
+            blockNode.treeParent.removeChild(blockNode)
+            slot.node.treeParent.replaceChild(slot.node, blockNode)
+            for (synthesized in own) synthesized.putUserData(STDLIB_ELIGIBLE, true)
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.String")
+            val target: KtExpression = call
+            target.node.treeParent.replaceChild(target.node, rewritten.node)
+        }
+    }
 
     /**
      * Replaces [target] with [text], whose `__ktox_l` and `__ktox_r` slots take [left] and [right] BY NODE (a PSI copy
@@ -5970,6 +6016,11 @@ class KtoxLoweringPass(
         source: String,
         receiverExpr: KtExpression?,
     ) {
+        // A runtime class's member (a StringBuilder's) is the plain member, not a name to lower.
+        if (receiverExpr != null && isRuntimeClassValue(receiverExpr)) {
+            call.putUserData(RUNTIME_CLASS_MEMBER, true)
+            return
+        }
         call.putUserData(STDLIB_ELIGIBLE, true)
         KtoxStringSurface.classify(call, source, receiverExpr)
         KtoxGrouping.classify(call, source, receiverExpr)
@@ -7042,6 +7093,11 @@ class KtoxLoweringPass(
             // program declaration can add a member to it, and an untyped receiver's walk borrowed any
             // program class's member of the name — `xs.size` on a `listOfNotNull(a?.b)` result took
             // `Events.size` and read a field the list does not have (pocket2 KTOX-ISSUES #212's positions).
+            // A runtime class's property (a StringBuilder's `length`) is the plain field read every target has.
+            if (receiverExpr != null && isRuntimeClassValue(receiverExpr)) {
+                e.putUserData(RUNTIME_CLASS_MEMBER, true)
+                return null
+            }
             if ((receiverExpr != null && KtoxAnalysis.isStandardLibraryOwnedReceiver(receiverExpr)) ||
                 !claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))
             ) {

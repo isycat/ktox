@@ -3068,6 +3068,8 @@ fun KtCallExpression.isStdlibEligibleCall(): Boolean {
 fun KtCallExpression.isUnloweredStandardLibraryCall(): Boolean =
     boundToStandardLibrary() &&
         getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) != true &&
+        // A runtime class's member (a StringBuilder's `append`) is the plain member every target defines.
+        getUserData(KtoxLoweringPass.RUNTIME_CLASS_MEMBER) != true &&
         // A call through a function value binds to the function type's own `invoke`: a plain call, in every target.
         getUserData(KtoxLoweringPass.INVOKES_FUNCTION_VALUE) != true
 

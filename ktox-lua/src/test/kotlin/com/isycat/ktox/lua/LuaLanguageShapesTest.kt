@@ -283,6 +283,45 @@ class LuaLanguageShapesTest {
     }
 
     @Test
+    fun `buildString appends and repeats`() {
+        assertEquals(
+            buildStringProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val s = buildString {
+                        append("a")
+                        append(1)
+                        repeat(2) { append("x") }
+                    }
+                    return s + "|" + s.length
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `a StringBuilder appends, inserts, reverses and clears`() {
+        assertEquals(
+            stringBuilderProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val sb = StringBuilder()
+                    sb.append("a").append(1)
+                    sb.insert(0, "<")
+                    sb.append(true)
+                    val text = sb.toString()
+                    val reversed = StringBuilder("xy").reverse().toString()
+                    return text + "|" + sb.length + "|" + sb.isEmpty() + "|" + reversed + "|" + sb.clear().isEmpty()
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `isEmpty and isNotEmpty read as a value in a concatenation`() {
         assertEquals(
             emptinessProbe(),

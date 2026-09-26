@@ -813,3 +813,20 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_toString = ktox_toString;
     globalThis.ktox_tupleToString = ktox_tupleToString;
 }
+
+// StringBuilder: Kotlin's, with its members under their Kotlin names; `length` reads the text's. `buildString { }`
+// lowers to one (core).
+class ktox_StringBuilder {
+    constructor(initial) { this._text = (initial === undefined || typeof initial === "number") ? "" : ktox_toString(initial); }
+    get length() { return this._text.length; }
+    append(value) { this._text += ktox_toString(value); return this; }
+    appendLine(value) { if (value !== undefined) this.append(value); this._text += "\n"; return this; }
+    toString() { return this._text; }
+    isEmpty() { return this._text.length === 0; }
+    isNotEmpty() { return this._text.length > 0; }
+    clear() { this._text = ""; return this; }
+    insert(index, value) { this._text = this._text.slice(0, index) + ktox_toString(value) + this._text.slice(index); return this; }
+    reverse() { this._text = Array.from(this._text).reverse().join(""); return this; }
+    deleteAt(index) { this._text = this._text.slice(0, index) + this._text.slice(index + 1); return this; }
+    get(index) { return this._text[index]; }
+}

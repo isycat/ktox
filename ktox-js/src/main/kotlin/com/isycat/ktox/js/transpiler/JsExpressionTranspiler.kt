@@ -5599,6 +5599,12 @@ class JsExpressionTranspiler(
         val collectionKind = KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS[rawCallee]
         if (collectionKind != null && e.isStdlibEligibleCall()) {
             val singleArg = e.valueArguments.singleOrNull()?.getArgumentExpression()
+            // The runtime's StringBuilder, with its initial text when one is given (a capacity is not text).
+            if (collectionKind == KotlinMetadata.STRING_BUILDER_KIND) {
+                val initial =
+                    singleArg?.takeUnless { it is org.jetbrains.kotlin.psi.KtConstantExpression }?.let { asExpression(it, context) } ?: ""
+                return "new ktox_StringBuilder($initial)"
+            }
             val copyArg =
                 singleArg
                     ?.takeIf { it !is org.jetbrains.kotlin.psi.KtConstantExpression }

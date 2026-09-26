@@ -5204,3 +5204,48 @@ end
 -- contentToString / contentDeepToString: an array is a list here, printed as one.
 ktox_contentToString = ktox_tostring
 ktox_contentDeepToString = ktox_tostring
+
+-- -------------------------------------------------------------------------
+-- StringBuilder: Kotlin's, with its members under their Kotlin names; `length` is a field kept in step with the
+-- text, since a property read is a field read here. `buildString { }` lowers to one (core).
+ktox_StringBuilder_mt = {}
+ktox_StringBuilder_mt.__index = ktox_StringBuilder_mt
+ktox_StringBuilder_mt.__tostring = function(self) return self:toString() end
+ktox_StringBuilder_mt.__ktox_class_name = "StringBuilder"
+function ktox_StringBuilder(initial)
+    local self = setmetatable({ text = "", length = 0 }, ktox_StringBuilder_mt)
+    if initial ~= nil and type(initial) ~= "number" then self:append(initial) end
+    return self
+end
+function ktox_StringBuilder_mt:append(value)
+    self.text = self.text .. ktox_tostring(value)
+    self.length = #self.text
+    return self
+end
+function ktox_StringBuilder_mt:appendLine(value)
+    if value ~= nil then self:append(value) end
+    return self:append("\n")
+end
+function ktox_StringBuilder_mt:toString() return self.text end
+function ktox_StringBuilder_mt:isEmpty() return #self.text == 0 end
+function ktox_StringBuilder_mt:isNotEmpty() return #self.text > 0 end
+function ktox_StringBuilder_mt:clear()
+    self.text = ""
+    self.length = 0
+    return self
+end
+function ktox_StringBuilder_mt:insert(index, value)
+    self.text = self.text:sub(1, index) .. ktox_tostring(value) .. self.text:sub(index + 1)
+    self.length = #self.text
+    return self
+end
+function ktox_StringBuilder_mt:reverse()
+    self.text = self.text:reverse()
+    return self
+end
+function ktox_StringBuilder_mt:deleteAt(index)
+    self.text = self.text:sub(1, index) .. self.text:sub(index + 2)
+    self.length = #self.text
+    return self
+end
+function ktox_StringBuilder_mt:get(index) return self.text:sub(index + 1, index + 1) end

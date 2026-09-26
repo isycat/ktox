@@ -3187,6 +3187,15 @@ class CppExpressionTranspiler(
         if (callee == "Pair") return "std::make_pair($args)"
         // `Triple(a, b, c)` → `ktox::makeTriple(a, b, c)`: a struct with first, second and third.
         if (callee == "Triple") return "ktox::makeTriple($args)"
+        // The runtime's StringBuilder (core classified the call as the stdlib class's), with its initial text when
+        // one is given - a capacity is not text.
+        if (callee == KotlinMetadata.STRING_BUILDER_CLASS && e.getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) == true) {
+            val initial =
+                e.valueArguments.singleOrNull()?.getArgumentExpression()
+                    ?.takeUnless { it is org.jetbrains.kotlin.psi.KtConstantExpression }
+                    ?.let { asExpression(it, context) } ?: ""
+            return "ktox::StringBuilder($initial)"
+        }
 
         // Map Kotlin exception constructors to the runtime's exception classes. Keyed on the EXCEPTION map rather
         // than on the target's spelling: the general table also maps `Any` to a ktox type, and a prefix test would

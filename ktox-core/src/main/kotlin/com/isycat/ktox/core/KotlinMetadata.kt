@@ -784,7 +784,23 @@ object KotlinMetadata {
             "LinkedHashSet" to "mutableSetOf",
             "HashMap" to "mutableMapOf",
             "LinkedHashMap" to "mutableMapOf",
+            // Not a collection, but the same hazard: a stdlib CLASS no target has. Every runtime defines its own
+            // StringBuilder under Kotlin's member names, and the constructor call routes to it ([STRING_BUILDER_KIND]).
+            STRING_BUILDER_CLASS to STRING_BUILDER_KIND,
         )
+
+    /** Kotlin's `StringBuilder` class, constructed in every target as the runtime's own builder. */
+    const val STRING_BUILDER_CLASS: String = "StringBuilder"
+
+    /** The [COLLECTION_CLASS_CONSTRUCTORS] kind that names the runtime StringBuilder. */
+    const val STRING_BUILDER_KIND: String = "stringBuilder"
+
+    /**
+     * The type of a StringBuilder value as the frontend names it: Kotlin's alias, and the JVM class the alias resolves
+     * to on the analysis classpath. A member call or a property read on such a receiver is the runtime class's own
+     * member, never a name-based stdlib lowering ([KtoxLoweringPass.RUNTIME_CLASS_MEMBER]).
+     */
+    val STRING_BUILDER_FQNS: Set<String> = setOf("kotlin.text.StringBuilder", "java.lang.StringBuilder")
 
     /**
      * Kotlin sequence constructor / generator functions.

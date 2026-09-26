@@ -548,6 +548,7 @@ class CppFileTranspiler(
                         "Boolean" to "bool",
                         "Char" to "char",
                         "String" to "std::string",
+                        "StringBuilder" to "ktox::StringBuilder",
                         "Unit" to "void",
                         "Any" to "ktox::Any",
                         "Nothing" to "void",

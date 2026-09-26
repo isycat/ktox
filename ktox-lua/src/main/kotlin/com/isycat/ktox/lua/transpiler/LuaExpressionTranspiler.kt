@@ -4892,6 +4892,11 @@ class LuaExpressionTranspiler(
             // would iterate in pairs() order forever.
             val empty = if (collectionKind == "mutableMapOf") "ktox_mapOf()" else "{}"
             val singleArg = e.valueArguments.singleOrNull()?.getArgumentExpression()
+            // The runtime's StringBuilder, with its initial text when one is given (a capacity is not text).
+            if (collectionKind == KotlinMetadata.STRING_BUILDER_KIND) {
+                val initial = singleArg?.takeUnless { it is KtConstantExpression }?.let { transpileExpression(it, context) } ?: ""
+                return "ktox_StringBuilder($initial)"
+            }
             if (e.valueArguments.isEmpty() || singleArg is KtConstantExpression) return empty
             if (singleArg != null) {
                 val rendered = transpileExpression(singleArg, context)

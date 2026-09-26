@@ -247,6 +247,41 @@ class CppLanguageShapesTest {
     }
 
     @Test
+    fun `buildString appends and repeats`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val s = buildString {
+                    append("a")
+                    append(1)
+                    repeat(2) { append("x") }
+                }
+                return s + "|" + s.length
+            }
+            """,
+            buildStringProbe(),
+        )
+    }
+
+    @Test
+    fun `a StringBuilder appends, inserts, reverses and clears`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val sb = StringBuilder()
+                sb.append("a").append(1)
+                sb.insert(0, "<")
+                sb.append(true)
+                val text = sb.toString()
+                val reversed = StringBuilder("xy").reverse().toString()
+                return text + "|" + sb.length + "|" + sb.isEmpty() + "|" + reversed + "|" + sb.clear().isEmpty()
+            }
+            """,
+            stringBuilderProbe(),
+        )
+    }
+
+    @Test
     fun `isEmpty and isNotEmpty read as a value in a concatenation`() {
         CppExecutionHarness.assertProbe(
             """

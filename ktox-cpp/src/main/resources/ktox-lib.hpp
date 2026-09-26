@@ -3142,5 +3142,49 @@ auto toList(const C& elements) {
     return List<T>(elements.begin(), elements.end());
 }
 
+// StringBuilder: Kotlin's, with its members under their Kotlin names. The text is shared like a List's store, so a
+// `val` holding one (a const here) still appends; `length` is kept in step with the text for the property read.
+// `buildString { }` lowers to one (core).
+class StringBuilder {
+public:
+    StringBuilder() : text_(std::make_shared<std::string>()) {}
+    explicit StringBuilder(const std::string& initial) : text_(std::make_shared<std::string>(initial)) { length = size32(); }
+    explicit StringBuilder(const char* initial) : StringBuilder(std::string(initial)) {}
+    template<typename T>
+    const StringBuilder& append(const T& value) const { *text_ += ktox::toString(value); length = size32(); return *this; }
+    template<size_t N>
+    const StringBuilder& append(const char (&value)[N]) const { *text_ += value; length = size32(); return *this; }
+    const StringBuilder& appendLine() const { *text_ += '\n'; length = size32(); return *this; }
+    template<typename T>
+    const StringBuilder& appendLine(const T& value) const { append(value); return appendLine(); }
+    std::string toString() const { return *text_; }
+    int32_t size() const { return size32(); }
+    bool empty() const { return text_->empty(); }
+    bool isEmpty() const { return text_->empty(); }
+    bool isNotEmpty() const { return !text_->empty(); }
+    const StringBuilder& clear() const { text_->clear(); length = 0; return *this; }
+    template<typename T>
+    const StringBuilder& insert(int32_t index, const T& value) const {
+        text_->insert(static_cast<size_t>(index), ktox::toString(value));
+        length = size32();
+        return *this;
+    }
+    template<size_t N>
+    const StringBuilder& insert(int32_t index, const char (&value)[N]) const {
+        text_->insert(static_cast<size_t>(index), value);
+        length = size32();
+        return *this;
+    }
+    const StringBuilder& reverse() const { std::reverse(text_->begin(), text_->end()); return *this; }
+    const StringBuilder& deleteAt(int32_t index) const { text_->erase(static_cast<size_t>(index), 1); length = size32(); return *this; }
+    char get(int32_t index) const { return (*text_)[static_cast<size_t>(index)]; }
+    char operator[](int32_t index) const { return get(index); }
+    mutable int32_t length = 0;
+private:
+    int32_t size32() const { return static_cast<int32_t>(text_->size()); }
+    std::shared_ptr<std::string> text_;
+};
+
+inline std::string toString(const StringBuilder& builder) { return builder.toString(); }
 
 } // namespace ktox
