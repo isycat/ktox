@@ -1950,6 +1950,42 @@ ListResult<C> take(const C& container, std::ptrdiff_t n) {
     return result;
 }
 
+// takeLast: the last n elements (a String's last n characters), all of them when n is larger.
+template<typename C>
+ListResult<C> takeLast(const C& container, std::ptrdiff_t n) {
+    ListResult<C> result;
+    auto size = static_cast<std::ptrdiff_t>(container.size());
+    auto it = container.begin();
+    std::advance(it, size - std::min(std::max(n, static_cast<std::ptrdiff_t>(0)), size));
+    while (it != container.end()) result.push_back(*it++);
+    return result;
+}
+
+// windowed(size, step = 1, partialWindows = false) and chunked(size): the windows, as Kotlin lists them - a partial
+// window at the end only when asked for, which chunked always does.
+template<typename C>
+List<ListResult<C>> windowed(const C& container, int32_t size, int32_t step = 1, bool partialWindows = false) {
+    if (size <= 0 || step <= 0) {
+        throw IllegalArgumentException(
+            size != step ? "Both size " + std::to_string(size) + " and step " + std::to_string(step) + " must be greater than zero."
+                         : "size " + std::to_string(size) + " must be greater than zero.");
+    }
+    List<ListResult<C>> result;
+    auto n = static_cast<std::ptrdiff_t>(container.size());
+    for (std::ptrdiff_t start = 0; start < n; start += step) {
+        auto end = std::min(start + size, n);
+        if (end - start < size && !partialWindows) break;
+        ListResult<C> window;
+        auto it = container.begin();
+        std::advance(it, start);
+        for (std::ptrdiff_t i = start; i < end; ++i, ++it) window.push_back(*it);
+        result.push_back(window);
+    }
+    return result;
+}
+template<typename C>
+List<ListResult<C>> chunked(const C& container, int32_t size) { return windowed(container, size, size, true); }
+
 // drop: skip first n elements
 template<typename C>
 ListResult<C> drop(const C& container, std::ptrdiff_t n) {
@@ -2140,6 +2176,16 @@ auto associateBy(const C& container, F keySelector) {
     using V = typename C::value_type;
     LinkedMap<K, V> result;
     for (const auto& item : container) result[keySelector(item)] = item;
+    return result;
+}
+
+// associateWith: each element to the value the selector gives it, in the elements' order.
+template<typename C, typename F>
+auto associateWith(const C& container, F valueSelector) {
+    using K = typename C::value_type;
+    using V = std::decay_t<decltype(valueSelector(*container.begin()))>;
+    LinkedMap<K, V> result;
+    for (const auto& item : container) result[item] = valueSelector(item);
     return result;
 }
 

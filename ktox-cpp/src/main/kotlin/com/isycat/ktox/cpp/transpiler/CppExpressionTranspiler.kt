@@ -2048,6 +2048,23 @@ class CppExpressionTranspiler(
                 "ktox::take($receiver, $args)"
             }
 
+            "takeLast" -> {
+                "ktox::takeLast($receiver, $args)"
+            }
+
+            "windowed" -> {
+                "ktox::windowed($receiver, $args)"
+            }
+
+            "chunked" -> {
+                "ktox::chunked($receiver, $args)"
+            }
+
+            "associateWith" -> {
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
+                "ktox::associateWith($receiver, $lambda)"
+            }
+
             "drop" -> {
                 "ktox::drop($receiver, $args)"
             }
