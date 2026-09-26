@@ -362,7 +362,23 @@ inline std::string toString(float value) {
 // "12abc" answered 12 and " 7" answered 7 where Kotlin throws NumberFormatException for both - silently. std::stol
 // is also 32-bit on Windows, which loses a Long past 2^31. These read the WHOLE string, in 64 bits, and refuse
 // everything Kotlin refuses: empty, blank, a stray sign, leading or trailing anything.
-inline bool parseWholeNumber(const std::string& text, int64_t& answer) {
+// Kotlin's radix for toString(radix) and the parses: 2..36, or IllegalArgumentException.
+inline void checkRadix(int32_t radix) {
+    if (radix < 2 || radix > 36) {
+        throw IllegalArgumentException("radix " + std::to_string(radix) + " was not in valid range 2..36");
+    }
+}
+
+// The value of a digit in [radix], or -1: 0-9, then a-z / A-Z as Kotlin's parses read them.
+inline int32_t digitValue(char c, int32_t radix) {
+    int32_t value = -1;
+    if (c >= '0' && c <= '9') value = c - '0';
+    else if (c >= 'a' && c <= 'z') value = c - 'a' + 10;
+    else if (c >= 'A' && c <= 'Z') value = c - 'A' + 10;
+    return value < radix ? value : -1;
+}
+
+inline bool parseWholeNumber(const std::string& text, int64_t& answer, int32_t radix = 10) {
     if (text.empty()) return false;
     size_t index = 0;
     const bool negative = text[0] == '-';
@@ -371,12 +387,12 @@ inline bool parseWholeNumber(const std::string& text, int64_t& answer) {
     uint64_t magnitude = 0;
     // The limit is the magnitude each sign allows: 2^63 - 1 for a positive, 2^63 for a negative.
     const uint64_t limit = negative ? static_cast<uint64_t>(INT64_MAX) + 1 : static_cast<uint64_t>(INT64_MAX);
+    const uint64_t base = static_cast<uint64_t>(radix);
     for (; index < text.size(); ++index) {
-        const char digit = text[index];
-        if (digit < '0' || digit > '9') return false;
-        const uint64_t next = magnitude * 10 + static_cast<uint64_t>(digit - '0');
-        if (magnitude > (limit - static_cast<uint64_t>(digit - '0')) / 10) return false;
-        magnitude = next;
+        const int32_t digit = digitValue(text[index], radix);
+        if (digit < 0) return false;
+        if (magnitude > (limit - static_cast<uint64_t>(digit)) / base) return false;
+        magnitude = magnitude * base + static_cast<uint64_t>(digit);
     }
     answer = negative ? -static_cast<int64_t>(magnitude) : static_cast<int64_t>(magnitude);
     return true;
@@ -448,29 +464,33 @@ inline int32_t preDec32(int32_t& x) { return x = sub32(x, 1); }
 inline int32_t postInc32(int32_t& x) { const int32_t was = x; x = add32(x, 1); return was; }
 inline int32_t postDec32(int32_t& x) { const int32_t was = x; x = sub32(x, 1); return was; }
 
-inline int32_t toInt(const std::string& text) {
+inline int32_t toInt(const std::string& text, int32_t radix = 10) {
+    checkRadix(radix);
     int64_t answer = 0;
-    if (!parseWholeNumber(text, answer) || answer < INT32_MIN || answer > INT32_MAX) {
+    if (!parseWholeNumber(text, answer, radix) || answer < INT32_MIN || answer > INT32_MAX) {
         throw NumberFormatException("For input string: \"" + text + "\"");
     }
     return static_cast<int32_t>(answer);
 }
 
-inline int64_t toLong(const std::string& text) {
+inline int64_t toLong(const std::string& text, int32_t radix = 10) {
+    checkRadix(radix);
     int64_t answer = 0;
-    if (!parseWholeNumber(text, answer)) throw NumberFormatException("For input string: \"" + text + "\"");
+    if (!parseWholeNumber(text, answer, radix)) throw NumberFormatException("For input string: \"" + text + "\"");
     return answer;
 }
 
-inline std::optional<int32_t> toIntOrNull(const std::string& text) {
+inline std::optional<int32_t> toIntOrNull(const std::string& text, int32_t radix = 10) {
+    checkRadix(radix);
     int64_t answer = 0;
-    if (!parseWholeNumber(text, answer) || answer < INT32_MIN || answer > INT32_MAX) return std::nullopt;
+    if (!parseWholeNumber(text, answer, radix) || answer < INT32_MIN || answer > INT32_MAX) return std::nullopt;
     return static_cast<int32_t>(answer);
 }
 
-inline std::optional<int64_t> toLongOrNull(const std::string& text) {
+inline std::optional<int64_t> toLongOrNull(const std::string& text, int32_t radix = 10) {
+    checkRadix(radix);
     int64_t answer = 0;
-    if (!parseWholeNumber(text, answer)) return std::nullopt;
+    if (!parseWholeNumber(text, answer, radix)) return std::nullopt;
     return answer;
 }
 
@@ -480,6 +500,21 @@ inline std::optional<int64_t> toLongOrNull(const std::string& text) {
 inline std::string toString(int8_t value) {
     return std::to_string(static_cast<int32_t>(value));
 }
+
+// Kotlin's toString(radix) on an integral number: digits 0-9a-z, a leading minus, radix 2..36.
+inline std::string toString(int64_t value, int32_t radix) {
+    checkRadix(radix);
+    if (value == 0) return "0";
+    const bool negative = value < 0;
+    uint64_t magnitude = negative ? (0ULL - static_cast<uint64_t>(value)) : static_cast<uint64_t>(value);
+    std::string out;
+    while (magnitude > 0) {
+        out.insert(out.begin(), "0123456789abcdefghijklmnopqrstuvwxyz"[magnitude % static_cast<uint64_t>(radix)]);
+        magnitude /= static_cast<uint64_t>(radix);
+    }
+    return negative ? "-" + out : out;
+}
+inline std::string toString(int32_t value, int32_t radix) { return toString(static_cast<int64_t>(value), radix); }
 
 inline std::string toString(uint8_t value) {
     return std::to_string(static_cast<uint32_t>(value));
