@@ -13,8 +13,11 @@ import kotlin.test.assertEquals
  * Numeric semantics where a double-only target silently differed from Kotlin, EXECUTED under LuaJ.
  *
  * `3000000000L.toInt()` is -1294967296 in Kotlin (a Long's conversion keeps the low 32 bits) and was 2147483647 here
- * (the runtime saturated it as it rightly saturates a Double's). Js/CppNumericSemanticsTest run the same shapes.
- * Every expected value is what the same Kotlin answers in this JVM.
+ * (the runtime saturated it as it rightly saturates a Double's); `a.rem(b)`, `a.mod(b)`, `a.floorDiv(b)` and `a.inv()`
+ * had no lowering at all (core rewrites the named forms to the operators, and `mod`/`floorDiv` to rules written once as
+ * Kotlin); the Int bit operations go through LuaJIT's `bit`, which ktox-lib now provides in arithmetic where the host
+ * has none. Js/CppNumericSemanticsTest run the same shapes. Every expected value is what the same Kotlin answers in
+ * this JVM.
  */
 class LuaNumericSemanticsTest {
     private val tempDir: File = Files.createTempDirectory("ktox-lua-numeric-semantics").toFile()
@@ -65,6 +68,24 @@ class LuaNumericSemanticsTest {
     }
 
     @Test
+    fun `named remainder functions`() {
+        val a = -7
+        val b = 3
+        assertEquals(
+            "${a.rem(b)}|${a.mod(b)}|${a.floorDiv(b)}|${(-7.5).mod(2.0)}",
+            probe(
+                """
+                fun probe(): String {
+                    val a = -7
+                    val b = 3
+                    return "${'$'}{a.rem(b)}|${'$'}{a.mod(b)}|${'$'}{a.floorDiv(b)}|${'$'}{(-7.5).mod(2.0)}"
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `conversions`() {
         val n = -3.7
         val p = 3.7
@@ -106,4 +127,39 @@ class LuaNumericSemanticsTest {
         )
     }
 
+    @Test
+    fun `bit operators on Int`() {
+        val a = 0b1100
+        val b = 0b1010
+        val m = -1
+        assertEquals(
+            "${a and b}|${a or b}|${a xor b}|${a shl 3}|${a shr 2}|${m ushr 28}|${m shr 1}|${1 shl 31}|${m shl 33}|${a shr 33}",
+            probe(
+                """
+                fun probe(): String {
+                    val a = 0b1100
+                    val b = 0b1010
+                    val m = -1
+                    return "${'$'}{a and b}|${'$'}{a or b}|${'$'}{a xor b}|${'$'}{a shl 3}|${'$'}{a shr 2}|${'$'}{m ushr 28}|${'$'}{m shr 1}|${'$'}{1 shl 31}|${'$'}{m shl 33}|${'$'}{a shr 33}"
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `bit inversion`() {
+        val a = 0b1100
+        assertEquals(
+            "${a.inv()}|${(-1).inv()}",
+            probe(
+                """
+                fun probe(): String {
+                    val a = 0b1100
+                    return "${'$'}{a.inv()}|${'$'}{(-1).inv()}"
+                }
+                """,
+            ),
+        )
+    }
 }

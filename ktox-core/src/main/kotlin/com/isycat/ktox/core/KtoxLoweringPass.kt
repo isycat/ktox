@@ -1217,6 +1217,9 @@ class KtoxLoweringPass(
         lowerEnumMemberFunctions(file)
         // Before any rewrite moves a call: the receiver's own type is what says a `compareTo` compares numbers.
         lowerNumericCompareTo(file)
+        // And the NAMED forms of the numeric operators (`a.rem(b)`, `a.and(b)`, `a.inv()`, `a.mod(b)`), which only
+        // Kotlin spells as calls.
+        lowerNamedNumericOperators(file)
         // Alongside it, and for the same reason: what `Int.MAX_VALUE` and `Double.NaN` ARE is core's to say.
         stampNumericTypeConstants(file)
         // And which values print as FLOATING ones, which only the static type says.
@@ -2327,6 +2330,74 @@ class KtoxLoweringPass(
             (answered ?: "kotlin.Int").let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
             val node = qualified.node
             node.treeParent.replaceChild(node, rewritten.node)
+        }
+    }
+
+    /**
+     * Rewrites the NAMED form of a numeric operator to the operator ([KotlinMetadata.NUMERIC_OPERATOR_METHODS]):
+     * `a.rem(b)` to `(a % b)`, `a.and(b)` to `(a and b)`, `a.inv()` to `(a xor -1)`; and the two with no operator,
+     * `mod` and `floorDiv`, to core's own rules written once as Kotlin ([MOD_INT] and its kin), so every target
+     * renders what it already renders for a person's code. Only a call the frontend bound to Kotlin's own numeric
+     * member (never a program's `fun rem`) - the emitters refused every one of these loudly before.
+     */
+    private fun lowerNamedNumericOperators(file: KtFile) {
+        val rules = KtoxSharedRules(file, factory)
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val name = callee.getReferencedName()
+            if (name !in KotlinMetadata.NUMERIC_OPERATOR_METHODS && name != "floorDiv") continue
+            val member = KtoxAnalysis.resolvedCallableFqn(callee) ?: continue
+            val owner = member.substringBeforeLast('.')
+            // `rem`, `and`, `inv` ... are MEMBERS of the number types; `mod` and `floorDiv` are Kotlin's own EXTENSIONS
+            // of them (`kotlin.mod`), so the owner is the package there.
+            if (owner !in KotlinMetadata.NUMERIC_TYPE_FQNS && !(owner == "kotlin" && (name == "mod" || name == "floorDiv"))) continue
+            val receiverFqn = KtoxAnalysis.typeFqnOf(qualified.receiverExpression)?.removeSuffix("?") ?: continue
+            val answered = KtoxAnalysis.typeFqnOf(qualified)
+            val argument = call.valueArguments.singleOrNull()?.getArgumentExpression()
+            val text =
+                when (name) {
+                    "inv" -> if (call.valueArguments.isNotEmpty()) continue else "(__ktox_a xor ${if (receiverFqn == "kotlin.Long") "-1L" else "-1"})"
+                    "mod" ->
+                        when (receiverFqn) {
+                            "kotlin.Int", "kotlin.Short", "kotlin.Byte" -> "${rules.require(MOD_INT)}(__ktox_a, __ktox_b)"
+                            "kotlin.Long" -> "${rules.require(MOD_LONG)}(__ktox_a, __ktox_b)"
+                            "kotlin.Double", "kotlin.Float" -> "${rules.require(MOD_DOUBLE)}(__ktox_a, __ktox_b)"
+                            else -> continue
+                        }
+                    "floorDiv" ->
+                        when (receiverFqn) {
+                            "kotlin.Int", "kotlin.Short", "kotlin.Byte" -> "${rules.require(FLOOR_DIV_INT)}(__ktox_a, __ktox_b)"
+                            "kotlin.Long" -> "${rules.require(FLOOR_DIV_LONG)}(__ktox_a, __ktox_b)"
+                            else -> continue
+                        }
+                    else -> {
+                        val operator = KotlinMetadata.NUMERIC_OPERATOR_METHODS[name] ?: continue
+                        if (argument == null) continue
+                        "(__ktox_a $operator __ktox_b)"
+                    }
+                }
+            if (name != "inv" && argument == null) continue
+            val rewritten = factory.createExpression(text)
+            val aSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_a" }.single()
+            val receiverNode = qualified.receiverExpression.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            aSlot.node.treeParent.replaceChild(aSlot.node, receiverNode)
+            if (argument != null) {
+                val bSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_b" }.single()
+                val argumentNode = argument.node
+                argumentNode.treeParent.removeChild(argumentNode)
+                bSlot.node.treeParent.replaceChild(bSlot.node, argumentNode)
+            }
+            // The replacement answers what the call did: the Int wrap and the Float rounding passes read the type
+            // off it, and a Float's `mod` (a Double rule's answer) rounds where the call's own value would have.
+            answered?.let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            (rewritten as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression?.let { inner ->
+                answered?.let { inner.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            }
+            if (answered?.removeSuffix("?") == "kotlin.Float") rewritten.putUserData(FLOAT_PRECISION, "Float")
+            qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
         }
     }
 

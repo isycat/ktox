@@ -83,3 +83,63 @@ internal val COMPARE_NUMBERS =
         }
         """.trimIndent(),
     )
+
+/**
+ * Kotlin's `mod`, the remainder that takes the DIVISOR's sign (`(-7).mod(3)` is 2), against `%`, whose result takes
+ * the dividend's (-1). One per type the receiver can be, since each is a different function in Kotlin.
+ */
+internal val MOD_INT =
+    SharedRule(
+        "__ktox_modInt",
+        """
+        fun __ktox_modInt(a: Int, b: Int): Int {
+            val r = a % b
+            return if (r != 0 && (r < 0) != (b < 0)) r + b else r
+        }
+        """.trimIndent(),
+    )
+
+internal val MOD_LONG =
+    SharedRule(
+        "__ktox_modLong",
+        """
+        fun __ktox_modLong(a: Long, b: Long): Long {
+            val r = a % b
+            return if (r != 0L && (r < 0L) != (b < 0L)) r + b else r
+        }
+        """.trimIndent(),
+    )
+
+internal val MOD_DOUBLE =
+    SharedRule(
+        "__ktox_modDouble",
+        """
+        fun __ktox_modDouble(a: Double, b: Double): Double {
+            val r = a % b
+            return if (r != 0.0 && (r < 0.0) != (b < 0.0)) r + b else r
+        }
+        """.trimIndent(),
+    )
+
+/** Kotlin's `floorDiv`, the quotient rounded toward NEGATIVE infinity (`(-7).floorDiv(3)` is -3, where `/` gives -2). */
+internal val FLOOR_DIV_INT =
+    SharedRule(
+        "__ktox_floorDivInt",
+        """
+        fun __ktox_floorDivInt(a: Int, b: Int): Int {
+            val q = a / b
+            return if (a % b != 0 && (a < 0) != (b < 0)) q - 1 else q
+        }
+        """.trimIndent(),
+    )
+
+internal val FLOOR_DIV_LONG =
+    SharedRule(
+        "__ktox_floorDivLong",
+        """
+        fun __ktox_floorDivLong(a: Long, b: Long): Long {
+            val q = a / b
+            return if (a % b != 0L && (a < 0L) != (b < 0L)) q - 1L else q
+        }
+        """.trimIndent(),
+    )

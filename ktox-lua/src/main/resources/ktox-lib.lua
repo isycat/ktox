@@ -4058,6 +4058,48 @@ function ktox_charDiff(a, b)
     return string.byte(a) - string.byte(b)
 end
 
+-- Kotlin's Int bit operations go through LuaJIT's `bit` library (Dota's VM has it). A host without it - plain Lua
+-- 5.1, the LuaJ the tests run under - gets the same 32-bit semantics in arithmetic: signed results, a shift count
+-- taken modulo 32, as LuaJIT's bit answers.
+if bit == nil then
+    local function tobit(x)
+        x = x % 4294967296
+        if x >= 2147483648 then return x - 4294967296 end
+        return x
+    end
+    local function unsigned(x) return x % 4294967296 end
+    local function fold(a, b, keep)
+        local ua, ub, r, p = unsigned(a), unsigned(b), 0, 1
+        for _ = 0, 31 do
+            local ba, bb = ua % 2, ub % 2
+            if keep(ba, bb) then r = r + p end
+            ua = (ua - ba) / 2
+            ub = (ub - bb) / 2
+            p = p * 2
+        end
+        return tobit(r)
+    end
+    bit = {
+        tobit = tobit,
+        band = function(a, b) return fold(a, b, function(x, y) return x == 1 and y == 1 end) end,
+        bor = function(a, b) return fold(a, b, function(x, y) return x == 1 or y == 1 end) end,
+        bxor = function(a, b) return fold(a, b, function(x, y) return x ~= y end) end,
+        bnot = function(a) return tobit(4294967295 - unsigned(a)) end,
+        lshift = function(a, n)
+            n = n % 32
+            return tobit((unsigned(a) % 2 ^ (32 - n)) * 2 ^ n)
+        end,
+        rshift = function(a, n)
+            n = n % 32
+            return tobit(math.floor(unsigned(a) / 2 ^ n))
+        end,
+        arshift = function(a, n)
+            n = n % 32
+            return tobit(math.floor(tobit(a) / 2 ^ n))
+        end,
+    }
+end
+
 -- Kotlin's `'a'..'e'`: the characters from a to b inclusive, as a dense table (a CharRange).
 function ktox_charRange(a, b)
     local t, n = {}, 0

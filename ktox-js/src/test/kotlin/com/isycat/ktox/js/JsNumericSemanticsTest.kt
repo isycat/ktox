@@ -14,8 +14,9 @@ import kotlin.test.assertEquals
  * `3000000000L.toInt()` answered 3000000000 (Kotlin keeps the low 32 bits: -1294967296), `1e10.toInt()` answered
  * 10000000000 (Kotlin truncates and SATURATES: 2147483647), and `round(2.5)` answered 3.0 through Math.round where
  * Kotlin rounds half to even (2.0) - all silent. Core says what each conversion was FROM (NUMERIC_CONVERSION_FROM)
- * and JS wraps an integral source, saturates a floating one; `round` is ktox_round. Every expected value is what the
- * same Kotlin answers in this JVM.
+ * and JS wraps an integral source, saturates a floating one; `round` is ktox_round. The named operator forms
+ * (`rem`, `mod`, `floorDiv`, `inv` ...) had no lowering at all. Every expected value is what the same Kotlin answers
+ * in this JVM.
  */
 class JsNumericSemanticsTest {
     private val tempDir: File = Files.createTempDirectory("ktox-js-numeric-semantics").toFile()
@@ -64,6 +65,24 @@ class JsNumericSemanticsTest {
     }
 
     @Test
+    fun `named remainder functions`() {
+        val a = -7
+        val b = 3
+        assertEquals(
+            "${a.rem(b)}|${a.mod(b)}|${a.floorDiv(b)}|${(-7.5).mod(2.0)}",
+            probe(
+                """
+                fun probe(): String {
+                    val a = -7
+                    val b = 3
+                    return "${'$'}{a.rem(b)}|${'$'}{a.mod(b)}|${'$'}{a.floorDiv(b)}|${'$'}{(-7.5).mod(2.0)}"
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `conversions`() {
         val n = -3.7
         val p = 3.7
@@ -105,4 +124,39 @@ class JsNumericSemanticsTest {
         )
     }
 
+    @Test
+    fun `bit operators on Int`() {
+        val a = 0b1100
+        val b = 0b1010
+        val m = -1
+        assertEquals(
+            "${a and b}|${a or b}|${a xor b}|${a shl 3}|${a shr 2}|${m ushr 28}|${m shr 1}|${1 shl 31}|${m shl 33}|${a shr 33}",
+            probe(
+                """
+                fun probe(): String {
+                    val a = 0b1100
+                    val b = 0b1010
+                    val m = -1
+                    return "${'$'}{a and b}|${'$'}{a or b}|${'$'}{a xor b}|${'$'}{a shl 3}|${'$'}{a shr 2}|${'$'}{m ushr 28}|${'$'}{m shr 1}|${'$'}{1 shl 31}|${'$'}{m shl 33}|${'$'}{a shr 33}"
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `bit inversion`() {
+        val a = 0b1100
+        assertEquals(
+            "${a.inv()}|${(-1).inv()}",
+            probe(
+                """
+                fun probe(): String {
+                    val a = 0b1100
+                    return "${'$'}{a.inv()}|${'$'}{(-1).inv()}"
+                }
+                """,
+            ),
+        )
+    }
 }

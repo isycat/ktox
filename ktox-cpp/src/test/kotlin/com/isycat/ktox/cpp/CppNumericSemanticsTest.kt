@@ -10,8 +10,8 @@ import kotlin.test.Test
  * A static_cast of a double past the Int range is undefined behaviour (Kotlin saturates), `round` is half away from
  * zero in C (Kotlin: half to even), `1 << 31` on an int and any shift by 32 or more are undefined (Kotlin masks the
  * count and wraps), `-1 ushr 28` through a 64-bit unsigned answered a number no Int holds (Kotlin: 15), and `%` on a
- * double does not compile (std::fmod). `roundToInt` and `toChar` had no rendering. Every expected value is what the
- * same Kotlin answers in this JVM.
+ * double does not compile (std::fmod). The named operator forms and `roundToInt`/`toChar` had no rendering. Every
+ * expected value is what the same Kotlin answers in this JVM.
  */
 class CppNumericSemanticsTest {
     @Test
@@ -29,10 +29,10 @@ class CppNumericSemanticsTest {
                 val c = 7
                 val d = -3
                 val x = -7.5
-                return "${'$'}{a % b}|${'$'}{c % d}|${'$'}{a / b}|${'$'}{c / d}|${'$'}{x % 2}"
+                return "${'$'}{a % b}|${'$'}{c % d}|${'$'}{a / b}|${'$'}{c / d}|${'$'}{x % 2}|${'$'}{a.rem(b)}|${'$'}{a.mod(b)}|${'$'}{a.floorDiv(b)}"
             }
             """,
-            "${a % b}|${c % d}|${a / b}|${c / d}|${x % 2}",
+            "${a % b}|${c % d}|${a / b}|${c / d}|${x % 2}|${a.rem(b)}|${a.mod(b)}|${a.floorDiv(b)}",
         )
     }
 
@@ -73,10 +73,10 @@ class CppNumericSemanticsTest {
                 val a = 0b1100
                 val b = 0b1010
                 val m = -1
-                return "${'$'}{a and b}|${'$'}{a or b}|${'$'}{a xor b}|${'$'}{a shl 3}|${'$'}{a shr 2}|${'$'}{m ushr 28}|${'$'}{m shr 1}|${'$'}{1 shl 31}"
+                return "${'$'}{a and b}|${'$'}{a or b}|${'$'}{a xor b}|${'$'}{a shl 3}|${'$'}{a shr 2}|${'$'}{m ushr 28}|${'$'}{a.inv()}|${'$'}{m shr 1}|${'$'}{1 shl 31}"
             }
             """,
-            "${a and b}|${a or b}|${a xor b}|${a shl 3}|${a shr 2}|${m ushr 28}|${m shr 1}|${1 shl 31}",
+            "${a and b}|${a or b}|${a xor b}|${a shl 3}|${a shr 2}|${m ushr 28}|${a.inv()}|${m shr 1}|${1 shl 31}",
         )
     }
 }
