@@ -1537,7 +1537,7 @@ class PocketIssueMatrixTest {
                 """,
             )
         // A stdlib-mapped member FUNCTION takes the mapping, exactly as `{ it.isEmpty() }` does.
-        assertContains(js, "return __ktox_r.length === 0;", message = "#253: the stdlib mapping: $js")
+        assertContains(js, "return (__ktox_r.length === 0);", message = "#253: the stdlib mapping: $js")
         assertContains(js, "return __ktox_r.toUpperCase();", message = "#253: and for every mapping: $js")
         // A stdlib PROPERTY is the property its read lowers to.
         assertContains(js, "return __ktox_r.length;", message = "#253: the stdlib property lowering: $js")

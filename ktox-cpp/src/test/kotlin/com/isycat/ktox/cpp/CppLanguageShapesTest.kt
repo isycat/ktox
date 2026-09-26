@@ -247,6 +247,17 @@ class CppLanguageShapesTest {
     }
 
     @Test
+    fun `isEmpty and isNotEmpty read as a value in a concatenation`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String =
+                "" + listOf(1).isEmpty() + "|" + listOf<Int>().isNotEmpty() + "|" + "".isEmpty() + "|" + mapOf("a" to 1).isEmpty() + "|" + setOf(1).isNotEmpty()
+            """,
+            emptinessProbe(),
+        )
+    }
+
+    @Test
     fun `a try is an expression and finally runs`() {
         CppExecutionHarness.assertProbe(
             """

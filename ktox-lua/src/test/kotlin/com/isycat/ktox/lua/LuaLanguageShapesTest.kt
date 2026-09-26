@@ -283,6 +283,19 @@ class LuaLanguageShapesTest {
     }
 
     @Test
+    fun `isEmpty and isNotEmpty read as a value in a concatenation`() {
+        assertEquals(
+            emptinessProbe(),
+            probe(
+                """
+                fun probe(): String =
+                    "" + listOf(1).isEmpty() + "|" + listOf<Int>().isNotEmpty() + "|" + "".isEmpty() + "|" + mapOf("a" to 1).isEmpty() + "|" + setOf(1).isNotEmpty()
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `a try is an expression and finally runs`() {
         assertEquals(
             tryExpressionProbe(),

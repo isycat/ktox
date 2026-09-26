@@ -3098,12 +3098,14 @@ class JsExpressionTranspiler(
 
             // Emptiness on a Map/Set must read `.size` — `.length` is undefined there, so the
             // comparison would be ALWAYS-false (a silent wrong, not even a TypeError).
+            // Parenthesized: `"" + xs.isEmpty()` rendered `"" + xs.length === 0`, a comparison of the whole
+            // concatenation - always false, silently.
             "isEmpty" -> {
-                if (receiverIsMapOrSet(receiverExpr)) "$receiver.size === 0" else "$receiver.length === 0"
+                if (receiverIsMapOrSet(receiverExpr)) "($receiver.size === 0)" else "($receiver.length === 0)"
             }
 
             "isNotEmpty" -> {
-                if (receiverIsMapOrSet(receiverExpr)) "$receiver.size > 0" else "$receiver.length > 0"
+                if (receiverIsMapOrSet(receiverExpr)) "($receiver.size > 0)" else "($receiver.length > 0)"
             }
 
             // Kotlin's non-null `first`/`last` THROW NoSuchElementException on an empty receiver and
