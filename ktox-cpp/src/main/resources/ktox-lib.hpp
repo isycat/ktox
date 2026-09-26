@@ -520,6 +520,15 @@ inline std::string toString(uint8_t value) {
     return std::to_string(static_cast<uint32_t>(value));
 }
 
+// Kotlin's Nothing?: the type of a `null` alone, a subtype of every nullable type. An optional<Null> is always
+// disengaged, so Null itself is never made; its conversion to any T is what lets an optional<Null> initialize an
+// optional<T> (`val s: String? = n`), and is never run.
+struct Null {
+    template<typename T>
+    operator T() const { return T(); }
+};
+inline std::string toString(const Null&) { return "null"; }
+
 // Kotlin stringification where the generic ostream form answers wrong: a Boolean is the word
 // ("true"/"false", not 1/0), and a nullable prints its value or "null" — std::optional has no
 // operator<< at all, so without these a stringified nullable was a COMPILE error.
@@ -1112,11 +1121,24 @@ LinkedMap(std::initializer_list<std::pair<K, V>>) -> LinkedMap<K, V>;
 // Kotlin's `m[k]` and `m.get(k)`: the value under the key, or null when the map does not hold it. operator[] PUTS a
 // default under a missing key and answers that (std::unordered_map's does the same), which is a read that changes
 // the map and answers 0 where Kotlin answers null. The WRITE faces (`m[k] = v`, `m[k] += 1`) keep operator[].
+template<typename T>
+struct isOptional : std::false_type {};
+template<typename T>
+struct isOptional<std::optional<T>> : std::true_type {};
+
+// Kotlin's Map<K, V>.get: the value, or null for an absent key. For a NULLABLE value type the answer is V? itself -
+// one null for an absent key and for a stored null, as Kotlin has one - where a nested optional told the two apart
+// and `m["a"] == null` was false for the null the map held.
 template<typename K, typename V, typename Key>
-std::optional<V> get(const LinkedMap<K, V>& map, const Key& key) {
+auto get(const LinkedMap<K, V>& map, const Key& key) {
     auto it = map.find(key);
-    if (it == map.end()) return std::nullopt;
-    return it->second;
+    if constexpr (isOptional<V>::value) {
+        if (it == map.end()) return V(std::nullopt);
+        return it->second;
+    } else {
+        if (it == map.end()) return std::optional<V>(std::nullopt);
+        return std::optional<V>(it->second);
+    }
 }
 
 // Kotlin's MutableMap.remove(key): takes the entry out and answers the value it held, or null when the map held no

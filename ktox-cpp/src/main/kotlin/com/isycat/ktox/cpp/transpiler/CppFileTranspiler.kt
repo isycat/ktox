@@ -345,6 +345,10 @@ class CppFileTranspiler(
         wrapPointer: Boolean,
     ): String {
         val t = kotlinType.trim()
+        // `Nothing?`, the type of a `null` alone (`val n: Nothing? = null`, `listOf(null)`, `mapOf(1 to null)`): an
+        // optional of the runtime's Null, which converts to any optional. `Nothing` itself stays void, a function
+        // that never returns; std::optional<void> is no type at all.
+        if (t == "Nothing?") return "std::optional<ktox::Null>"
         // Nullable: T? → std::optional<T> (the wrapped pointee for a POINTER T).
         if (t.endsWith("?")) {
             return "std::optional<${mapType(t.dropLast(1), wrapPointer)}>"
