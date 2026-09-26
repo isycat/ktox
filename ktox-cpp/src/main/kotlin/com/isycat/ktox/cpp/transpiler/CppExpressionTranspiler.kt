@@ -2484,9 +2484,10 @@ class CppExpressionTranspiler(
                 "$receiver"
             }
 
-            // Kotlin exception.message → C++ std::exception::what()
+            // Kotlin's exception.message is a String?: ktox::Throwable::message() answers the optional (what() is a
+            // const char*, which `e.message ?: "-"` could not take).
             "message" -> {
-                "$receiver$sep" + "what()"
+                "$receiver$sep" + "message()"
             }
 
             else -> {

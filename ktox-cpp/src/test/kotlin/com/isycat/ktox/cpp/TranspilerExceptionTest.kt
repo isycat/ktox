@@ -14,7 +14,7 @@ import kotlin.test.assertFalse
  *   - `try { } catch (e: ExType) { }` → C++ native try/catch with mapped exception types
  *   - `try { } catch { } finally { }` → RAII ScopeGuard wrapping the try/catch
  *   - `try { } finally { }` (no catch) → RAII ScopeGuard with direct body
- *   - `e.message` → `e.what()`
+ *   - `e.message` → `e.message()`
  */
 class TranspilerExceptionTest {
     private lateinit var transpiler: KotlinToCppTranspiler
@@ -217,11 +217,11 @@ class TranspilerExceptionTest {
     }
 
     // -------------------------------------------------------------------------
-    // 3. e.message → e.what()
+    // 3. e.message → e.message()
     // -------------------------------------------------------------------------
 
     @Test
-    fun `exception message property maps to what() call`() {
+    fun `exception message property maps to message(), the String? it is`() {
         val cpp = transpileSource(
             """
             fun test() {
@@ -241,7 +241,7 @@ class TranspilerExceptionTest {
                     throw ktox::RuntimeException("test error");
                 }
                 catch (ktox::Exception& e) {
-                    const auto msg = e.what();
+                    const auto msg = e.message();
                 }
             }
             """.trimIndent(),
@@ -487,6 +487,6 @@ class TranspilerExceptionTest {
         assertContains(cpp, "class DomainException : public ktox::RuntimeException {")
         assertContains(cpp, "throw DomainException(\"domain error\");")
         assertContains(cpp, "catch (DomainException& e)")
-        assertContains(cpp, "e.what()")
+        assertContains(cpp, "e.message()")
     }
 }

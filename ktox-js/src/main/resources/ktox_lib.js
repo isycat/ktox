@@ -54,9 +54,16 @@ function ktox_rangeDownTo(from, to) {
 var _KTOX_RUNTIME_SUPERTYPES = { RuntimeException: true, Exception: true, Throwable: true };
 
 function ktox_exception(typeName, message, supertypes) {
-    var e = new Error(message === null || message === undefined ? typeName : String(message));
+    var given = !(message === null || message === undefined);
+    var e = new Error(given ? String(message) : typeName);
     e.__ktox_exception = typeName;
     e.__supertypes = supertypes || {};
+    if (!given) {
+        // Kotlin's `message` is null when none was given; the Error was built with the type name so its stack and
+        // its own display still say what it is.
+        Object.defineProperty(e, "message", { value: null, writable: true, configurable: true, enumerable: false });
+        e.toString = function () { return typeName; };
+    }
     return e;
 }
 

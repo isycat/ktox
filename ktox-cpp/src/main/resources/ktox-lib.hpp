@@ -87,11 +87,16 @@ struct NonLocalExit {
 // the message std::exception has no constructor for.
 class Throwable : public std::exception {
 public:
-    explicit Throwable(std::string message = "") : message_(std::move(message)) {}
+    Throwable() : message_(), hasMessage_(false) {}
+    explicit Throwable(std::string message) : message_(std::move(message)), hasMessage_(true) {}
     const char* what() const noexcept override { return message_.c_str(); }
+    // Kotlin's `message`: a String?, null when the exception was given none - what() is a const char* and read as
+    // Kotlin's property it neither took `?:` nor `?.`.
+    std::optional<std::string> message() const { return hasMessage_ ? std::optional<std::string>(message_) : std::nullopt; }
 
 private:
     std::string message_;
+    bool hasMessage_;
 };
 
 class Exception : public Throwable { public: using Throwable::Throwable; };
