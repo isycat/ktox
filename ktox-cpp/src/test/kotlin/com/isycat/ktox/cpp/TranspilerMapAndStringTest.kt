@@ -25,7 +25,7 @@ import kotlin.test.assertFalse
  *   `map.filterKeys { }`        → `ktox::filterKeys(map, lambda)`
  *   `map.filterValues { }`      → `ktox::filterValues(map, lambda)`
  *   `map.put(k, v)`             → `(map[k] = v)`
- *   `for ((k, v) in map)`       → `for (auto& [k, v] : map)`
+ *   `for ((k, v) in map)`       → `for (auto&& [k, v] : map)`
  *
  * Additional string methods:
  *   `.isBlank()`                → `ktox::is_blank(s)`

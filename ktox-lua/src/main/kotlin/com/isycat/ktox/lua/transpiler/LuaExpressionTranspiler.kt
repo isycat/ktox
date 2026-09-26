@@ -4914,19 +4914,25 @@ class LuaExpressionTranspiler(
     }
 
     /**
-     * [step], the value a `++`/`--` (or an Int's unary minus) computes, brought back into its type where core says
-     * so: wrapped at 32 bits for an Int ([KtoxLoweringPass.INT_ARITHMETIC]), rounded for a Float
-     * ([KtoxLoweringPass.FLOAT_PRECISION]).
+     * The value a `++`/`--` on [operand] stores, as its type has it where core says so: wrapped at 32 bits for an Int
+     * ([KtoxLoweringPass.INT_ARITHMETIC]), rounded for a Float ([KtoxLoweringPass.FLOAT_PRECISION]), the next or
+     * previous character for a Char ([KtoxLoweringPass.CHAR_ARITHMETIC] - a one-character string, which lua's own
+     * `+` refuses).
      */
-    private fun steppedValue(
+    private fun steppedStore(
         e: org.jetbrains.kotlin.psi.KtUnaryExpression,
-        step: String,
-    ): String =
-        when {
+        operand: String,
+        increment: Boolean,
+    ): String {
+        val step = if (increment) "$operand + 1" else "$operand - 1"
+        return when {
             e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) != null -> "ktox_wrap32($step)"
             e.getUserData(KtoxLoweringPass.FLOAT_PRECISION) != null -> "ktox_fround($step)"
+            e.getUserData(KtoxLoweringPass.CHAR_ARITHMETIC) != null ->
+                if (increment) "ktox_charPlus($operand, 1)" else "ktox_charMinus($operand, 1)"
             else -> step
         }
+    }
 
     /**
      * The `++`/`--` [e] as lua's statement for it: the operand's rendering and `operand = <stepped>`, through an
@@ -4943,7 +4949,7 @@ class LuaExpressionTranspiler(
         val overload = methodName?.let { resolveUnaryOverload(it, operand, e.baseExpression) }
         if (overload != null) return operand to "$operand = $overload"
         incrementDecrementViaSetter(e.baseExpression, increment, context)?.let { return operand to it }
-        return operand to "$operand = ${steppedValue(e, if (increment) "$operand + 1" else "$operand - 1")}"
+        return operand to "$operand = ${steppedStore(e, operand, increment)}"
     }
 
     /**
@@ -4983,8 +4989,8 @@ class LuaExpressionTranspiler(
 
         return when (e.operationToken) {
             KtTokens.MINUS -> {
-                // `-Int.MIN_VALUE` is Int.MIN_VALUE: the one negation that wraps.
-                steppedValue(e, "-$operand")
+                // `-Int.MIN_VALUE` is Int.MIN_VALUE: the one negation that wraps (core's INT_ARITHMETIC).
+                if (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) != null) "ktox_wrap32(-$operand)" else "-$operand"
             }
 
             KtTokens.PLUS -> {

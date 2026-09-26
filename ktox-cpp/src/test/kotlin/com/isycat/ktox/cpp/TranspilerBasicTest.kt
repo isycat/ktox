@@ -225,7 +225,7 @@ class TranspilerBasicTest {
             cpp,
             """
             auto printItems(ktox::List<std::string> items) {
-                for (auto& item : items) {
+                for (auto&& item : items) {
                     println(item);
                 }
             }

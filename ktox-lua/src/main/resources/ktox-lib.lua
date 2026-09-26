@@ -4058,6 +4058,13 @@ function ktox_charDiff(a, b)
     return string.byte(a) - string.byte(b)
 end
 
+-- Kotlin's `'a'..'e'`: the characters from a to b inclusive, as a dense table (a CharRange).
+function ktox_charRange(a, b)
+    local t, n = {}, 0
+    for i = string.byte(a), string.byte(b) do n = n + 1; t[n] = string.char(i) end
+    return t
+end
+
 function ktox_orEmptyString(s)
     if s == nil then return "" end
     return s

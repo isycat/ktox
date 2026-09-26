@@ -16,6 +16,14 @@ function ktox_rangeTo(from, to) {
     return r;
 }
 
+// Kotlin's `'a'..'e'`: the characters from a to b inclusive (a CharRange), which the numeric range cannot build
+// from two one-character strings.
+function ktox_charRange(from, to) {
+    var r = [];
+    for (var i = from.charCodeAt(0); i <= to.charCodeAt(0); i++) r.push(String.fromCharCode(i));
+    return r;
+}
+
 function ktox_rangeUntil(from, to) {
     var r = [];
     for (var i = from; i < to; i++) r.push(i);
@@ -640,6 +648,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_grouping_eachCountTo = ktox_grouping_eachCountTo;
     globalThis.ktox_grouping_eachCount = ktox_grouping_eachCount;
     globalThis.ktox_rangeTo = ktox_rangeTo;
+    globalThis.ktox_charRange = ktox_charRange;
     globalThis.ktox_rangeUntil = ktox_rangeUntil;
     globalThis.ktox_rangeDownTo = ktox_rangeDownTo;
     globalThis.ktox_removeFirst = ktox_removeFirst;

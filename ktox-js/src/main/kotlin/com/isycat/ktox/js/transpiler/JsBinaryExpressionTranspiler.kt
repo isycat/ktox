@@ -193,6 +193,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             return when (kind) {
                 "charDiff" -> "($left.charCodeAt(0) - $right.charCodeAt(0))"
                 "charPlus" -> "String.fromCharCode($left.charCodeAt(0) + $right)"
+                "charRange" -> "ktox_charRange($left, $right)"
                 else -> "String.fromCharCode($left.charCodeAt(0) - $right)"
             }
         }

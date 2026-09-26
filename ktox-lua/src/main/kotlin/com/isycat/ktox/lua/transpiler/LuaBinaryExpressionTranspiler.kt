@@ -545,6 +545,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: KotlinInfix.RANGE_TO
                     resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                         ?.let { return it }
+                    // A CharRange (core's CHAR_ARITHMETIC "charRange"): two one-character strings the numeric
+                    // helper cannot count between.
+                    charArithmetic(e, context)?.let { return it }
                     // Expression-position ranges are Iterables: `(0..5).map {…}` must see ALL six
                     // elements. For-loop headers and `x in a..b` never reach here (dedicated
                     // lowerings), so a pair-literal `{lo, hi}` shape is always wrong in this arm.

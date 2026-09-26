@@ -72,6 +72,8 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             return when (kind) {
                 "charDiff" -> "(static_cast<int>($left) - static_cast<int>($right))"
                 "charPlus" -> "static_cast<char>($left + $right)"
+                // A char is a number here, so the numeric range is the CharRange.
+                "charRange" -> "ktox::range($left, $right)"
                 else -> "static_cast<char>($left - $right)"
             }
         }

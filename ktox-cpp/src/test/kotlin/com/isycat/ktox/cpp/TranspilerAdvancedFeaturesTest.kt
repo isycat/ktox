@@ -453,7 +453,7 @@ class TranspilerAdvancedFeaturesTest {
             cpp,
             """
             auto findFirst(ktox::List<int32_t> items, int32_t target) {
-                for (auto& item : items) {
+                for (auto&& item : items) {
                     if (item == target) {
                         break;
                     }
@@ -482,7 +482,7 @@ class TranspilerAdvancedFeaturesTest {
             """
             ktox::List<int32_t> skipNeg(ktox::List<int32_t> items) {
                 const auto result = ktox::List<int32_t>{};
-                for (auto& item : items) {
+                for (auto&& item : items) {
                     if (item < 0) {
                         continue;
                     }

@@ -3362,17 +3362,33 @@ fun KtFile.filePrivateScopeToken(): String {
  */
 fun KtBinaryExpression.resolveCharArithmetic(): String? {
     val operation = operationToken
-    if (operation != KtTokens.PLUS && operation != KtTokens.MINUS) return null
+    if (operation != KtTokens.PLUS && operation != KtTokens.MINUS && operation != KtTokens.RANGE) return null
     val leftType = left?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?') ?: return null
     if (leftType != "kotlin.Char") return null
     val rightType = right?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?') ?: return null
-    // Kotlin's Char arithmetic is `Char + Int`, `Char - Int` and `Char - Char`. `Char + String` is String plus.
+    // Kotlin's Char arithmetic is `Char + Int`, `Char - Int` and `Char - Char`; `Char..Char` is a CharRange, which
+    // a numeric range helper cannot build from two strings. `Char + String` is String plus.
     return when {
+        rightType == "kotlin.Char" && operation == KtTokens.RANGE -> "charRange"
+        operation == KtTokens.RANGE -> null
         rightType == "kotlin.Char" && operation == KtTokens.MINUS -> "charDiff"
         rightType == "kotlin.Int" && operation == KtTokens.PLUS -> "charPlus"
         rightType == "kotlin.Int" -> "charMinus"
         else -> null
     }
+}
+
+/**
+ * A Char's `++`/`--`, as [KtoxLoweringPass.CHAR_ARITHMETIC] names it ("inc"/"dec"), or null when this is not one.
+ * `c++` on a Char is `c + 1` stored back — the same byte arithmetic, which neither one-character-string target can
+ * run as its own `++`.
+ */
+fun org.jetbrains.kotlin.psi.KtUnaryExpression.resolveCharStep(): String? {
+    val operation = operationToken
+    if (operation != KtTokens.PLUSPLUS && operation != KtTokens.MINUSMINUS) return null
+    val type = baseExpression?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?') ?: return null
+    if (type != "kotlin.Char") return null
+    return if (operation == KtTokens.PLUSPLUS) "inc" else "dec"
 }
 
 /**

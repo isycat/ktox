@@ -30,7 +30,7 @@ import kotlin.test.assertFalse
  *   `maxByOrNull { }`      → `ktox::maxByOrNull(c, lambda)`
  *   `flatten()`            → `ktox::flatten(c)`
  *   `.plus(other)`         → `ktox::concat(c, other)`
- *   `for ((k, v) in map)`  → `for (auto& [k, v] : map)`
+ *   `for ((k, v) in map)`  → `for (auto&& [k, v] : map)`
  */
 class TranspilerAdvancedCollectionsTest {
     private lateinit var transpiler: KotlinToCppTranspiler
@@ -554,7 +554,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-                for (auto& [k, v] : m) {
+                for (auto&& [k, v] : m) {
             """.trimIndent(),
         )
         assertFalse(cpp.contains("auto& (k, v)"), "destructuring for-loop must use [k, v] not (k, v)")

@@ -225,12 +225,14 @@ class KtoxLoweringPass(
          */
         /**
          * CHAR ARITHMETIC, classified from the operand types: "charPlus" (`Char + Int` → Char),
-         * "charMinus" (`Char - Int` → Char) or "charDiff" (`Char - Char` → Int).
+         * "charMinus" (`Char - Int` → Char), "charDiff" (`Char - Char` → Int) or "charRange" (`Char..Char`, a
+         * CharRange) on a binary; "inc" or "dec" on a Char's `++`/`--`.
          *
          * A Char is a one-character string in both targets, so the operator itself cannot run on it:
          * lua raised "attempt to perform arithmetic on string", and JS answered NaN for a difference
-         * and "a1" for a sum — the second silently. Which of the three it is depends on both operand
-         * types, which is a resolution question; how each target spells the answer is not.
+         * and "a1" for a sum — the second silently, and `c++` turned the Char into NaN the same way. Which of
+         * the kinds it is depends on the operand types, which is a resolution question; how each target spells
+         * the answer is not.
          */
         val CHAR_ARITHMETIC: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.charArithmetic")
@@ -2728,6 +2730,9 @@ class KtoxLoweringPass(
                 }
                 if (binary.resolveComparesNullableOperands()) binary.putUserData(NULLABLE_EQUALITY, true)
                 binary.resolveCharArithmetic()?.let { binary.putUserData(CHAR_ARITHMETIC, it) }
+            }
+            file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>().forEach { unary ->
+                unary.resolveCharStep()?.let { unary.putUserData(CHAR_ARITHMETIC, it) }
             }
         }
         KtoxTiming.count("lower.stampResolvedReferences") {
@@ -5678,6 +5683,9 @@ class KtoxLoweringPass(
         // The range's CALL spelling first, so `for (i in 0.until(n))` decomposes like the infix form
         // it means — the walker has not reached the range's own subtree yet.
         val range = normalizeRangeSpelling(loop.loopRange, owner) ?: return
+        // A CharRange (`'a'..'e'`) is not a counted loop: its bounds are one-character strings in lua and JS, which
+        // a numeric `for` cannot count. It stays a loop over the range's elements ([CHAR_ARITHMETIC] "charRange").
+        if ((unwrapParentheses(range) as? KtBinaryExpression)?.left?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?') == "kotlin.Char") return
         val stepped = steppedRange(range, owner)
         if (stepped == null) {
             literalRangeBounds(range)?.let { loop.putUserData(NUMERIC_RANGE_LOOP, it) }
