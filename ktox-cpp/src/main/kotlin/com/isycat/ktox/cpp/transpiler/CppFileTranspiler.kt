@@ -415,8 +415,10 @@ class CppFileTranspiler(
             val rawType = param.typeReference?.text ?: "auto"
             val type =
                 if (param.isVarArg) {
+                    // A ktox::List, not a std::initializer_list: a braced list of elements initializes either, but
+                    // only a List can be built from a `*spread` at run time (ktox::spreadArgs).
                     val inner = mapType(rawType)
-                    "std::initializer_list<$inner>"
+                    "ktox::List<$inner>"
                 } else {
                     mapType(rawType)
                 }

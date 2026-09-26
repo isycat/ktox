@@ -14,7 +14,7 @@ import kotlin.test.assertFalse
  *  2. `for (i in a..b step n)` → C-style for loop with step
  *  3. Extension function receiver added as first parameter
  *  4. Default parameter values emitted
- *  5. `vararg` parameters → std::initializer_list
+ *  5. `vararg` parameters → ktox::List (a braced list initializes it; a `*spread` builds it)
  *  6. `inline fun` → `inline` keyword
  *  7. `operator fun` → free C++ operator overloads
  */
@@ -316,11 +316,11 @@ class TranspilerCoverageTest {
     }
 
     // -------------------------------------------------------------------------
-    // Item 4: vararg parameters → std::initializer_list
+    // Item 4: vararg parameters → ktox::List
     // -------------------------------------------------------------------------
 
     @Test
-    fun `vararg parameter emits as std initializer_list`() {
+    fun `vararg parameter emits as a ktox List`() {
         val cpp = transpileSource(
             """
             fun sum(vararg items: Int): Int {
@@ -331,7 +331,7 @@ class TranspilerCoverageTest {
         assertContains(
             cpp,
             """
-            int32_t sum(std::initializer_list<int32_t> items) {
+            int32_t sum(ktox::List<int32_t> items) {
                 return 0;
             }
             """.trimIndent(),

@@ -2013,6 +2013,14 @@ function ktox_concatLists(...)
     return r
 end
 
+-- spreadArgs: the argument list of a call with a `*spread` in it - each plain argument in its own one-element table
+-- and each spread as the table it is, concatenated and unpacked. A call cannot splice a table into its arguments,
+-- and an `unpack` anywhere but last is cut to one value.
+local ktox_args_unpack = table.unpack or unpack
+function ktox_spreadArgs(...)
+    return ktox_args_unpack(ktox_concatLists(...))
+end
+
 -- -------------------------------------------------------------------------
 -- In-place list mutators
 --

@@ -465,9 +465,24 @@ class LuaExpressionTranspiler(
                 result
             }
 
-        return (argsWithDefaultPlaceholders + trailingLambdas)
-            .joinToString(", ") { transpileExpression(it, context) }
+        val all = argsWithDefaultPlaceholders + trailingLambdas
+        // A `*spread` argument's ELEMENTS are the arguments: a lua call cannot splice a table into its argument list,
+        // and an `unpack` anywhere but last is cut to one value - so the whole list goes through ktox_spreadArgs,
+        // each plain argument in a one-element table and each spread as the table it is, concatenated and unpacked.
+        // Rendered as the table itself, `total(*arr)` passed ONE argument that happened to be a table (an arithmetic
+        // error on the callee's first add).
+        if (all.any { isSpreadArgument(it) }) {
+            return "ktox_spreadArgs(" +
+                all.joinToString(", ") { arg ->
+                    val rendered = transpileExpression(arg, context)
+                    if (isSpreadArgument(arg)) rendered else "{$rendered}"
+                } + ")"
+        }
+        return all.joinToString(", ") { transpileExpression(it, context) }
     }
+
+    private fun isSpreadArgument(argument: KtExpression?): Boolean =
+        (argument?.parent as? org.jetbrains.kotlin.psi.KtValueArgument)?.getSpreadElement() != null
 
     /**
      * Renders a stdlib member's arguments into a FIXED positional list, filling each slot from the

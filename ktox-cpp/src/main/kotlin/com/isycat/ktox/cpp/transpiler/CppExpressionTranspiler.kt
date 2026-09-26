@@ -2819,6 +2819,15 @@ class CppExpressionTranspiler(
         }
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && stdlibFactory) {
             val typeArgs = buildTypeArgString(e)
+            // `listOf(0, *arr, 10)`: a spread's elements cannot be braced; the runtime builds the list, typed by the
+            // call's type argument or by what analysis names for the literal.
+            val spreadable = e.valueArguments.filter { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }.mapNotNull { it.getArgumentExpression() }
+            if (spreadable.any { isSpreadArgument(it) }) {
+                val element =
+                    typeArgs.takeIf { it.isNotEmpty() }
+                        ?: literalCppType(e)?.takeIf { it.startsWith("ktox::List<") }?.removePrefix("ktox::List<")?.removeSuffix(">")
+                return spreadArgsCall(spreadable, element, context)
+            }
             if (typeArgs.isNotEmpty()) return "ktox::List<$typeArgs>{$args}"
             // The ELEMENTS: everything but a TRAILING lambda, which is a factory's builder block rather than an
             // element. A lambda written inside the parentheses is an element like any other value — filtering by
@@ -2945,24 +2954,25 @@ class CppExpressionTranspiler(
         // it is interior and must be filled.
         val trailingLambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
         val psiParams = KtSymbolResolver.resolvePsiParameters(e, fileTranspiler)
-        // A trailing VARARG parameter is a std::initializer_list: the arguments it takes — the reorderer lists them
-        // from its slot on — go in one braced list, and taking none is an empty one. Every slot before it is filled.
+        // A trailing VARARG parameter is a ktox::List: the arguments it takes — the reorderer lists them from its
+        // slot on — go in one braced list, and taking none is an empty one. Every slot before it is filled.
         val params = e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.valueParameters.orEmpty()
         val varargIndex = params.indexOfFirst { it.isVararg }
         if (varargIndex >= 0 && varargIndex == params.lastIndex && trailingLambda == null) {
-            if (e.valueArguments.any { it.getSpreadElement() != null }) {
-                throw KtoxUnsupportedException.forTarget(
-                    e,
-                    "A spread (`*array`) into a vararg has no C++ form: the parameter is a std::initializer_list, " +
-                        "which only a braced list of the elements builds",
-                )
-            }
             val head =
                 (0 until varargIndex).map { i ->
                     reordered.getOrNull(i)?.let { asExpression(it, context) } ?: materializeDefault(psiParams, i, context)
                 }
-            val elements = reordered.drop(varargIndex).filterNotNull().joinToString(", ") { asExpression(it, context) }
-            return (head + "{$elements}").joinToString(", ")
+            val varargArgs = reordered.drop(varargIndex).filterNotNull()
+            // A `*spread` cannot be braced: the runtime builds the parameter's List from the plain arguments and the
+            // spreads' elements, in order. This used to be refused outright.
+            val elements =
+                if (varargArgs.any { isSpreadArgument(it) }) {
+                    spreadArgsCall(varargArgs, null, context)
+                } else {
+                    "{${varargArgs.joinToString(", ") { asExpression(it, context) }}}"
+                }
+            return (head + elements).joinToString(", ")
         }
         // A call that passes NOTHING gets no placeholders from the reorderer, so a constructor whose every parameter
         // is defaulted - `C()` for `class C(val base: Int = 10)` - was `std::make_shared<C>()`, and the emitted ctor
@@ -3100,6 +3110,27 @@ class CppExpressionTranspiler(
      * surely as `List<Int>` does. Left to the guess, `longArrayOf(2L, 3L)` deduced a list of `int` from literals
      * that had lost their suffix, and `longArrayOf(3000000000L, 1L)` deduced nothing at all.
      */
+    private fun isSpreadArgument(argument: KtExpression): Boolean =
+        (argument.parent as? org.jetbrains.kotlin.psi.KtValueArgument)?.getSpreadElement() != null
+
+    /**
+     * `ktox::spreadArgs(a, ktox::Spread{arr}, b)`: a ktox::List of the plain arguments and the spreads' elements, in
+     * order, typed by [elementType] when the caller knows it and by the arguments otherwise.
+     */
+    private fun spreadArgsCall(
+        arguments: List<KtExpression>,
+        elementType: String?,
+        context: TranspilerContext,
+    ): String {
+        val typeArg = elementType?.let { "<$it>" } ?: ""
+        val parts =
+            arguments.joinToString(", ") { arg ->
+                val rendered = asExpression(arg, context)
+                if (isSpreadArgument(arg)) "ktox::Spread{$rendered}" else rendered
+            }
+        return "ktox::spreadArgs$typeArg($parts)"
+    }
+
     private fun literalCppType(e: KtCallExpression): String? =
         KtoxAnalysis.expressionTypeText(e)
             ?.takeIf { it.contains('<') || it in KotlinMetadata.PRIMITIVE_ARRAY_ELEMENT_TYPES }

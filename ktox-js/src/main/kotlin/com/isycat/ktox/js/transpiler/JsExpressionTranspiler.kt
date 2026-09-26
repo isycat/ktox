@@ -443,6 +443,13 @@ class JsExpressionTranspiler(
 
     override fun getSourceFile(): KtFile = fileTranspiler.file
 
+    /**
+     * `...` before a `*spread` argument: the array's ELEMENTS are the arguments, not the array. A spread rendered as
+     * the array itself passed one argument that happened to be a list (`total(*arr)` summed nothing), silently.
+     */
+    private fun spreadPrefix(argument: KtExpression): String =
+        if ((argument.parent as? org.jetbrains.kotlin.psi.KtValueArgument)?.getSpreadElement() != null) "..." else ""
+
     override fun orderedArguments(call: KtCallExpression): List<KtExpression?> =
         KtArgumentReorderer.reorderArgumentsWithPlaceholders(call, fileTranspiler)
 
@@ -2756,7 +2763,7 @@ class JsExpressionTranspiler(
                     when (argExpr) {
                         null -> "undefined"
                         is KtLambdaExpression -> withValueStamps(argExpr, transpileLambda(argExpr, context), context)
-                        else -> asExpression(argExpr, context)
+                        else -> spreadPrefix(argExpr) + asExpression(argExpr, context)
                     }
                 }
             // The trailing block renders as any lambda argument does ([transpileLambda]): a receiver
@@ -5830,7 +5837,7 @@ class JsExpressionTranspiler(
         val allArgExprs =
             buildList {
                 for (expr in reordered) {
-                    add(expr?.let { asExpression(it, context) } ?: "undefined")
+                    add(expr?.let { spreadPrefix(it) + asExpression(it, context) } ?: "undefined")
                 }
                 if (trailingLambda != null) {
                     add(withValueStamps(trailingLambda, transpileLambda(trailingLambda, context), context))

@@ -262,6 +262,29 @@ class JsLanguageShapesTest {
     }
 
     @Test
+    fun `a vararg takes none, some and a spread`() {
+        assertEquals(
+            varargProbe(),
+            probe(
+                """
+                fun total(vararg xs: Int): Int {
+                    var t = 0
+                    for (x in xs) t += x
+                    return t
+                }
+
+                fun probe(): String {
+                    val arr = intArrayOf(1, 2, 3)
+                    val boxed = arrayOf(1, 2, 3)
+                    return "" + total() + "|" + total(4) + "|" + total(*arr) + "|" + total(0, *arr, 10) + "|" +
+                        listOf(0, *boxed, 10).joinToString(",")
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `indices and lastIndex describe a list`() {
         assertEquals(
             indicesProbe(),
