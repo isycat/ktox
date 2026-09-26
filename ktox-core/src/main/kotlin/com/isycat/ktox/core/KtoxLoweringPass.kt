@@ -313,6 +313,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.smartCastType")
 
         /**
+         * Whether the smart cast on this reference DROPS ITS NULL ([SMART_CAST_TYPE] names what it narrows to):
+         * declared nullable, read where the non-null value is wanted — `if (x == null) "-" else x`, `return x`
+         * after a null check. A dynamic target reads the same value either way; C++ holds a nullable in an optional
+         * and takes the value out of it here, a pointer as it is.
+         */
+        val SMART_CAST_DROPS_NULL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.smartCastDropsNull")
+
+        /**
          * A NUMBER converted to another number — `1.9.toInt()`, `wide.toFloat()` — on the CALL, naming the type it
          * answers.
          *
@@ -2245,6 +2254,7 @@ class KtoxLoweringPass(
             if (!reference.isValid) continue
             val narrowed = KtoxAnalysis.smartCastFqnOf(reference) ?: continue
             reference.putUserData(SMART_CAST_TYPE, narrowed.removeSuffix("?").substringAfterLast('.'))
+            if (KtoxAnalysis.smartCastDropsNull(reference)) reference.putUserData(SMART_CAST_DROPS_NULL, true)
         }
     }
 

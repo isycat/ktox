@@ -1609,14 +1609,19 @@ class CppExpressionTranspiler(
      * members, and converts back wherever the base is what is wanted.
      *
      * Only a class emitted as a POINTER can be cast this way; a narrowing to anything else is left as it was.
+     *
+     * A smart cast that DROPS A NULL ([KtoxLoweringPass.SMART_CAST_DROPS_NULL]) takes the value out of the optional
+     * a nullable is held in: `if (x == null) "-" else x`, `return x` after a null check and `x.length` after one all
+     * read the optional itself and did not compile. ktox::unwrap answers a pointer or a plain value as it is.
      */
     private fun narrowedToSmartCast(
         e: KtNameReferenceExpression,
         rendered: String,
     ): String {
-        val narrowed = e.getUserData(KtoxLoweringPass.SMART_CAST_TYPE) ?: return rendered
-        if (!fileTranspiler.typeModel.isPointer(narrowed)) return rendered
-        return "std::static_pointer_cast<$narrowed>($rendered)"
+        val unwrapped = if (e.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) "ktox::unwrap($rendered)" else rendered
+        val narrowed = e.getUserData(KtoxLoweringPass.SMART_CAST_TYPE) ?: return unwrapped
+        if (!fileTranspiler.typeModel.isPointer(narrowed)) return unwrapped
+        return "std::static_pointer_cast<$narrowed>($unwrapped)"
     }
 
     private fun transpileDotCall(

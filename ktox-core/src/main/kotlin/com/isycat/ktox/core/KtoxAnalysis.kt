@@ -236,7 +236,7 @@ object KtoxAnalysis {
             expr.getUserData(SYNTHESIZED_TYPE)?.let { return@count it }
             val type =
                 contextOf(expr)?.let { context ->
-                    context[BindingContext.SMARTCAST, expr]?.defaultType ?: context.getType(expr)
+                    smartCastTypeOf(context, expr) ?: context.getType(expr)
                 }
             // A string literal or template is a String by its SPELLING — no analysis says otherwise, and a lowering
             // that writes one (`"No enum constant X." + name`) would otherwise leave its type unknown, which reads as
@@ -254,13 +254,44 @@ object KtoxAnalysis {
      * DECLARED a Shape. A dynamic target never notices; a statically typed one has to name the narrower type, or the
      * member is not there ([KtoxLoweringPass.SMART_CAST_TYPE] is where core hands this over).
      */
+    /**
+     * The type the frontend smart-cast [expr] to, whatever shape it recorded it in: a single cast, or one per call
+     * that needed it - an `if` branch's is recorded for the `if` itself and again for the call the branch is an
+     * argument of, with no default type - taken when they all agree. `if (x == null) "-" else x` read no smart cast
+     * at all through the default type alone.
+     */
+    private fun smartCastTypeOf(
+        context: BindingContext,
+        expr: KtExpression,
+    ): KotlinType? {
+        val casts = context[BindingContext.SMARTCAST, expr] ?: return null
+        casts.defaultType?.let { return it }
+        val multiple = casts as? org.jetbrains.kotlin.resolve.calls.smartcasts.MultipleSmartCasts ?: return null
+        return multiple.map.values.distinct().singleOrNull()
+    }
+
     fun smartCastFqnOf(expr: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.smartCastFqnOf") {
             val context = contextOf(expr) ?: return@count null
             // The SMARTCAST slice is written only where there IS one, and `getType` already answers the narrowed
             // type at such a position — so comparing the two says nothing, and asking for a difference found none.
-            val narrowed = context[BindingContext.SMARTCAST, expr]?.defaultType ?: return@count null
+            val narrowed = smartCastTypeOf(context, expr) ?: return@count null
             fqnOf(narrowed)
+        }
+
+    /**
+     * Whether Kotlin's smart cast of [reference] here DROPS ITS NULL: the reference is declared nullable and read
+     * where the non-null value is wanted (`if (x == null) "-" else x`, `return x` after a null check, `x.length`
+     * after one). A dynamic target reads the same value either way; a statically typed one holds a nullable in a
+     * different shape and has to take the value out of it ([KtoxLoweringPass.SMART_CAST_DROPS_NULL]).
+     */
+    fun smartCastDropsNull(reference: org.jetbrains.kotlin.psi.KtNameReferenceExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.smartCastDropsNull") {
+            val context = contextOf(reference) ?: return@count false
+            val narrowed = smartCastTypeOf(context, reference) ?: return@count false
+            if (narrowed.isMarkedNullable) return@count false
+            val target = context[BindingContext.REFERENCE_TARGET, reference] as? CallableDescriptor ?: return@count false
+            target.returnType?.isMarkedNullable == true
         }
 
     /**
@@ -661,7 +692,7 @@ object KtoxAnalysis {
     /** The frontend's type of [expr], the smart-cast one where it narrowed the expression. */
     private fun typeOf(expr: KtExpression): KotlinType? {
         val context = contextOf(expr) ?: return null
-        return context[BindingContext.SMARTCAST, expr]?.defaultType ?: context.getType(expr)
+        return smartCastTypeOf(context, expr) ?: context.getType(expr)
     }
 
     /**

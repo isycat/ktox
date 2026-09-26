@@ -199,4 +199,18 @@ class LuaCollectionEdgeOpsTest {
             ),
         )
     }
+
+    @Test
+    fun `an if expression joins a String and a String?`() {
+        assertEquals(
+            ifExpressionProbe(),
+            probe(
+                """
+                fun label(x: String?): String = if (x == null) "-" else x
+
+                fun probe(): String = label(null) + "|" + label("v")
+                """,
+            ),
+        )
+    }
 }

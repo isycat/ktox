@@ -527,6 +527,15 @@ struct Null {
     template<typename T>
     operator T() const { return T(); }
 };
+
+// unwrap: the value of a reference Kotlin SMART-CAST from nullable to non-null - an optional's payload, and anything
+// else (a pointer, a function value, a value already) as it is.
+template<typename T>
+T& unwrap(std::optional<T>& value) { return *value; }
+template<typename T>
+const T& unwrap(const std::optional<T>& value) { return *value; }
+template<typename T>
+T unwrap(T&& value) { return std::forward<T>(value); }
 inline std::string toString(const Null&) { return "null"; }
 
 // Kotlin stringification where the generic ostream form answers wrong: a Boolean is the word
