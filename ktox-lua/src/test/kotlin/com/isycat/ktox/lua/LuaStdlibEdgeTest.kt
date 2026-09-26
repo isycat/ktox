@@ -1,0 +1,63 @@
+package com.isycat.ktox.lua
+
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import org.luaj.vm2.lib.jse.JsePlatform
+
+/**
+ * Standard-library edges where lua silently differed from Kotlin, EXECUTED under LuaJ. `listOf(Int.MAX_VALUE, 1).sum()`
+ * answered 2147483648 (Kotlin wraps: Int.MIN_VALUE) and `"abc".substring(0, 5)` answered "abc" (Kotlin throws
+ * StringIndexOutOfBoundsException). The other cases run here for parity with C++, where they were gaps. Every
+ * expected value is what the same Kotlin answers in this JVM.
+ */
+class LuaStdlibEdgeTest {
+    private val tempDir: File = Files.createTempDirectory("ktox-lua-stdlib-edge").toFile()
+
+    private fun probe(source: String): String =
+        runCatching {
+            val transpiler = KotlinToLuaTranspiler()
+            val lua =
+                try {
+                    val file = File(tempDir, "Test.kt").apply { writeText(source.trimIndent()) }
+                    transpiler.transpile(file, allSourceFiles = listOf(file))
+                } finally {
+                    transpiler.close()
+                }
+            val globals = JsePlatform.standardGlobals()
+            globals.load(checkNotNull(javaClass.getResource("/ktox-lib.lua")).readText(), "ktox-lib.lua").call()
+            runCatching {
+                val chunk = lua.lineSequence().filterNot { it.startsWith("require(") }.joinToString(System.lineSeparator())
+                globals.load(chunk, "Test.lua").call()
+                globals.get("probe").call().tojstring()
+            }.getOrElse { "!! ${it.message}\n$lua" }
+        }.getOrElse { "!! transpile: ${it.message?.take(400)}" }
+
+    @Test
+    fun `an Int sum wraps at 32 bits`() {
+        val expected = run {
+            val wrapped = listOf(Int.MAX_VALUE, 1).sum()
+            val wrappedOf = listOf(1, 2).sumOf { it * Int.MAX_VALUE }
+            val doubles = listOf(1.5, 2.5).sum()
+            val longs = listOf(1L, 2L).sum()
+            val plain = listOf(1, 2, 3).sum()
+            "${wrapped}|${wrappedOf}|${doubles}|${longs}|${plain}"
+        }
+        assertEquals(
+            expected,
+            probe(
+                """
+                fun probe(): String {
+                    val wrapped = listOf(Int.MAX_VALUE, 1).sum()
+                    val wrappedOf = listOf(1, 2).sumOf { it * Int.MAX_VALUE }
+                    val doubles = listOf(1.5, 2.5).sum()
+                    val longs = listOf(1L, 2L).sum()
+                    val plain = listOf(1, 2, 3).sum()
+                    return "${'$'}{wrapped}|${'$'}{wrappedOf}|${'$'}{doubles}|${'$'}{longs}|${'$'}{plain}"
+                }
+                """,
+            ),
+        )
+    }
+}

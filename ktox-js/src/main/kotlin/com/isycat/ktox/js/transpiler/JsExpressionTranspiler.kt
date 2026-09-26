@@ -2464,6 +2464,12 @@ class JsExpressionTranspiler(
      * [receiver] is interpolated once per use, so every shape here uses it exactly once — a Char
      * receiver is routinely a call (`s.first().code`).
      */
+    /** [rendered], a sum answering an Int (core's INT_SUM), wrapped at 32 bits. */
+    private fun wrappedIntSum(
+        call: KtCallExpression,
+        rendered: String,
+    ): String = if (call.getUserData(KtoxLoweringPass.INT_SUM) == true) "($rendered | 0)" else rendered
+
     /**
      * A NUMBER's `toInt`/`toLong`/`toShort`/`toByte`, by what it was (core's NUMERIC_CONVERSION_FROM): from an
      * integral number Kotlin keeps the low bits (`3000000000L.toInt()` is -1294967296, which `| 0` is); from a
@@ -3513,13 +3519,17 @@ class JsExpressionTranspiler(
 
             // The two most natural aggregations over a collection had no lowering at all, so
             // `m.values.sum()` and `m.entries.sumOf { … }` failed the build.
+            // An Int sum (core's INT_SUM) wraps at 32 bits, as Kotlin's does; a double's is a double.
             "sum" -> {
-                "((__a) => { let __s = 0; for (const __v of __a) __s += __v; return __s; })($listReceiver)"
+                wrappedIntSum(call, "((__a) => { let __s = 0; for (const __v of __a) __s += __v; return __s; })($listReceiver)")
             }
 
             "sumOf", "sumBy", "sumByDouble" -> {
-                "((__a, __f) => { let __s = 0; for (const __v of __a) __s += __f(__v); return __s; })" +
-                    "($listReceiver, ${funcExpr("it")})"
+                wrappedIntSum(
+                    call,
+                    "((__a, __f) => { let __s = 0; for (const __v of __a) __s += __f(__v); return __s; })" +
+                        "($listReceiver, ${funcExpr("it")})",
+                )
             }
 
             "average" -> {

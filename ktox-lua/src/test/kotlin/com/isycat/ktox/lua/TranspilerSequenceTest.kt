@@ -361,9 +361,9 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_asSequence(t):sumOf(function(it)
+                return ktox_wrap32(ktox_asSequence(t):sumOf(function(it)
                     return ktox_imul(it, 2)
-                end)
+                end))
             end
             """.trimIndent().trim()
         )

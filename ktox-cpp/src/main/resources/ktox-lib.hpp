@@ -1989,11 +1989,18 @@ ListResult<C> distinct(const C& container) {
     return result;
 }
 
-// sum: sum all numeric elements
+// sum: sum all numeric elements. An Int sum wraps at 32 bits as each Kotlin Int addition does
+// (`listOf(Int.MAX_VALUE, 1).sum()` is Int.MIN_VALUE); accumulated in 64 bits, since an int32_t overflow is undefined.
 template<typename C>
 auto sum(const C& container) {
-    return std::accumulate(container.begin(), container.end(),
-                           typename C::value_type{});
+    using V = typename C::value_type;
+    if constexpr (std::is_same_v<V, int32_t>) {
+        int64_t total = 0;
+        for (const auto& v : container) total = wrap32(total + v);
+        return static_cast<int32_t>(total);
+    } else {
+        return std::accumulate(container.begin(), container.end(), V{});
+    }
 }
 
 // firstOrNull / lastOrNull / minOrNull / maxOrNull: a value, or nothing.
@@ -2032,9 +2039,15 @@ auto maxOrNull(const C& container) -> std::optional<std::decay_t<decltype(*conta
 template<typename C, typename F>
 auto sumOf(const C& container, F selector) {
     using R = std::decay_t<decltype(selector(*container.begin()))>;
-    R total{};
-    for (const auto& item : container) total += selector(item);
-    return total;
+    if constexpr (std::is_same_v<R, int32_t>) {
+        int64_t total = 0;
+        for (const auto& item : container) total = wrap32(total + selector(item));
+        return static_cast<int32_t>(total);
+    } else {
+        R total{};
+        for (const auto& item : container) total += selector(item);
+        return total;
+    }
 }
 
 // fold: accumulate with initial value and binary operation

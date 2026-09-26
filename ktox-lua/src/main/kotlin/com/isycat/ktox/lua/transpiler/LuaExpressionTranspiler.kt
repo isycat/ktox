@@ -3715,9 +3715,12 @@ class LuaExpressionTranspiler(
                     // so it still falls through to ktoxCall below.
                     if (isInSequenceChain(e.receiverExpression)) {
                         val args = helperArgs(selector, effectiveName, context)
-                        return luaMethodCall(receiver, effectiveName, args)
+                        return wrappedIntSum(selector, luaMethodCall(receiver, effectiveName, args))
                     }
-                    return ktoxCall(effectiveName, effectiveReceiver, helperArgs(selector, effectiveName, context))
+                    return wrappedIntSum(
+                        selector,
+                        ktoxCall(effectiveName, effectiveReceiver, helperArgs(selector, effectiveName, context)),
+                    )
                 }
                 extensionSelectorName(e, selector)?.let { extName ->
                     return freeExtensionCall(extName, receiver, transpileArgs(selector, context))
@@ -4119,7 +4122,8 @@ class LuaExpressionTranspiler(
                     // See the plain-dot branch: ONE decision point for the shape ([helperRouteFor]).
                     val (effectiveName, effectiveReceiver) =
                         helperRouteFor(e, selector, funcName, receiver, context)
-                    val call = ktoxCall(effectiveName, effectiveReceiver, helperArgs(selector, effectiveName, context))
+                    val call =
+                        wrappedIntSum(selector, ktoxCall(effectiveName, effectiveReceiver, helperArgs(selector, effectiveName, context)))
                     return safeValue(receiver, call, selector)
                 }
                 // receiver?.toString() → receiver ~= nil and <its Kotlin string> or nil. Lua's own `tostring` printed a
@@ -4917,6 +4921,15 @@ class LuaExpressionTranspiler(
 
         return null
     }
+
+    /**
+     * [rendered], a `sum()`/`sumOf {}` answering an Int (core's INT_SUM), wrapped at 32 bits: the runtime sums doubles,
+     * and `listOf(Int.MAX_VALUE, 1).sum()` answered 2147483648 where Kotlin wraps to Int.MIN_VALUE.
+     */
+    private fun wrappedIntSum(
+        call: KtCallExpression,
+        rendered: String,
+    ): String = if (call.getUserData(KtoxLoweringPass.INT_SUM) == true) "ktox_wrap32($rendered)" else rendered
 
     /**
      * `x.toInt()` on an INTEGRAL number (core's NUMERIC_CONVERSION_FROM: a Long, or an Int already): Kotlin keeps the

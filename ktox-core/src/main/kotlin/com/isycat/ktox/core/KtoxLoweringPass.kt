@@ -429,6 +429,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.longDivision")
 
         /**
+         * A `sum()` or `sumOf { }` the frontend bound to Kotlin's collections whose answer is an Int, on the call: the
+         * sum WRAPS at 32 bits as every Int addition does (`listOf(Int.MAX_VALUE, 1).sum()` is Int.MIN_VALUE), where a
+         * double-only target's runtime answered 2147483648, silently, and C++ overflowed an int32_t (undefined).
+         */
+        val INT_SUM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.intSum")
+
+        /**
          * A `++`/`--` whose VALUE is read where it stands — on the step, `true`.
          *
          * `c++` answers the old value and `++c` the new, and a target that writes a step out as the statement
@@ -2010,6 +2018,8 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.lexer.KtTokens.PERCEQ to "rem",
         )
 
+    private val INT_SUM_FUNCTIONS: Set<String> = setOf("sum", "sumOf")
+
     private val LONG_DIVISIONS: Map<org.jetbrains.kotlin.com.intellij.psi.tree.IElementType, String> =
         mapOf(
             org.jetbrains.kotlin.lexer.KtTokens.DIV to "div",
@@ -2034,6 +2044,16 @@ class KtoxLoweringPass(
     private fun stampIntArithmetic(file: KtFile) {
         fun isInt(expression: KtExpression?): Boolean =
             expression != null && KtoxAnalysis.typeFqnOf(expression)?.removeSuffix("?") == "kotlin.Int"
+        // A collection's sum answering an Int wraps too ([INT_SUM]).
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() !in INT_SUM_FUNCTIONS || !isInt(call)) continue
+            val bound = KtoxAnalysis.resolvedCallableFqn(callee) ?: continue
+            if (bound.startsWith("kotlin.collections.") || bound.startsWith("kotlin.sequences.")) {
+                call.putUserData(INT_SUM, true)
+            }
+        }
         for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
             if (!binary.isValid) continue
             val kind =
