@@ -15,7 +15,9 @@ import com.isycat.ktox.core.KtSymbolResolver
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxLoweringPass
+import com.isycat.ktox.core.KtoxStringSurface
 import com.isycat.ktox.core.charMember
+import com.isycat.ktox.core.tupleComponentIndex
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
@@ -1738,6 +1740,20 @@ class CppExpressionTranspiler(
                 else -> {}
             }
         }
+        // `componentN()` on a Pair, a Triple or an entry (core's tuple-component resolver): the member of that
+        // position, which a std::pair and the runtime's Triple carry by name.
+        tupleComponentIndex(funcName, call, receiverExpr)?.let { index ->
+            TUPLE_COMPONENT_MEMBERS.getOrNull(index - 1)?.let { member -> return "$receiver.$member" }
+        }
+        // A Char's member (core's CHAR_MEMBER): a char has no methods, so the predicates and conversions are the
+        // runtime's free functions of the name.
+        call.charMember()?.let { member ->
+            if (member in CHAR_RUNTIME_MEMBERS) return "ktox::$member($receiver${if (args.isNotEmpty()) ", $args" else ""})"
+        }
+        // A String's `equals(other, ignoreCase = true)`: std::string has no such member.
+        if (funcName == "equals" && call.valueArguments.size == 2 && call.getUserData(KtoxStringSurface.CHAR_SEQUENCE_RECEIVER) == true) {
+            return "ktox::equals($receiver, $args)"
+        }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
         // Numeric coercions route to the std algorithms: x.coerceAtMost(hi) -> std::min(x, hi),
@@ -1880,8 +1896,11 @@ class CppExpressionTranspiler(
 
             "count" -> {
                 if (trailingLambda != null) {
-                    val lambda = lambdaStr("auto&& it")
-                    "std::count_if($receiver.begin(), $receiver.end(), $lambda)"
+                    // The predicate ANSWERS: without the implicit return its body was a void statement. Through the
+                    // runtime, which takes the receiver ONCE: `std::count_if(r.begin(), r.end(), ...)` named a
+                    // temporary receiver twice, two different strings, and read between them.
+                    val lambda = lambdaStr("auto&& it", implicitReturn = true)
+                    "ktox::count($receiver, $lambda)"
                 } else {
                     "static_cast<int32_t>($receiver.size())"
                 }
@@ -2050,6 +2069,11 @@ class CppExpressionTranspiler(
 
             "takeLast" -> {
                 "ktox::takeLast($receiver, $args)"
+            }
+
+            "partition" -> {
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
+                "ktox::partition($receiver, $lambda)"
             }
 
             "windowed" -> {
@@ -2289,6 +2313,16 @@ class CppExpressionTranspiler(
 
             "split" -> {
                 "ktox::split($receiver, $args)"
+            }
+
+            // A String's compareTo and equals(ignoreCase): std::string has neither by Kotlin's name.
+            "compareTo" -> {
+                "ktox::compareTo($receiver, $args)"
+            }
+
+            "replaceFirstChar" -> {
+                val lambda = lambdaStr("auto&& it", implicitReturn = true)
+                "ktox::replaceFirstChar($receiver, $lambda)"
             }
 
             // Through the runtime: Kotlin's bounds are checked (StringIndexOutOfBoundsException), where std::string's
@@ -2852,6 +2886,16 @@ class CppExpressionTranspiler(
             "[&](bool __c) { if (!__c) { $throwIt } }($value)"
         }
     }
+
+    /** A tuple's members by position: first, second, third. */
+    private val TUPLE_COMPONENT_MEMBERS: List<String> = listOf("first", "second", "third")
+
+    /** The Char members the C++ runtime answers as free functions of the same name. */
+    private val CHAR_RUNTIME_MEMBERS: Set<String> =
+        setOf(
+            "isDigit", "isLetter", "isLetterOrDigit", "isWhitespace", "isUpperCase", "isLowerCase",
+            "digitToInt", "digitToIntOrNull", "uppercaseChar", "lowercaseChar", "uppercase", "lowercase",
+        )
 
     private fun buildArgList(
         e: KtCallExpression,

@@ -1465,6 +1465,21 @@ void forEach(const C& container, F block) {
 }
 
 // map helper — returns a new list with block applied to each element
+// count { }: the elements the predicate takes, over a container named ONCE.
+template<typename C, typename F>
+int32_t count(const C& container, F predicate) {
+    return static_cast<int32_t>(std::count_if(container.begin(), container.end(), predicate));
+}
+
+// A String's map: over its chars, answering a list.
+template<typename F>
+auto map(const std::string& s, F block) -> List<std::decay_t<decltype(block(s[0]))>> {
+    List<std::decay_t<decltype(block(s[0]))>> result;
+    result.reserve(s.size());
+    for (const char c : s) result.push_back(block(c));
+    return result;
+}
+
 template<typename C, typename F>
 auto map(const C& container, F block) -> List<std::decay_t<decltype(block(*container.begin()))>> {
     List<std::decay_t<decltype(block(*container.begin()))>> result;
@@ -1688,6 +1703,69 @@ inline bool ends_with(const std::string& s, const std::string& suffix) {
     return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
+// Kotlin's Char predicates and conversions, for the ASCII range a char holds (a Kotlin Char is UTF-16; a
+// std::string's char is a byte, which is the target's own limit).
+inline bool isDigit(char c) { return c >= '0' && c <= '9'; }
+inline bool isLetter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+inline bool isLetterOrDigit(char c) { return isLetter(c) || isDigit(c); }
+inline bool isUpperCase(char c) { return c >= 'A' && c <= 'Z'; }
+inline bool isLowerCase(char c) { return c >= 'a' && c <= 'z'; }
+inline bool isWhitespace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+inline char uppercaseChar(char c) { return isLowerCase(c) ? static_cast<char>(c - 'a' + 'A') : c; }
+inline char lowercaseChar(char c) { return isUpperCase(c) ? static_cast<char>(c - 'A' + 'a') : c; }
+inline std::string uppercase(char c) { return std::string(1, uppercaseChar(c)); }
+inline std::string lowercase(char c) { return std::string(1, lowercaseChar(c)); }
+inline std::optional<int32_t> digitToIntOrNull(char c) {
+    if (!isDigit(c)) return std::nullopt;
+    return c - '0';
+}
+inline int32_t digitToInt(char c) {
+    if (!isDigit(c)) throw IllegalArgumentException(std::string("Char ") + c + " is not a decimal digit");
+    return c - '0';
+}
+
+// Kotlin's String.compareTo: the difference of the first chars that differ, else of the lengths (the JVM's contract,
+// which `"a".compareTo("B")` answering 31 is).
+inline int32_t compareTo(const std::string& a, const std::string& b) {
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i) {
+        if (a[i] != b[i]) return static_cast<int32_t>(static_cast<unsigned char>(a[i])) - static_cast<int32_t>(static_cast<unsigned char>(b[i]));
+    }
+    return static_cast<int32_t>(a.size()) - static_cast<int32_t>(b.size());
+}
+
+// equals / startsWith / endsWith with ignoreCase.
+inline bool equals(const std::string& a, const std::string& b, bool ignoreCase) {
+    if (!ignoreCase) return a == b;
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (lowercaseChar(a[i]) != lowercaseChar(b[i])) return false;
+    }
+    return true;
+}
+inline bool starts_with(const std::string& s, const std::string& prefix, bool ignoreCase) {
+    if (!ignoreCase) return starts_with(s, prefix);
+    return s.size() >= prefix.size() && equals(s.substr(0, prefix.size()), prefix, true);
+}
+inline bool ends_with(const std::string& s, const std::string& suffix, bool ignoreCase) {
+    if (!ignoreCase) return ends_with(s, suffix);
+    return s.size() >= suffix.size() && equals(s.substr(s.size() - suffix.size()), suffix, true);
+}
+
+// replaceFirstChar: the first char through the transform (a Char, or a String to put in its place).
+template<typename F>
+std::string replaceFirstChar(const std::string& s, F transform) {
+    if (s.empty()) return s;
+    using Rt = std::decay_t<decltype(transform(s[0]))>;
+    if constexpr (std::is_same_v<Rt, char>) {
+        std::string out = s;
+        out[0] = transform(s[0]);
+        return out;
+    } else {
+        return std::string(transform(s[0])) + s.substr(1);
+    }
+}
+
 inline std::string replace_all(std::string s, const std::string& from, const std::string& to) {
     size_t pos = 0;
     while ((pos = s.find(from, pos)) != std::string::npos) {
@@ -1706,6 +1784,33 @@ inline List<std::string> split(const std::string& s, const std::string& delimite
     }
     result.push_back(s.substr(start));
     return result;
+}
+
+// split on SEVERAL delimiters: at each position the earliest occurrence of any of them cuts, as Kotlin's does.
+inline List<std::string> splitAny(const std::string& s, const std::vector<std::string>& delimiters) {
+    List<std::string> result;
+    size_t start = 0;
+    while (true) {
+        size_t bestPos = std::string::npos;
+        size_t bestLen = 0;
+        for (const auto& d : delimiters) {
+            if (d.empty()) continue;
+            const size_t pos = s.find(d, start);
+            if (pos != std::string::npos && (pos < bestPos || (pos == bestPos && d.size() > bestLen))) {
+                bestPos = pos;
+                bestLen = d.size();
+            }
+        }
+        if (bestPos == std::string::npos) break;
+        result.push_back(s.substr(start, bestPos - start));
+        start = bestPos + bestLen;
+    }
+    result.push_back(s.substr(start));
+    return result;
+}
+template<typename... D>
+List<std::string> split(const std::string& s, const std::string& first, const std::string& second, const D&... more) {
+    return splitAny(s, std::vector<std::string>{first, second, std::string(more)...});
 }
 
 // repeat: call block n times
@@ -2008,6 +2113,15 @@ ListResult<C> take(const C& container, std::ptrdiff_t n) {
     return result;
 }
 
+// partition { }: the elements the predicate takes, and the rest, as Kotlin's Pair of lists.
+template<typename C, typename F>
+std::pair<ListResult<C>, ListResult<C>> partition(const C& container, F predicate) {
+    ListResult<C> yes;
+    ListResult<C> no;
+    for (const auto& item : container) (predicate(item) ? yes : no).push_back(item);
+    return std::make_pair(yes, no);
+}
+
 // takeLast: the last n elements (a String's last n characters), all of them when n is larger.
 template<typename C>
 ListResult<C> takeLast(const C& container, std::ptrdiff_t n) {
@@ -2076,14 +2190,31 @@ ListResult<C> drop_while(const C& container, F predicate) {
 }
 
 // distinct: remove duplicate elements (preserves first occurrence)
-// Uses std::unordered_set for O(n) lookup; requires std::hash<value_type> to be defined.
+// Whether std::hash knows T. distinct keeps a hash set of what it has seen where it can, and scans by equality
+// where it cannot - a pair, a triple, a list, a data class - since Kotlin's distinct is by equals and
+// an element with no hash was a compile error.
+template<typename T, typename = void>
+struct isHashable : std::false_type {};
+template<typename T>
+struct isHashable<T, std::void_t<decltype(std::declval<std::hash<T>>()(std::declval<const T&>()))>> : std::true_type {};
+
 template<typename C>
 ListResult<C> distinct(const C& container) {
     using T = typename C::value_type;
-    std::unordered_set<T> seen;
     ListResult<C> result;
-    for (const auto& item : container) {
-        if (seen.insert(item).second) result.push_back(item);
+    if constexpr (isHashable<T>::value) {
+        std::unordered_set<T> seen;
+        for (const auto& item : container) {
+            if (seen.insert(item).second) result.push_back(item);
+        }
+    } else {
+        for (const auto& item : container) {
+            bool seen = false;
+            for (const auto& kept : result) {
+                if (kept == item) { seen = true; break; }
+            }
+            if (!seen) result.push_back(item);
+        }
     }
     return result;
 }
