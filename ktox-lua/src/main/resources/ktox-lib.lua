@@ -3895,10 +3895,17 @@ end
 
 -- substring: returns a substring using 0-based start (inclusive) and optional
 -- end (exclusive) indices, matching Kotlin's String.substring().
+-- Kotlin's substring(start[, end]) checks its bounds - begin <= end <= length - and throws
+-- StringIndexOutOfBoundsException; string.sub CLAMPED, so `"abc".substring(0, 5)` answered "abc" silently.
 function ktox_substring(s, startIndex, endIndex)
-    local lua_start = startIndex + 1
-    local lua_end = endIndex  -- Kotlin endIndex exclusive = Lua end inclusive
-    return s:sub(lua_start, lua_end)
+    local length = #s
+    if endIndex == nil then endIndex = length end
+    if startIndex < 0 or endIndex > length or startIndex > endIndex then
+        error(ktox_exception("StringIndexOutOfBoundsException",
+            "begin " .. tostring(startIndex) .. ", end " .. tostring(endIndex) .. ", length " .. tostring(length),
+            {IndexOutOfBoundsException = true, RuntimeException = true, Exception = true, Throwable = true}), 2)
+    end
+    return s:sub(startIndex + 1, endIndex)  -- Kotlin endIndex exclusive = Lua end inclusive
 end
 
 -- indexOf: for strings, returns the 0-based index of the first occurrence of sub,

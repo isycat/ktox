@@ -4507,8 +4507,9 @@ class JsExpressionTranspiler(
                 }
             }
 
+            // Through the runtime: Kotlin's bounds are checked (StringIndexOutOfBoundsException), where JS's clamp.
             "substring" -> {
-                "$receiver.substring($args)"
+                "ktox_substring($receiver, $args)"
             }
 
             // ── substringBefore / substringAfter (+Last) ───────────────────────────────────────

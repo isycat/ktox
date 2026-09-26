@@ -2294,6 +2294,20 @@ inline std::string str_repeat(const std::string& s, int32_t n) {
     return result;
 }
 
+// substring(start[, end]): Kotlin's bounds - begin <= end <= length - or StringIndexOutOfBoundsException, where
+// std::string::substr clamped the end (`"abc".substr(0, 5)` was "abc") and threw std::out_of_range past it.
+inline std::string substring(const std::string& s, int32_t start, int32_t end) {
+    auto length = static_cast<int32_t>(s.size());
+    if (start < 0 || end > length || start > end) {
+        throw StringIndexOutOfBoundsException(
+            "begin " + std::to_string(start) + ", end " + std::to_string(end) + ", length " + std::to_string(length));
+    }
+    return s.substr(static_cast<size_t>(start), static_cast<size_t>(end - start));
+}
+inline std::string substring(const std::string& s, int32_t start) {
+    return substring(s, start, static_cast<int32_t>(s.size()));
+}
+
 // String contains (substring check) — also accepts const char* to avoid generic template mismatch
 inline bool contains(const std::string& s, const std::string& sub) {
     return s.find(sub) != std::string::npos;

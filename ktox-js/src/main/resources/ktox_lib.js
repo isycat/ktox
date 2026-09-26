@@ -563,6 +563,21 @@ function ktox_round(v) {
     return r;
 }
 
+// Kotlin's substring(start[, end]) checks its bounds - begin <= end <= length - and throws
+// StringIndexOutOfBoundsException; JS's substring CLAMPS ("abc".substring(0, 5) is "abc") and swaps a reversed pair.
+var _KTOX_STRING_INDEX_SUPERTYPES = { IndexOutOfBoundsException: true, RuntimeException: true, Exception: true, Throwable: true };
+function ktox_substring(s, start, end) {
+    if (end === undefined) end = s.length;
+    if (start < 0 || end > s.length || start > end) {
+        throw ktox_exception(
+            "StringIndexOutOfBoundsException",
+            "begin " + start + ", end " + end + ", length " + s.length,
+            _KTOX_STRING_INDEX_SUPERTYPES,
+        );
+    }
+    return s.substring(start, end);
+}
+
 // Kotlin's Int and Long division and remainder throw ArithmeticException on a zero divisor, where JS answers
 // Infinity, 0 (after `| 0`) or NaN. The Int quotient is truncated and wrapped: Int.MIN_VALUE / -1 is itself.
 var _KTOX_ARITHMETIC_SUPERTYPES = { ArithmeticException: true, RuntimeException: true, Exception: true, Throwable: true };
@@ -710,6 +725,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_charRange = ktox_charRange;
     globalThis.ktox_toInt32 = ktox_toInt32;
     globalThis.ktox_toInt64 = ktox_toInt64;
+    globalThis.ktox_substring = ktox_substring;
     globalThis.ktox_divisionByZero = ktox_divisionByZero;
     globalThis.ktox_idiv = ktox_idiv;
     globalThis.ktox_irem = ktox_irem;

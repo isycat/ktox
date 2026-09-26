@@ -2274,13 +2274,10 @@ class CppExpressionTranspiler(
                 "ktox::split($receiver, $args)"
             }
 
+            // Through the runtime: Kotlin's bounds are checked (StringIndexOutOfBoundsException), where std::string's
+            // substr clamped the end and threw std::out_of_range for a start past it.
             "substring" -> {
-                val argParts = args.split(",").map { it.trim() }
-                if (argParts.size == 2) {
-                    "$receiver.substr(${argParts[0]}, ${argParts[1]} - ${argParts[0]})"
-                } else {
-                    "$receiver.substr(${argParts[0]})"
-                }
+                "ktox::substring($receiver, $args)"
             }
 
             "isBlank" -> {
