@@ -46,7 +46,7 @@ namespace com {
             public:
                 int32_t width;
                 int32_t height;
-                std::string __label_field;
+                std::string __label_field = "";
 
                 Rectangle(int32_t width, int32_t height) : width(width), height(height) {}
 
