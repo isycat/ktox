@@ -1,0 +1,82 @@
+package com.isycat.ktox.cpp
+
+import kotlin.math.round
+import kotlin.math.roundToInt
+import kotlin.test.Test
+
+/**
+ * Numeric semantics where C++ differed from Kotlin, EXECUTED under zig c++.
+ *
+ * A static_cast of a double past the Int range is undefined behaviour (Kotlin saturates), `round` is half away from
+ * zero in C (Kotlin: half to even), `1 << 31` on an int and any shift by 32 or more are undefined (Kotlin masks the
+ * count and wraps), `-1 ushr 28` through a 64-bit unsigned answered a number no Int holds (Kotlin: 15), and `%` on a
+ * double does not compile (std::fmod). `roundToInt` and `toChar` had no rendering. Every expected value is what the
+ * same Kotlin answers in this JVM.
+ */
+class CppNumericSemanticsTest {
+    @Test
+    fun `remainder and division of negatives`() {
+        val a = -7
+        val b = 3
+        val c = 7
+        val d = -3
+        val x = -7.5
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val a = -7
+                val b = 3
+                val c = 7
+                val d = -3
+                val x = -7.5
+                return "${'$'}{a % b}|${'$'}{c % d}|${'$'}{a / b}|${'$'}{c / d}|${'$'}{x % 2}"
+            }
+            """,
+            "${a % b}|${c % d}|${a / b}|${c / d}|${x % 2}",
+        )
+    }
+
+    @Test
+    fun `conversions and rounding`() {
+        val n = -3.7
+        val p = 3.7
+        val big = 3000000000L
+        val huge = 1e10
+        CppExecutionHarness.assertProbe(
+            """
+            import kotlin.math.round
+            import kotlin.math.roundToInt
+
+            fun probe(): String {
+                val n = -3.7
+                val p = 3.7
+                val big = 3000000000L
+                val huge = 1e10
+                val h = 2.5
+                val m = -2.5
+                val t = 3.5
+                return "${'$'}{n.toInt()}|${'$'}{p.toInt()}|${'$'}{big.toInt()}|${'$'}{huge.toInt()}|${'$'}{round(h)}|${'$'}{round(t)}|${'$'}{h.roundToInt()}|${'$'}{m.roundToInt()}|${'$'}{n.toLong()}|${'$'}{(65).toChar()}|${'$'}{'A'.code}|${'$'}{big.toShort()}|${'$'}{300.toByte()}"
+            }
+            """,
+            "${n.toInt()}|${p.toInt()}|${big.toInt()}|${huge.toInt()}|${round(2.5)}|${round(3.5)}|${2.5.roundToInt()}|${(-2.5).roundToInt()}|${n.toLong()}|${(65).toChar()}|${'A'.code}|${big.toShort()}|${300.toByte()}",
+        )
+    }
+
+    @Test
+    fun `bit operations on Int`() {
+        val a = 0b1100
+        val b = 0b1010
+        val m = -1
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val a = 0b1100
+                val b = 0b1010
+                val m = -1
+                return "${'$'}{a and b}|${'$'}{a or b}|${'$'}{a xor b}|${'$'}{a shl 3}|${'$'}{a shr 2}|${'$'}{m ushr 28}|${'$'}{m shr 1}|${'$'}{1 shl 31}"
+            }
+            """,
+            "${a and b}|${a or b}|${a xor b}|${a shl 3}|${a shr 2}|${m ushr 28}|${m shr 1}|${1 shl 31}",
+        )
+    }
+}

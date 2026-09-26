@@ -2464,6 +2464,28 @@ class JsExpressionTranspiler(
      * [receiver] is interpolated once per use, so every shape here uses it exactly once — a Char
      * receiver is routinely a call (`s.first().code`).
      */
+    /**
+     * A NUMBER's `toInt`/`toLong`/`toShort`/`toByte`, by what it was (core's NUMERIC_CONVERSION_FROM): from an
+     * integral number Kotlin keeps the low bits (`3000000000L.toInt()` is -1294967296, which `| 0` is); from a
+     * floating one it truncates toward zero and SATURATES (`1e10.toInt()` is 2147483647, NaN is 0), which
+     * `parseInt` did not - it answered 10000000000. An unstamped receiver keeps the parse it had.
+     */
+    private fun numericToIntegral(
+        call: KtCallExpression,
+        funcName: String,
+        receiver: String,
+    ): String {
+        val from = call.getUserData(KtoxLoweringPass.NUMERIC_CONVERSION_FROM) ?: return "parseInt($receiver, 10)"
+        val floating = from == "Double" || from == "Float"
+        val asInt = if (floating) "ktox_toInt32($receiver)" else "($receiver | 0)"
+        return when (funcName) {
+            "toInt" -> asInt
+            "toLong" -> if (floating) "ktox_toInt64($receiver)" else receiver
+            "toShort" -> "(($asInt << 16) >> 16)"
+            else -> "(($asInt << 24) >> 24)"
+        }
+    }
+
     private fun charMemberRead(
         member: String,
         receiver: String,
@@ -4816,7 +4838,7 @@ class JsExpressionTranspiler(
             // truncation, and handing a number to a character-by-character digit check is a TypeError.
             // The same registry serving both receiver kinds is #234's numeric half.
             "toInt", "toLong", "toByte", "toShort" -> {
-                if (!receiverIsCharSequence) return "parseInt($receiver, 10)"
+                if (!receiverIsCharSequence) return numericToIntegral(call, funcName, receiver)
                 val radix = call.stdlibArgument("radix")?.let { asExpression(it, context) } ?: "10"
                 val bound =
                     when (funcName) {
@@ -5446,6 +5468,9 @@ class JsExpressionTranspiler(
                     "truncate" -> "trunc"
                     else -> calleeName
                 }
+            // Kotlin's `round` is half to EVEN (2.5 is 2.0, 3.5 is 4.0); Math.round is half up. `roundToInt` is
+            // half up in Kotlin too, so only this one differs.
+            if (calleeName == "round") return "ktox_round($args)"
             return "Math.$jsName($args)"
         }
 

@@ -325,6 +325,40 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.numericConversion")
 
         /**
+         * The TYPE a converted number was, on the same call as [NUMERIC_CONVERSION] (`Long`, `Double`, `Int` ...).
+         * Kotlin's conversions differ by it: `aLong.toInt()` keeps the low 32 bits (3000000000L is -1294967296),
+         * `aDouble.toInt()` truncates and SATURATES (1e10 is 2147483647, NaN is 0). A double-only target has one
+         * number for both and answered 3000000000 for the first, 10000000000 for the second, silently.
+         */
+        val NUMERIC_CONVERSION_FROM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.numericConversionFrom")
+
+        /**
+         * A call of one of `kotlin.math`'s RECEIVER extensions - `x.roundToInt()`, `x.pow(y)`, `x.absoluteValue` -
+         * on the call, naming the function. The same names are ordinary member names anywhere else (a program's
+         * `fun Vec.pow(n)`), so which calls are Kotlin's is the frontend's answer, and a target that rendered them by
+         * name hijacked the program's; one that did not render them at all wrote `x.roundToInt()` on a double.
+         */
+        val MATH_EXTENSION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.mathExtension")
+
+        /**
+         * A BARE call the frontend bound to one of `kotlin.math`'s top-level functions - `round(x)`, `abs(x)`,
+         * `sqrt(x)` - on the call, naming the function. A target whose own `round` rounds differently (C's is half
+         * away from zero, Kotlin's half to even) renders the one Kotlin means; a program's own `round(x)` is not
+         * stamped and stays its own.
+         */
+        val MATH_FUNCTION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.mathFunction")
+
+        /**
+         * A `%` whose operands are FLOATING (Double or Float) - on the binary, `true`. C++'s `%` takes integers only
+         * (`std::fmod` is the floating one); lua's and JS's `%` take either.
+         */
+        val FLOATING_REMAINDER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatingRemainder")
+
+        /**
          * A Float LITERAL, as the decimal a double-only target must write for it.
          *
          * `0.1f` is 0.100000001490116119384765625, and a target that writes `0.1` holds
@@ -1773,6 +1807,12 @@ class KtoxLoweringPass(
                 }
             if (producesAFloat) binary.putUserData(FLOAT_PRECISION, "Float")
         }
+        // A `%` of two floating operands: C++ spells it std::fmod (core's FLOATING_REMAINDER).
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid || binary.operationToken != org.jetbrains.kotlin.lexer.KtTokens.PERC) continue
+            val fqn = KtoxAnalysis.typeFqnOf(binary)?.removeSuffix("?")
+            if (fqn == "kotlin.Double" || fqn == "kotlin.Float") binary.putUserData(FLOATING_REMAINDER, true)
+        }
         // A step on a Float rounds what it stores, as its compound assignment does: `f++` at 2^24 stays at 2^24.
         for (unary in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>()) {
             if (!unary.isValid || !unary.isStep()) continue
@@ -2164,14 +2204,32 @@ class KtoxLoweringPass(
      * which, so core says it once for every target.
      */
     private fun stampNumericConversions(file: KtFile) {
+        // A bare kotlin.math call the frontend bound ([MATH_FUNCTION]).
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            if ((call.parent as? KtQualifiedExpression)?.selectorExpression == call) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val bound = KtoxAnalysis.resolvedCallableFqn(callee) ?: continue
+            if (bound.startsWith("kotlin.math.") && bound.substringAfterLast('.') == callee.getReferencedName()) {
+                call.putUserData(MATH_FUNCTION, callee.getReferencedName())
+            }
+        }
         for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
             if (!qualified.isValid) continue
             val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            // A kotlin.math receiver extension the frontend bound ([MATH_EXTENSION]).
+            (call.calleeExpression as? KtNameReferenceExpression)?.let { callee ->
+                val bound = KtoxAnalysis.resolvedCallableFqn(callee)
+                if (bound != null && bound.startsWith("kotlin.math.") && bound.substringAfterLast('.') == callee.getReferencedName()) {
+                    call.putUserData(MATH_EXTENSION, callee.getReferencedName())
+                }
+            }
             if (call.valueArguments.isNotEmpty()) continue
             val answers = KotlinMetadata.NUMERIC_CONVERSIONS[call.sourceCalleeName()] ?: continue
             val receiverFqn = KtoxAnalysis.typeFqnOf(qualified.receiverExpression)?.removeSuffix("?") ?: continue
             if (receiverFqn !in KotlinMetadata.NUMERIC_TYPE_FQNS) continue
             call.putUserData(NUMERIC_CONVERSION, answers)
+            call.putUserData(NUMERIC_CONVERSION_FROM, receiverFqn.substringAfterLast('.'))
         }
     }
 

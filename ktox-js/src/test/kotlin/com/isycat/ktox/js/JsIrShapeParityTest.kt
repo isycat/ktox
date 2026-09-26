@@ -96,16 +96,17 @@ class JsIrShapeParityTest {
 
     @Test
     fun `coerceIn bounds with internal commas stay intact`() {
-        // A bound containing a call with its own commas (nested .toInt() emits parseInt(x, 10))
-        // must never be comma-SPLIT into fragments (this emitted unparseable JS).
+        // A bound containing a call with its own commas (`full.coerceAtMost(9)` emits Math.min(full, 9)) must
+        // never be comma-SPLIT into fragments (this emitted unparseable JS). The bound was a Double's .toInt(),
+        // parseInt(x, 10), until the conversions were told apart: that one is ktox_toInt32(x) now, without a comma.
         val js =
             transpile(
                 """
-                fun clampDeg(fraction: Double, full: Double): Int = (fraction * full).toInt().coerceIn(1, full.toInt())
+                fun clampDeg(fraction: Double, full: Int): Int = (fraction * full).toInt().coerceIn(1, full.coerceAtMost(9))
                 """.trimIndent(),
             )
-        assertTrue(js.contains("parseInt(full, 10))"), "the upper bound keeps its full expression:\n$js")
-        assertFalse(js.contains("parseInt(full);"), "no truncated fragment:\n$js")
+        assertTrue(js.contains("Math.min(full, 9))"), "the upper bound keeps its full expression:\n$js")
+        assertFalse(js.contains("Math.min(full);"), "no truncated fragment:\n$js")
     }
 
     @Test

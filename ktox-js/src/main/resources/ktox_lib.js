@@ -535,6 +535,27 @@ function ktox_split(s, delimiters, ignoreCase, limit) {
 var ktox_fround_native = Math.fround || null;
 var ktox_fround_cell = ktox_fround_native === null ? new Float32Array(1) : null;
 
+// Kotlin's Double.toInt(): truncation toward zero, SATURATED at the Int bounds, NaN to 0 (`| 0` wraps instead).
+function ktox_toInt32(v) {
+    if (v !== v) return 0;
+    if (v >= 2147483647) return 2147483647;
+    if (v <= -2147483648) return -2147483648;
+    return Math.trunc(v);
+}
+
+// Kotlin's Double.toLong(): truncation toward zero, NaN to 0; a double past 2^53 is already an integer.
+function ktox_toInt64(v) {
+    if (v !== v) return 0;
+    return Math.trunc(v);
+}
+
+// Kotlin's round(): half to EVEN, where Math.round is half up (2.5 is 2, 3.5 is 4, -2.5 is -2).
+function ktox_round(v) {
+    var r = Math.round(v);
+    if (Math.abs(v % 1) === 0.5 && r % 2 !== 0) return r - 1;
+    return r;
+}
+
 function ktox_fround(v) {
     if (ktox_fround_native !== null) return ktox_fround_native(v);
     ktox_fround_cell[0] = v;
@@ -649,6 +670,9 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_grouping_eachCount = ktox_grouping_eachCount;
     globalThis.ktox_rangeTo = ktox_rangeTo;
     globalThis.ktox_charRange = ktox_charRange;
+    globalThis.ktox_toInt32 = ktox_toInt32;
+    globalThis.ktox_toInt64 = ktox_toInt64;
+    globalThis.ktox_round = ktox_round;
     globalThis.ktox_rangeUntil = ktox_rangeUntil;
     globalThis.ktox_rangeDownTo = ktox_rangeDownTo;
     globalThis.ktox_removeFirst = ktox_removeFirst;

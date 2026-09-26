@@ -649,6 +649,9 @@ class LuaExpressionTranspiler(
     /** Char members whose helper is not simply `ktox_<name>`. */
     private val CHAR_MEMBER_HELPERS = mapOf("code" to "charCode")
 
+    /** The number types whose `toInt()` keeps the low 32 bits rather than saturating. */
+    private val INTEGRAL_SOURCES = setOf("Int", "Long", "Short", "Byte", "Char")
+
     /** Names whose STRING-receiver meaning is a different helper from the collection one. */
     private val STRING_RECEIVER_HELPERS =
         mapOf("plus" to "stringPlus", "get" to "charAt", "orEmpty" to "orEmptyString")
@@ -3689,6 +3692,7 @@ class LuaExpressionTranspiler(
                 selector.getUserData(com.isycat.ktox.core.KtoxGrouping.GROUPING_OP)?.let { op ->
                     return groupingCall(op, receiver, selector, transpileArgs(selector, context))
                 }
+                integralToInt(selector, receiver)?.let { return it }
                 if (isKtoxLibFunction(funcName) &&
                     selector.isStdlibEligibleCall() &&
                     // A stdlib MODULE receiver shares names with the collection mutators —
@@ -4107,6 +4111,7 @@ class LuaExpressionTranspiler(
                 selector.getUserData(com.isycat.ktox.core.KtoxGrouping.GROUPING_OP)?.let { op ->
                     return "$receiver ~= nil and ${groupingCall(op, receiver, selector, transpileArgs(selector, context))} or nil"
                 }
+                integralToInt(selector, receiver)?.let { return safeValue(receiver, it, selector) }
                 if (isKtoxLibFunction(funcName) &&
                     selector.isStdlibEligibleCall() &&
                     routesToCollectionHelper(e.receiverExpression, funcName)
@@ -4911,6 +4916,28 @@ class LuaExpressionTranspiler(
         if (datetimeLua != null) return "$datetimeLua($args)"
 
         return null
+    }
+
+    /**
+     * `x.toInt()` on an INTEGRAL number (core's NUMERIC_CONVERSION_FROM: a Long, or an Int already): Kotlin keeps the
+     * low 32 bits, so `3000000000L.toInt()` is -1294967296 - where the runtime's ktox_toInt, right for a Double,
+     * saturates. A Long's `toShort()`/`toByte()` keep their low bits the same way (3000000000L.toShort() is 24064),
+     * through the runtime's wrap of an Int, which saturated a Long first. Null for every other conversion, which
+     * keeps its route.
+     */
+    private fun integralToInt(
+        call: KtCallExpression,
+        receiver: String,
+    ): String? {
+        val answers = call.getUserData(KtoxLoweringPass.NUMERIC_CONVERSION) ?: return null
+        val from = call.getUserData(KtoxLoweringPass.NUMERIC_CONVERSION_FROM) ?: return null
+        if (from !in INTEGRAL_SOURCES) return null
+        return when {
+            answers == "Int" -> "ktox_wrap32($receiver)"
+            from == "Long" && answers == "Short" -> "ktox_toShort(ktox_wrap32($receiver))"
+            from == "Long" && answers == "Byte" -> "ktox_toByte(ktox_wrap32($receiver))"
+            else -> null
+        }
     }
 
     /**

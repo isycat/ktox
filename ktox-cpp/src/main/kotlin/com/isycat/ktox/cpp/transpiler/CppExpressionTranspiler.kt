@@ -1727,6 +1727,17 @@ class CppExpressionTranspiler(
             // land here).
             return "$receiver$resolvedSep$nativeName($combinedArgs)"
         }
+        // A kotlin.math RECEIVER extension, by core's stamp (MATH_EXTENSION): the same names are anyone's members
+        // elsewhere, so the name alone says nothing.
+        call.getUserData(KtoxLoweringPass.MATH_EXTENSION)?.let { fn ->
+            when (fn) {
+                // Kotlin's roundToInt/roundToLong: half up, saturated, NaN refused.
+                "roundToInt" -> return "ktox::roundToInt32($receiver)"
+                "roundToLong" -> return "ktox::roundToInt64($receiver)"
+                "pow" -> return "std::pow($receiver, $args)"
+                else -> {}
+            }
+        }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
         // Numeric coercions route to the std algorithms: x.coerceAtMost(hi) -> std::min(x, hi),
@@ -2318,7 +2329,17 @@ class CppExpressionTranspiler(
             in KotlinMetadata.NUMERIC_CONVERSIONS.keys,
             -> {
                 call.getUserData(com.isycat.ktox.core.KtoxLoweringPass.NUMERIC_CONVERSION)?.let { answers ->
-                    return "static_cast<${CPP_NUMERIC_TYPES.getValue(answers)}>($receiver)"
+                    // A FLOATING number narrowed to an integer type SATURATES in Kotlin (1e10.toInt() is
+                    // 2147483647, NaN is 0); a static_cast out of range is undefined behaviour.
+                    val from = call.getUserData(com.isycat.ktox.core.KtoxLoweringPass.NUMERIC_CONVERSION_FROM)
+                    val floating = from == "Double" || from == "Float"
+                    return when {
+                        floating && answers == "Int" -> "ktox::toInt32($receiver)"
+                        floating && answers == "Long" -> "ktox::toInt64($receiver)"
+                        floating && (answers == "Short" || answers == "Byte") ->
+                            "static_cast<${CPP_NUMERIC_TYPES.getValue(answers)}>(ktox::toInt32($receiver))"
+                        else -> "static_cast<${CPP_NUMERIC_TYPES.getValue(answers)}>($receiver)"
+                    }
                 }
                 when (funcName) {
                     // Not std::stoi: it reads a numeric PREFIX, where Kotlin reads the whole string or throws.
@@ -2330,6 +2351,9 @@ class CppExpressionTranspiler(
                     else -> "static_cast<${CPP_NUMERIC_TYPES.getValue(KotlinMetadata.NUMERIC_CONVERSIONS.getValue(funcName))}>($receiver)"
                 }
             }
+
+            // `toChar` is the code's character.
+            "toChar" -> "static_cast<char>($receiver)"
 
             // The OrNull forms answer null where those throw, which is the whole of the difference.
             "toIntOrNull" -> {
@@ -2568,6 +2592,11 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
+        // Kotlin's `round` is half to EVEN (2.5 is 2.0); C's `round` is half away from zero. std::nearbyint rounds in
+        // the current mode, which is to nearest even. Core's stamp says the call is kotlin.math's (MATH_FUNCTION).
+        if (e.getUserData(KtoxLoweringPass.MATH_FUNCTION) == "round" && e.valueArguments.size == 1) {
+            e.valueArguments.single().getArgumentExpression()?.let { return "std::nearbyint(${asExpression(it, context)})" }
+        }
         val args = buildArgList(e, context)
 
         // An IMPLICIT `operator fun invoke`, classified by CORE: `d(3)` where `d` is an OBJECT, not a

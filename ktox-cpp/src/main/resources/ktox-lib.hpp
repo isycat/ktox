@@ -390,6 +390,33 @@ inline int32_t sub32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(
 inline int32_t mul32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) * b); }
 inline int32_t div32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) / b); }
 inline int32_t neg32(int32_t a) { return wrap32(-static_cast<int64_t>(a)); }
+// Kotlin's Int shifts: the count's low five bits, 32-bit wide, shifted unsigned so no signed overflow is reached.
+inline int32_t shl32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) << (n & 31)); }
+inline int32_t shr32(int32_t a, int32_t n) { return static_cast<int32_t>(a >> (n & 31)); }
+inline int32_t ushr32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) >> (n & 31)); }
+// Kotlin's Double.toInt()/toLong(): truncation toward zero, SATURATED at the bounds, NaN to 0 - a static_cast out
+// of range is undefined behaviour.
+inline int32_t toInt32(double v) {
+    if (v != v) return 0;
+    if (v >= 2147483647.0) return 2147483647;
+    if (v <= -2147483648.0) return -2147483647 - 1;
+    return static_cast<int32_t>(v);
+}
+inline int64_t toInt64(double v) {
+    if (v != v) return 0;
+    if (v >= 9223372036854775807.0) return 9223372036854775807LL;
+    if (v <= -9223372036854775808.0) return -9223372036854775807LL - 1;
+    return static_cast<int64_t>(v);
+}
+// Kotlin's roundToInt()/roundToLong(): half UP (2.5 is 3, -2.5 is -2), saturated; NaN throws IllegalArgumentException.
+inline int32_t roundToInt32(double v) {
+    if (v != v) throw IllegalArgumentException("Cannot round NaN value.");
+    return toInt32(std::floor(v + 0.5));
+}
+inline int64_t roundToInt64(double v) {
+    if (v != v) throw IllegalArgumentException("Cannot round NaN value.");
+    return toInt64(std::floor(v + 0.5));
+}
 inline int32_t& addAssign32(int32_t& l, int32_t r) { return l = add32(l, r); }
 inline int32_t& subAssign32(int32_t& l, int32_t r) { return l = sub32(l, r); }
 inline int32_t& mulAssign32(int32_t& l, int32_t r) { return l = mul32(l, r); }

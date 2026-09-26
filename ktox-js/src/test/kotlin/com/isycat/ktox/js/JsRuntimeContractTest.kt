@@ -142,7 +142,8 @@ class JsRuntimeContractTest {
             }
             """,
         )
-        assertContains(js, "Math.round(", message = "the call must reach the intrinsic:\n$js")
+        // kotlin.math.round is half to even, which Math.round is not: the intrinsic is the runtime's ktox_round.
+        assertContains(js, "ktox_round(", message = "the call must reach the intrinsic:\n$js")
         assertFalse(Regex("""(?<![.\w])round\(""").containsMatchIn(js), "a bare round( call survives:\n$js")
         // And the PROPERTY keeps being a property — the write must stay on the instance.
         assertTrue(js.contains("this.round = 2"), "the member write must remain member-qualified:\n$js")

@@ -123,7 +123,12 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
 
             "*", "/", "%" -> {
-                "$left $op $right"
+                // A floating `%` (core's FLOATING_REMAINDER) is std::fmod: C++'s `%` takes integers only.
+                if (op == "%" && e.getUserData(KtoxLoweringPass.FLOATING_REMAINDER) == true) {
+                    "std::fmod($left, $right)"
+                } else {
+                    "$left $op $right"
+                }
             }
 
             "<", ">", "<=", ">=" -> {
@@ -217,16 +222,19 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 "$left ^ $right"
             }
 
+            // Kotlin's Int shifts use the count's low five bits and shift 32 bits: `1 shl 31` is Int.MIN_VALUE,
+            // `-1 ushr 28` is 15. C++'s `<<` on a signed int overflows into undefined behaviour, a count of 32 or
+            // more is undefined, and a 64-bit unsigned shift of -1 answered a number no Int holds.
             "shl" -> {
-                "$left << $right"
+                "ktox::shl32($left, $right)"
             }
 
             "shr" -> {
-                "$left >> $right"
+                "ktox::shr32($left, $right)"
             }
 
             "ushr" -> {
-                "static_cast<uint64_t>($left) >> $right"
+                "ktox::ushr32($left, $right)"
             }
 
             "?:" -> {
