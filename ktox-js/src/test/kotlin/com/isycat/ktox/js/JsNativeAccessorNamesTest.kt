@@ -102,4 +102,40 @@ class JsNativeAccessorNamesTest {
         val out = try { transpiler.transpile(file, allSourceFiles = listOf(file)) } finally { transpiler.close() }
         kotlin.test.assertTrue(out.contains("GetHp() {") && out.contains("SetHp(value) {") && out.contains("GetName() {") && out.contains("SetLabel(value) {") && out.contains("this.hp = 10;"), "the class must define the annotated accessors:" + System.lineSeparator() + out)
     }
+
+    @Test
+    fun `an object's annotated accessors execute`() {
+        assertEquals(
+            "30|hero|y!",
+            probe(
+                """
+                import com.isycat.ktox.annotations.NativeName
+
+                object Config {
+                    @get:NativeName("GetHp")
+                    @set:NativeName("SetHp")
+                    var hp: Int = 10
+
+                    @get:NativeName("GetName")
+                    val name: String
+                        get() = "hero"
+
+                    @get:NativeName("GetLabel")
+                    @set:NativeName("SetLabel")
+                    var label: String = "x"
+                        set(value) {
+                            field = value + "!"
+                        }
+                }
+
+                fun probe(): String {
+                    Config.hp += 5
+                    Config.hp = Config.hp * 2
+                    Config.label = "y"
+                    return "" + Config.hp + "|" + Config.name + "|" + Config.label
+                }
+                """,
+            ),
+        )
+    }
 }

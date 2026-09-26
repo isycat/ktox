@@ -73,7 +73,9 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
                 writer.line()
                 return
             }
-            // Member accessor methods (explicit getter/setter/lazy) are emitted in CppClassTranspiler.
+            // A CLASS member's accessors are CppClassTranspiler's; an object's or companion's are emitted
+            // here, over the static field above.
+            if (isStatic) transpileStaticAccessors(element, nativeGetName, nativeSetName, expr, context, writer, fileTranspiler)
             return
         }
 
@@ -166,6 +168,76 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
      * names the language owns, or an unbounded type parameter): C++ routes neither, so the caller's
      * historic emission stands rather than a new name nothing calls.
      */
+    /**
+     * An object's or companion's property accessors: STATIC members over the static field the property is
+     * stored in (`Cfg::instance().getY()` and `Host::getY()` both reach a static) - a bodied accessor under
+     * its own name, and a `@get:/@set:NativeName` accessor over the field when it has no body. The twin of
+     * the class emitter's, which never ran for an object: `var y = "a"; get() = field + "?"` in an object
+     * compiled to the field alone, and every read site's `getY()` was a compile error. While a body
+     * renders, `field` names that static field (see [CppFileTranspiler.plainStoredProperties]).
+     */
+    private fun transpileStaticAccessors(
+        element: KtProperty,
+        nativeGetName: String?,
+        nativeSetName: String?,
+        expr: CppExpressionTranspiler,
+        context: TranspilerContext,
+        writer: CppWriter,
+        fileTranspiler: CppFileTranspiler,
+    ) {
+        val name = element.name ?: return
+        val declaredType = element.typeReference?.text?.let { fileTranspiler.mapType(it) }
+        // A deduced return type is C++14; a deduced PARAMETER is not, so a setter of a property whose
+        // type Kotlin infers takes the field's own type.
+        val getterType = declaredType ?: "auto"
+        val setterType = declaredType ?: "decltype($name)"
+        val capName = name.replaceFirstChar { it.uppercaseChar() }
+        val getterName = nativeGetName ?: "get$capName"
+        val setterName = nativeSetName ?: "set$capName"
+        val getter = element.getter
+        val setter = element.setter
+        val hasBackingField = getter?.bodyExpression == null && !element.isLazyDelegate()
+        val outerPlainStored = fileTranspiler.plainStoredProperties
+        fileTranspiler.plainStoredProperties = outerPlainStored + name
+        try {
+            if (getter?.bodyExpression != null) {
+                val body = getter.bodyExpression!!
+                writer.beginBlock("static $getterType $getterName()")
+                if (body is KtBlockExpression) {
+                    expr.transpileBlock(body, context)
+                } else {
+                    writer.line("return ${expr.asExpression(body, context)};")
+                }
+                writer.endBlock()
+                writer.line()
+            } else if (nativeGetName != null && hasBackingField) {
+                writer.beginBlock("static $getterType $getterName()")
+                writer.line("return $name;")
+                writer.endBlock()
+                writer.line()
+            }
+            if (element.isVar && setter?.bodyExpression != null) {
+                val body = setter.bodyExpression!!
+                val paramName = setter.parameter?.name ?: "value"
+                writer.beginBlock("static void $setterName($setterType $paramName)")
+                if (body is KtBlockExpression) {
+                    expr.transpileBlock(body, context)
+                } else {
+                    writer.line("${expr.asExpression(body, context)};")
+                }
+                writer.endBlock()
+                writer.line()
+            } else if (element.isVar && nativeSetName != null && hasBackingField) {
+                writer.beginBlock("static void $setterName($setterType value)")
+                writer.line("$name = value;")
+                writer.endBlock()
+                writer.line()
+            }
+        } finally {
+            fileTranspiler.plainStoredProperties = outerPlainStored
+        }
+    }
+
     private fun transpileExtensionPropertyGetter(
         element: KtProperty,
         type: String,

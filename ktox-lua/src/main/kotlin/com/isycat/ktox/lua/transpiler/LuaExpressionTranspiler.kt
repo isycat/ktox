@@ -389,7 +389,7 @@ class LuaExpressionTranspiler(
      * For an instance (class) context the receiver is `self`.
      */
     private val implicitReceiver: String
-        get() = staticObjectName ?: "self"
+        get() = staticObjectName ?: fileTranspiler?.companionScopeTable ?: "self"
 
     /**
      * The Lua table name for the enclosing owner when it is a singleton (non-companion)

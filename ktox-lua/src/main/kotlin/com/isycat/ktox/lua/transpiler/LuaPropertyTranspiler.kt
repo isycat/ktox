@@ -232,7 +232,9 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val separator = if (isStatic) "." else ":"
         val kotlinName = element.name ?: return
         val nativePropName = element.declaredNativeName()
-        val backingFieldRef = luaDot("self", nativePropName ?: kotlinName)
+        // A dot-called (static) accessor has no `self`: an object's or companion's field lives on the table.
+        val backingFieldRef =
+            if (isStatic) luaMemberRef(className, nativePropName ?: kotlinName) else luaDot("self", nativePropName ?: kotlinName)
         val getter = element.getter
 
         if (getter?.bodyExpression != null) {
@@ -305,7 +307,9 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val separator = if (isStatic) "." else ":"
         val kotlinName = element.name ?: return
         val nativePropName = element.declaredNativeName()
-        val backingFieldRef = luaDot("self", nativePropName ?: kotlinName)
+        // A dot-called (static) accessor has no `self`: an object's or companion's field lives on the table.
+        val backingFieldRef =
+            if (isStatic) luaMemberRef(className, nativePropName ?: kotlinName) else luaDot("self", nativePropName ?: kotlinName)
         val setter = element.setter
 
         if (setter?.bodyExpression != null) {
@@ -391,7 +395,9 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         // getter cases: explicit getter bodies (when @get:NativeName is absent) and abstract/interface stubs.
         val nativePropName = prop.declaredNativeName()
         val getter = prop.getter
-        val backingFieldRef = luaDot("self", nativePropName ?: kotlinName)
+        // A dot-called (static) accessor has no `self`: an object's or companion's field lives on the table.
+        val backingFieldRef =
+            if (isStatic) luaMemberRef(className, nativePropName ?: kotlinName) else luaDot("self", nativePropName ?: kotlinName)
 
         // Should we generate a getter?
         // - explicit getter body in Kotlin (when @get:NativeName is absent)
@@ -407,22 +413,24 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val isInterface = (owner as? KtClass)?.isInterface() == true
         val needsGetter = nativeGetName == null && (hasCustomGetter || isAbstract || isInterface)
 
-        // OBJECT property with initializer and no getter of any kind: emit as a plain table
-        // field `ClassName.prop = value`. Keyed on the OWNER being an object — objects have
-        // no constructor to initialize fields in — NOT on the dispatch style: instance-like
-        // objects (#152) define accessors colon-style but still carry their fields on the
-        // table (dropping them left interface-typed field reads nil).
-        // Guard: if @get:NativeName is present, transpileNativeGetter already handled the getter;
-        // don't emit the static field because the native getter reads from it directly.
+        // OBJECT property with initializer: emit as a plain table field `ClassName.prop = value`,
+        // WHATEVER getter sits beside it. Kotlin gives a property a backing field exactly when it has
+        // an initializer or an accessor reads `field`, and an initializer without one is a compile
+        // error - so the initializer is always stored: a bodied getter reads it (`var y = "a";
+        // get() = field + "?"` read nil at first, the field never set) and so does a @get:NativeName
+        // accessor without a body. Keyed on the OWNER being an object — objects have no constructor
+        // to initialize fields in — NOT on the dispatch style: instance-like objects (#152) define
+        // accessors colon-style but still carry their fields on the table (dropping them left
+        // interface-typed field reads nil).
         val isObjectOwner = prop.parent?.parent is KtObjectDeclaration
-        if (isObjectOwner && !needsGetter && nativeGetName == null && prop.initializer != null) {
+        if (isObjectOwner && prop.initializer != null) {
             writer.line(
                 "${luaMemberRef(className, kotlinName)} = " +
                     expressionTranspiler.asExpression(prop.initializer!!, ctx),
             )
             writer.line()
-            // Fall through to check for an explicit var setter below.
-        } else if (needsGetter) {
+        }
+        if (needsGetter) {
             when {
                 hasCustomGetter -> {
                     // Explicit getter body (only reached when @get:NativeName is absent;

@@ -722,6 +722,15 @@ class LuaFileTranspiler(
         return lines.joinToString("\n")
     }
 
+    /**
+     * The class table a COMPANION's members are being emitted onto, while they are: a companion member is a
+     * dot-called static (`function Host.getY()`, no `self`), so `this` inside it - and a `field` the lowering
+     * spelled `this.y` - is the class table. Set by [LuaObjectTranspiler.transpileObjectMembers] around the
+     * companion's members (each dispatched member gets its own expression transpiler, so the flag lives here)
+     * and null everywhere else; the owner class's own instance members keep `self`.
+     */
+    internal var companionScopeTable: String? = null
+
     /** Create an [LuaExpressionTranspiler] wired with the current replacements map. */
     internal fun makeExpression(ownerClass: KtClassOrObject?) =
         LuaExpressionTranspiler(

@@ -78,4 +78,38 @@ class CppNativeAccessorNamesTest {
         val out = KotlinToCppTranspiler().use { it.transpile(kt, allSourceFiles = listOf(kt)) }
         kotlin.test.assertTrue(out.contains("GetHp() const") && out.contains("void SetHp(int32_t value)") && out.contains("GetName() const") && out.contains("void SetLabel(std::string value)"), "the class must define the annotated accessors:" + System.lineSeparator() + out)
     }
+
+    @Test
+    fun `an object's annotated accessors execute`() {
+        CppExecutionHarness.assertProbe(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            object Config {
+                @get:NativeName("GetHp")
+                @set:NativeName("SetHp")
+                var hp: Int = 10
+
+                @get:NativeName("GetName")
+                val name: String
+                    get() = "hero"
+
+                @get:NativeName("GetLabel")
+                @set:NativeName("SetLabel")
+                var label: String = "x"
+                    set(value) {
+                        field = value + "!"
+                    }
+            }
+
+            fun probe(): String {
+                Config.hp += 5
+                Config.hp = Config.hp * 2
+                Config.label = "y"
+                return "" + Config.hp + "|" + Config.name + "|" + Config.label
+            }
+            """,
+            "30|hero|y!",
+        )
+    }
 }

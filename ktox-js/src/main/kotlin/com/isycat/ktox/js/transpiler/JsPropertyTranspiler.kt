@@ -52,10 +52,17 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
                 objectParent != null && !objectParent.isCompanion() &&
                     !context.objectMembersEmitClassStyle
             val isInCompanion = objectParent?.isCompanion() == true
+            // The FIELD first, and then the accessors over it - not one or the other. An initializer
+            // means a backing field whether or not a bodied accessor reads it, and an object's
+            // `var y = "a"; get() = field + "?"` used to emit the field alone: every `Cfg.getY()` read
+            // was a TypeError. A member the object emitter DEFERRED to __ktoxInit__ (its initializer
+            // reads a sibling) is already in the literal as null; only its accessors emit here.
             if (isInObject && element.initializer != null) {
                 val name = element.declaredNativeName() ?: element.name ?: return
-                writer.line("$name: ${expr.asExpression(element.initializer!!, context)},")
-                return
+                val deferred = (context as? JsFileTranspiler.JsTranspilerContext)?.fileTranspiler?.deferredObjectInitializers
+                if (deferred?.contains(element) != true) {
+                    writer.line("$name: ${expr.asExpression(element.initializer!!, context)},")
+                }
             }
             if (isInCompanion && element.initializer != null) {
                 // An ENUM's companion constants belong to the enum emitter: it renders an object
@@ -65,7 +72,6 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
                 val name = element.declaredNativeName() ?: element.name ?: return
                 writer.line("static $name = ${expr.asExpression(element.initializer!!, context)};")
                 writer.line()
-                return
             }
             val pName = element.declaredNativeName() ?: element.name ?: return
             val capName = pName.replaceFirstChar { it.uppercaseChar() }
@@ -109,8 +115,18 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             }
             val getter = element.getter
             val setter = element.setter
+            // An accessor annotated @get:/@set:NativeName is DEFINED under that name - it is what every
+            // use site calls (core resolves the reads and writes to it) and what hand-written JS calls:
+            // over the backing field when the accessor has no body of its own. An abstract or interface
+            // property's accessor is an implementor's and is not defined here.
+            val getterName = nativeGetName ?: "get$capName"
+            val setterName = nativeSetName ?: "set$capName"
+            val hasBackingField =
+                getter?.bodyExpression == null &&
+                    !element.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD) &&
+                    !(owner is org.jetbrains.kotlin.psi.KtClass && owner.isInterface())
             if (getter?.bodyExpression != null) {
-                writer.beginBlock("${accessorPrefix}get$capName()")
+                writer.beginBlock("${accessorPrefix}$getterName()")
                 val getterBody = getter.bodyExpression!!
                 if (getterBody is KtBlockExpression) {
                     expr.transpileBlock(getterBody, context)
@@ -118,16 +134,24 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
                     writer.line("return ${expr.asExpression(getterBody, context)};")
                 }
                 writer.endBlock(if (isInObject) "," else "")
+            } else if (nativeGetName != null && hasBackingField) {
+                writer.beginBlock("${accessorPrefix}$getterName()")
+                writer.line("return this.$pName;")
+                writer.endBlock(if (isInObject) "," else "")
             }
             if (setter?.bodyExpression != null) {
                 val paramName = setter.parameter?.name ?: "value"
-                writer.beginBlock("${accessorPrefix}set$capName($paramName)")
+                writer.beginBlock("${accessorPrefix}$setterName($paramName)")
                 val setterBody = setter.bodyExpression!!
                 if (setterBody is KtBlockExpression) {
                     expr.transpileBlock(setterBody, context)
                 } else {
                     writer.line("${expr.asExpression(setterBody, context)};")
                 }
+                writer.endBlock(if (isInObject) "," else "")
+            } else if (element.isVar && nativeSetName != null && hasBackingField) {
+                writer.beginBlock("${accessorPrefix}$setterName(value)")
+                writer.line("this.$pName = value;")
                 writer.endBlock(if (isInObject) "," else "")
             }
             return

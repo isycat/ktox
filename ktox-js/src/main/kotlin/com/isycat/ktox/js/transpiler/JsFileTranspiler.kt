@@ -328,6 +328,12 @@ open class JsFileTranspiler(
      */
     fun mapType(kotlinType: String): String = kotlinTypeToJs(kotlinType)
 
+    /**
+     * The object members whose initializer [JsObjectTranspiler] deferred to `__ktoxInit__` (it reads a sibling):
+     * their field is already in the literal as null, so the property emitter defines only their accessors.
+     */
+    var deferredObjectInitializers: Set<org.jetbrains.kotlin.psi.KtProperty> = emptySet()
+
     inner class JsTranspilerContext(
         override val writer: TranspilerWriter,
         override val expressionTranspiler: JsExpressionTranspiler,

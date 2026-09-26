@@ -38,4 +38,31 @@ object LuaObjectTranspiler : KtObjectTranspiler {
         emitInterfaceDefaultMembers(element, name, context)
         writer.line()
     }
+
+    /**
+     * A companion's members emit as statics on the enclosing class's table, and inside them `this` (and a
+     * `field`, lowered to `this.x`) names that table - `self` is nobody's in a dot-called function: a
+     * companion's `var y = "a"; get() = field + "?"` rendered `self.y`, nil at the first read (or a
+     * hard index error). A singleton's members go through here too, with nothing to set: the object's
+     * own table is their receiver already (see [LuaExpressionTranspiler.transpileThis]).
+     */
+    override fun transpileObjectMembers(
+        element: KtObjectDeclaration,
+        context: TranspilerContext,
+    ) {
+        val fileTranspiler = (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler
+        // The ENCLOSING class's table, which is where the companion's members and fields are emitted.
+        val table = if (element.isCompanion()) (element.parent?.parent as? org.jetbrains.kotlin.psi.KtClass)?.name else null
+        if (fileTranspiler == null || table == null) {
+            super.transpileObjectMembers(element, context)
+            return
+        }
+        val outer = fileTranspiler.companionScopeTable
+        fileTranspiler.companionScopeTable = table
+        try {
+            super.transpileObjectMembers(element, context)
+        } finally {
+            fileTranspiler.companionScopeTable = outer
+        }
+    }
 }

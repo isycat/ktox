@@ -60,4 +60,68 @@ class JsPropertyStorageTest {
             ),
         )
     }
+
+    @Test
+    fun `an object's accessors write and read the storage it declares`() {
+        assertEquals(
+            "1|a?|8|10|q!?",
+            probe(
+                """
+                object Cfg {
+                    var x: Int = 1
+                        set(value) {
+                            field = value * 2
+                        }
+                    var y: String = "a"
+                        get() = field + "?"
+                        set(value) {
+                            field = value + "!"
+                        }
+                    val z: Int = 7
+                        get() = field + 1
+                }
+
+                fun probe(): String {
+                    val first = "" + Cfg.x + "|" + Cfg.y + "|" + Cfg.z
+                    Cfg.x = 5
+                    Cfg.y = "q"
+                    return first + "|" + Cfg.x + "|" + Cfg.y
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `a companion's accessors write and read the storage it declares`() {
+        assertEquals(
+            "1|a?|8|10|q!?",
+            probe(
+                """
+                class Host {
+                    companion object {
+                        var x: Int = 1
+                            set(value) {
+                                field = value * 2
+                            }
+                        var y: String = "a"
+                            get() = field + "?"
+                            set(value) {
+                                field = value + "!"
+                            }
+                        val z: Int = 7
+                            get() = field + 1
+                    }
+                }
+
+                fun probe(): String {
+                    val first = "" + Host.x + "|" + Host.y + "|" + Host.z
+                    Host.x = 5
+                    Host.y = "q"
+                    return first + "|" + Host.x + "|" + Host.y
+                }
+                """,
+            ),
+        )
+    }
 }

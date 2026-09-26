@@ -71,14 +71,20 @@ object JsObjectTranspiler : KtObjectTranspiler {
         // NOT transpileObjectMembers: init { … } blocks are not members — dispatching them
         // emitted their statements INLINE inside the literal (invalid JS). They collect into
         // the generated __ktoxInit__() below instead. Other declaration kinds dispatch as usual.
+        // A deferred member still dispatches: its FIELD is the null above, and its accessors (a bodied
+        // getter, a native-named one) are the property emitter's to define - it skips the field for
+        // the members named here. Filtering them out dropped the accessors with the field.
+        val fileTranspiler = (context as? JsFileTranspiler.JsTranspilerContext)?.fileTranspiler
+        val outerDeferred = fileTranspiler?.deferredObjectInitializers ?: emptySet()
+        fileTranspiler?.deferredObjectInitializers = outerDeferred + deferred
         element.body
             ?.declarations
             ?.filterNot {
                 it is org.jetbrains.kotlin.psi.KtAnonymousInitializer ||
-                    it in deferred ||
                     it in nestedSiblings
             }
             ?.forEach { context.transpileDefault(it) }
+        fileTranspiler?.deferredObjectInitializers = outerDeferred
         // An object inherits nothing at runtime either: `object X : SomeInterface` carrying only
         // defaults emitted an EMPTY literal and every call on it was a TypeError (the lua face of
         // this is #155). Inside the literal, so the members land on the object itself — and so do
