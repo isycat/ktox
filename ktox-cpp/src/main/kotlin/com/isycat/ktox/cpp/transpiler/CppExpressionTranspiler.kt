@@ -15,6 +15,7 @@ import com.isycat.ktox.core.KtSymbolResolver
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxLoweringPass
+import com.isycat.ktox.core.charMember
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
@@ -488,7 +489,10 @@ class CppExpressionTranspiler(
             writer.beginBlock("for (auto $loopVar = $start; $loopVar $test $end; $loopVar $advance $stride)")
         } else {
             val rangeExpr = asExpression(range, context)
-            writer.beginBlock("for (auto& $loopVar : $rangeExpr)")
+            // A forwarding reference: an element of a container binds as before, and an element a range object
+            // yields BY VALUE (`ktox::range('a', 'c')`, whose iterator makes each char) binds too, where `auto&`
+            // cannot bind a temporary.
+            writer.beginBlock("for (auto&& $loopVar : $rangeExpr)")
         }
 
         transpileLoopBody(expression, context)
@@ -1570,7 +1574,16 @@ class CppExpressionTranspiler(
                         e.getUserData(KtoxLoweringPass.MAP_ENTRY_MEMBER)?.let { member ->
                             return if (member == "key") "$receiver.first" else "$receiver.second"
                         }
-                        transpileDotProperty(receiver, propName, sep, e.receiverExpression, e.isStdlibEligibleMember())
+                        // A Char's `code` (core's CHAR_MEMBER): a char is its code, widened.
+                        if (e.charMember() == "code") return "static_cast<int32_t>($receiver)"
+                        transpileDotProperty(
+                            receiver,
+                            propName,
+                            sep,
+                            e.receiverExpression,
+                            e.isStdlibEligibleMember(),
+                            plainMember = e.getUserData(KtoxLoweringPass.PLAIN_MEMBER_ACCESS) == true,
+                        )
                     }
                 }
             }
@@ -2397,6 +2410,7 @@ class CppExpressionTranspiler(
         sep: String = ".",
         receiverExpr: KtExpression? = null,
         stdlibEligible: Boolean = true,
+        plainMember: Boolean = false,
     ): String {
         // NOTE: @NativeName accessors/renames, enum constants, value-class identity and custom getter
         // bodies never reach this fallback — CORE resolves them (transpileResolvedMemberRead) and pushes
@@ -2453,8 +2467,9 @@ class CppExpressionTranspiler(
 
             else -> {
                 // @NativeName renames never reach this fallback — CORE resolves them and pushes through
-                // transpileQualifiedFieldRead. Only cpp's own computed-property routing remains.
-                if (propName in fileTranspiler.computedPropertyNames) {
+                // transpileQualifiedFieldRead. Only cpp's own computed-property routing remains - by name, so a member
+                // the receiver's own class declares plainly (core's PLAIN_MEMBER_ACCESS) is exempt from it.
+                if (!plainMember && propName in fileTranspiler.computedPropertyNames) {
                     "$receiver${sep}get${propName.replaceFirstChar { it.uppercaseChar() }}()"
                 } else {
                     "$receiver${sep}$propName"
@@ -3122,6 +3137,9 @@ class CppExpressionTranspiler(
         // A BACKING-FIELD access reads as a plain field here, which is exactly what the rule below
         // would route through setXxx() — and inside setXxx() that is the setter calling itself.
         if (qualified.getUserData(KtoxLoweringPass.BACKING_FIELD_REF) != null) return access
+        // A member the receiver's OWN class declares plainly (core's PLAIN_MEMBER_ACCESS) is a field, whatever other
+        // class in this file gave the name a setter body: the rule below is by name alone.
+        if (qualified.getUserData(KtoxLoweringPass.PLAIN_MEMBER_ACCESS) == true) return access
         val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return access
         val propName = selector.getReferencedName()
         if (isSetter && propName in fileTranspiler.settablePropertyNames) {

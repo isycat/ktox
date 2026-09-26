@@ -176,6 +176,42 @@ class KtoxResolution(
         (this as? org.jetbrains.kotlin.psi.KtCallableDeclaration)?.receiverTypeReference != null
 
     /** The source class/interface a receiver FQN names, matched by FQN first, then simple name. */
+    /**
+     * Whether [receiver]'s own SOURCE class declares [name] as a plain property ([KtClassOrObject.declaresPlainProperty])
+     * - the fact [KtoxLoweringPass.PLAIN_MEMBER_ACCESS] carries.
+     */
+    fun receiverDeclaresPlainProperty(
+        receiver: KtExpression?,
+        name: String,
+        ownerClass: KtClassOrObject?,
+    ): Boolean {
+        val fqn = getReceiverFqn(receiver, ownerClass) ?: return false
+        return sourceClassByFqn(fqn)?.declaresPlainProperty(name) == true
+    }
+
+    /**
+     * Whether this class itself declares [name] as a PLAIN property: a constructor `val`/`var` or a member property
+     * with no accessor body, no delegate and no `@NativeName`, that nothing can answer differently - not an
+     * `override` (whose face its supertype names), not `open` or `abstract` and not an interface member (an
+     * implementor may answer it with a getter, and a read through the base type must reach that).
+     */
+    private fun KtClassOrObject.declaresPlainProperty(name: String): Boolean {
+        if (this is KtClass && isInterface()) return false
+        fun plain(declaration: org.jetbrains.kotlin.psi.KtModifierListOwner): Boolean =
+            declaration.annotationEntries.none { it.shortName?.asString() == "NativeName" } &&
+                !declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) &&
+                !declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPEN_KEYWORD) &&
+                !declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD)
+        primaryConstructor?.valueParameters?.firstOrNull { it.name == name }?.let { parameter ->
+            return parameter.hasValOrVar() && plain(parameter)
+        }
+        declarations.filterIsInstance<KtProperty>().firstOrNull { it.name == name }?.let { property ->
+            return plain(property) && property.getter == null && property.setter == null &&
+                property.delegate == null && property.receiverTypeReference == null
+        }
+        return false
+    }
+
     private fun sourceClassByFqn(receiverFqn: String): KtClassOrObject? {
         val normalized = receiverFqn.substringBefore('<').trimEnd('?')
         (symbolIndex.firstByFqn(normalized) as? KtClassOrObject)?.let { return it }
@@ -1944,6 +1980,13 @@ class KtoxResolution(
                     resolveSymbols(rawReceiverName).none { it is KtClassOrObject } &&
                     runCatching { forNameOrPropertyType(fqn) }.getOrNull() == null
             }
+        // The receiver's OWN plain declaration of the name - a constructor `val`/`var`, or a property with no accessor
+        // body, no delegate and no @NativeName - is a FIELD, whatever another class declares under the name: with
+        // `H(var hp: Int)` beside a `Tank` whose `hp` has a setter body, `h.hp += 10` on an H reached Tank's `setHp`,
+        // a method H has not got, once the receiver was a lowered `let`'s parameter carrying only the type.
+        if (receiverFqn != null && sourceClassByFqn(receiverFqn)?.declaresPlainProperty(propName) == true) {
+            return PropertyAccessInfo(propName, isFunctionCall = false)
+        }
         val resolved = resolveSymbolForReceiver(propName, receiverFqn)?.takeUnless { bindsMember && it.isExtensionCallable() }
         // An UNATTRIBUTABLE receiver with no resolved symbol falls back to a bare-name
         // classpath accessor rename — a guess. When SOME source class declares this name as

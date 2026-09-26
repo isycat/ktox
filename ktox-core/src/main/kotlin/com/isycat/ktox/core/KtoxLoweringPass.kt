@@ -395,6 +395,34 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.stepValueRead")
 
         /**
+         * A reference a LOWERING wrote to a value nothing can change — a lifted `val` temp, a `let` parameter —
+         * on the reference, `true`. The frontend never bound it, so nothing else says it is free to read twice; left
+         * unsaid, the effectful-target lift copied it into yet another temp, and a target that reads a temp's type
+         * by name lost the receiver's class behind it.
+         */
+        val FREE_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.freeRead")
+
+        /**
+         * A setter CALL the accessor rewrite wrote for an assignment — `recv.SetHp(v)` for `recv.hp = v`,
+         * `recv.SetHp(recv.GetHp() + v)` for `recv.hp += v` — on the call, `true`. An assignment is a statement in
+         * Kotlin and has no value; the call that stands for it must not be `return`ed where it ends a lambda.
+         */
+        val ASSIGNMENT_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.assignmentCall")
+
+        /**
+         * A qualified access `recv.name` whose RECEIVER's own class declares `name` as a PLAIN property - a
+         * constructor `val`/`var`, or a property with no accessor body, no delegate and no `@NativeName` - on the
+         * qualified expression, `true`. A field in every target, whatever else in the file shares the name: C++ routed
+         * every write of a name some class in the file gave a setter body through that class's `setName()`, by the
+         * name alone, and `h.hp += 10` on an `H(var hp: Int)` beside a `Tank` with a bodied `hp` setter called a
+         * method H has not got.
+         */
+        val PLAIN_MEMBER_ACCESS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.plainMemberAccess")
+
+        /**
          * A read of a MAP ENTRY's `key` or `value` — on the read, naming which one. A target that holds an entry as
          * something with other member names (C++'s std::pair, whose members are first and second) needs to be told
          * which read this is rather than deciding from the member's spelling.
@@ -1175,9 +1203,15 @@ class KtoxLoweringPass(
         // And, while the frontend can still say which argument fills which slot: a call whose NAMED arguments are
         // written out of their declared order evaluates them where they are WRITTEN, not where they land.
         lowerOutOfOrderNamedArguments(file)
+        // A compound assignment or step through a SAFE call is that statement inside `?.let`, which every target
+        // renders; written as an assignment to the safe read, none of them loaded.
+        lowerSafeCompoundTargets(file)
         // And a compound assignment's TARGET runs its effect once, whatever `target = target op value` a language
         // writes for it.
         lowerEffectfulCompoundTargets(file)
+        // Which qualified accesses reach a PLAIN property of the receiver's own class - after the lifts above, whose
+        // temps carry the receiver's type.
+        stampPlainMemberAccesses(file)
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
         stampEnumIdentityReads(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
@@ -1955,6 +1989,18 @@ class KtoxLoweringPass(
                     else -> null
                 } ?: continue
             unary.putUserData(INT_ARITHMETIC, kind)
+        }
+    }
+
+    /** Stamps every `recv.name` whose receiver's class declares `name` as a plain property ([PLAIN_MEMBER_ACCESS]). */
+    private fun stampPlainMemberAccesses(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val name = (qualified.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() ?: continue
+            val owner = org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(qualified, KtClassOrObject::class.java)
+            if (resolution.receiverDeclaresPlainProperty(qualified.receiverExpression, name, owner)) {
+                qualified.putUserData(PLAIN_MEMBER_ACCESS, true)
+            }
         }
     }
 
@@ -4655,6 +4701,17 @@ class KtoxLoweringPass(
      * a callable reference (which only make a value), a local `val` or a parameter that is not a `var`, a class or
      * object, or a name that is no value at all (a qualifier). Anything else is hoisted to keep its turn.
      */
+    /** A reference that reads a value nothing can change: a lowering's own ([FREE_READ]), or a `val`'s. */
+    private fun isFreeReference(e: KtNameReferenceExpression): Boolean =
+        e.getUserData(FREE_READ) == true ||
+            when (val target = KtoxAnalysis.declarationOfReference(e)) {
+                is KtProperty -> target.isLocal && !target.isVar
+                is org.jetbrains.kotlin.psi.KtParameter -> !target.isMutable
+                is KtClassOrObject -> true
+                null -> KtoxAnalysis.typeFqnOf(e) == null
+                else -> false
+            }
+
     private fun isEvaluationFree(expression: KtExpression): Boolean =
         when (val e = org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(expression)) {
             is org.jetbrains.kotlin.psi.KtConstantExpression,
@@ -4666,13 +4723,7 @@ class KtoxLoweringPass(
             -> true
             is org.jetbrains.kotlin.psi.KtStringTemplateExpression -> !e.hasInterpolation()
             is KtNameReferenceExpression ->
-                when (val target = KtoxAnalysis.declarationOfReference(e)) {
-                    is KtProperty -> target.isLocal && !target.isVar
-                    is org.jetbrains.kotlin.psi.KtParameter -> !target.isMutable
-                    is KtClassOrObject -> true
-                    null -> KtoxAnalysis.typeFqnOf(e) == null
-                    else -> false
-                }
+                isFreeReference(e)
             // `step.id` where `id` is a `val` with no getter of its own is a BACKING FIELD read off a receiver that
             // is itself free: it can have no effect, and nothing can change it between one and the next, so it keeps
             // its meaning wherever it runs. A `var`, a custom getter or a receiver with an effect is none of that.
@@ -4800,6 +4851,7 @@ class KtoxLoweringPass(
             val placeholder = donor.initializer!!
             val reference = factory.createExpression(name)
             KtoxAnalysis.typeFqnOf(argument)?.let { reference.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            reference.putUserData(FREE_READ, true)
             val argumentNode = argument.node
             argumentNode.treeParent.replaceChild(argumentNode, reference.node)
             placeholder.node.treeParent.replaceChild(placeholder.node, argumentNode)
@@ -4850,6 +4902,61 @@ class KtoxLoweringPass(
             // Named as the receiver hoist always named them: the accessor lowering hoisted a complex receiver of
             // its own get+set pair as `__ktox_recvN`, and this is the same hoist for every target.
             liftBeforeStatement(statement, effectful, "__ktox_recv") { hoistCounter++ }
+        }
+    }
+
+    /**
+     * A compound assignment or a `++`/`--` whose target is reached through a SAFE call — `h?.hp += 5`, `h?.hp++` —
+     * is the same statement inside `?.let`: `h?.let { __ktox_r -> __ktox_r.hp += 5 }`.
+     *
+     * That is what Kotlin defines it as: the receiver evaluated once, nothing happening when it is null, and a
+     * step's value `Int?` (null then). Every target wrote the READ form of the safe call where an assignment
+     * target was wanted — `(h != null ? h.hp : null) = …` in JS, a syntax error in lua, a temporary bound to a
+     * reference in C++ — and none of it loaded; the accessor rewrite covered the one shape it knew (a call-form
+     * setter). The `let` is a shape every target already renders, in statement and value position alike, and
+     * the statement inside it is the original node, so every stamp it carries (the Int wrap, whether a step's
+     * value is read) travels with it.
+     */
+    private fun lowerSafeCompoundTargets(file: KtFile) {
+        val statements = mutableListOf<Pair<KtExpression, KtExpression?>>()
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid || binary.operationToken !in COMPOUND_ASSIGNMENT_TOKENS) continue
+            statements += binary to binary.left
+        }
+        for (unary in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>()) {
+            if (!unary.isValid || !unary.isStep()) continue
+            statements += unary to unary.baseExpression
+        }
+        for ((statement, target) in statements) {
+            if (!statement.isValid) continue
+            val lhs =
+                target?.let { org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(it) } as? KtSafeQualifiedExpression
+                    ?: continue
+            val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: continue
+            val receiver = lhs.receiverExpression
+            val receiverType = KtoxAnalysis.typeFqnOf(receiver)?.removeSuffix("?")
+            val skeleton =
+                factory.createExpression("__ktox_recv?.let { __ktox_r -> __ktox_stmt }") as KtSafeQualifiedExpression
+            val letCall = skeleton.selectorExpression as KtCallExpression
+            val lambda = checkNotNull(letCall.lambdaArguments.single().getLambdaExpression())
+            val statementSlot = checkNotNull(lambda.bodyExpression).statements.single()
+            val receiverSlot = skeleton.receiverExpression
+            // The target inside the let: `__ktox_r.prop`, its selector MOVED so the frontend's binding of the
+            // property (and with it the accessor it resolves to) comes along; the parameter read carries the
+            // receiver's type, which the frontend never saw it have.
+            val dotted = factory.createExpression("__ktox_r.__ktox_sel") as KtDotQualifiedExpression
+            val selectorSlot = checkNotNull(dotted.selectorExpression)
+            receiverType?.let { dotted.receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            dotted.receiverExpression.putUserData(FREE_READ, true)
+            statement.node.treeParent.replaceChild(statement.node, skeleton.node)
+            statementSlot.node.treeParent.replaceChild(statementSlot.node, statement.node)
+            val receiverNode = receiver.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            receiverSlot.node.treeParent.replaceChild(receiverSlot.node, receiverNode)
+            val selectorNode = selector.node
+            selectorNode.treeParent.removeChild(selectorNode)
+            selectorSlot.node.treeParent.replaceChild(selectorSlot.node, selectorNode)
+            lhs.node.treeParent.replaceChild(lhs.node, dotted.node)
         }
     }
 
@@ -5167,6 +5274,7 @@ class KtoxLoweringPass(
             skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
             skeletonArg.parent.node.replaceChild(skeletonArg.node, rhsNode)
             bin.parent.node.replaceChild(bin.node, skeleton.node)
+            skeleton.putUserData(ASSIGNMENT_CALL, true)
             return skeleton
         }
         // Compound `recv.prop OP= rhs` — the accessor MATRIX decides the synthesized shape (each
@@ -5216,6 +5324,7 @@ class KtoxLoweringPass(
             getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
             argBinary.node.replaceChild(vPlaceholder.node, rhsNode)
             bin.parent.node.replaceChild(bin.node, skeleton.node)
+            skeleton.putUserData(ASSIGNMENT_CALL, true)
             return skeleton
         }
         // call+field: a synthesized plain assignment `recv.field = recv.GetProp() OP rhs`.
@@ -5306,6 +5415,7 @@ class KtoxLoweringPass(
             skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
             getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
             unary.parent.node.replaceChild(unary.node, skeleton.node)
+            skeleton.putUserData(ASSIGNMENT_CALL, true)
             return skeleton
         }
         // EXPRESSION position: the value matters (post yields the OLD value, pre the NEW), so the

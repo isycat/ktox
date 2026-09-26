@@ -60,8 +60,10 @@ class LoweringRareShapeTest {
             }
         val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
         assertTrue(
-            lua.contains("if hn ~= nil then hn:SetHp(ktox_wrap32(hn:GetHp() + 5)) end"),
-            "safe compound must colon-call the getter inside the guarded setter:\n$lua",
+            lua.contains("ktox_safe_call(hn, function(__ktox_r)") &&
+                lua.contains("__ktox_r:SetHp(ktox_wrap32(__ktox_r:GetHp() + 5))") &&
+                !lua.contains("return __ktox_r:SetHp"),
+            "safe compound is the statement inside the safe let, evaluated once and skipped on null:\n$lua",
         )
         assertTrue(
             lua.contains("h.mana_field = ktox_wrap32(h:GetMana() + 3)"),

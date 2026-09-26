@@ -2695,19 +2695,27 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 return
             }
 
-            // `n++` / `--n` ending a lambda the frontend typed `Unit` is a STATEMENT: return-wrapping
-            // it emitted `return n = n + 1`, which lua does not load, for a value nothing reads.
+            // A setter call standing for an ASSIGNMENT (core's ASSIGNMENT_CALL) is the statement the assignment was.
+            is KtDotQualifiedExpression, is KtSafeQualifiedExpression ->
+                if (expression.getUserData(KtoxLoweringPass.ASSIGNMENT_CALL) == true) {
+                    transpile(expression, context)
+                    return
+                }
+
+            // `n++` / `--n` ending a lambda whose answer nothing reads is a STATEMENT: return-wrapping it emitted
+            // `return n = n + 1`, which lua does not load, for a value nothing reads. Which steps ARE read is core's
+            // stamp ([KtoxLoweringPass.STEP_VALUE_READ]) - by position, with the frontend's word on the lambda - so
+            // a lambda a lowering synthesized around a step, which the frontend never typed, answers as the code
+            // the step was written in did.
             is org.jetbrains.kotlin.psi.KtUnaryExpression ->
-                if (expression.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS ||
-                    expression.operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS
+                if ((
+                        expression.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS ||
+                            expression.operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS
+                    ) &&
+                    expression.getUserData(KtoxLoweringPass.STEP_VALUE_READ) != true
                 ) {
-                    val function =
-                        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                            .getParentOfType(expression, org.jetbrains.kotlin.psi.KtFunction::class.java)
-                    if (function != null && KtoxAnalysis.returnsUnit(function) == true) {
-                        transpile(expression, context)
-                        return
-                    }
+                    transpile(expression, context)
+                    return
                 }
 
             // A labelled loop is a loop: no value to return.
