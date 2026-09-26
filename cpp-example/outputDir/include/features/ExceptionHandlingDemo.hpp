@@ -44,17 +44,17 @@ namespace com {
             int32_t demoNestedTryCatch() {
                 auto result = 0;
                 try {
-                    result += 1;
+                    ktox::addAssign32(result, 1);
                     try {
-                        result += 2;
+                        ktox::addAssign32(result, 2);
                     }
                     catch (ktox::Exception& e) {
-                        result += 10;
+                        ktox::addAssign32(result, 10);
                     }
-                    result += 4;
+                    ktox::addAssign32(result, 4);
                 }
                 catch (ktox::Exception& e) {
-                    result += 100;
+                    ktox::addAssign32(result, 100);
                 }
                 return result;
             }
@@ -63,7 +63,7 @@ namespace com {
                 if (b == 0) {
                     return -1;
                 }
-                return a / b;
+                return ktox::div32(a, b);
             }
 
             std::string demoMultipleCatches() {
@@ -83,7 +83,7 @@ namespace com {
                 auto result = 0;
                 {
                     auto __ktox_finally = ktox::ScopeGuard([&] {
-                        result += 10;
+                        ktox::addAssign32(result, 10);
                     });
                     result = 1;
                 }

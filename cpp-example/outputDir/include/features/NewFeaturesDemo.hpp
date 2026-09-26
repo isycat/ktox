@@ -27,7 +27,7 @@ namespace com {
             int32_t demoNewLet() {
                 const auto x = 5;
                 return ktox::let(x, [&](auto&& it) {
-                return it * 2;
+                return ktox::mul32(it, 2);
 });
             }
 
@@ -74,13 +74,13 @@ namespace com {
             int32_t demoTypealias() {
                 const Score score = 100;
                 return transform(score, [&](int32_t n) {
-                return n + 50;
+                return ktox::add32(n, 50);
 });
             }
 
             int32_t demoFunctionType() {
                 const Transformer doubled = [&](int32_t x) {
-                return x * 2;
+                return ktox::mul32(x, 2);
 };
                 return applyTwice(3, doubled);
             }
@@ -103,13 +103,13 @@ namespace com {
                 const std::string s = "hello";
                 const auto nums = ktox::List<int32_t>{1, 2, 3};
                 const auto rev = ktox::reversed(nums);
-                return ktox::concat({ktox::toString(ktox::reversed(s)), ":", ktox::toString(rev.size())});
+                return ktox::concat({ktox::toString(ktox::reversed(s)), ":", ktox::toString(static_cast<int32_t>(rev.size()))});
             }
 
             std::string demoSortedWith() {
                 const auto nums = ktox::List<int32_t>{3, 1, 4, 1, 5, 9, 2, 6};
                 const auto desc = ktox::sortedWith(nums, [&](auto a, auto b) {
-                return b - a;
+                return ktox::sub32(b, a);
 });
                 return "first=" + ktox::toString(desc.front()) + "";
             }
@@ -185,7 +185,7 @@ namespace com {
                 Multiplier(int32_t factor) : factor(factor) {}
 
                 int32_t operator()(int32_t x) {
-                    return x * factor;
+                    return ktox::mul32(x, factor);
                 }
 
             };

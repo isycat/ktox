@@ -13,14 +13,14 @@ namespace com {
             int32_t demoControlFlow() {
                 auto sum = 0;
                 for (auto i = 1; i <= 5; i += 1) {
-                    sum += i;
+                    ktox::addAssign32(sum, i);
                 }
                 auto x = 10;
                 while (x > 5) {
-                    x = x - 1;
+                    x = ktox::sub32(x, 1);
                 }
                 const auto result = (sum == 15 ? [&]() {
-                return sum + x;
+                return ktox::add32(sum, x);
 }() : [&]() {
                 return 0;
 }());
@@ -30,10 +30,10 @@ namespace com {
             int32_t demoRanges() {
                 auto total = 0;
                 for (auto i = 0; i < 5; i += 1) {
-                    total += i;
+                    ktox::addAssign32(total, i);
                 }
                 for (auto i = 5; i >= 1; i -= 1) {
-                    total += i;
+                    ktox::addAssign32(total, i);
                 }
                 return total;
             }
@@ -41,13 +41,13 @@ namespace com {
             std::string demoStringTemplate() {
                 const std::string lang = "C++";
                 const auto version = 17;
-                return "Running on " + ktox::toString(lang) + " " + ktox::toString(version + 3) + "";
+                return "Running on " + ktox::toString(lang) + " " + ktox::toString(ktox::add32(version, 3)) + "";
             }
 
             int32_t demoDoWhile() {
                 auto n = 0;
                 do {
-                    n++;
+                    ktox::postInc32(n);
                 }while (n < 5);
                 return n;
             }

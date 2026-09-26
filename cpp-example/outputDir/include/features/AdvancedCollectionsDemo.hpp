@@ -15,21 +15,21 @@ namespace com {
                 const auto flat = ktox::flatMap(nested, [&](auto&& it) {
                 return it;
 });
-                return flat.size();
+                return static_cast<int32_t>(flat.size());
             }
 
             int32_t demoZip() {
                 const auto a = ktox::List<int32_t>{1, 2, 3};
                 const auto b = ktox::List<int32_t>{10, 20, 30};
-                const auto pairs = ktox::zip(a, b);
-                return pairs.size();
+                const auto pairs_ = ktox::zip(a, b);
+                return static_cast<int32_t>(pairs_.size());
             }
 
             int32_t demoTakeDrop() {
                 const auto nums = ktox::List<int32_t>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
                 const auto taken = ktox::take(nums, 3);
                 const auto dropped = ktox::drop(nums, 7);
-                return taken.size() + dropped.size();
+                return ktox::add32(static_cast<int32_t>(taken.size()), static_cast<int32_t>(dropped.size()));
             }
 
             int32_t demoTakeDropWhile() {
@@ -40,13 +40,13 @@ namespace com {
                 const auto large = ktox::drop_while(nums, [&](auto&& it) {
                 return it < 5;
 });
-                return small.size() + large.size();
+                return ktox::add32(static_cast<int32_t>(small.size()), static_cast<int32_t>(large.size()));
             }
 
             int32_t demoDistinct() {
                 const auto dupes = ktox::List<int32_t>{1, 2, 2, 3, 3, 3, 4};
                 const auto unique = ktox::distinct(dupes);
-                return unique.size();
+                return static_cast<int32_t>(unique.size());
             }
 
             int32_t demoSum() {
@@ -57,21 +57,21 @@ namespace com {
             int32_t demoSumOf() {
                 const auto words = ktox::List<std::string>{"hello", "world", "kotlin"};
                 return ktox::sumOf(words, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
 });
             }
 
             int32_t demoFold() {
                 const auto nums = ktox::List<int32_t>{1, 2, 3, 4, 5};
                 return ktox::fold(nums, 0, [&](auto acc, auto it) {
-                return acc + it;
+                return ktox::add32(acc, it);
 });
             }
 
             int32_t demoReduce() {
                 const auto nums = ktox::List<int32_t>{1, 2, 3, 4, 5};
                 return ktox::reduce(nums, [&](auto acc, auto it) {
-                return acc + it;
+                return ktox::add32(acc, it);
 });
             }
 
@@ -79,7 +79,7 @@ namespace com {
                 const auto items = ktox::List<std::string>{"a", "b", "c"};
                 auto total = 0;
                 ktox::forEachIndexed(items, [&](auto index, auto __1) {
-                total += index;
+                ktox::addAssign32(total, index);
 });
                 return total;
             }
@@ -87,9 +87,9 @@ namespace com {
             int32_t demoMapIndexed() {
                 const auto items = ktox::List<std::string>{"x", "y", "z"};
                 const auto indexed = ktox::mapIndexed(items, [&](auto index, auto __1) {
-                return index * 2;
+                return ktox::mul32(index, 2);
 });
-                return indexed.size();
+                return static_cast<int32_t>(indexed.size());
             }
 
             int32_t demoFilterIndexed() {
@@ -97,7 +97,7 @@ namespace com {
                 const auto evens = ktox::filterIndexed(nums, [&](auto index, auto __1) {
                 return index % 2 == 0;
 });
-                return evens.size();
+                return static_cast<int32_t>(evens.size());
             }
 
             int32_t demoGroupBy() {
@@ -105,31 +105,31 @@ namespace com {
                 const auto grouped = ktox::groupBy(nums, [&](auto&& it) {
                 return it % 2;
 });
-                return grouped.size();
+                return static_cast<int32_t>(grouped.size());
             }
 
             int32_t demoAssociateBy() {
                 const auto words = ktox::List<std::string>{"apple", "banana", "cherry"};
                 const auto byLength = ktox::associateBy(words, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
 });
-                return byLength.size();
+                return static_cast<int32_t>(byLength.size());
             }
 
             int32_t demoSortedBy() {
                 const auto words = ktox::List<std::string>{"banana", "apple", "cherry", "date"};
                 const auto sorted = ktox::sortedBy(words, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
 });
-                return sorted.size();
+                return static_cast<int32_t>(sorted.size());
             }
 
             int32_t demoSortedByDescending() {
                 const auto words = ktox::List<std::string>{"banana", "apple", "cherry", "date"};
                 const auto sorted = ktox::sortedByDescending(words, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
 });
-                return sorted.size();
+                return static_cast<int32_t>(sorted.size());
             }
 
             bool demoMinMaxByOrNull() {
@@ -146,14 +146,14 @@ namespace com {
             int32_t demoFlatten() {
                 const auto nested = ktox::List<ktox::List<int32_t>>{ktox::List<int32_t>{1, 2, 3}, ktox::List<int32_t>{4, 5}, ktox::List<int32_t>{6}};
                 const auto flat = ktox::flatten(nested);
-                return flat.size();
+                return static_cast<int32_t>(flat.size());
             }
 
             int32_t demoConcat() {
                 const auto a = ktox::List<int32_t>{1, 2, 3};
                 const auto b = ktox::List<int32_t>{4, 5, 6};
                 const auto combined = ktox::concat(a, b);
-                return combined.size();
+                return static_cast<int32_t>(combined.size());
             }
 
         } // namespace features

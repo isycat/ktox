@@ -15,6 +15,9 @@
 #include <cstdint>
 #include <tuple>
 #include <initializer_list>
+#include <cmath>
+#include <cstdlib>
+#include <cstdio>
 #include <iostream>
 #include <memory>
 #include <concepts>
@@ -113,6 +116,25 @@ class NoSuchElementException : public RuntimeException { public: using RuntimeEx
 // `catch (e: Exception)` takes it — the emitted `throw` used to name std::runtime_error, which is not one of these
 // at all and would slip past every clause a program writes.
 class NoWhenBranchMatchedException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+
+// Kotlin's `!!`: the value inside, or a NullPointerException when there is none. std::optional::value() threw
+// std::bad_optional_access, which no Kotlin catch clause names, so `catch (e: NullPointerException)` let it through
+// and the program terminated. An lvalue gives the contained value itself, so `x!!.field = v` writes through.
+template<typename T>
+T& notNull(std::optional<T>& v) {
+    if (!v.has_value()) throw NullPointerException("non-null assertion failed");
+    return *v;
+}
+template<typename T>
+const T& notNull(const std::optional<T>& v) {
+    if (!v.has_value()) throw NullPointerException("non-null assertion failed");
+    return *v;
+}
+template<typename T>
+T notNull(std::optional<T>&& v) {
+    if (!v.has_value()) throw NullPointerException("non-null assertion failed");
+    return std::move(*v);
+}
 
 // Range support for Kotlin's .., ..< and downTo operators. A range walks UP by default and DOWN when it was built
 // descending (`5 downTo 1`), so every helper that walks one — map, sumOf, contains — answers for either direction.
@@ -270,6 +292,148 @@ std::string toString(const T& value) {
     std::ostringstream oss;
     oss << value;
     return oss.str();
+}
+
+// Kotlin's Double.toString, which the stream form is not: C++ writes a whole-valued double without a fraction ("1"
+// for 1.0) where Kotlin writes "1.0", and switches to exponent form at a different size. C++ keeps the static type,
+// so the overloads below pick this for every Double and Float the emitted code converts.
+//
+// Kotlin's shape (Java's): a NaN is "NaN" and the infinities are "Infinity"/"-Infinity"; zero keeps its sign as
+// "0.0"/"-0.0"; a magnitude in [1e-3, 1e7) is written plainly with at least one digit after the point; anything else
+// is d.dddEn, the mantissa in [1, 10) with at least one fraction digit. The digits are the SHORTEST that read back as
+// the same number - asked for one more digit until it round-trips, in the value's OWN precision, which is what makes
+// a Float print "0.1" where the same bits as a double print "0.10000000149011612".
+template <typename T>
+std::string toStringFloating(T value) {
+    if (std::isnan(value)) return "NaN";
+    if (std::isinf(value)) return value > 0 ? "Infinity" : "-Infinity";
+    std::string sign;
+    if (value < 0 || (value == 0 && std::signbit(value))) {
+        sign = "-";
+        value = -value;
+    }
+    if (value == 0) return sign + "0.0";
+    std::string written;
+    char buffer[64];
+    for (int precision = 0; precision <= 17; ++precision) {
+        std::snprintf(buffer, sizeof(buffer), "%.*e", precision, static_cast<double>(value));
+        written = buffer;
+        if constexpr (std::is_same_v<T, float>) {
+            if (std::strtof(written.c_str(), nullptr) == value) break;
+        } else {
+            if (std::strtod(written.c_str(), nullptr) == value) break;
+        }
+    }
+    const auto marker = written.find('e');
+    std::string digits = written.substr(0, marker);
+    const int exponent = std::stoi(written.substr(marker + 1));
+    digits.erase(std::remove(digits.begin(), digits.end(), '.'), digits.end());
+    while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
+    if (exponent >= -3 && exponent < 7) {
+        if (exponent >= 0) {
+            std::string head = digits.substr(0, static_cast<size_t>(exponent) + 1);
+            while (head.size() < static_cast<size_t>(exponent) + 1) head += '0';
+            const std::string tail =
+                digits.size() > static_cast<size_t>(exponent) + 1 ? digits.substr(static_cast<size_t>(exponent) + 1) : "";
+            return sign + head + "." + (tail.empty() ? "0" : tail);
+        }
+        return sign + "0." + std::string(static_cast<size_t>(-exponent - 1), '0') + digits;
+    }
+    const std::string lead = digits.substr(0, 1);
+    const std::string rest = digits.size() > 1 ? digits.substr(1) : "";
+    return sign + lead + "." + (rest.empty() ? "0" : rest) + "E" + std::to_string(exponent);
+}
+
+// Every conversion of a Double or a Float goes through it: a template, a `+` with a string, an explicit toString.
+inline std::string toString(double value) {
+    return toStringFloating(value);
+}
+
+inline std::string toString(float value) {
+    return toStringFloating(value);
+}
+
+// Kotlin's String.toInt / toLong and their OrNull forms. C++'s std::stoi reads a numeric PREFIX and stops, so
+// "12abc" answered 12 and " 7" answered 7 where Kotlin throws NumberFormatException for both - silently. std::stol
+// is also 32-bit on Windows, which loses a Long past 2^31. These read the WHOLE string, in 64 bits, and refuse
+// everything Kotlin refuses: empty, blank, a stray sign, leading or trailing anything.
+inline bool parseWholeNumber(const std::string& text, int64_t& answer) {
+    if (text.empty()) return false;
+    size_t index = 0;
+    const bool negative = text[0] == '-';
+    if (text[0] == '+' || text[0] == '-') index = 1;
+    if (index == text.size()) return false;
+    uint64_t magnitude = 0;
+    // The limit is the magnitude each sign allows: 2^63 - 1 for a positive, 2^63 for a negative.
+    const uint64_t limit = negative ? static_cast<uint64_t>(INT64_MAX) + 1 : static_cast<uint64_t>(INT64_MAX);
+    for (; index < text.size(); ++index) {
+        const char digit = text[index];
+        if (digit < '0' || digit > '9') return false;
+        const uint64_t next = magnitude * 10 + static_cast<uint64_t>(digit - '0');
+        if (magnitude > (limit - static_cast<uint64_t>(digit - '0')) / 10) return false;
+        magnitude = next;
+    }
+    answer = negative ? -static_cast<int64_t>(magnitude) : static_cast<int64_t>(magnitude);
+    return true;
+}
+
+// Kotlin's Int is 32 bits and its arithmetic WRAPS. A C++ int32_t overflow is undefined behaviour - it happened
+// to wrap, and an optimizer is free to assume it never happens - so every Int `+ - * /`, negation and step is
+// computed in 64 bits and brought back into range arithmetically, which every standard defines. The compound
+// forms and the steps take the lvalue by REFERENCE, so `f().x += 1` evaluates `f()` once, as Kotlin does.
+inline int32_t wrap32(int64_t v) {
+    v &= 0xFFFFFFFFLL;
+    return static_cast<int32_t>(v >= 0x80000000LL ? v - 0x100000000LL : v);
+}
+inline int32_t add32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) + b); }
+inline int32_t sub32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) - b); }
+inline int32_t mul32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) * b); }
+inline int32_t div32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) / b); }
+inline int32_t neg32(int32_t a) { return wrap32(-static_cast<int64_t>(a)); }
+inline int32_t& addAssign32(int32_t& l, int32_t r) { return l = add32(l, r); }
+inline int32_t& subAssign32(int32_t& l, int32_t r) { return l = sub32(l, r); }
+inline int32_t& mulAssign32(int32_t& l, int32_t r) { return l = mul32(l, r); }
+inline int32_t& divAssign32(int32_t& l, int32_t r) { return l = div32(l, r); }
+inline int32_t preInc32(int32_t& x) { return x = add32(x, 1); }
+inline int32_t preDec32(int32_t& x) { return x = sub32(x, 1); }
+inline int32_t postInc32(int32_t& x) { const int32_t was = x; x = add32(x, 1); return was; }
+inline int32_t postDec32(int32_t& x) { const int32_t was = x; x = sub32(x, 1); return was; }
+
+inline int32_t toInt(const std::string& text) {
+    int64_t answer = 0;
+    if (!parseWholeNumber(text, answer) || answer < INT32_MIN || answer > INT32_MAX) {
+        throw NumberFormatException("For input string: \"" + text + "\"");
+    }
+    return static_cast<int32_t>(answer);
+}
+
+inline int64_t toLong(const std::string& text) {
+    int64_t answer = 0;
+    if (!parseWholeNumber(text, answer)) throw NumberFormatException("For input string: \"" + text + "\"");
+    return answer;
+}
+
+inline std::optional<int32_t> toIntOrNull(const std::string& text) {
+    int64_t answer = 0;
+    if (!parseWholeNumber(text, answer) || answer < INT32_MIN || answer > INT32_MAX) return std::nullopt;
+    return static_cast<int32_t>(answer);
+}
+
+inline std::optional<int64_t> toLongOrNull(const std::string& text) {
+    int64_t answer = 0;
+    if (!parseWholeNumber(text, answer)) return std::nullopt;
+    return answer;
+}
+
+// A Kotlin Byte is a NUMBER, and C++ spells an 8-bit integer as a character type, so the stream form printed the
+// CHARACTER with that code: `"" + Byte.MAX_VALUE` answered DEL where Kotlin answers 127, silently. Both signed and
+// unsigned 8-bit values widen to an int before they are written.
+inline std::string toString(int8_t value) {
+    return std::to_string(static_cast<int32_t>(value));
+}
+
+inline std::string toString(uint8_t value) {
+    return std::to_string(static_cast<uint32_t>(value));
 }
 
 // Kotlin stringification where the generic ostream form answers wrong: a Boolean is the word
@@ -667,6 +831,16 @@ bool contains(const LinkedSet<T>& set, const U& element) {
     return set.contains(element);
 }
 
+// A Kotlin Comparator answers an INT — negative when a comes first, 0 when the two tie — while std::sort wants a
+// strict-weak "is a less than b". Handed the comparator itself, the sort read every non-zero answer as "less",
+// including the 1 that says a comes SECOND, and ordered by neither: `listOf(5, 1, 4).sortedWith { a, b -> a.compareTo(b) }`
+// answered 4, 1, 5. (A predicate that says both a < b and b < a is also not a strict weak ordering, which std::sort
+// requires of what it is given.)
+template<typename F>
+auto asLess(F comparator) {
+    return [comparator](const auto& a, const auto& b) { return comparator(a, b) < 0; };
+}
+
 // Kotlin's sorted and sortedWith on a Set answer a List.
 template<typename T>
 List<T> sorted(const LinkedSet<T>& set) {
@@ -678,7 +852,7 @@ List<T> sorted(const LinkedSet<T>& set) {
 template<typename T, typename F>
 List<T> sortedWith(const LinkedSet<T>& set, F comparator) {
     List<T> items(set.begin(), set.end());
-    std::stable_sort(items.begin(), items.end(), comparator);
+    std::stable_sort(items.begin(), items.end(), asLess(comparator));
     return items;
 }
 
@@ -1259,8 +1433,42 @@ ListResult<C> sortedDescending(const C& container) {
 template<typename C, typename F>
 ListResult<C> sortedWith(const C& container, F comparator) {
     ListResult<C> result(container.begin(), container.end());
-    std::stable_sort(result.begin(), result.end(), comparator);
+    std::stable_sort(result.begin(), result.end(), asLess(comparator));
     return result;
+}
+
+// sortWith: Kotlin sorts the list ITSELF, where sortedWith answers a new one. Stable, as Kotlin's is.
+template<typename C, typename F>
+void sortWith(C& container, F comparator) {
+    std::stable_sort(container.begin(), container.end(), asLess(comparator));
+}
+
+// maxWith / minWith: the element the comparator puts last or first, keeping the FIRST of equals, as Kotlin does.
+// Both throw on an empty container, which is what Kotlin's non-null forms do; the OrNull forms answer null.
+template<typename C, typename F>
+auto maxWith(const C& container, F comparator) {
+    if (container.begin() == container.end()) throw NoSuchElementException("List is empty.");
+    return *std::max_element(container.begin(), container.end(), asLess(comparator));
+}
+
+template<typename C, typename F>
+auto minWith(const C& container, F comparator) {
+    if (container.begin() == container.end()) throw NoSuchElementException("List is empty.");
+    return *std::min_element(container.begin(), container.end(), asLess(comparator));
+}
+
+template<typename C, typename F>
+auto maxWithOrNull(const C& container, F comparator) {
+    using T = std::remove_cvref_t<decltype(*container.begin())>;
+    if (container.begin() == container.end()) return std::optional<T>{};
+    return std::optional<T>{*std::max_element(container.begin(), container.end(), asLess(comparator))};
+}
+
+template<typename C, typename F>
+auto minWithOrNull(const C& container, F comparator) {
+    using T = std::remove_cvref_t<decltype(*container.begin())>;
+    if (container.begin() == container.end()) return std::optional<T>{};
+    return std::optional<T>{*std::min_element(container.begin(), container.end(), asLess(comparator))};
 }
 
 template<typename C>
@@ -1276,18 +1484,48 @@ inline std::string reversed(std::string s) {
     return s;
 }
 
-// joinToString
+// joinToString: Kotlin's takes a separator, a prefix and a postfix, and may take a TRANSFORM for each element -
+// which is how a list of anything the target does not print by itself (an enum, whose entry name only Kotlin knows)
+// reaches its Kotlin form. The stream form is the default for everything else, so `toString` overloads still decide.
 template<typename C>
-std::string joinToString(const C& container, const std::string& separator = ", ") {
+std::string joinToString(
+    const C& container,
+    const std::string& separator = ", ",
+    const std::string& prefix = "",
+    const std::string& postfix = ""
+) {
     std::ostringstream oss;
+    oss << prefix;
     bool first = true;
     for (const auto& item : container) {
         if (!first) oss << separator;
-        oss << item;
+        oss << toString(item);
         first = false;
     }
+    oss << postfix;
     return oss.str();
 }
+
+template<typename C, typename F>
+std::string joinToString(
+    const C& container,
+    const std::string& separator,
+    const std::string& prefix,
+    const std::string& postfix,
+    F transform
+) {
+    std::ostringstream oss;
+    oss << prefix;
+    bool first = true;
+    for (const auto& item : container) {
+        if (!first) oss << separator;
+        oss << transform(item);
+        first = false;
+    }
+    oss << postfix;
+    return oss.str();
+}
+
 
 // String utilities
 inline std::string to_upper(std::string s) {
@@ -1712,6 +1950,38 @@ template<typename C>
 auto sum(const C& container) {
     return std::accumulate(container.begin(), container.end(),
                            typename C::value_type{});
+}
+
+// firstOrNull / lastOrNull / minOrNull / maxOrNull: a value, or nothing.
+//
+// Written out at the call site as `c.empty() ? std::nullopt : std::optional{c.front()}` these did not compile at
+// all - the two branches of a ternary must share a type, and nullopt_t is not an optional<T> - and they named the
+// container TWICE, so a receiver with a side effect had it twice and a literal one was rebuilt. A function takes it
+// once, by reference, and says what it answers.
+template<typename C>
+auto firstOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (container.begin() == container.end()) return std::nullopt;
+    return *container.begin();
+}
+
+template<typename C>
+auto lastOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (container.begin() == container.end()) return std::nullopt;
+    auto last = container.begin();
+    for (auto it = container.begin(); it != container.end(); ++it) last = it;
+    return *last;
+}
+
+template<typename C>
+auto minOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (container.begin() == container.end()) return std::nullopt;
+    return *std::min_element(container.begin(), container.end());
+}
+
+template<typename C>
+auto maxOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (container.begin() == container.end()) return std::nullopt;
+    return *std::max_element(container.begin(), container.end());
 }
 
 // sumOf: sum of projected values
@@ -2363,5 +2633,6 @@ auto toList(const C& elements) {
     using T = std::remove_cvref_t<decltype(*elements.begin())>;
     return List<T>(elements.begin(), elements.end());
 }
+
 
 } // namespace ktox

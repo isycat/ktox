@@ -15,7 +15,7 @@ namespace com {
                 int32_t count = 0;
 
                 int32_t increment() {
-                    count++;
+                    ktox::postInc32(count);
                     return count;
                 }
 

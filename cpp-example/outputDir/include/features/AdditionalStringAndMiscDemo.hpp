@@ -40,7 +40,7 @@ namespace com {
             int32_t demoLines() {
                 const std::string text = "line1\nline2\nline3";
                 const auto lines = ktox::split(text, "\n");
-                return lines.size();
+                return static_cast<int32_t>(lines.size());
             }
 
             bool demoContains() {
@@ -72,12 +72,12 @@ namespace com {
 
             int32_t demoPair() {
                 const auto p = std::make_pair(10, 20);
-                return p.first + p.second;
+                return ktox::add32(p.first, p.second);
             }
 
             int32_t demoWith() {
                 const auto result = ktox::with(42, [&](auto& self) {
-                return self * 2;
+                return ktox::mul32(self, 2);
 });
                 return result;
             }

@@ -16,6 +16,24 @@ namespace com {
                 BLUE
             };
 
+            inline std::string Color_name(Color value) {
+                switch (value) {
+                    case Color::RED: return "RED";
+                    case Color::GREEN: return "GREEN";
+                    case Color::BLUE: return "BLUE";
+                }
+                return "";
+            }
+
+            inline int32_t Color_ordinal(Color value) {
+                switch (value) {
+                    case Color::RED: return 0;
+                    case Color::GREEN: return 1;
+                    case Color::BLUE: return 2;
+                }
+                return -1;
+            }
+
             struct ShapeRegistry {
                 static ShapeRegistry& instance()
                 {
@@ -28,7 +46,7 @@ namespace com {
                 }
 
                 std::string colorName(Color c) {
-                    return [&]() {
+                    return [&]() -> std::string {
                         if (c == Color::RED) {
                             return "red";
                         }
@@ -69,7 +87,7 @@ namespace com {
             }
 
             std::string demoWhenExpression(int32_t n) {
-                return [&]() {
+                return [&]() -> std::string {
                     if (n < 0) {
                         return "negative";
                     }

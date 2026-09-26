@@ -13,13 +13,13 @@ namespace com {
             int32_t demoLetTransform() {
                 const std::string message = "hello world";
                 const auto wordCount = ktox::let(message, [&](auto&& it) {
-                return it.size();
+                return static_cast<int32_t>(it.size());
 });
                 return wordCount;
             }
 
             std::string demoLetChain() {
-                const auto trimmed = ktox::let("  hello  ", [&](auto&& it) {
+                const auto trimmed = ktox::let(std::string("  hello  "), [&](auto&& it) {
                 return ktox::trim(it);
 });
                 const auto upper = ktox::let(trimmed, [&](auto&& it) {
@@ -32,9 +32,9 @@ namespace com {
                 auto sideEffect = 0;
                 auto value = 42;
                 ktox::also(value, [&](auto&& it) {
-                sideEffect = it + 1;
+                sideEffect = ktox::add32(it, 1);
 });
-                return value + sideEffect;
+                return ktox::add32(value, sideEffect);
             }
 
             int32_t demoApply() {
@@ -50,7 +50,7 @@ namespace com {
                 const auto x = 3;
                 const auto y = 4;
                 return ktox::run([&]() {
-                return x * x + y * y;
+                return ktox::add32(ktox::mul32(x, x), ktox::mul32(y, y));
 });
             }
 
@@ -65,7 +65,7 @@ namespace com {
             int32_t demoRepeat() {
                 auto count = 0;
                 ktox::repeat(5, [&](int32_t __i) {
-                count++;
+                ktox::postInc32(count);
 });
                 return count;
             }

@@ -12,7 +12,7 @@ namespace com {
 
             int32_t demoStringLength() {
                 const std::string greeting = "Hello, World!";
-                return greeting.size();
+                return static_cast<int32_t>(greeting.size());
             }
 
             std::string demoCaseConversion() {
@@ -42,12 +42,12 @@ namespace com {
             int32_t demoStringSplit() {
                 const std::string csv = "alpha,beta,gamma,delta";
                 const auto parts = ktox::split(csv, ",");
-                return parts.size();
+                return static_cast<int32_t>(parts.size());
             }
 
             int32_t demoStringParsing() {
                 const std::string numberStr = "42";
-                return std::stoi(numberStr);
+                return ktox::toInt(numberStr);
             }
 
         } // namespace features

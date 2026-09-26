@@ -15,19 +15,19 @@ namespace com {
                 scores["alice"] = 95;
                 scores["bob"] = 87;
                 scores["carol"] = 92;
-                return scores.size();
+                return static_cast<int32_t>(scores.size());
             }
 
             int32_t demoMapLiteral() {
                 const auto colors = ktox::LinkedMap<std::string, int32_t>{std::make_pair("red", 1), std::make_pair("green", 2), std::make_pair("blue", 3)};
-                return colors.size();
+                return static_cast<int32_t>(colors.size());
             }
 
             int32_t demoMapAccess() {
                 auto m = ktox::LinkedMap<std::string, int32_t>{};
                 m["x"] = 10;
                 m["y"] = 20;
-                return ktox::getOrDefault(m, "x", 0) + ktox::getOrDefault(m, "y", 0);
+                return ktox::add32(ktox::getOrDefault(m, "x", 0), ktox::getOrDefault(m, "y", 0));
             }
 
             bool demoContainsKey() {
@@ -39,7 +39,7 @@ namespace com {
                 const auto m = ktox::LinkedMap<std::string, int32_t>{std::make_pair("x", 42)};
                 const auto found = ktox::getOrDefault(m, "x", 0);
                 const auto missing = ktox::getOrDefault(m, "z", 99);
-                return found + missing;
+                return ktox::add32(found, missing);
             }
 
             bool demoMapIsEmpty() {
@@ -50,19 +50,19 @@ namespace com {
 
             int32_t demoMapSize() {
                 const auto m = ktox::LinkedMap<std::string, int32_t>{std::make_pair("a", 1), std::make_pair("b", 2), std::make_pair("c", 3)};
-                return m.size();
+                return static_cast<int32_t>(m.size());
             }
 
             int32_t demoMapKeys() {
                 const auto m = ktox::LinkedMap<std::string, int32_t>{std::make_pair("a", 1), std::make_pair("b", 2), std::make_pair("c", 3)};
                 const auto ks = ktox::keys(m);
-                return ks.size();
+                return static_cast<int32_t>(ks.size());
             }
 
             int32_t demoMapValues() {
                 const auto m = ktox::LinkedMap<std::string, int32_t>{std::make_pair("a", 1), std::make_pair("b", 2), std::make_pair("c", 3)};
                 const auto vs = ktox::values(m);
-                return vs.size();
+                return static_cast<int32_t>(vs.size());
             }
 
             int32_t demoMapValuesTransform() {
@@ -70,7 +70,7 @@ namespace com {
                 const auto filtered = ktox::filterValues(m, [&](auto&& it) {
                 return it > 1;
 });
-                return filtered.size();
+                return static_cast<int32_t>(filtered.size());
             }
 
             int32_t demoFilterKeys() {
@@ -78,7 +78,7 @@ namespace com {
                 const auto aKeys = ktox::filterKeys(m, [&](auto&& it) {
                 return ktox::starts_with(it, "a");
 });
-                return aKeys.size();
+                return static_cast<int32_t>(aKeys.size());
             }
 
             int32_t demoFilterValues() {
@@ -86,22 +86,22 @@ namespace com {
                 const auto large = ktox::filterValues(m, [&](auto&& it) {
                 return it > 2;
 });
-                return large.size();
+                return static_cast<int32_t>(large.size());
             }
 
             int32_t demoForEachMap() {
                 const auto m = ktox::LinkedMap<std::string, int32_t>{std::make_pair("x", 1), std::make_pair("y", 2), std::make_pair("z", 3)};
                 auto total = 0;
-                for (auto& [k, v] : m) {
-                    total += v;
+                for (auto&& [k, v] : m) {
+                    ktox::addAssign32(total, v);
                 }
                 return total;
             }
 
             int32_t demoPairsToMap() {
-                const auto pairs = ktox::List<std::pair<std::string, int32_t>>{std::make_pair("a", 1), std::make_pair("b", 2), std::make_pair("c", 3)};
-                const auto m = ktox::toMap(pairs);
-                return m.size();
+                const auto pairs_ = ktox::List<std::pair<std::string, int32_t>>{std::make_pair("a", 1), std::make_pair("b", 2), std::make_pair("c", 3)};
+                const auto m = ktox::toMap(pairs_);
+                return static_cast<int32_t>(m.size());
             }
 
         } // namespace features
