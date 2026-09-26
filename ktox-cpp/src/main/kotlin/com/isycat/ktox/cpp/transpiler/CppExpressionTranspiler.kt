@@ -2592,6 +2592,16 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
+        // A callee that is not a NAME - a parenthesized lambda called where it is written (core parenthesizes the bare
+        // form), a call answering a function, `make()(x)` - is an expression rendered, then called. Its Kotlin TEXT
+        // was written before (`{ x: Int -> x + 1 }(3)`), which did not compile.
+        e.calleeExpression
+            ?.takeIf { it !is KtNameReferenceExpression && it !is org.jetbrains.kotlin.psi.KtConstructorCalleeExpression }
+            ?.let { calleeExpr ->
+                val rendered = asExpression(calleeExpr, context)
+                val args = buildArgList(e, context)
+                return if (exprIsPointer(calleeExpr)) "(*$rendered)($args)" else "$rendered($args)"
+            }
         // Kotlin's `round` is half to EVEN (2.5 is 2.0); C's `round` is half away from zero. std::nearbyint rounds in
         // the current mode, which is to nearest even. Core's stamp says the call is kotlin.math's (MATH_FUNCTION).
         if (e.getUserData(KtoxLoweringPass.MATH_FUNCTION) == "round" && e.valueArguments.size == 1) {

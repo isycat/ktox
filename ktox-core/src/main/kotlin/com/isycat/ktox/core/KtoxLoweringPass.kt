@@ -1213,6 +1213,8 @@ class KtoxLoweringPass(
         // pristine reference node.
         bindBareExtensionReferences(file)
         rewriteUnboundMemberReferences(file)
+        // After that rewrite, which can leave a lambda where a reference was called: `C::f.invoke(c, 3)`.
+        parenthesizeLambdaCallees(file)
         // After the stamps it reads: which members a body's bare names reach, and each member's emitted name.
         lowerEnumMemberFunctions(file)
         // Before any rewrite moves a call: the receiver's own type is what says a `compareTo` compares numbers.
@@ -3050,6 +3052,39 @@ class KtoxLoweringPass(
                     call?.putUserData(RESOLVED_CALLEE, target.callee)
                 }
                 ref.node.treeParent.replaceChild(ref.node, lambda.node)
+            }
+        }
+    }
+
+    /**
+     * A lambda CALLED where it is written - `{ x: Int -> x + 1 }(3)`, `{ ... }.invoke(3)`, or the lambda
+     * [rewriteUnboundMemberReferences] leaves where a reference was called, `C::f.invoke(c, 3)` - is parenthesized:
+     * `({ x: Int -> x + 1 })(3)`. Kotlin reads both spellings; every target refuses the bare one - lua's
+     * `function ... end(3)` and JS's `(x) => { ... }(3)` are syntax errors, and C++ cannot call a lambda it has not
+     * closed either. The parentheses say nothing to Kotlin and carry the call in every target, so core writes them
+     * once. The lambda node is MOVED into them (never copied), keeping the frontend's types and the stamps on it.
+     */
+    private fun parenthesizeLambdaCallees(file: KtFile) {
+        KtoxTiming.count("lower.parenthesizeLambdaCallees") {
+            val lambdas =
+                file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtLambdaExpression>().filter { lambda ->
+                    when (val parent = lambda.parent) {
+                        is KtCallExpression -> parent.calleeExpression == lambda
+                        is KtQualifiedExpression -> parent.receiverExpression == lambda
+                        else -> false
+                    }
+                }
+            for (lambda in lambdas) {
+                if (!lambda.isValid) continue
+                val parent = lambda.parent ?: continue
+                val wrapper =
+                    factory.createExpression("(0)") as? org.jetbrains.kotlin.psi.KtParenthesizedExpression ?: continue
+                val placeholder = wrapper.expression ?: continue
+                val wrapperNode = wrapper.node
+                wrapperNode.treeParent?.removeChild(wrapperNode)
+                val lambdaNode = lambda.node
+                parent.node.replaceChild(lambdaNode, wrapperNode)
+                wrapperNode.replaceChild(placeholder.node, lambdaNode)
             }
         }
     }
