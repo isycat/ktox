@@ -2870,6 +2870,13 @@ class CppExpressionTranspiler(
             val elements = reordered.drop(varargIndex).filterNotNull().joinToString(", ") { asExpression(it, context) }
             return (head + "{$elements}").joinToString(", ")
         }
+        // A call that passes NOTHING gets no placeholders from the reorderer, so a constructor whose every parameter
+        // is defaulted - `C()` for `class C(val base: Int = 10)` - was `std::make_shared<C>()`, and the emitted ctor
+        // takes its one argument: a compile error. The declared count pads the slots to materialize.
+        if (materializeAllDefaults && trailingLambda == null) {
+            val declared = psiParams?.size ?: params.size
+            while (reordered.size < declared) reordered.add(null)
+        }
         val lambdaSlotIndex = if (trailingLambda != null) reordered.lastIndex else -1
         val lastProvided = maxOf(reordered.indexOfLast { it != null }, lambdaSlotIndex)
         val rendered = mutableListOf<String>()
