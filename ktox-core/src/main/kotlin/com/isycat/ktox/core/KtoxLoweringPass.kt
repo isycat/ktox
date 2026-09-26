@@ -2248,6 +2248,27 @@ class KtoxLoweringPass(
         }
     }
 
+    private val MAP_ENTRY_MEMBERS: Set<String> = setOf("key", "value")
+
+    private val MAP_ENTRY_TYPE_FQNS: Set<String> =
+        setOf("kotlin.collections.Map.Entry", "kotlin.collections.MutableMap.MutableEntry")
+
+    /**
+     * Stamps every `entry.key` / `entry.value` read whose receiver the frontend types as a Map.Entry
+     * ([MAP_ENTRY_MEMBER]): a target whose entries are pairs (C++: std::pair, first and second) spells the members
+     * from the stamp. The native-enum lowering stamped only the reads IT wrote, so `map.entries.joinToString { it.key }`
+     * went out as `it.key` on a pair and did not compile.
+     */
+    private fun stampMapEntryMembers(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val member = (qualified.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() ?: continue
+            if (member !in MAP_ENTRY_MEMBERS) continue
+            val receiverFqn = KtoxAnalysis.typeFqnOf(qualified.receiverExpression)?.removeSuffix("?") ?: continue
+            if (receiverFqn in MAP_ENTRY_TYPE_FQNS) qualified.putUserData(MAP_ENTRY_MEMBER, member)
+        }
+    }
+
     /**
      * Stamps a NUMBER's conversion to another number with the type it answers ([NUMERIC_CONVERSION]).
      *
@@ -2257,6 +2278,7 @@ class KtoxLoweringPass(
      * which, so core says it once for every target.
      */
     private fun stampNumericConversions(file: KtFile) {
+        stampMapEntryMembers(file)
         // A bare kotlin.math call the frontend bound ([MATH_FUNCTION]).
         for (call in file.collectDescendantsOfType<KtCallExpression>()) {
             if (!call.isValid) continue

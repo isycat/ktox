@@ -112,4 +112,37 @@ class LuaStdlibEdgeTest {
             ),
         )
     }
+
+    @Test
+    fun `a map entry's key and value read as Kotlin reads them`() {
+        val expected = run {
+            val m = mapOf("b" to 2, "a" to 1)
+            val joined = m.entries.joinToString(",") { it.key + "=" + it.value }
+            val firstKey = m.entries.first().key
+            val total = m.entries.sumOf { it.value }
+            var walked = ""
+            for (entry in m.entries) walked += entry.key + entry.value
+            val mutable = mutableMapOf("x" to 10)
+            val valueOfX = mutable.entries.first().value
+            "${joined}|${firstKey}|${total}|${walked}|${valueOfX}"
+        }
+        assertEquals(
+            expected,
+            probe(
+                """
+                fun probe(): String {
+                    val m = mapOf("b" to 2, "a" to 1)
+                    val joined = m.entries.joinToString(",") { it.key + "=" + it.value }
+                    val firstKey = m.entries.first().key
+                    val total = m.entries.sumOf { it.value }
+                    var walked = ""
+                    for (entry in m.entries) walked += entry.key + entry.value
+                    val mutable = mutableMapOf("x" to 10)
+                    val valueOfX = mutable.entries.first().value
+                    return "${'$'}{joined}|${'$'}{firstKey}|${'$'}{total}|${'$'}{walked}|${'$'}{valueOfX}"
+                }
+                """,
+            ),
+        )
+    }
 }
