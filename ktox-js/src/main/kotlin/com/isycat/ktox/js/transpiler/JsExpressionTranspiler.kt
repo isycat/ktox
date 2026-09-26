@@ -4888,6 +4888,11 @@ class JsExpressionTranspiler(
                 "parseInt($receiver, 10)"
             }
 
+            // An array is a list here: contentToString / contentDeepToString are its printed form.
+            "contentToString", "contentDeepToString" -> {
+                "ktox_toString($receiver)"
+            }
+
             "isNullOrEmpty" -> {
                 "($receiver == null || $receiver.length === 0)"
             }

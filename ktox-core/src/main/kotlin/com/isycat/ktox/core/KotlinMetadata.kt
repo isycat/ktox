@@ -356,6 +356,8 @@ object KotlinMetadata {
             "onEach",
             "onEachIndexed",
             "joinToString",
+            "contentToString",
+            "contentDeepToString",
             "joinTo",
             "ifEmpty",
             "orEmpty",

@@ -5147,3 +5147,7 @@ function ktox_tostring(v)
     end
     return tostring(v)
 end
+
+-- contentToString / contentDeepToString: an array is a list here, printed as one.
+ktox_contentToString = ktox_tostring
+ktox_contentDeepToString = ktox_tostring

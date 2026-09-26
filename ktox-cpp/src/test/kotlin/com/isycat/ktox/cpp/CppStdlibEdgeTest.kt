@@ -184,4 +184,27 @@ class CppStdlibEdgeTest {
             expected,
         )
     }
+
+    @Test
+    fun `contentToString prints an array as the list it is`() {
+        val expected = run {
+            val ints = intArrayOf(3, 1, 2).contentToString()
+            val strs = arrayOf("a", "b").contentToString()
+            val empty = intArrayOf().contentToString()
+            val nested = arrayOf(intArrayOf(1), intArrayOf()).contentDeepToString()
+            "${ints}|${strs}|${empty}|${nested}"
+        }
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val ints = intArrayOf(3, 1, 2).contentToString()
+                val strs = arrayOf("a", "b").contentToString()
+                val empty = intArrayOf().contentToString()
+                val nested = arrayOf(intArrayOf(1), intArrayOf()).contentDeepToString()
+                return "${'$'}{ints}|${'$'}{strs}|${'$'}{empty}|${'$'}{nested}"
+            }
+            """,
+            expected,
+        )
+    }
 }

@@ -2381,6 +2381,11 @@ class CppExpressionTranspiler(
 
             // `n.toString(radix)` is the number in that base; the radix was dropped before, silently.
             "toString" -> {
+                if (args.isNotEmpty()) "ktox::toString($receiver, $args)" else "ktox::toString($receiver)"
+            }
+
+            // An array is a ktox::List: contentToString / contentDeepToString are its printed form.
+            "contentToString", "contentDeepToString" -> {
                 "ktox::toString($receiver)"
             }
 
