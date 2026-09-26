@@ -504,6 +504,14 @@ class TranspilerNativeNameTest {
             public:
                 int32_t health = 100;
 
+                int32_t GetHealth() const {
+                    return health;
+                }
+
+                void SetHealth(int32_t value) {
+                    health = value;
+                }
+
                 auto useHealth() {
                     this->SetHealth(200);
                     const auto h = this->GetHealth();

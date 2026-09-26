@@ -171,12 +171,11 @@ object JsClassTranspiler : KtClassTranspiler {
         val initBlocks = bodyDeclarations.filterIsInstance<KtAnonymousInitializer>()
         val initializedProps =
             bodyDeclarations.filterIsInstance<KtProperty>().filter {
-                // Accessor-BOUND properties (@get:/@set:NativeName → native accessors, no backing
-                // field) cannot honor a field initializer; only plain properties initialize here.
-                it.initializer != null &&
-                    it.replaceReferencesWithLiteral() == null &&
-                    it.declaredNativeName("get") == null &&
-                    it.declaredNativeName("set") == null
+                // A property whose accessors carry @get:/@set:NativeName keeps its backing field: the annotation
+                // names the accessor this class defines, it does not move the storage to a host (a host-provided
+                // accessor is an abstract or interface property, which has no initializer to run). Skipping these
+                // left `hp` undefined and `GetHp()` a missing method.
+                it.initializer != null && it.replaceReferencesWithLiteral() == null
             }
 
         if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty() ||
@@ -285,8 +284,17 @@ object JsClassTranspiler : KtClassTranspiler {
                         }
                         val getter = decl.getter
                         val setter = decl.setter
+                        // An accessor annotated @get:/@set:NativeName is DEFINED under that name - it is what every
+                        // use site calls (core resolves the reads and writes to it) and what hand-written target code
+                        // calls: over the backing field when the accessor has no body of its own. An abstract
+                        // property's accessor is the host's or an implementor's and is not defined here.
+                        val getterName = decl.declaredNativeName("get") ?: "get$capName"
+                        val setterName = decl.declaredNativeName("set") ?: "set$capName"
+                        val hasBackingField =
+                            getter?.bodyExpression == null &&
+                                !decl.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD)
                         if (getter?.bodyExpression != null) {
-                            writer.beginBlock("get$capName()")
+                            writer.beginBlock("$getterName()")
                             val getterBody = getter.bodyExpression!!
                             if (getterBody is KtBlockExpression) {
                                 expr.transpileBlock(getterBody, context)
@@ -294,16 +302,24 @@ object JsClassTranspiler : KtClassTranspiler {
                                 writer.line("return ${expr.asExpression(getterBody, context)};")
                             }
                             writer.endBlock()
+                        } else if (decl.declaredNativeName("get") != null && hasBackingField) {
+                            writer.beginBlock("$getterName()")
+                            writer.line("return this.$pName;")
+                            writer.endBlock()
                         }
                         if (setter?.bodyExpression != null) {
                             val paramName = setter.parameter?.name ?: "value"
-                            writer.beginBlock("set$capName($paramName)")
+                            writer.beginBlock("$setterName($paramName)")
                             val setterBody = setter.bodyExpression!!
                             if (setterBody is KtBlockExpression) {
                                 expr.transpileBlock(setterBody, context)
                             } else {
                                 writer.line("${expr.asExpression(setterBody, context)};")
                             }
+                            writer.endBlock()
+                        } else if (decl.declaredNativeName("set") != null && hasBackingField && decl.isVar) {
+                            writer.beginBlock("$setterName(value)")
+                            writer.line("this.$pName = value;")
                             writer.endBlock()
                         }
                     }

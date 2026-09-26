@@ -537,6 +537,15 @@ class JsNativeNameTest {
             js,
             """
             class Entity {
+                constructor() {
+                    this.health = 100;
+                }
+                GetHealth() {
+                    return this.health;
+                }
+                SetHealth(value) {
+                    this.health = value;
+                }
                 useHealth() {
                     this.SetHealth(200);
                     const h = this.GetHealth();

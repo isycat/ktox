@@ -326,22 +326,32 @@ object CppClassTranspiler : KtClassTranspiler {
                         val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                         val getter = decl.getter
                         val isLazyDelegate = decl.isLazyDelegate()
+                        // An accessor annotated @get:/@set:NativeName is DEFINED under that name - it is what every
+                        // use site calls (core resolves the reads and writes to it) and what hand-written C++ calls:
+                        // over the backing field when the accessor has no body of its own. An abstract property's
+                        // accessor is an implementor's and is not defined here.
+                        val fieldName = resolveNativeName(decl, pName) ?: pName
+                        val getterName = decl.declaredNativeName("get") ?: "get${pName.replaceFirstChar { it.uppercaseChar() }}"
+                        val setterName = decl.declaredNativeName("set") ?: "set${pName.replaceFirstChar { it.uppercaseChar() }}"
+                        val hasBackingField =
+                            getter?.bodyExpression == null && !isLazyDelegate && !decl.hasModifier(KtTokens.ABSTRACT_KEYWORD)
                         // Explicit getter → emit as a member function
                         if (getter?.bodyExpression != null) {
                             val body2 = getter.bodyExpression!!
                             if (body2 is org.jetbrains.kotlin.psi.KtBlockExpression) {
-                                writer.beginBlock(
-                                    "$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const",
-                                )
+                                writer.beginBlock("$pType $getterName() const")
                                 expr.transpileBlock(body2, context)
                                 writer.endBlock()
                             } else {
-                                writer.beginBlock(
-                                    "$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const",
-                                )
+                                writer.beginBlock("$pType $getterName() const")
                                 writer.line("return ${expr.asExpression(body2, context)};")
                                 writer.endBlock()
                             }
+                            writer.line()
+                        } else if (decl.declaredNativeName("get") != null && hasBackingField) {
+                            writer.beginBlock("$pType $getterName() const")
+                            writer.line("return $fieldName;")
+                            writer.endBlock()
                             writer.line()
                         }
                         // `by lazy` delegate → emit cached getter. The memo is EMPLACED, never
@@ -367,22 +377,19 @@ object CppClassTranspiler : KtClassTranspiler {
                             val setterBody = setter.bodyExpression!!
                             val paramName = setter.parameter?.name ?: "value"
                             if (setterBody is org.jetbrains.kotlin.psi.KtBlockExpression) {
-                                writer.beginBlock(
-                                    "void set${pName.replaceFirstChar {
-                                        it.uppercaseChar()
-                                    }}($pType $paramName)",
-                                )
+                                writer.beginBlock("void $setterName($pType $paramName)")
                                 expr.transpileBlock(setterBody, context)
                                 writer.endBlock()
                             } else {
-                                writer.beginBlock(
-                                    "void set${pName.replaceFirstChar {
-                                        it.uppercaseChar()
-                                    }}($pType $paramName)",
-                                )
+                                writer.beginBlock("void $setterName($pType $paramName)")
                                 writer.line("${expr.asExpression(setterBody, context)};")
                                 writer.endBlock()
                             }
+                            writer.line()
+                        } else if (decl.isVar && decl.declaredNativeName("set") != null && hasBackingField) {
+                            writer.beginBlock("void $setterName($pType value)")
+                            writer.line("$fieldName = value;")
+                            writer.endBlock()
                             writer.line()
                         }
                     }
