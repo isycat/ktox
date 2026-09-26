@@ -456,8 +456,16 @@ class LuaFileTranspiler(
         for (import in file.importDirectives) {
             val fqn = import.importedFqName ?: continue
             val fqnStr = fqn.asString()
-            // Wildcard imports never map to a single file — skip unconditionally.
-            if (import.isAllUnder) continue
+            // A wildcard import names no file. What it brings in is whatever this file's references the frontend
+            // bound to declarations in that package, and each of their declaring modules is required - as the same
+            // import written out one name at a time would be. Skipped outright, a module reached only through the
+            // wildcard loaded only if something else had required it.
+            if (import.isAllUnder) {
+                for (path in wildcardRequirePaths(import, fqnStr)) {
+                    if (path != "ktox-lib" && path !in ownPaths) paths.add(path)
+                }
+                continue
+            }
             // Symbol-index entries are library sources that have real output files.
             // They must always emit a require(), even if their FQN falls inside a
             // skip-package prefix (e.g. a library function under a skipped package).
@@ -568,6 +576,22 @@ class LuaFileTranspiler(
      * The longest match wins, so a member never borrows a shorter prefix's module while its own
      * owner is indexed.
      */
+    /**
+     * The modules a wildcard [import] of [pkg] loads: what core says it brings in
+     * ([com.isycat.ktox.core.KtoxLoweringPass.WILDCARD_IMPORT_TARGETS]) - by the symbol index where it knows the
+     * declaration, else by the declaring file's own path, which is what its module is named after.
+     */
+    private fun wildcardRequirePaths(
+        import: org.jetbrains.kotlin.psi.KtImportDirective,
+        pkg: String,
+    ): Set<String> {
+        val prefix = if (pkg.isEmpty()) "" else "$pkg."
+        return import
+            .getUserData(com.isycat.ktox.core.KtoxLoweringPass.WILDCARD_IMPORT_TARGETS)
+            .orEmpty()
+            .mapTo(linkedSetOf()) { target -> declaringModulePath(target.fqn) ?: requirePathFor(prefix + target.fileName) }
+    }
+
     private fun declaringModulePath(fqnStr: String): String? =
         generateSequence(fqnStr) { it.substringBeforeLast('.', "").ifEmpty { null } }
             .firstNotNullOfOrNull { symbolIndex[it] }

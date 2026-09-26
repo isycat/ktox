@@ -113,6 +113,16 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.callee")
 
         /**
+         * What a WILDCARD import (`import pkg.*`) brings into this file: every top-level declaration of that package
+         * the file references, as the frontend bound them — on the import directive, each with the declaring file's
+         * name. A wildcard names no file, and a target that loads modules by name has to know which of the
+         * package's files the import stands for; asked of the import alone there is no answer, and a module reached
+         * only through the wildcard loaded only when something else had required it.
+         */
+        val WILDCARD_IMPORT_TARGETS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<WildcardImportTarget>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.wildcardImportTargets")
+
+        /**
          * The enum a top-level extension function was a MEMBER of before [lowerEnumMemberFunctions] moved it out.
          * Its free face was named when it left the enum, from the member's own emission, so a call site in any
          * file, lowered before or after the enum's, names the same function.
@@ -1124,6 +1134,8 @@ class KtoxLoweringPass(
         // Which same-file declarations each top-level declaration's load-time code reads: only the pristine tree has the
         // bindings that answer it.
         KtoxLoadOrder.stamp(file)
+        // What each wildcard import stands for, while every reference still carries its binding.
+        stampWildcardImports(file)
         stampReturnTargets(file)
         stampMemberEmissions(file)
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
@@ -1731,6 +1743,35 @@ class KtoxLoweringPass(
             if (call.sourceCalleeName() != "toFloat" || call.valueArguments.isNotEmpty()) continue
             if (!isFloat(qualified)) continue
             qualified.putUserData(FLOAT_PRECISION, "Float")
+        }
+    }
+
+    /**
+     * Stamps every wildcard import with the top-level declarations of its package this file references
+     * ([WILDCARD_IMPORT_TARGETS]). A member reached through a classifier counts for the classifier's file.
+     */
+    private fun stampWildcardImports(file: KtFile) {
+        val wildcards = file.importDirectives.filter { it.isAllUnder && it.importedFqName != null }
+        if (wildcards.isEmpty()) return
+        val byPackage = HashMap<String, LinkedHashMap<String, WildcardImportTarget>>()
+        for (ref in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            val declaration = KtoxAnalysis.declarationOfReference(ref) ?: continue
+            val declaringFile = declaration.containingFile as? KtFile ?: continue
+            if (declaringFile === file) continue
+            val pkg = declaringFile.packageFqName.asString()
+            val topLevel =
+                generateSequence<PsiElement>(declaration) { it.parent }
+                    .filterIsInstance<KtNamedDeclaration>()
+                    .lastOrNull { it.parent is KtFile } ?: continue
+            val name = topLevel.name ?: continue
+            val fqn = if (pkg.isEmpty()) name else "$pkg.$name"
+            byPackage
+                .getOrPut(pkg) { LinkedHashMap() }
+                .putIfAbsent(fqn, WildcardImportTarget(fqn, declaringFile.name.substringAfterLast('/').substringAfterLast('\\').removeSuffix(".kt")))
+        }
+        for (import in wildcards) {
+            val pkg = checkNotNull(import.importedFqName).asString()
+            import.putUserData(WILDCARD_IMPORT_TARGETS, byPackage[pkg]?.values?.toList().orEmpty())
         }
     }
 
@@ -8239,3 +8280,11 @@ data class NullBoundary(
     val kind: String,
     val type: String,
 )
+/** A top-level declaration a wildcard import brings in — see [KtoxLoweringPass.WILDCARD_IMPORT_TARGETS]. */
+data class WildcardImportTarget(
+    /** The declaration's fully qualified name. */
+    val fqn: String,
+    /** The declaring file's base name without its extension, which is what its module is named after. */
+    val fileName: String,
+)
+
