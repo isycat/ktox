@@ -1006,7 +1006,7 @@ class LuaFileTranspiler(
      * - Classes that own a companion object: `class Bar { companion object { ... } }`
      */
     private fun collectStaticReceivers(): Set<String> =
-        collectObjectSingletonNames(includeInstanceLike = false) + collectClassesWithCompanions()
+        collectObjectSingletonNames(includeInstanceLike = false) + collectClassesWithCompanions() + collectEnumClassNames()
 
     /**
      * Scan import directives for Kotlin stdlib packages that have ktox_ Lua equivalents

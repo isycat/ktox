@@ -1530,6 +1530,11 @@ class CppExpressionTranspiler(
                     val args = buildCallArgList(selector, context)
                     return if (args.isEmpty()) "$cppName($receiver)" else "$cppName($receiver, $args)"
                 }
+                // An enum's synthetic statics are the free functions emitted beside it: Color.values() → Color_values()
+                if (receiver in fileTranspiler.enumClassNames && (funcName == "values" || funcName == "valueOf")) {
+                    val cppArgs = buildCallArgList(selector, context)
+                    return "${receiver}_$funcName($cppArgs)"
+                }
                 // Object singleton: Obj.func() → Obj::instance().func()
                 if (receiver in fileTranspiler.objectSingletonNames) {
                     val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr, sep = ".")

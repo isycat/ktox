@@ -1244,6 +1244,8 @@ class KtoxLoweringPass(
         lowerEnumMemberFunctions(file)
         // Before any rewrite moves a call: the receiver's own type is what says a `compareTo` compares numbers.
         lowerNumericCompareTo(file)
+        // And what says an ordering compares ENUM values, which order by ordinal in every target.
+        lowerEnumComparisons(file)
         // And the NAMED forms of the numeric operators (`a.rem(b)`, `a.and(b)`, `a.inv()`, `a.mod(b)`), which only
         // Kotlin spells as calls.
         lowerNamedNumericOperators(file)
@@ -2413,6 +2415,75 @@ class KtoxLoweringPass(
             val node = qualified.node
             node.treeParent.replaceChild(node, rewritten.node)
         }
+    }
+
+    /**
+     * Rewrites an ORDERING of two enum values (`<`, `>`, `<=`, `>=`) to the ordering of their ordinals, and
+     * `a.compareTo(b)` on enum values to the ordinals' difference - what Kotlin's Enum.compareTo answers.
+     *
+     * An enum value is a string in lua and JS and an enumerator in C++: `Color.BLUE > Color.RED` compared two STRINGS
+     * in lua and JS (false where Kotlin answers true, silently), and `compareTo` was a call on nothing. `.ordinal` is
+     * a read every target already renders ([stampEnumIdentityReads] runs after this and reads the type of the MOVED
+     * operand, which keeps it); the operands go over by node.
+     *
+     * A HOST-declared enum (an engine's, whose entries are the engine's own globals) is left alone: its orderings and
+     * compareTo are the native enum lowering's, which answers by the declaration's order without any table.
+     */
+    private fun lowerEnumComparisons(file: KtFile) {
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid) continue
+            val op =
+                when (binary.operationToken) {
+                    org.jetbrains.kotlin.lexer.KtTokens.LT -> "<"
+                    org.jetbrains.kotlin.lexer.KtTokens.GT -> ">"
+                    org.jetbrains.kotlin.lexer.KtTokens.LTEQ -> "<="
+                    org.jetbrains.kotlin.lexer.KtTokens.GTEQ -> ">="
+                    else -> continue
+                }
+            val left = binary.left ?: continue
+            val right = binary.right ?: continue
+            if (KtoxAnalysis.enumTypeName(left) == null || KtoxAnalysis.enumTypeName(right) == null) continue
+            if (isHostDeclaredEnumValue(left)) continue
+            replaceWithMovedOperands(binary, "(__ktox_l.ordinal $op __ktox_r.ordinal)", left, right, "kotlin.Boolean")
+        }
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            if ((call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() != "compareTo") continue
+            val other = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: continue
+            val receiver = qualified.receiverExpression
+            if (KtoxAnalysis.enumTypeName(receiver) == null || KtoxAnalysis.enumTypeName(other) == null) continue
+            if (isHostDeclaredEnumValue(receiver)) continue
+            replaceWithMovedOperands(qualified, "(__ktox_l.ordinal - __ktox_r.ordinal)", receiver, other, "kotlin.Int")
+        }
+    }
+
+    /** Whether [expr] is a value of an enum the HOST declares (see [isHostDeclaredEnum]), never of a source enum. */
+    private fun isHostDeclaredEnumValue(expr: KtExpression): Boolean =
+        KtoxAnalysis.typeFqnOf(expr)?.removeSuffix("?")?.let { isHostDeclaredEnum(it) } == true
+
+    /**
+     * Replaces [target] with [text], whose `__ktox_l` and `__ktox_r` slots take [left] and [right] BY NODE (a PSI copy
+     * would carry none of the frontend's types), and records [answeredType] as the rewritten expression's type.
+     */
+    private fun replaceWithMovedOperands(
+        target: KtExpression,
+        text: String,
+        left: KtExpression,
+        right: KtExpression,
+        answeredType: String,
+    ) {
+        val rewritten = factory.createExpression(text)
+        val leftSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_l" }.single()
+        val rightSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_r" }.single()
+        val leftNode = left.node
+        val rightNode = right.node
+        leftNode.treeParent.removeChild(leftNode)
+        rightNode.treeParent.removeChild(rightNode)
+        leftSlot.node.treeParent.replaceChild(leftSlot.node, leftNode)
+        rightSlot.node.treeParent.replaceChild(rightSlot.node, rightNode)
+        rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answeredType)
+        target.node.treeParent.replaceChild(target.node, rewritten.node)
     }
 
     /**

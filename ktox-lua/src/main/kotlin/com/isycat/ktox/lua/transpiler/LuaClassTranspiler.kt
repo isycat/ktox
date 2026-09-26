@@ -844,6 +844,14 @@ object LuaClassTranspiler : KtClassTranspiler {
             enum.body?.enumEntries?.mapNotNull { entry -> entry.name?.let { "$name.$it" } } ?: emptyList()
         if (entryRefs.isNotEmpty()) {
             writer.line("function $name.values() return { ${entryRefs.joinToString(", ")} } end")
+            // `valueOf(name)`: the entry of that Kotlin name, or Kotlin's IllegalArgumentException. It was never
+            // defined - a nil call at the first use.
+            val supers =
+                com.isycat.ktox.core.KotlinMetadata.EXCEPTION_SUPERTYPES["IllegalArgumentException"].orEmpty().joinToString(", ") { "$it = true" }
+            writer.line(
+                "function $name.valueOf(name) for _, e in ipairs($name.values()) do if $name.__ktox_name[e] == name then return e end end " +
+                    "error(ktox_exception(\"IllegalArgumentException\", \"No enum constant $name.\" .. name, {$supers})) end",
+            )
         }
 
         // Companion CONSTANTS, after `values()` because a static's initializer routinely reads

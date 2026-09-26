@@ -833,6 +833,18 @@ abstract class KtFileTranspiler(
      *    check for a static `Companion` field, which is the canonical JVM encoding of a
      *    Kotlin companion object.
      */
+    /**
+     * Every ENUM class the compilation unit declares, top-level or nested, by simple name: the receiver of the
+     * synthetic statics (`Color.values()`, `Color.valueOf(...)`), which dispatch on no instance.
+     */
+    fun collectEnumClassNames(): Set<String> =
+        allFiles.flatMapTo(mutableSetOf()) { f ->
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(f, KtClass::class.java)
+                .filter { it.isEnum() }
+                .mapNotNull { it.name }
+        }
+
     fun collectClassesWithCompanions(): Set<String> {
         val result = mutableSetOf<String>()
 

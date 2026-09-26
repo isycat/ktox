@@ -155,6 +155,7 @@ class JsClassTest {
                 GREEN: "GREEN",
                 BLUE: "BLUE",
                 values: function() { return [Color.RED, Color.GREEN, Color.BLUE]; },
+                valueOf: function(name) { for (const e of Color.values()) { if (Color.__ktox_name[e] === name) return e; } throw ktox_exception("IllegalArgumentException", "No enum constant Color." + name, { IllegalArgumentException: true, RuntimeException: true, Exception: true, Throwable: true }); },
                 first() {
                     return Color.RED;
                 },

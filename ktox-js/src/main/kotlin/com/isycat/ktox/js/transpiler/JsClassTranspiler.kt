@@ -638,6 +638,12 @@ object JsClassTranspiler : KtClassTranspiler {
         val entryNames = entries.mapNotNull { it.name }
         if (entryNames.isNotEmpty()) {
             writer.line("    values: function() { return [${entryNames.joinToString(", ") { "$name.$it" }}]; },")
+            // `valueOf(name)`: the entry of that Kotlin name, or Kotlin's IllegalArgumentException. It was never
+            // defined - `Color.valueOf is not a function` at the first use.
+            val noSuch = ktoxExceptionValue("IllegalArgumentException", "\"No enum constant $name.\" + name")
+            writer.line(
+                "    valueOf: function(name) { for (const e of $name.values()) { if ($name.__ktox_name[e] === name) return e; } throw $noSuch; },",
+            )
         }
         // Companion FUNCTIONS join the literal: JsFunctionTranspiler emits enum-companion
         // functions object-literal style (#131). Companion CONSTANTS deliberately do not —

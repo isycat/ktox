@@ -674,6 +674,19 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.line("return -1;")
             writer.endBlock()
             writer.line()
+            // The synthetic statics, `values()` and `valueOf(name)`, as free functions beside the enum - an enum class
+            // has no statics of its own, and a call site reaches these by name (`Color.values()` did not compile).
+            writer.beginBlock("inline ktox::List<$name> ${name}_values()")
+            writer.line("return {${declared.joinToString(", ") { (enumerator, _) -> "$name::$enumerator" }}};")
+            writer.endBlock()
+            writer.line()
+            writer.beginBlock("inline $name ${name}_valueOf(const std::string& name)")
+            writer.beginBlock("for (auto&& entry : ${name}_values())")
+            writer.line("if (${name}_name(entry) == name) return entry;")
+            writer.endBlock()
+            writer.line("throw ktox::IllegalArgumentException(\"No enum constant $name.\" + name);")
+            writer.endBlock()
+            writer.line()
         }
     }
 

@@ -232,6 +232,25 @@ class LuaLanguageShapesTest {
     }
 
     @Test
+    fun `an enum answers its values, names, ordinals and order`() {
+        assertEquals(
+            enumProbe(),
+            probe(
+                """
+                enum class Color { RED, GREEN, BLUE }
+
+                fun probe(): String {
+                    var out = ""
+                    for (c in Color.values()) out += c.name + c.ordinal
+                    return out + "|" + Color.valueOf("GREEN").ordinal + "|" + (Color.BLUE > Color.RED) + "|" +
+                        Color.BLUE.compareTo(Color.RED) + "|" + (Color.GREEN <= Color.GREEN) + "|" + Color.values().size
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `a try is an expression and finally runs`() {
         assertEquals(
             tryExpressionProbe(),
