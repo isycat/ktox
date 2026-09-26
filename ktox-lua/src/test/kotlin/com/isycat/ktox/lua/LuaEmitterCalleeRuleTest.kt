@@ -166,18 +166,18 @@ class LuaEmitterCalleeRuleTest {
      * function's rule — rather than emitted as the load-time syntax error the whole file dies of.
      */
     @Test
-    fun `a top-level function named with a lua reserved word is refused loudly`() {
-        val error =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    fun repeat(x: Int): Int = x * 2
+    fun `a top-level function named with a lua reserved word is renamed, declaration and call alike`() {
+        // Refused loudly once; core renames a reserved-word top-level declaration now, as it renames a local, and
+        // every reference follows (LuaReservedDeclarationNamesTest executes the cross-file case).
+        val lua =
+            transpile(
+                """
+                fun repeat(x: Int): Int = x * 2
 
-                    fun probe(): Int = repeat(3)
-                    """,
-                )
-            }
-        assertContains(error.message.orEmpty(), "repeat", message = "the refusal names the declaration")
-        assertContains(error.message.orEmpty(), "reserved word", message = "the refusal says why")
+                fun probe(): Int = repeat(3)
+                """,
+            )
+        assertContains(lua, "function repeat_(", message = "the declaration is respelled:\n$lua")
+        assertContains(lua, "repeat_(3)", message = "the call follows:\n$lua")
     }
 }

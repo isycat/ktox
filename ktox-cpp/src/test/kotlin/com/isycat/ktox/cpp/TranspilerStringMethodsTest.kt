@@ -264,7 +264,7 @@ class TranspilerStringMethodsTest {
     fun `toFloat maps to std-stof`() {
         val cpp = transpileSource(
             """
-            fun parseFloat(s: String): Float {
+            fun parseAsFloat(s: String): Float {
                 return s.toFloat()
             }
             """.trimIndent(),
@@ -272,7 +272,7 @@ class TranspilerStringMethodsTest {
         assertContains(
             cpp,
             """
-            float parseFloat(std::string s) {
+            float parseAsFloat(std::string s) {
                 return std::stof(s);
             }
             """.trimIndent(),

@@ -5918,7 +5918,7 @@ class PocketIssueMatrixTest {
                 fun tail(s: String): String = s.dropLast(2)
                 fun firstChar(s: String): String = s.first().toString()
                 fun codes(s: String): Int = s.sumOf { c -> c.code }
-                fun pairs(s: String): String = s.chunked(2).joinToString("|")
+                fun chunks(s: String): String = s.chunked(2).joinToString("|")
                 """,
             )
         assertEquals("12", evalWith(lua, """digits("a1b2")"""), "#235: filter answers a String: $lua")
@@ -5926,7 +5926,7 @@ class PocketIssueMatrixTest {
         assertEquals("abcd", evalWith(lua, """tail("abcdef")"""), "#235: dropLast answers a String: $lua")
         assertEquals("a", evalWith(lua, """firstChar("abc")"""), "#235: first answers a Char: $lua")
         assertEquals("195", evalWith(lua, """codes("ab")"""), "#235: a Char's code is readable: $lua")
-        assertEquals("ab|cd|ef", evalWith(lua, """pairs("abcdef")"""), "#235: chunked answers Strings: $lua")
+        assertEquals("ab|cd|ef", evalWith(lua, """chunks("abcdef")"""), "#235: chunked answers Strings: $lua")
     }
 
     @Test

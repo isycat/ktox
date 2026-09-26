@@ -1842,7 +1842,7 @@ class PocketIssueMatrixTest {
                 fun digits(s: String): String = s.filter { c -> c.isDigit() }
                 fun codes(s: String): Int = s.sumOf { c -> c.code }
                 fun backwards(s: String): String = s.reversed()
-                fun pairs(s: String): String = s.chunked(2).joinToString("|")
+                fun chunks(s: String): String = s.chunked(2).joinToString("|")
                 fun stripped(s: String): String = s.trim('x')
                 fun found(s: String): Int = s.indexOf("x", ignoreCase = true)
                 fun starts(s: String): Boolean = s.startsWith("AB", ignoreCase = true)
@@ -1860,7 +1860,7 @@ class PocketIssueMatrixTest {
             assert.strictEqual(digits("a1b2"), "12", "filter answers a String, and it.isDigit() resolves");
             assert.strictEqual(codes("ab"), 195, "a Char's code is a number");
             assert.strictEqual(backwards("abc"), "cba", "reversed answers a String, not an array");
-            assert.strictEqual(pairs("abcdef"), "ab|cd|ef", "chunked answers Strings");
+            assert.strictEqual(chunks("abcdef"), "ab|cd|ef", "chunked answers Strings");
             assert.strictEqual(stripped("xxaxx"), "a", "trim's Char argument is not dropped");
             assert.strictEqual(found("aXbXc"), 1, "ignoreCase is not a search position");
             assert.strictEqual(starts("abc"), true, "startsWith honours ignoreCase");

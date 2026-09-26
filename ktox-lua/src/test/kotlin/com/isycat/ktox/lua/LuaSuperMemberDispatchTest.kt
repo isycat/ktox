@@ -60,13 +60,13 @@ class LuaSuperMemberDispatchTest {
                     }
                 }
 
-                fun case(): String {
+                fun probe(): String {
                     val s = Sub()
                     s.onCreated()
                     return s.log
                 }
                 """,
-                "case()",
+                "probe()",
             )
         assertEquals("base sub", answer)
     }
@@ -84,9 +84,9 @@ class LuaSuperMemberDispatchTest {
                     override fun describe(name: String, level: Int): String = "sub:" + super.describe(name, level + 1)
                 }
 
-                fun case(): String = Sub().describe("axe", 4)
+                fun probe(): String = Sub().describe("axe", 4)
                 """,
-                "case()",
+                "probe()",
             )
         assertEquals("sub:axe/5", answer)
     }
@@ -108,9 +108,9 @@ class LuaSuperMemberDispatchTest {
                     override fun tag(): String = "leaf(" + super.tag() + ")"
                 }
 
-                fun case(): String = Leaf().tag()
+                fun probe(): String = Leaf().tag()
                 """,
-                "case()",
+                "probe()",
             )
         assertEquals("leaf(middle(root))", answer)
     }
