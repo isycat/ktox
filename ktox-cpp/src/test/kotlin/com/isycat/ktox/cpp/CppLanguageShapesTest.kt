@@ -26,7 +26,8 @@ class CppLanguageShapesTest {
         var out = ""
         for ((i, v) in listOf("a", "b", "c").withIndex()) out += "" + i + v
         for ((k, v) in mapOf("x" to 1, "y" to 2)) out += k + v
-        return out
+        val last = listOf("p", "q").withIndex().last()
+        return out + "|" + last.index + last.value
     }
 
     private fun getOrPutProbe(): String {
@@ -69,6 +70,19 @@ class CppLanguageShapesTest {
         }
         return s + "|" + s.length
     }
+
+    private fun stringBuilderProbe(): String {
+        val sb = StringBuilder()
+        sb.append("a").append(1)
+        sb.insert(0, "<")
+        sb.append(true)
+        val text = sb.toString()
+        val reversed = StringBuilder("xy").reverse().toString()
+        return text + "|" + sb.length + "|" + sb.isEmpty() + "|" + reversed + "|" + sb.clear().isEmpty()
+    }
+
+    private fun emptinessProbe(): String =
+        "" + listOf(1).isEmpty() + "|" + listOf<Int>().isNotEmpty() + "|" + "".isEmpty() + "|" + mapOf("a" to 1).isEmpty() + "|" + setOf(1).isNotEmpty()
 
     private fun tryExpressionProbe(): String {
         var trace = ""
@@ -149,6 +163,22 @@ class CppLanguageShapesTest {
             }
             """,
             labeledReturnProbe(),
+        )
+    }
+
+    @Test
+    fun `withIndex and a map destructure in a for`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                var out = ""
+                for ((i, v) in listOf("a", "b", "c").withIndex()) out += "" + i + v
+                for ((k, v) in mapOf("x" to 1, "y" to 2)) out += k + v
+                val last = listOf("p", "q").withIndex().last()
+                return out + "|" + last.index + last.value
+            }
+            """,
+            withIndexProbe(),
         )
     }
 

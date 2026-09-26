@@ -2325,6 +2325,23 @@ auto elementAtOrElse(const C& container, int32_t index, F fallback) -> std::deca
     return *it;
 }
 
+// withIndex: each element with its index - Kotlin's IndexedValue, destructurable (`for ((i, v) in ...)`) and read by
+// member (`iv.index`, `iv.value`).
+template<typename T>
+struct IndexedValue {
+    int32_t index;
+    T value;
+};
+
+template<typename C>
+auto withIndex(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    List<IndexedValue<T>> out;
+    int32_t index = 0;
+    for (const auto& value : container) out.push_back(IndexedValue<T>{index++, value});
+    return out;
+}
+
 // single / singleOrNull: the only element, or the only one the predicate takes. Kotlin's two failures are DIFFERENT
 // exceptions - none is a NoSuchElementException, more than one an IllegalArgumentException - and the OrNull face
 // answers nothing for either.

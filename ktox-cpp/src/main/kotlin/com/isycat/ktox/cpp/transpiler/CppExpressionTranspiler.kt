@@ -2082,6 +2082,7 @@ class CppExpressionTranspiler(
             }
 
             "elementAt" -> "ktox::elementAt($receiver, $args)"
+            "withIndex" -> "ktox::withIndex($receiver)"
             "elementAtOrNull" -> "ktox::elementAtOrNull($receiver, $args)"
             "elementAtOrElse" -> "ktox::elementAtOrElse($receiver, $args, ${lambdaStr("auto&& it", implicitReturn = true)})"
             "single" -> {
