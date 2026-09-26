@@ -5129,7 +5129,9 @@ class JsExpressionTranspiler(
             "size" -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size" else "$receiver.length"
             "length" -> "$receiver.length"
             "indices" -> "Array.from({length: $receiver.length}, (_, i) => i)"
-            "lastIndex" -> "$receiver.length - 1"
+            // Parenthesized: `out + "|" + xs.lastIndex` rendered `out + "|" + xs.length - 1`, a subtraction from a
+            // string - NaN, silently.
+            "lastIndex" -> "($receiver.length - 1)"
             // A range is modelled as its materialized array, so its `last` is that array's tail — read
             // through an IIFE because the receiver is usually a whole `indices` expression and must be
             // evaluated once. `s.indices.last` answered `undefined`, which then flowed into arithmetic
