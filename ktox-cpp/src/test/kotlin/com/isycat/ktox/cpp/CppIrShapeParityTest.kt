@@ -154,7 +154,7 @@ class CppIrShapeParityTest {
                 }
                 """.trimIndent(),
             )
-        assertTrue(cpp.contains("int32_t __real_field;"), "the real user keeps its slot:\n$cpp")
+        assertTrue(cpp.contains("int32_t __real_field = 1;"), "the real user keeps its slot, with its initializer:\n$cpp")
         assertFalse(cpp.contains("__computed_field"), "a call to a method named field is not a slot:\n$cpp")
         assertFalse(cpp.contains("__labelled_field"), "a string literal is not a slot:\n$cpp")
         assertTrue(cpp.contains("return field(3);"), "the method call keeps its name:\n$cpp")

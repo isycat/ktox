@@ -299,7 +299,7 @@ class TranspilerPropertiesAndFunctionsTest {
             """
             class Wrapper : public ktox::KtObject {
             public:
-                int32_t __x_field;
+                int32_t __x_field = 0;
 
                 int32_t getX() const {
                     return ktox::mul32(__x_field, 2);

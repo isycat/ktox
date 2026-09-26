@@ -55,6 +55,14 @@ class CppFileTranspiler(
     internal val computedPropertyNames: Set<String> by lazy { collectComputedPropertyNames() }
 
     /**
+     * The properties of the class whose accessors are being emitted that are stored in a PLAIN field of their own
+     * name (a plain getter, whatever the setter does): `field` inside such a property's accessor names that field.
+     * Every other backing-field read is the hidden `__x_field` slot beside a bodied getter. Set by
+     * [CppClassTranspiler] around a class body, restored after, so a nested class's names never bleed.
+     */
+    internal var plainStoredProperties: Set<String> = emptySet()
+
+    /**
      * All `var` property names in classes that have an explicit setter body.
      * At assignment sites `receiver.prop = value` is emitted as `receiver.setProp(value)`.
      */

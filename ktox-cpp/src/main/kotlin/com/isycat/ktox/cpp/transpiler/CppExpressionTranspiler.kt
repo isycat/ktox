@@ -3234,7 +3234,7 @@ class CppExpressionTranspiler(
     override fun transpileBackingFieldAccess(
         receiver: String,
         storage: String,
-    ): String = "__${storage}_field"
+    ): String = if (storage in fileTranspiler.plainStoredProperties) storage else "__${storage}_field"
 
     override fun resolveQualifiedPropertyAccess(
         qualified: KtQualifiedExpression,

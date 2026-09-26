@@ -145,12 +145,13 @@ object LuaClassTranspiler : KtClassTranspiler {
                     writer.line("---@field $fieldName $luaType")
                 }
             }
-            // @field for non-lazy, non-getter member properties
+            // @field for every non-lazy member property the constructor stores (a bodied getter's
+            // initialized field included)
             cls.body?.declarations?.filterIsInstance<KtProperty>()?.forEach { prop ->
                 if (!prop.isLocal && prop.delegate?.expression?.let {
                         (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
                     } != true &&
-                    prop.getter?.bodyExpression == null
+                    (prop.getter?.bodyExpression == null || prop.initializer != null)
                 ) {
                     val fieldName = resolveNativeName(prop, prop.name ?: "") ?: prop.name ?: return@forEach
                     val luaType = LuaFileTranspiler.kotlinTypeToLuaLs(prop.typeReference?.text)
@@ -287,12 +288,14 @@ object LuaClassTranspiler : KtClassTranspiler {
                         // `by lazy` → emit hidden backing field for lazy caching
                         writer.line("self.__${decl.name}_lazy = nil")
                         writer.line("self.__${decl.name}_lazy_done = false")
-                    } else if (!decl.isLocal && decl.getter?.bodyExpression != null) {
-                        // Property with explicit getter body has no backing field in the instance table.
-                        // Note: @get:NativeName alone does NOT eliminate the backing field — the native
-                        // getter reads from it, so the field still needs to be initialised here.
                     } else if (!decl.isLocal && decl.initializer != null) {
+                        // Kotlin gives a property a backing field exactly when it has an initializer or an
+                        // accessor reads `field`, and an initializer without a backing field is a compile
+                        // error - so an initializer is ALWAYS stored, a bodied getter beside it or not
+                        // (`var y = "a"; get() = field + "?"` read nil at first: the slot was never set).
                         writer.line("${luaDot("self", nativeName)} = ${ctorContext.expression(decl.initializer)}")
+                    } else if (!decl.isLocal && decl.getter?.bodyExpression != null) {
+                        // A bodied getter without an initializer computes its value; nothing to store.
                     } else if (!decl.isLocal) {
                         writer.line("${luaDot("self", nativeName)} = nil")
                     }

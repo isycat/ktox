@@ -168,8 +168,16 @@ object CppClassTranspiler : KtClassTranspiler {
                         }
 
                         getterUsesField || setterUsesField -> {
-                            // Has explicit getter/setter that references backing field
-                            writer.line("$pType __${pName}_field;")
+                            // A bodied getter reads `field`: the storage is a hidden slot beside it, holding the
+                            // property's initializer as a plain field would - without it `var y = "a"` read "" first.
+                            val initialValue =
+                                decl.initializer
+                                    ?.takeUnless {
+                                        decl.getUserData(
+                                            KtoxLoweringPass.INITIALIZER_READS_CONSTRUCTOR_PARAMETER,
+                                        ) == true
+                                    }?.let { " = ${expr.asExpression(it, context)}" } ?: ""
+                            writer.line("$pType __${pName}_field$initialValue;")
                         }
                         // else: pure computed property, no backing field
                     }
@@ -235,7 +243,12 @@ object CppClassTranspiler : KtClassTranspiler {
                 for (property in parameterInitialized) {
                     val fieldName = property.declaredNativeName() ?: property.name ?: continue
                     val initializer = property.initializer ?: continue
-                    writer.line("this->$fieldName = ${expr.asExpression(initializer, context)};")
+                    // The storage: the hidden slot when a bodied getter reads `field`, else the plain field.
+                    val hidden =
+                        property.getter?.bodyExpression != null &&
+                            (property.getter.usesBackingField() || property.setter.usesBackingField())
+                    val storage = if (hidden) "__${fieldName}_field" else fieldName
+                    writer.line("this->$storage = ${expr.asExpression(initializer, context)};")
                 }
                 for (initBlock in initBlocks) {
                     val blockBody = initBlock.body as? KtBlockExpression ?: continue
@@ -288,6 +301,15 @@ object CppClassTranspiler : KtClassTranspiler {
 
         // Member functions, property accessors, and companion object members
         if (body != null) {
+            // While this class's accessor bodies are emitted, `field` names the storage this class declared
+            // (see CppFileTranspiler.plainStoredProperties); a plain getter's property is stored plainly.
+            val outerPlainStored = fileTranspiler.plainStoredProperties
+            fileTranspiler.plainStoredProperties =
+                body.declarations
+                    .filterIsInstance<KtProperty>()
+                    .filter { it.getter?.bodyExpression == null && !it.isLazyDelegate() }
+                    .mapNotNull { it.name }
+                    .toSet()
             for (decl in body.declarations) {
                 when (decl) {
                     is KtNamedFunction -> {
@@ -366,6 +388,7 @@ object CppClassTranspiler : KtClassTranspiler {
                     }
                 }
             }
+            fileTranspiler.plainStoredProperties = outerPlainStored
         }
 
         // Virtual destructor for open/abstract/sealed classes
