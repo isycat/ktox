@@ -95,7 +95,7 @@ namespace com {
             int32_t demoFilterIndexed() {
                 const auto nums = ktox::List<int32_t>{10, 20, 30, 40, 50};
                 const auto evens = ktox::filterIndexed(nums, [&](auto index, auto __1) {
-                return index % 2 == 0;
+                return ktox::rem32(index, 2) == 0;
 });
                 return static_cast<int32_t>(evens.size());
             }
@@ -103,7 +103,7 @@ namespace com {
             int32_t demoGroupBy() {
                 const auto nums = ktox::List<int32_t>{1, 2, 3, 4, 5, 6};
                 const auto grouped = ktox::groupBy(nums, [&](auto&& it) {
-                return it % 2;
+                return ktox::rem32(it, 2);
 });
                 return static_cast<int32_t>(grouped.size());
             }

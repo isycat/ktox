@@ -94,7 +94,7 @@ namespace com {
             std::string demoLastOrNull() {
                 const auto nums = ktox::List<int32_t>{1, 2, 3, 4, 5, 6};
                 const auto lastEven = ([&]() -> std::optional<std::decay_t<decltype(nums.back())>> { auto __it = std::find_if(nums.rbegin(), nums.rend(), [&](auto&& it) {
-                return it % 2 == 0;
+                return ktox::rem32(it, 2) == 0;
 }); return __it != nums.rend() ? std::optional{*__it} : std::nullopt; })();
                 return "lastEven=" + ktox::toString(lastEven.value_or(-1)) + "";
             }

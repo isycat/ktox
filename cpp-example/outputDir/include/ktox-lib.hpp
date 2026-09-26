@@ -388,7 +388,21 @@ inline int32_t wrap32(int64_t v) {
 inline int32_t add32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) + b); }
 inline int32_t sub32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) - b); }
 inline int32_t mul32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) * b); }
-inline int32_t div32(int32_t a, int32_t b) { return wrap32(static_cast<int64_t>(a) / b); }
+// Kotlin's Int and Long division and remainder throw ArithmeticException on a zero divisor (C++: undefined
+// behaviour, a trap under zig); Int.MIN_VALUE / -1 wraps to itself and Int.MIN_VALUE % -1 is 0 (C++: undefined).
+inline void checkDivisor(int64_t b) { if (b == 0) throw ArithmeticException("/ by zero"); }
+inline int32_t div32(int32_t a, int32_t b) { checkDivisor(b); return wrap32(static_cast<int64_t>(a) / b); }
+inline int32_t rem32(int32_t a, int32_t b) { checkDivisor(b); return wrap32(static_cast<int64_t>(a) % b); }
+inline int64_t div64(int64_t a, int64_t b) {
+    checkDivisor(b);
+    if (b == -1) return static_cast<int64_t>(0ULL - static_cast<uint64_t>(a));
+    return a / b;
+}
+inline int64_t rem64(int64_t a, int64_t b) {
+    checkDivisor(b);
+    if (b == -1) return 0;
+    return a % b;
+}
 inline int32_t neg32(int32_t a) { return wrap32(-static_cast<int64_t>(a)); }
 // Kotlin's Int shifts: the count's low five bits, 32-bit wide, shifted unsigned so no signed overflow is reached.
 inline int32_t shl32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) << (n & 31)); }
@@ -421,6 +435,9 @@ inline int32_t& addAssign32(int32_t& l, int32_t r) { return l = add32(l, r); }
 inline int32_t& subAssign32(int32_t& l, int32_t r) { return l = sub32(l, r); }
 inline int32_t& mulAssign32(int32_t& l, int32_t r) { return l = mul32(l, r); }
 inline int32_t& divAssign32(int32_t& l, int32_t r) { return l = div32(l, r); }
+inline int32_t& remAssign32(int32_t& l, int32_t r) { return l = rem32(l, r); }
+inline int64_t& divAssign64(int64_t& l, int64_t r) { return l = div64(l, r); }
+inline int64_t& remAssign64(int64_t& l, int64_t r) { return l = rem64(l, r); }
 inline int32_t preInc32(int32_t& x) { return x = add32(x, 1); }
 inline int32_t preDec32(int32_t& x) { return x = sub32(x, 1); }
 inline int32_t postInc32(int32_t& x) { const int32_t was = x; x = add32(x, 1); return was; }

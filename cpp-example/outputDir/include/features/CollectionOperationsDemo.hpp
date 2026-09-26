@@ -38,7 +38,7 @@ namespace com {
             bool demoAnyAll() {
                 const auto numbers = ktox::List<int32_t>{1, 2, 3, 4, 5};
                 const auto hasEven = ktox::any(numbers, [&](auto&& it) {
-                return it % 2 == 0;
+                return ktox::rem32(it, 2) == 0;
 });
                 const auto allPositive = ktox::all(numbers, [&](auto&& it) {
                 return it > 0;
