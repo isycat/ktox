@@ -563,6 +563,15 @@ function ktox_round(v) {
     return r;
 }
 
+// Kotlin's toString(radix) on an integral number: digits 0-9a-z, a leading minus, radix 2..36 or
+// IllegalArgumentException.
+function ktox_intToString(v, radix) {
+    if (radix < 2 || radix > 36) {
+        throw ktox_exception("IllegalArgumentException", "radix " + radix + " was not in valid range 2..36", _KTOX_ARGUMENT_SUPERTYPES);
+    }
+    return Math.trunc(v).toString(radix);
+}
+
 // Kotlin's substring(start[, end]) checks its bounds - begin <= end <= length - and throws
 // StringIndexOutOfBoundsException; JS's substring CLAMPS ("abc".substring(0, 5) is "abc") and swaps a reversed pair.
 var _KTOX_STRING_INDEX_SUPERTYPES = { IndexOutOfBoundsException: true, RuntimeException: true, Exception: true, Throwable: true };
@@ -725,6 +734,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_charRange = ktox_charRange;
     globalThis.ktox_toInt32 = ktox_toInt32;
     globalThis.ktox_toInt64 = ktox_toInt64;
+    globalThis.ktox_intToString = ktox_intToString;
     globalThis.ktox_substring = ktox_substring;
     globalThis.ktox_divisionByZero = ktox_divisionByZero;
     globalThis.ktox_idiv = ktox_idiv;

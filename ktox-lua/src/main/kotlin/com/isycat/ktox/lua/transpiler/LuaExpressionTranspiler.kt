@@ -3674,10 +3674,14 @@ class LuaExpressionTranspiler(
                         }
                     }
                 }
-                // receiver.toString() → tostring(receiver): uses __tostring metamethod if defined, safe for all types
-                if (funcName == "toString" && selector.valueArguments.isEmpty() &&
+                // receiver.toString() → tostring(receiver): uses __tostring metamethod if defined, safe for all types;
+                // `n.toString(radix)` is the number in that base, through the runtime (`(255):toString(16)` indexed a number).
+                if (funcName == "toString" && selector.valueArguments.size <= 1 &&
                     selector.isStdlibEligibleCall()
                 ) {
+                    if (selector.valueArguments.size == 1) {
+                        return ktoxCall("intToString", receiver, transpileArgs(selector, context))
+                    }
                     return stringOf(e.receiverExpression, receiver)
                 }
                 // Tuple/Map.Entry `componentN()` → the same index read `first`/`second`/`third` get.
@@ -4128,9 +4132,12 @@ class LuaExpressionTranspiler(
                 }
                 // receiver?.toString() → receiver ~= nil and <its Kotlin string> or nil. Lua's own `tostring` printed a
                 // list as its table's address.
-                if (funcName == "toString" && selector.valueArguments.isEmpty() &&
+                if (funcName == "toString" && selector.valueArguments.size <= 1 &&
                     selector.isStdlibEligibleCall()
                 ) {
+                    if (selector.valueArguments.size == 1) {
+                        return safeValue(receiver, ktoxCall("intToString", receiver, transpileArgs(selector, context)), selector)
+                    }
                     return "$receiver ~= nil and ${stringOf(e.receiverExpression, receiver)} or nil"
                 }
                 extensionSelectorName(e, selector)?.let { extName ->

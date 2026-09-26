@@ -4874,6 +4874,8 @@ class JsExpressionTranspiler(
             }
 
             "toString" -> {
+                // `n.toString(radix)`: the number in that base, through the runtime (a bare String(n) dropped the radix).
+                if (call.valueArguments.isNotEmpty()) return "ktox_intToString($receiver, $args)"
                 // The call's value is a string on its own, so a number or a Boolean is converted here: left bare,
                 // `a.toString() + b.toString()` would add two Ints. A FLOATING value goes through stringPart, which
                 // writes it as Kotlin writes one.

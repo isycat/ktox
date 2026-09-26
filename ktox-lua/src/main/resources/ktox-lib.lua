@@ -4501,6 +4501,24 @@ function ktox_toInt(v, radix)
     return n
 end
 
+-- toString(radix) on an integral number: digits 0-9a-z, a leading minus, radix 2..36 or IllegalArgumentException.
+function ktox_intToString(v, radix)
+    if radix < 2 or radix > 36 then
+        ktox_throw("IllegalArgumentException", "radix " .. tostring(radix) .. " was not in valid range 2..36")
+    end
+    if v == 0 then return "0" end
+    local negative = v < 0
+    if negative then v = -v end
+    local digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    local out = {}
+    while v > 0 do
+        local d = v % radix
+        table.insert(out, 1, digits:sub(d + 1, d + 1))
+        v = (v - d) / radix
+    end
+    return (negative and "-" or "") .. table.concat(out)
+end
+
 -- toLong: Kotlin's `String.toLong(radix)` AND `Number.toLong()`. An ALIAS of ktox_toInt until 2026-09-26, so
 -- `1e10.toLong()` SATURATED at the Int bound (2147483647, silently) and "3000000000".toLong() threw. The numeric
 -- half truncates toward zero and saturates at Long's bounds (held as 2^63 in a lua number); the parse answers up

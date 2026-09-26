@@ -2356,10 +2356,11 @@ class CppExpressionTranspiler(
                     }
                 }
                 when (funcName) {
-                    // Not std::stoi: it reads a numeric PREFIX, where Kotlin reads the whole string or throws.
-                    "toInt" -> "ktox::toInt($receiver)"
+                    // Not std::stoi: it reads a numeric PREFIX, where Kotlin reads the whole string or throws. A radix
+                    // argument travels: `"ff".toInt(16)` parsed "ff" as decimal without it.
+                    "toInt" -> "ktox::toInt($receiver${if (args.isNotEmpty()) ", $args" else ""})"
                     // Not std::stol: it is 32-bit on Windows, and reads a prefix as std::stoi does.
-                    "toLong" -> "ktox::toLong($receiver)"
+                    "toLong" -> "ktox::toLong($receiver${if (args.isNotEmpty()) ", $args" else ""})"
                     "toDouble" -> "std::stod($receiver)"
                     "toFloat" -> "std::stof($receiver)"
                     else -> "static_cast<${CPP_NUMERIC_TYPES.getValue(KotlinMetadata.NUMERIC_CONVERSIONS.getValue(funcName))}>($receiver)"
@@ -2371,13 +2372,14 @@ class CppExpressionTranspiler(
 
             // The OrNull forms answer null where those throw, which is the whole of the difference.
             "toIntOrNull" -> {
-                "ktox::toIntOrNull($receiver)"
+                "ktox::toIntOrNull($receiver${if (args.isNotEmpty()) ", $args" else ""})"
             }
 
             "toLongOrNull" -> {
-                "ktox::toLongOrNull($receiver)"
+                "ktox::toLongOrNull($receiver${if (args.isNotEmpty()) ", $args" else ""})"
             }
 
+            // `n.toString(radix)` is the number in that base; the radix was dropped before, silently.
             "toString" -> {
                 "ktox::toString($receiver)"
             }
