@@ -2405,6 +2405,26 @@ auto setOfNotNull(const Args&... args) {
     return out;
 }
 
+// Spread / spreadArgs: the argument list of a call with a `*spread` in it, as the vararg parameter's List - a plain
+// argument pushed once, a spread's elements in order. The element type is the first argument's (a spread's element
+// type, a string literal as std::string) unless the call names it. A braced list cannot splice a runtime array,
+// which is why a vararg parameter is a ktox::List and not a std::initializer_list.
+template<typename C> struct Spread { const C& items; };
+template<typename C> struct NotNullElementOf<Spread<C>> { using type = typename C::value_type; };
+
+template<typename Out, typename C>
+void pushSpread(Out& out, const Spread<C>& spread) { for (const auto& v : spread.items) out.push_back(v); }
+template<typename Out, typename U>
+void pushSpread(Out& out, const U& value) { out.push_back(value); }
+
+template<typename E = void, typename... Args>
+auto spreadArgs(const Args&... args) {
+    using T = std::conditional_t<std::is_void_v<E>, typename NotNullElementType<Args...>::type, E>;
+    List<T> out;
+    (pushSpread(out, args), ...);
+    return out;
+}
+
 template<typename C>
 auto lastOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;

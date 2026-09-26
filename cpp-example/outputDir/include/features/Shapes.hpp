@@ -34,6 +34,17 @@ namespace com {
                 return -1;
             }
 
+            inline ktox::List<Color> Color_values() {
+                return {Color::RED, Color::GREEN, Color::BLUE};
+            }
+
+            inline Color Color_valueOf(const std::string& name) {
+                for (auto&& entry : Color_values()) {
+                    if (Color_name(entry) == name) return entry;
+                }
+                throw ktox::IllegalArgumentException("No enum constant Color." + name);
+            }
+
             struct ShapeRegistry {
                 static ShapeRegistry& instance()
                 {
