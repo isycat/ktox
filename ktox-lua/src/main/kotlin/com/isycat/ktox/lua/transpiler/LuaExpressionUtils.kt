@@ -94,7 +94,8 @@ fun emitInterfaceDefaultMembers(
             val ifaceExpr = fileTranspiler.makeExpression(member.declaringInterface)
             val ifaceContext = luaContext.makeInner(writer, ifaceExpr)
             val params = member.function?.let { fileTranspiler.buildParamList(it) }.orEmpty()
-            writer.beginBlock("function $name:${member.emittedName}($params)")
+            // The keyword-safe header: an inherited default named `until` cannot follow the colon.
+            writer.beginBlock(luaMethodHeader(name, ":", member.emittedName, params))
             member.function?.let { fn ->
                 val paramDefaults = fileTranspiler.buildParamDefaults(fn, ifaceContext)
                 if (paramDefaults.isNotEmpty()) {
@@ -108,7 +109,7 @@ fun emitInterfaceDefaultMembers(
             writer.endBlock()
             // A default whose roots emit under different names answers to every one of them.
             for (alias in member.aliases) {
-                writer.line("function $name:$alias(...) return ${luaMethodCall("self", member.emittedName, "...")} end")
+                writer.line("${luaMethodHeader(name, ":", alias, "...")} return ${luaMethodCall("self", member.emittedName, "...")} end")
             }
             writer.line()
         }

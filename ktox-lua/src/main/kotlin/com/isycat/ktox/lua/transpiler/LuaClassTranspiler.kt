@@ -690,10 +690,13 @@ object LuaClassTranspiler : KtClassTranspiler {
         iface.body?.let { body ->
             for (member in body.declarations) {
                 when (member) {
+                    // The stub's header goes through the keyword-safe spelling the class emission uses: a member
+                    // named `then` or `end` cannot follow the colon (`function Greeter:then() end` is a syntax error
+                    // the whole file dies of at load), and is declared as `Greeter["then"] = function(self) end`.
                     is KtNamedFunction -> {
                         val funcName = (member.name ?: continue) + member.memberOverloadSuffix()
                         val params = member.valueParameters.joinToString(", ") { it.name ?: "_" }
-                        writer.line("function $name:$funcName($params) end")
+                        writer.line("${luaMethodHeader(name, ":", funcName, params)} end")
                     }
 
                     is KtProperty -> {
@@ -701,7 +704,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                         val getterName =
                             member.declaredNativeName("get") ?: member.declaredNativeName()
                                 ?: "get${(member.name ?: "").replaceFirstChar { it.uppercaseChar() }}"
-                        writer.line("function $name:$getterName() end")
+                        writer.line("${luaMethodHeader(name, ":", getterName, "")} end")
                     }
 
                     else -> {}

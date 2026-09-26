@@ -177,4 +177,50 @@ class LuaKeywordMemberTest {
             ),
         )
     }
+
+    private interface Greeter {
+        fun then(): String
+
+        val end: Int
+
+        fun until(x: Int): Int = x * 2
+    }
+
+    private class G : Greeter {
+        override fun then(): String = "hi"
+
+        override val end: Int = 7
+    }
+
+    @Test
+    fun `an interface's keyword-named members are declared, defaulted and reached through an implementor`() {
+        // The interface's abstract stubs are declared too, and `function Greeter:then() end` is a syntax error the
+        // whole file died of at load - the implementor's own `G["then"]` never got the chance to be right.
+        val g: Greeter = G()
+        assertEquals(
+            g.then() + "|" + g.end + "|" + g.until(4),
+            runProbe(
+                """
+                interface Greeter {
+                    fun then(): String
+
+                    val end: Int
+
+                    fun until(x: Int): Int = x * 2
+                }
+
+                class G : Greeter {
+                    override fun then(): String = "hi"
+
+                    override val end: Int = 7
+                }
+
+                fun probe(): String {
+                    val g: Greeter = G()
+                    return g.then() + "|" + g.end + "|" + g.until(4)
+                }
+                """,
+            ),
+        )
+    }
 }
