@@ -4471,16 +4471,25 @@ class KtoxLoweringPass(
         fun isReserved(name: String): Boolean = name in reserved || name.startsWith("ktox_")
         // What a top-level declaration renames for: its own target's words, and ktox's helper prefix.
         fun isReservedAtTopLevel(name: String): Boolean = name in reservedTopLevelNames || name.startsWith("ktox_")
+        // A name either set holds is worth asking about; which declaration kinds it renames for is [renames]' answer.
+        fun isReservedAnywhere(name: String): Boolean = isReserved(name) || isReservedAtTopLevel(name)
         // A declaration that renames, spelled [name] at the site asking: a local, a plain parameter, a destructured
         // local (the union of the targets' words), or a top-level function or property that is neither a binding nor
-        // renamed by hand (its own target's words). A constructor's `val`/`var` parameter declares a PROPERTY and
-        // keeps its name; so does every member. A top-level declaration is judged by the spelling at the SITE, not
-        // its current name: a file lowered earlier may have renamed the declaration already, and the reference here,
-        // still spelled the reserved way, has to follow it.
+        // renamed by hand (its own target's words - which may hold a name the union does not, a C library global like
+        // `log` that only a C++ TOP-LEVEL declaration collides with; a local of that name shadows it and keeps it).
+        // A constructor's `val`/`var` parameter declares a PROPERTY and keeps its name; so does every member. A
+        // top-level declaration is judged by the spelling at the SITE, not its current name: a file lowered earlier
+        // may have renamed the declaration already, and the reference here, still spelled the reserved way, has to
+        // follow it.
         fun renames(decl: PsiElement?, name: String): Boolean =
-            (decl is KtProperty && decl.isLocal) ||
-                (decl is org.jetbrains.kotlin.psi.KtParameter && !decl.hasValOrVar()) ||
-                decl is org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry ||
+            (
+                isReserved(name) &&
+                    (
+                        (decl is KtProperty && decl.isLocal) ||
+                            (decl is org.jetbrains.kotlin.psi.KtParameter && !decl.hasValOrVar()) ||
+                            decl is org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry
+                    )
+            ) ||
                 (
                     isReservedAtTopLevel(name) &&
                         (
@@ -4513,7 +4522,7 @@ class KtoxLoweringPass(
                 .findChildrenOfType(file, KtNameReferenceExpression::class.java)
                 .filter { ref ->
                     val name = ref.getReferencedName()
-                    isReserved(name) &&
+                    isReservedAnywhere(name) &&
                         !isTypePosition(ref) &&
                         (ref.parent as? KtQualifiedExpression)?.selectorExpression !== ref &&
                         ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
@@ -4524,14 +4533,14 @@ class KtoxLoweringPass(
                                 // Bound by the frontend to something with no source - a library symbol, Kotlin's own
                                 // `error()` beside a local named `error` - is not a local, whatever is in scope.
                                 KtoxAnalysis.resolvedCallableFqn(ref) != null -> false
-                                else -> bindsARenamableLocal(ref, name)
+                                else -> isReserved(name) && bindsARenamableLocal(ref, name)
                             }
                         }
                 }
         val declarations =
             org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
                 .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
-                .filter { decl -> decl.name?.let { isReserved(it) && renames(decl, it) } == true }
+                .filter { decl -> decl.name?.let { isReservedAnywhere(it) && renames(decl, it) } == true }
         if (references.isEmpty() && declarations.isEmpty()) return
         // Every name the file spells, before anything is renamed: a declaration's, and a reference's to a declaration
         // in any file.

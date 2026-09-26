@@ -587,6 +587,39 @@ object KotlinMetadata {
         )
 
     /**
+     * The C library functions the runtime header's includes (`<cmath>`, `<cstdlib>`, `<cstdio>`, and `<cstring>`/`<ctime>`
+     * through the C++ headers) declare in the GLOBAL namespace, where a program's top-level declarations go: a
+     * top-level `val log = 3` is a redefinition of `::log`, a top-level `fun abs(n: Int)` an overload that makes every
+     * `abs(-4)` ambiguous - compile errors both. A top-level declaration named with one renames for C++ only (as
+     * [CPP_RESERVED_NAMES] does); a local of the name shadows the global and keeps it, and lua and JS have no such
+     * global.
+     */
+    val CPP_LIBRARY_GLOBAL_NAMES: Set<String> =
+        setOf(
+            // <cmath>
+            "abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "copysign", "cos", "cosh",
+            "erf", "erfc", "exp", "exp2", "expm1", "fabs", "fdim", "floor", "fma", "fmax", "fmin", "fmod", "frexp", "hypot",
+            "ilogb", "ldexp", "lgamma", "llrint", "llround", "log", "log10", "log1p", "log2", "logb", "lrint", "lround",
+            "modf", "nan", "nearbyint", "nextafter", "pow", "remainder", "remquo", "rint", "round", "scalbn", "sin", "sinh",
+            "sqrt", "tan", "tanh", "tgamma", "trunc", "isnan", "isinf", "isfinite", "isnormal", "signbit",
+            // <cstdlib>
+            "abort", "atexit", "atof", "atoi", "atol", "atoll", "bsearch", "calloc", "div", "exit", "free", "getenv", "labs",
+            "llabs", "ldiv", "lldiv", "malloc", "qsort", "quick_exit", "rand", "realloc", "srand", "strtod", "strtof",
+            "strtol", "strtold", "strtoll", "strtoul", "strtoull", "system",
+            // <cstdio>
+            "clearerr", "fclose", "feof", "ferror", "fflush", "fgetc", "fgetpos", "fgets", "fopen", "fprintf", "fputc",
+            "fputs", "fread", "freopen", "fscanf", "fseek", "fsetpos", "ftell", "fwrite", "getc", "getchar", "perror",
+            "printf", "putc", "putchar", "puts", "remove", "rename", "rewind", "scanf", "setbuf", "setvbuf", "snprintf",
+            "sprintf", "sscanf", "tmpfile", "tmpnam", "ungetc", "vfprintf", "vprintf", "vsnprintf", "vsprintf", "vsscanf",
+            // <cstring>
+            "memchr", "memcmp", "memcpy", "memmove", "memset", "strcat", "strchr", "strcmp", "strcoll", "strcpy", "strcspn",
+            "strerror", "strlen", "strncat", "strncmp", "strncpy", "strpbrk", "strrchr", "strspn", "strstr", "strtok",
+            "strxfrm",
+            // <ctime>
+            "asctime", "clock", "ctime", "difftime", "gmtime", "localtime", "mktime", "strftime", "time",
+        )
+
+    /**
      * Kotlin SET factory functions. A subset of [LIST_CONSTRUCTORS] for gating purposes, but
      * languages must check this set FIRST and build through a set-semantics factory: a plain
      * array literal silently loses Set dedupe (`setOf("a", "b", "a")` must have 2 elements).

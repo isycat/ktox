@@ -33,8 +33,9 @@ class CppFileTranspiler(
     allFiles: List<KtFile>,
     failOnUnsupported: Boolean = true,
 ) : KtFileTranspiler(file, allFiles, failOnUnsupported) {
+    // C++'s words, and the C library's global-namespace functions a top-level declaration would redefine.
     override val reservedTopLevelNames: Set<String>
-        get() = KotlinMetadata.CPP_RESERVED_NAMES
+        get() = KotlinMetadata.CPP_RESERVED_NAMES + KotlinMetadata.CPP_LIBRARY_GLOBAL_NAMES
 
     internal val writer = CppWriter()
 
