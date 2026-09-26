@@ -40,6 +40,8 @@ class JsFunctionValueArgumentTest {
             "use strict";
             const assert = require("node:assert/strict");
 
+            ${KtoxJsRuntime.all}
+
             $js
 
             assert.strictEqual(String(case0()), ${'"'}$expected${'"'});

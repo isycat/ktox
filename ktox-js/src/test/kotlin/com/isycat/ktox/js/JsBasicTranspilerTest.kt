@@ -1111,7 +1111,8 @@ class JsBasicTranspilerTest {
             fun test(a: Int, b: Int): Int = a / b
             """.trimIndent(),
         )
-        assertContains(js, "Math.trunc(a / b)")
+        // Through the runtime, which truncates toward zero and throws ArithmeticException on a zero divisor.
+        assertContains(js, "ktox_idiv(a, b)")
     }
 
     @Test

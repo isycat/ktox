@@ -107,4 +107,59 @@ class CppNumericSemanticsTest {
             "${h.roundToInt()}|${n.roundToInt()}|${h.roundToLong()}|${caught}|${x.pow(10)}|${2.5.pow(2.0)}|${h.toLong()}|${(-3.7).toLong()}|${nan.toLong()}|${"3000000000".toLong()}|${"3000000000".toLongOrNull()}|${"x".toLongOrNull()}",
         )
     }
+
+    @Test
+    fun `division by zero throws, the overflowing quotient wraps, a Double prints at its thresholds`() {
+        val expected = run {
+            val zero = 0
+            val zeroL = 0L
+            val min = Int.MIN_VALUE
+            var acc = 9
+            var accL = 9L
+            val div = try { (7 / zero).toString() } catch (e: ArithmeticException) { "arith" }
+            val rem = try { (7 % zero).toString() } catch (e: ArithmeticException) { "arith" }
+            val divL = try { (7L / zeroL).toString() } catch (e: ArithmeticException) { "arith" }
+            val remL = try { (7L % zeroL).toString() } catch (e: ArithmeticException) { "arith" }
+            val divAssign = try { acc /= zero; "no" } catch (e: ArithmeticException) { "arith" }
+            val remAssign = try { accL %= zeroL; "no" } catch (e: ArithmeticException) { "arith" }
+            val over = min / -1
+            val overRem = min % -1
+            val quotient = -7L / 2L
+            val remainder = -7L % 3L
+            val big = 1e21
+            val small = 0.00001
+            val hundredM = 100000000.0
+            val plus = "+5".toInt()
+            val spaced = " 5".toIntOrNull()
+            "${div}|${rem}|${divL}|${remL}|${divAssign}|${remAssign}|${acc}|${accL}|${over}|${overRem}|${quotient}|${remainder}|${big}|${small}|${hundredM}|${123456789.0}|${plus}|${spaced}"
+        }
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val zero = 0
+                val zeroL = 0L
+                val min = Int.MIN_VALUE
+                var acc = 9
+                var accL = 9L
+                val div = try { (7 / zero).toString() } catch (e: ArithmeticException) { "arith" }
+                val rem = try { (7 % zero).toString() } catch (e: ArithmeticException) { "arith" }
+                val divL = try { (7L / zeroL).toString() } catch (e: ArithmeticException) { "arith" }
+                val remL = try { (7L % zeroL).toString() } catch (e: ArithmeticException) { "arith" }
+                val divAssign = try { acc /= zero; "no" } catch (e: ArithmeticException) { "arith" }
+                val remAssign = try { accL %= zeroL; "no" } catch (e: ArithmeticException) { "arith" }
+                val over = min / -1
+                val overRem = min % -1
+                val quotient = -7L / 2L
+                val remainder = -7L % 3L
+                val big = 1e21
+                val small = 0.00001
+                val hundredM = 100000000.0
+                val plus = "+5".toInt()
+                val spaced = " 5".toIntOrNull()
+                return "${'$'}{div}|${'$'}{rem}|${'$'}{divL}|${'$'}{remL}|${'$'}{divAssign}|${'$'}{remAssign}|${'$'}{acc}|${'$'}{accL}|${'$'}{over}|${'$'}{overRem}|${'$'}{quotient}|${'$'}{remainder}|${'$'}{big}|${'$'}{small}|${'$'}{hundredM}|${'$'}{123456789.0}|${'$'}{plus}|${'$'}{spaced}"
+            }
+            """,
+            expected,
+        )
+    }
 }

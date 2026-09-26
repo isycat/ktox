@@ -353,7 +353,7 @@ class TranspilerAdvancedCollectionsTest {
             """
             ktox::List<int32_t> evenIndexed(ktox::List<int32_t> items) {
                 return ktox::filterIndexed(items, [&](auto index, auto __1) {
-                return index % 2 == 0;
+                return ktox::rem32(index, 2) == 0;
             });
             """.trimIndent(),
         )
@@ -376,7 +376,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
                 const auto grouped = ktox::groupBy(items, [&](auto&& it) {
-                return it % 2;
+                return ktox::rem32(it, 2);
             });
             """.trimIndent(),
         )

@@ -122,7 +122,10 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             "add" -> "(($left + $right) | 0)"
             "sub" -> "(($left - $right) | 0)"
             "mul" -> "Math.imul($left, $right)"
-            else -> "(Math.trunc($left / $right) | 0)"
+            // The quotient and the remainder through the runtime: a zero divisor throws ArithmeticException as
+            // Kotlin's does, where `(Math.trunc(a / 0) | 0)` was 0 and `a % 0` NaN.
+            "rem" -> "ktox_irem($left, $right)"
+            else -> "ktox_idiv($left, $right)"
         }
 
     /**
@@ -392,12 +395,19 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // since a double already rounded a product past 2^53 and wrapping it afterwards is wrapping the wrong number.
         // The compound forms are statements and are written out by [wrappedStore].
         when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
-            "add", "sub", "mul", "div" ->
+            "add", "sub", "mul", "div", "rem" ->
                 if (e.operationToken !in KtTokens.ALL_ASSIGNMENTS) {
                     return wrappedIntOperation(e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)!!, left, right)
                 }
         }
-        if (expr.producesInteger(e.left) && expr.producesInteger(e.right)) {
+        // A Long's division (core's LONG_DIVISION): the same zero-divisor check, no wrapping.
+        e.getUserData(KtoxLoweringPass.LONG_DIVISION)?.let { kind ->
+            val helper = if (kind == "div") "ktox_ldiv" else "ktox_irem"
+            return if (e.operationToken in KtTokens.ALL_ASSIGNMENTS) "$left = $helper($left, $right)" else "$helper($left, $right)"
+        }
+        // An Int's `/=` is stamped (INT_ARITHMETIC "div") and written out by [wrappedStore] through ktox_idiv; the
+        // truncating form here is for the integers core did not stamp.
+        if (expr.producesInteger(e.left) && expr.producesInteger(e.right) && e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) == null) {
             if (e.operationToken == KtTokens.DIV) return "Math.trunc($left / $right)"
             if (e.operationToken == KtTokens.DIVEQ) return "$left = Math.trunc($left / $right)"
         }

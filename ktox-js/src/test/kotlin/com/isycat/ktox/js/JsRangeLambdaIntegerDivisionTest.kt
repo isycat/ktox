@@ -29,11 +29,9 @@ class JsRangeLambdaIntegerDivisionTest {
         js: String,
         expected: String,
     ) {
-        // The range helpers `a..b` / `a until b` lower to, which live in the runtime lib every
-        // layout includes.
-        val prelude =
-            "function ktox_rangeTo(from, to) { const r = []; for (let i = from; i <= to; i++) r.push(i); return r; }\n" +
-                "function ktox_rangeUntil(from, to) { const r = []; for (let i = from; i < to; i++) r.push(i); return r; }\n"
+        // The runtime lib every layout includes: the range helpers `a..b` / `a until b` lower to, and the Int
+        // division that throws on a zero divisor (ktox_idiv).
+        val prelude = KtoxJsRuntime.all + "\n"
         val script =
             "\"use strict\";\n" + prelude + js + "\n\n" +
                 "const got = probe();\n" +

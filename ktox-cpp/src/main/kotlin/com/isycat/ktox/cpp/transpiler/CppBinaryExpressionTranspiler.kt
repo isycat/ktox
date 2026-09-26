@@ -85,9 +85,15 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     "add" -> "add"
                     "sub" -> "sub"
                     "mul" -> "mul"
+                    "rem" -> "rem"
                     else -> "div"
                 }
             return if (op.endsWith("=")) "ktox::${helper}Assign32($left, $right)" else "ktox::${helper}32($left, $right)"
+        }
+        // A Long's division (core's LONG_DIVISION): a zero divisor throws ArithmeticException, as Kotlin's does,
+        // where C++'s traps; the overflowing quotient wraps.
+        e.getUserData(KtoxLoweringPass.LONG_DIVISION)?.let { kind ->
+            return if (op.endsWith("=")) "ktox::${kind}Assign64($left, $right)" else "ktox::${kind}64($left, $right)"
         }
         return when (op) {
             "==", "!=" -> {

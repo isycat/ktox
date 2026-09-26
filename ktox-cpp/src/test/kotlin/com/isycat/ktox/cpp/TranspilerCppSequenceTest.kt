@@ -130,7 +130,7 @@ class TranspilerCppSequenceTest {
             """
             ktox::List<int32_t> test(ktox::List<int32_t> t) {
                 return ktox::toList(ktox::map(ktox::filter(ktox::asSequence(t), [&](auto&& it) {
-                return it % 2 == 0;
+                return ktox::rem32(it, 2) == 0;
             }), [&](auto&& it) {
                 return ktox::mul32(it, 10);
             }));

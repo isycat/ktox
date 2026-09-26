@@ -421,6 +421,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.intArithmetic")
 
         /**
+         * A Long's `/`, `%`, `/=` or `%=` ("div" / "rem"), on the operation: its divisor is checked, since Kotlin throws
+         * ArithmeticException on zero where a double-only target answers Infinity or NaN and C++ traps; the Long is
+         * not wrapped ([INT_ARITHMETIC] says why).
+         */
+        val LONG_DIVISION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.longDivision")
+
+        /**
          * A `++`/`--` whose VALUE is read where it stands — on the step, `true`.
          *
          * `c++` answers the old value and `++c` the new, and a target that writes a step out as the statement
@@ -1990,6 +1998,7 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.lexer.KtTokens.MINUS to "sub",
             org.jetbrains.kotlin.lexer.KtTokens.MUL to "mul",
             org.jetbrains.kotlin.lexer.KtTokens.DIV to "div",
+            org.jetbrains.kotlin.lexer.KtTokens.PERC to "rem",
         )
 
     private val INT_WRAPPING_ASSIGNMENTS: Map<org.jetbrains.kotlin.com.intellij.psi.tree.IElementType, String> =
@@ -1998,17 +2007,29 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ to "sub",
             org.jetbrains.kotlin.lexer.KtTokens.MULTEQ to "mul",
             org.jetbrains.kotlin.lexer.KtTokens.DIVEQ to "div",
+            org.jetbrains.kotlin.lexer.KtTokens.PERCEQ to "rem",
+        )
+
+    private val LONG_DIVISIONS: Map<org.jetbrains.kotlin.com.intellij.psi.tree.IElementType, String> =
+        mapOf(
+            org.jetbrains.kotlin.lexer.KtTokens.DIV to "div",
+            org.jetbrains.kotlin.lexer.KtTokens.PERC to "rem",
+            org.jetbrains.kotlin.lexer.KtTokens.DIVEQ to "div",
+            org.jetbrains.kotlin.lexer.KtTokens.PERCEQ to "rem",
         )
 
     /**
      * Stamps every operation on Kotlin **Int**s whose result must wrap at 32 bits ([INT_ARITHMETIC]).
      *
-     * The sites are the ones that PRODUCE an Int from Ints: `+ - * /` and their compound assignments, unary minus,
-     * and `++`/`--`. A plain read does not (whatever produced the value wrapped it), `%` cannot leave the range, and a
-     * negated LITERAL is a number the source already names. Like [stampFloatPrecision], this keeps the wrapping where
-     * Kotlin's own is - one per operation - rather than on every mention. A Long is deliberately not here: a target
-     * whose only number is a double cannot hold one past 2^53 at all (docs/known-limitations.md), and wrapping at 64
-     * bits would only dress that up.
+     * The sites are the ones that PRODUCE an Int from Ints: `+ - * / %` and their compound assignments, unary minus,
+     * and `++`/`--`. A plain read does not (whatever produced the value wrapped it), and a negated LITERAL is a
+     * number the source already names. `%` cannot leave the range, but is stamped ("rem") for what every division
+     * owes: Kotlin throws ArithmeticException on a zero divisor, where a double-only target answers Infinity, 0 or
+     * NaN and C++ traps, and `Int.MIN_VALUE % -1` is 0 where C++'s `%` is undefined. Like [stampFloatPrecision], this
+     * keeps the wrapping where Kotlin's own is - one per operation - rather than on every mention. A Long is
+     * deliberately not wrapped: a target whose only number is a double cannot hold one past 2^53 at all
+     * (docs/known-limitations.md), and wrapping at 64 bits would only dress that up; its `/` and `%` are stamped
+     * [LONG_DIVISION] for the same divisor check.
      */
     private fun stampIntArithmetic(file: KtFile) {
         fun isInt(expression: KtExpression?): Boolean =
@@ -2019,8 +2040,15 @@ class KtoxLoweringPass(
                 INT_WRAPPING_OPERATORS[binary.operationToken]?.takeIf { isInt(binary) }
                     // An assignment answers Unit; the value it STORES is what has to be an Int.
                     ?: INT_WRAPPING_ASSIGNMENTS[binary.operationToken]?.takeIf { isInt(binary.left) }
-                    ?: continue
-            binary.putUserData(INT_ARITHMETIC, kind)
+            if (kind != null) {
+                binary.putUserData(INT_ARITHMETIC, kind)
+                continue
+            }
+            val longKind = LONG_DIVISIONS[binary.operationToken] ?: continue
+            val judged = if (binary.operationToken in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS) binary.left else binary
+            if (judged != null && KtoxAnalysis.typeFqnOf(judged)?.removeSuffix("?") == "kotlin.Long") {
+                binary.putUserData(LONG_DIVISION, longKind)
+            }
         }
         for (unary in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>()) {
             if (!unary.isValid) continue

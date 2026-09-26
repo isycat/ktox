@@ -162,7 +162,7 @@ class TranspilerJsSequenceTest {
             """
             function test(t) {
                 return Array.from(KtoxSequence.of(t).filter((it) => {
-                    return it % 2 === 0;
+                    return ktox_irem(it, 2) === 0;
                 }).map((it) => {
                     return Math.imul(it, 10);
                 }));
