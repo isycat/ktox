@@ -283,13 +283,13 @@ class TranspilerMapFunctionsTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `to infix outside mapOf emits Lua pair table`() {
+    fun `to infix outside mapOf builds the runtime's Pair`() {
         val lua = transpileSource(
             """
             fun test(): Pair<String, Int> = "hello" to 42
             """.trimIndent()
         )
-        assertContains(lua, """{"hello", 42}""")
+        assertContains(lua, """ktox_pairOf("hello", 42)""")
         assertFalse(lua.contains(""" to """), "`to` must not appear as infix in Lua output")
     }
 

@@ -29,7 +29,8 @@ class JsRuntimeCompletenessTest {
         val libs =
             listOf(KtoxJsRuntime.lib, KtoxJsRuntime.panorama, sequenceLib())
                 .joinToString("\n")
-        Regex("""function\s+(ktox_[A-Za-z0-9_]*)\s*\(""").findAll(libs).map { it.groupValues[1] }.toSet()
+        // A runtime TYPE (`class ktox_Pair`) is a definition as a helper function is: the emitter renders `new ktox_Pair(`.
+        Regex("""(?:function|class)\s+(ktox_[A-Za-z0-9_]*)\s*[(\s{]""").findAll(libs).map { it.groupValues[1] }.toSet()
     }
 
     private fun sequenceLib(): String =

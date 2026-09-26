@@ -3622,7 +3622,7 @@ class LuaExpressionTranspiler(
                 // keyed on the name alone this would build a table of.
                 if (nativeName == "to" && selector.boundToStandardLibrary()) {
                     val args = transpileArgs(selector, context)
-                    return "{$receiver, $args}"
+                    return "ktox_pairOf($receiver, $args)"
                 }
                 // obj.apply { ... } → ktox_apply(obj, function(self) body end)
                 if (selector.isScopeFunctionCall("apply")) {
@@ -4080,7 +4080,7 @@ class LuaExpressionTranspiler(
                 // library's own `to`, by the frontend's binding, as on the plain-dot path.
                 if (funcName == "to" && selector.boundToStandardLibrary()) {
                     val args = transpileArgs(selector, context)
-                    return "$receiver ~= nil and {$receiver, $args} or nil"
+                    return "$receiver ~= nil and ktox_pairOf($receiver, $args) or nil"
                 }
                 // obj?.apply { ... } → obj ~= nil and ktox_apply(obj, function(self) body end) or nil
                 if (selector.isScopeFunctionCall("apply")) {
@@ -4851,14 +4851,9 @@ class LuaExpressionTranspiler(
                         val arg = named ?: positional.getOrNull(nextPositional++)
                         transpileExpression(arg?.getArgumentExpression(), context)
                     }
-                val literal = "{${rendered.joinToString(", ")}}"
-                // A table CONSTRUCTOR cannot be indexed or dotted directly: `{1, 2}[1]` and
-                // `{1, 2}:foo()` are LOAD-TIME syntax errors that fail the whole file, not runtime
-                // faults. So the literal is parenthesized whenever it is about to be a receiver.
-                val isReceiver =
-                    (e.parent as? KtQualifiedExpression)?.receiverExpression === e ||
-                        (e.parent as? KtArrayAccessExpression)?.arrayExpression === e
-                return if (isReceiver) "($literal)" else literal
+                // The runtime's own type (ktox_Pair / ktox_Triple): the array under the type's metatable, so `==`,
+                // a list's membership and the printed form are Kotlin's. A call can be indexed or dotted directly.
+                return "ktox_${if (arity == 2) "pairOf" else "tripleOf"}(${rendered.joinToString(", ")})"
             }
         }
 

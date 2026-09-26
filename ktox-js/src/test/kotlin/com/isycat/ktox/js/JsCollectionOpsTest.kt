@@ -674,7 +674,7 @@ class JsCollectionOpsTest {
             )
         // The pair drops in as a single entry — NOT spread, which would splay "a" and 1 into
         // two bogus entries. (Kotlin's precedence forces the parens, which survive harmlessly.)
-        assertContains(js, """new Map([...m, (["a", 1])])""")
+        assertContains(js, """new Map([...m, (new ktox_Pair("a", 1))])""")
     }
 
     @Test
@@ -693,16 +693,16 @@ class JsCollectionOpsTest {
     // keyword surviving into the output is a JS SyntaxError rather than a silent mis-evaluation.
 
     @Test
-    fun `to outside a map constructor emits a pair array`() {
+    fun `to outside a map constructor builds the runtime's Pair`() {
         val js = transpileSource("""fun f(): Pair<String, Int> = "a" to 1""")
-        assertContains(js, """["a", 1]""")
+        assertContains(js, """new ktox_Pair("a", 1)""")
         assertFalse(js.contains(" to "), "the `to` keyword must not survive into JS:\n$js")
     }
 
     @Test
-    fun `to inside listOf emits nested pair arrays`() {
+    fun `to inside listOf builds the runtime's Pairs`() {
         val js = transpileSource("""fun f(): List<Pair<String, Int>> = listOf("a" to 1, "b" to 2)""")
-        assertContains(js, """[["a", 1], ["b", 2]]""")
+        assertContains(js, """[new ktox_Pair("a", 1), new ktox_Pair("b", 2)]""")
         assertFalse(js.contains(" to "), "the `to` keyword must not survive into JS:\n$js")
     }
 

@@ -255,6 +255,46 @@ function ktox_deepEquals(a, b) {
  * @param {*} b
  * @returns {boolean}
  */
+// Kotlin's Pair and Triple are data classes: equal when their parts are, printed "(a, b)", read as first/second/
+// third. Each is the array [a, b] it always was here - index reads, destructuring and a Map's entries read [0]/[1] -
+// as a subclass carrying the type's own definition: __ktox_eq (the comparer `==` and every element comparison go
+// through, the protocol a source data class's emitted comparer follows), equals, toString and the names. Derived
+// arrays (map, filter, slice) are plain Arrays, not tuples.
+class ktox_Pair extends Array {
+    constructor(first, second) {
+        super();
+        this.push(first, second);
+    }
+    static get [Symbol.species]() { return Array; }
+    get first() { return this[0]; }
+    get second() { return this[1]; }
+    equals(other) { return ktox_Pair.__ktox_eq(this, other); }
+    toString() { return "(" + ktox_toString(this[0]) + ", " + ktox_toString(this[1]) + ")"; }
+}
+ktox_Pair.__ktox_eq = function (a, b) {
+    if (a === b) return true;
+    if (a == null || b == null || !Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return ktox_deepEquals(a[0], b[0]) && ktox_deepEquals(a[1], b[1]);
+};
+
+class ktox_Triple extends Array {
+    constructor(first, second, third) {
+        super();
+        this.push(first, second, third);
+    }
+    static get [Symbol.species]() { return Array; }
+    get first() { return this[0]; }
+    get second() { return this[1]; }
+    get third() { return this[2]; }
+    equals(other) { return ktox_Triple.__ktox_eq(this, other); }
+    toString() { return "(" + ktox_toString(this[0]) + ", " + ktox_toString(this[1]) + ", " + ktox_toString(this[2]) + ")"; }
+}
+ktox_Triple.__ktox_eq = function (a, b) {
+    if (a === b) return true;
+    if (a == null || b == null || !Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    return ktox_deepEquals(a[0], b[0]) && ktox_deepEquals(a[1], b[1]) && ktox_deepEquals(a[2], b[2]);
+};
+
 function ktox_deepEqualsUnordered(a, b) {
     if (a === b) return true;
     if (a instanceof Set || b instanceof Set) return ktox_deepEquals(a, b);
@@ -677,6 +717,7 @@ function ktox_tostring_float(v) {
 
 function ktox_toString(v) {
     if (v === null || v === undefined) return "null";
+    if (v instanceof ktox_Pair || v instanceof ktox_Triple) return v.toString();
     if (Array.isArray(v)) return "[" + v.map(ktox_toString).join(", ") + "]";
     if (v instanceof Set) return "[" + Array.from(v, ktox_toString).join(", ") + "]";
     if (v instanceof Map) {
@@ -735,6 +776,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_toInt32 = ktox_toInt32;
     globalThis.ktox_toInt64 = ktox_toInt64;
     globalThis.ktox_intToString = ktox_intToString;
+    globalThis.ktox_Pair = ktox_Pair;
+    globalThis.ktox_Triple = ktox_Triple;
     globalThis.ktox_substring = ktox_substring;
     globalThis.ktox_divisionByZero = ktox_divisionByZero;
     globalThis.ktox_idiv = ktox_idiv;

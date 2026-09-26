@@ -371,7 +371,8 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // `[0]`/`[1]`), so `a to b` is `[a, b]`. Without this the keyword survived VERBATIM
         // wherever a pair was built outside a map constructor — `m + ("a" to 1)`,
         // `listOf(a to b)` — which is a JS SyntaxError, not a silent mis-evaluation.
-        if (op == "to") return "[$left, $right]"
+        // `a to b` is a Pair: the runtime's own type, so `==`, membership and the printed form are Kotlin's.
+        if (op == "to") return "new ktox_Pair($left, $right)"
 
         // Collection `+` / `-` / `+=`. Kotlin overloads these on List and Map, but JS applies its
         // NUMERIC/STRING operators to arrays and Maps — `a + b` on two arrays silently produces a

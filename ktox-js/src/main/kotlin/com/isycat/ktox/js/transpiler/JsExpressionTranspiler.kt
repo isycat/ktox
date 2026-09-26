@@ -3264,7 +3264,7 @@ class JsExpressionTranspiler(
                 } else {
                     "((__a, __f) => { const __y = []; const __n = []; " +
                         "for (let __i = 0; __i < __a.length; __i++) { (__f(__a[__i]) ? __y : __n).push(__a[__i]); } " +
-                        "return [__y, __n]; })($listReceiver, ${funcExpr("it")})"
+                        "return new ktox_Pair(__y, __n); })($listReceiver, ${funcExpr("it")})"
                 }
             }
 
@@ -3277,7 +3277,7 @@ class JsExpressionTranspiler(
                 } else {
                     "((__a, __b, __f) => { const __r = []; const __n = Math.min(__a.length, __b.length); " +
                         "for (let __i = 0; __i < __n; __i++) { " +
-                        "__r.push(__f ? __f(__a[__i], __b[__i]) : [__a[__i], __b[__i]]); } return __r; })" +
+                        "__r.push(__f ? __f(__a[__i], __b[__i]) : new ktox_Pair(__a[__i], __b[__i])); } return __r; })" +
                         "($listReceiver, ${paramArg("other", 0) ?: "[]"}, $transform)"
                 }
             }
@@ -4079,7 +4079,7 @@ class JsExpressionTranspiler(
                     "$receiver.zipWithNext($transform)"
                 } else {
                     "((__a, __f) => { const __r = []; for (let __i = 0; __i + 1 < __a.length; __i++) { " +
-                        "__r.push(__f ? __f(__a[__i], __a[__i + 1]) : [__a[__i], __a[__i + 1]]); } return __r; })" +
+                        "__r.push(__f ? __f(__a[__i], __a[__i + 1]) : new ktox_Pair(__a[__i], __a[__i + 1])); } return __r; })" +
                         "($listReceiver, $transform)"
                 }
             }
@@ -5964,7 +5964,9 @@ class JsExpressionTranspiler(
                 val arg = named ?: positional.getOrNull(nextPositional++)
                 arg?.getArgumentExpression()?.let { asExpression(it, context) } ?: "undefined"
             }
-        return "[${rendered.joinToString(", ")}]"
+        // The runtime's own type (ktox_Pair / ktox_Triple): the array as a subclass carrying Kotlin's equality,
+        // printed form and member names.
+        return "new ktox_${if (arity == 2) "Pair" else "Triple"}(${rendered.joinToString(", ")})"
     }
 
     /**

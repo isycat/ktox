@@ -326,7 +326,7 @@ class TranspilerInfixAndExtensionTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `to as method call emits Lua pair table`() {
+    fun `to as method call builds the runtime's Pair`() {
         val lua =
             transpileSource(
                 """
@@ -337,7 +337,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test(a, b)
-                return {a, b}
+                return ktox_pairOf(a, b)
             end
             """.trimIndent(),
         )
@@ -356,7 +356,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test(a, b)
-                return {a, b}
+                return ktox_pairOf(a, b)
             end
             """.trimIndent(),
         )
@@ -953,7 +953,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test()
-                return ktox_mapPlus(ktox_mapOf({{"a", 1}}), ({"b", 2}))
+                return ktox_mapPlus(ktox_mapOf({{"a", 1}}), (ktox_pairOf("b", 2)))
             end
             """.trimIndent(),
         )
@@ -1087,7 +1087,7 @@ class TranspilerInfixAndExtensionTest {
             """
             function test()
                 local m = ktox_mapOf({{"a", 1}})
-                ktox_putPair(m, {"b", 2})
+                ktox_putPair(m, ktox_pairOf("b", 2))
             end
             """.trimIndent(),
         )
@@ -1155,7 +1155,7 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, """m = ktox_mapPlus(m, {"b", 2})""")
+        assertContains(lua, """m = ktox_mapPlus(m, ktox_pairOf("b", 2))""")
     }
 
     @Test

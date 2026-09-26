@@ -285,9 +285,25 @@ class KtoxResolution(
      */
     fun structuralEqualityClassName(fqn: String?): String? {
         val normalized = fqn?.substringBefore('<')?.trimEnd('?')?.trim() ?: return null
+        tupleRuntimeClassName(normalized)?.let { return it }
         val cls = sourceClassByFqn(normalized) as? KtClass ?: return null
         if (!declaresStructuralEquality(cls)) return null
         return cls.nativeName() ?: cls.name
+    }
+
+    /** Kotlin's tuple classes, each with the runtime type lua and JS define for it - a data class there as here. */
+    private val TUPLE_RUNTIME_CLASSES: Map<String, String> =
+        mapOf("kotlin.Pair" to "ktox_Pair", "kotlin.Triple" to "ktox_Triple")
+
+    /**
+     * The runtime type that IS Kotlin's Pair or Triple in lua and JS, for [fqn] naming one, else null. The type
+     * declares the structural equality Kotlin's data classes have (`ktox_Pair.__ktox_eq`, the same protocol a source
+     * data class's emitted comparer follows), so a `==`, a list's contains/indexOf/distinct and a set's membership
+     * read it through the general rule. Before it, a tuple was a bare array compared by identity, silently.
+     */
+    fun tupleRuntimeClassName(fqn: String?): String? {
+        val normalized = fqn?.substringBefore('<')?.trimEnd('?')?.trim() ?: return null
+        return TUPLE_RUNTIME_CLASSES[normalized]
     }
 
     /** Simple names of [cls] and every SOURCE class in its supertype closure (cycle-guarded). */

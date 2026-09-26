@@ -1480,7 +1480,7 @@ function ktox_zip(t1, t2, fn)
     local r = {}
     if fn == nil then
         -- A Pair is a Kotlin value, not a slot: it holds the null itself, and its arity is what prints it.
-        for i = 1, n do r[i] = {unbox(t1[i]), unbox(t2[i])} end
+        for i = 1, n do r[i] = ktox_pairOf(unbox(t1[i]), unbox(t2[i])) end
     else
         for i = 1, n do r[i] = box(fn(unbox(t1[i]), unbox(t2[i]))) end
     end
@@ -3118,7 +3118,7 @@ function ktox_zipWithNext(t, fn)
     for i = 1, len - 1 do
         local a, b = unbox(t[i]), unbox(t[i + 1])
         n = n + 1
-        r[n] = fn ~= nil and box(fn(a, b)) or {a, b}
+        r[n] = fn ~= nil and box(fn(a, b)) or ktox_pairOf(a, b)
     end
     return r
 end
@@ -3144,7 +3144,7 @@ function ktox_unzip(t)
         local p = unbox(t[i])
         first[i] = box(p[1]); second[i] = box(p[2])
     end
-    return {first, second}
+    return ktox_pairOf(first, second)
 end
 
 -- Collection randomness prefers the HOST engine's seeded RNG (dota's RandomInt);
@@ -3174,7 +3174,7 @@ function ktox_partition(t, fn)
         if fn(unbox(t[i])) then yn = yn + 1; yes[yn] = t[i]
         else nn = nn + 1; no[nn] = t[i] end
     end
-    return {yes, no}
+    return ktox_pairOf(yes, no)
 end
 
 -- onEach: calls fn(element) for each element and returns the original collection.
@@ -4944,6 +4944,51 @@ end
 ---
 --- A set is an ARRAY here (see ktox_setOf), so ktox_deepEquals would compare it position by
 --- position and call `setOf(1, 2)` different from `setOf(2, 1)`. Kotlin does not.
+-- Kotlin's Pair and Triple are data classes: equal when their parts are, printed "(a, b)", read as first/second/
+-- third. Each is the array {a, b} it always was here - index reads, destructuring and a map's entries read [1]/[2] -
+-- under the type's own metatable, which is what a source data class gets: __ktox_eq (the comparer `==` and every
+-- element comparison go through), equals, __eq for a raw `==` inside the runtime, __tostring, and the names.
+ktox_Pair = {}
+ktox_Pair.__ktox_class_name = "Pair"
+ktox_Pair.__index = function(t, k)
+    if k == "first" then return rawget(t, 1) end
+    if k == "second" then return rawget(t, 2) end
+    return ktox_Pair[k]
+end
+ktox_Pair.__ktox_eq = function(a, b)
+    if rawequal(a, b) then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    return ktox_deepEquals(a[1], b[1]) and ktox_deepEquals(a[2], b[2])
+end
+ktox_Pair.__eq = ktox_Pair.__ktox_eq
+ktox_Pair.equals = function(a, b) return ktox_Pair.__ktox_eq(a, b) end
+ktox_Pair.__tostring = function(p) return "(" .. ktox_tostring(p[1]) .. ", " .. ktox_tostring(p[2]) .. ")" end
+function ktox_pairOf(a, b)
+    return setmetatable({a, b}, ktox_Pair)
+end
+
+ktox_Triple = {}
+ktox_Triple.__ktox_class_name = "Triple"
+ktox_Triple.__index = function(t, k)
+    if k == "first" then return rawget(t, 1) end
+    if k == "second" then return rawget(t, 2) end
+    if k == "third" then return rawget(t, 3) end
+    return ktox_Triple[k]
+end
+ktox_Triple.__ktox_eq = function(a, b)
+    if rawequal(a, b) then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    return ktox_deepEquals(a[1], b[1]) and ktox_deepEquals(a[2], b[2]) and ktox_deepEquals(a[3], b[3])
+end
+ktox_Triple.__eq = ktox_Triple.__ktox_eq
+ktox_Triple.equals = function(a, b) return ktox_Triple.__ktox_eq(a, b) end
+ktox_Triple.__tostring = function(t)
+    return "(" .. ktox_tostring(t[1]) .. ", " .. ktox_tostring(t[2]) .. ", " .. ktox_tostring(t[3]) .. ")"
+end
+function ktox_tripleOf(a, b, c)
+    return setmetatable({a, b, c}, ktox_Triple)
+end
+
 function ktox_deepEqualsUnordered(a, b)
     if a == b then return true end
     if type(a) ~= "table" or type(b) ~= "table" then return false end

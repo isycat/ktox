@@ -645,7 +645,8 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         // (#238). This arm used to render `ktox_rangeUntil(0, n), 2` — a
                         // multiple-value expression that keeps the range and drops the step.
                         KotlinInfix.TO -> {
-                            "{$left, $right}"
+                            // The runtime's own Pair: `==`, membership and the printed form are Kotlin's.
+                            "ktox_pairOf($left, $right)"
                         }
 
                         KotlinInfix.XOR -> {

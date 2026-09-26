@@ -1099,7 +1099,7 @@ class TranspilerIterableFunctionsTest {
             lua, """
             function test(t)
                 return ktox_associate(t, function(it)
-                    return {it, #(it)}
+                    return ktox_pairOf(it, #(it))
                 end)
             end
             """.trimIndent().trim()

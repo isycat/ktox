@@ -80,8 +80,8 @@ class LuaEmitterCalleeRuleTest {
                 """,
             )
         assertContains(lua, "e:to(3)", message = "the member is called as the member:\n$lua")
-        assertFalse(lua.contains("{e, 3}"), "a program member named `to` never builds a Pair:\n$lua")
-        assertContains(lua, "{5, 6}", message = "the stdlib's own `to` still builds the Pair:\n$lua")
+        assertFalse(lua.contains("ktox_pairOf(e, 3)"), "a program member named `to` never builds a Pair:\n$lua")
+        assertContains(lua, "ktox_pairOf(5, 6)", message = "the stdlib's own `to` still builds the Pair:\n$lua")
         runOrFail(lua, "ev:1:3 ev:1:4 ev:2:8 3,4 5,6 a")
     }
 

@@ -3464,6 +3464,8 @@ fun KtExpression.resolveElementDeepEqualityHelper(): String? {
 /** The shared predicate of the three comparer gates: a SOURCE class declaring structural equality. */
 private fun KtoxResolution?.structuralElementClass(elementFqn: String?): String? {
     val fqn = elementFqn?.trimEnd('?') ?: return null
+    // A Pair or a Triple element is the runtime's own type, which declares its structural equality.
+    this?.tupleRuntimeClassName(fqn)?.let { return it }
     val element = this?.resolveSymbol(fqn.substringAfterLast('.')) as? KtClass ?: return null
     if (!declaresStructuralEquality(element)) return null
     return element.nativeName() ?: element.name
