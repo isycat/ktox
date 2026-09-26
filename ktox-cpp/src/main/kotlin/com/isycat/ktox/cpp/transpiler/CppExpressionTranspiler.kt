@@ -2071,6 +2071,16 @@ class CppExpressionTranspiler(
                 "ktox::takeLast($receiver, $args)"
             }
 
+            "elementAt" -> "ktox::elementAt($receiver, $args)"
+            "elementAtOrNull" -> "ktox::elementAtOrNull($receiver, $args)"
+            "elementAtOrElse" -> "ktox::elementAtOrElse($receiver, $args, ${lambdaStr("auto&& it", implicitReturn = true)})"
+            "single" -> {
+                if (trailingLambda != null) "ktox::single($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})" else "ktox::single($receiver)"
+            }
+            "singleOrNull" -> {
+                if (trailingLambda != null) "ktox::singleOrNull($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})" else "ktox::singleOrNull($receiver)"
+            }
+
             "partition" -> {
                 val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::partition($receiver, $lambda)"
@@ -2770,7 +2780,20 @@ class CppExpressionTranspiler(
 
         // A Set factory builds a Set: one of each element, in insertion order (ktox::LinkedSet). Every one of them is
         // in LIST_CONSTRUCTORS as well, so it is taken first; built as a std::vector, `setOf(1, 1, 2).size` answered 3.
-        if (callee in KotlinMetadata.SET_CONSTRUCTORS && e.isStdlibEligibleCall()) {
+        // Asked ONCE for the factory families below: whether core classified this call as the stdlib's.
+        val stdlibFactory = e.isStdlibEligibleCall()
+        // A not-null factory DROPS its null arguments: `listOfNotNull(1, null, 3)` holds two. The runtime takes the
+        // arguments as they are (a value, an optional, a null, a pointer) and deduces the element type from them,
+        // or takes the type the call names. It rendered as a bare `listOfNotNull(...)` nothing declared.
+        if (callee in KotlinMetadata.NOT_NULL_LIST_CONSTRUCTORS && stdlibFactory) {
+            val typeArgs = buildTypeArgString(e)
+            return if (typeArgs.isNotEmpty()) "ktox::listOfNotNull<$typeArgs>($args)" else "ktox::listOfNotNull($args)"
+        }
+        if (callee in KotlinMetadata.NOT_NULL_SET_CONSTRUCTORS && stdlibFactory) {
+            val typeArgs = buildTypeArgString(e)
+            return if (typeArgs.isNotEmpty()) "ktox::setOfNotNull<$typeArgs>($args)" else "ktox::setOfNotNull($args)"
+        }
+        if (callee in KotlinMetadata.SET_CONSTRUCTORS && stdlibFactory) {
             if (callee in KotlinMetadata.SORTED_SET_CONSTRUCTORS) {
                 throw KtoxUnsupportedException(
                     "ktox-cpp: `$callee` has no C++ rendering: a sorted set keeps its elements sorted on every insert, " +
@@ -2789,7 +2812,7 @@ class CppExpressionTranspiler(
                 else -> "${literalCppType(e) ?: literalCppTypeByShape("ktox::LinkedSet", elements)}{$args}"
             }
         }
-        if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
+        if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && stdlibFactory) {
             val typeArgs = buildTypeArgString(e)
             if (typeArgs.isNotEmpty()) return "ktox::List<$typeArgs>{$args}"
             // The ELEMENTS: everything but a TRAILING lambda, which is a factory's builder block rather than an
@@ -2811,7 +2834,7 @@ class CppExpressionTranspiler(
             }
             return "${literalCppType(e) ?: literalCppTypeByShape("ktox::List", nonLambdaArgExprs)}{$args}"
         }
-        if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
+        if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && stdlibFactory) {
             val typeArgs = buildTypeArgString(e)
             if (typeArgs.isNotEmpty()) return "ktox::LinkedMap<$typeArgs>{$args}"
             // No entry and no type argument: the declared type this initializes names the key and the value type,

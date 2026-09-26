@@ -2286,6 +2286,116 @@ auto firstOrNull(const C& container) -> std::optional<std::decay_t<decltype(*con
     return *container.begin();
 }
 
+// elementAt / elementAtOrNull / elementAtOrElse: the element at an index, and Kotlin's three answers past the end -
+// an IndexOutOfBoundsException, nothing, or the fallback's answer for that index.
+template<typename C>
+auto elementAt(const C& container, int32_t index) -> std::decay_t<decltype(*container.begin())> {
+    const int32_t n = static_cast<int32_t>(container.size());
+    if (index < 0 || index >= n) {
+        throw IndexOutOfBoundsException(
+            "Index " + std::to_string(index) + " out of bounds for length " + std::to_string(n));
+    }
+    auto it = container.begin();
+    std::advance(it, index);
+    return *it;
+}
+
+template<typename C>
+auto elementAtOrNull(const C& container, int32_t index) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (index < 0 || index >= static_cast<int32_t>(container.size())) return std::nullopt;
+    auto it = container.begin();
+    std::advance(it, index);
+    return *it;
+}
+
+template<typename C, typename F>
+auto elementAtOrElse(const C& container, int32_t index, F fallback) -> std::decay_t<decltype(*container.begin())> {
+    if (index < 0 || index >= static_cast<int32_t>(container.size())) return fallback(index);
+    auto it = container.begin();
+    std::advance(it, index);
+    return *it;
+}
+
+// single / singleOrNull: the only element, or the only one the predicate takes. Kotlin's two failures are DIFFERENT
+// exceptions - none is a NoSuchElementException, more than one an IllegalArgumentException - and the OrNull face
+// answers nothing for either.
+template<typename C>
+auto single(const C& container) -> std::decay_t<decltype(*container.begin())> {
+    if (container.begin() == container.end()) throw NoSuchElementException("List is empty.");
+    if (container.size() > 1) throw IllegalArgumentException("List has more than one element.");
+    return *container.begin();
+}
+
+template<typename C, typename F>
+auto single(const C& container, F predicate) -> std::decay_t<decltype(*container.begin())> {
+    std::optional<std::decay_t<decltype(*container.begin())>> found;
+    for (const auto& item : container) {
+        if (!predicate(item)) continue;
+        if (found.has_value()) throw IllegalArgumentException("Collection contains more than one matching element.");
+        found = item;
+    }
+    if (!found.has_value()) throw NoSuchElementException("Collection contains no element matching the predicate.");
+    return *found;
+}
+
+template<typename C>
+auto singleOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (container.size() != 1) return std::nullopt;
+    return *container.begin();
+}
+
+template<typename C, typename F>
+auto singleOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    std::optional<std::decay_t<decltype(*container.begin())>> found;
+    for (const auto& item : container) {
+        if (!predicate(item)) continue;
+        if (found.has_value()) return std::nullopt;
+        found = item;
+    }
+    return found;
+}
+
+// listOfNotNull / setOfNotNull: the arguments that are not null, in order - a value, an optional holding one, a
+// non-null pointer. The element type is the first argument's value type (an optional's payload, a string literal as
+// std::string) unless the call names it: `listOfNotNull<T>(...)`.
+template<typename T> struct NotNullElementOf { using type = T; };
+template<typename T> struct NotNullElementOf<std::optional<T>> { using type = T; };
+template<> struct NotNullElementOf<std::nullopt_t> { using type = void; };
+template<> struct NotNullElementOf<const char*> { using type = std::string; };
+template<> struct NotNullElementOf<char*> { using type = std::string; };
+
+template<typename... Args> struct NotNullElementType { using type = void; };
+template<typename First, typename... Rest>
+struct NotNullElementType<First, Rest...> {
+    using candidate = typename NotNullElementOf<std::decay_t<First>>::type;
+    using type = std::conditional_t<std::is_void_v<candidate>, typename NotNullElementType<Rest...>::type, candidate>;
+};
+
+template<typename Out>
+void pushNotNull(Out&, std::nullopt_t) {}
+template<typename Out, typename U>
+void pushNotNull(Out& out, const std::optional<U>& value) { if (value.has_value()) out.push_back(*value); }
+template<typename Out, typename U>
+void pushNotNull(Out& out, const std::shared_ptr<U>& value) { if (value) out.push_back(value); }
+template<typename Out, typename U>
+void pushNotNull(Out& out, const U& value) { out.push_back(value); }
+
+template<typename E = void, typename... Args>
+auto listOfNotNull(const Args&... args) {
+    using T = std::conditional_t<std::is_void_v<E>, typename NotNullElementType<Args...>::type, E>;
+    List<T> out;
+    (pushNotNull(out, args), ...);
+    return out;
+}
+
+template<typename E = void, typename... Args>
+auto setOfNotNull(const Args&... args) {
+    using T = std::conditional_t<std::is_void_v<E>, typename NotNullElementType<Args...>::type, E>;
+    LinkedSet<T> out;
+    (pushNotNull(out, args), ...);
+    return out;
+}
+
 template<typename C>
 auto lastOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
