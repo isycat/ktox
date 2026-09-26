@@ -33,6 +33,9 @@ class CppFileTranspiler(
     allFiles: List<KtFile>,
     failOnUnsupported: Boolean = true,
 ) : KtFileTranspiler(file, allFiles, failOnUnsupported) {
+    override val reservedTopLevelNames: Set<String>
+        get() = KotlinMetadata.CPP_RESERVED_NAMES
+
     internal val writer = CppWriter()
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }

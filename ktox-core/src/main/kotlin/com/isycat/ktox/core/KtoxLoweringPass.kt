@@ -61,6 +61,12 @@ class KtoxLoweringPass(
      * runtime check (see [warnUncheckedOpaqueSafeCast]).
      */
     private val hasEmittedSymbol: (String) -> Boolean = { false },
+    /**
+     * The words the target this tree is lowered FOR reserves — what a top-level function or property renames for
+     * (a local renames for every target's, [KotlinMetadata.RESERVED_LOCAL_NAMES]). The language's file transpiler
+     * names its own set; the union is only a default.
+     */
+    private val reservedTopLevelNames: Set<String> = KotlinMetadata.RESERVED_LOCAL_NAMES,
 ) {
     companion object {
         /**
@@ -4217,12 +4223,15 @@ class KtoxLoweringPass(
      * named `ktox_…` renames the same way: ktox's own runtime helpers are globals of that spelling in every target,
      * and `val ktox_tostring = 5` shadowed the one the next string template called ("attempt to call number").
      *
-     * A TOP-LEVEL function or property named with a reserved word renames too, and so does every reference the
-     * frontend binds to it, in whichever file: a top-level declaration is a global `function delete()` / `const new`
-     * in JS and C++, which no grammar of theirs carries, where a member is reached through its owner and can be
-     * spelled. Each file respells the name on its own, by the same rule, so a caller in another file and the
-     * declaration agree — as long as neither file already uses `name_` for something else, which is the price of
-     * not having a cross-file pass.
+     * A TOP-LEVEL function or property named with a word ITS OWN target reserves ([reservedTopLevelNames]) renames
+     * too, and so does every reference the frontend binds to it, in whichever file: a top-level declaration is a
+     * global `function delete()` / `const new` in JS and C++, which no grammar of theirs carries, where a member is
+     * reached through its owner and can be spelled. Only its own target's words: a top-level declaration is the
+     * module's face, called by name from the target's own side (a console, a KV file, a panorama attribute,
+     * hand-written code), and a lua `register()` renamed for C++'s keyword left every such caller with a nil. Each
+     * file respells the name on its own, by the same rule, so a caller in another file and the declaration agree —
+     * as long as neither file already uses `name_` for something else, which is the price of not having a
+     * cross-file pass.
      *
      * `self` SHADOWS Lua's implicit method receiver: `val self = effect.self; processEffect(self, ...)` emitted
      * `local self = effect.self; self:processEffect(self, ...)` - the intra-class call dispatched on the EFFECT table,
@@ -4296,22 +4305,30 @@ class KtoxLoweringPass(
     private fun renameSelfCollisions(file: KtFile) {
         val reserved = KotlinMetadata.RESERVED_LOCAL_NAMES
         fun isReserved(name: String): Boolean = name in reserved || name.startsWith("ktox_")
-        // A declaration that renames: a local, a plain parameter, a destructured local, a top-level function or
-        // property that is neither a binding nor renamed by hand. A constructor's `val`/`var` parameter declares a
-        // PROPERTY and keeps its name; so does every member.
-        fun renames(decl: PsiElement?): Boolean =
+        // What a top-level declaration renames for: its own target's words, and ktox's helper prefix.
+        fun isReservedAtTopLevel(name: String): Boolean = name in reservedTopLevelNames || name.startsWith("ktox_")
+        // A declaration that renames, spelled [name] at the site asking: a local, a plain parameter, a destructured
+        // local (the union of the targets' words), or a top-level function or property that is neither a binding nor
+        // renamed by hand (its own target's words). A constructor's `val`/`var` parameter declares a PROPERTY and
+        // keeps its name; so does every member. A top-level declaration is judged by the spelling at the SITE, not
+        // its current name: a file lowered earlier may have renamed the declaration already, and the reference here,
+        // still spelled the reserved way, has to follow it.
+        fun renames(decl: PsiElement?, name: String): Boolean =
             (decl is KtProperty && decl.isLocal) ||
                 (decl is org.jetbrains.kotlin.psi.KtParameter && !decl.hasValOrVar()) ||
                 decl is org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry ||
-                // (Not by its CURRENT name: a file lowered earlier may have renamed the declaration already, and the
-                // reference here, still spelled the reserved way, has to follow it.)
                 (
-                    decl is KtNamedFunction && decl.parent is KtFile && decl.receiverTypeReference == null &&
-                        !decl.isExternalBinding() && decl.declaredNativeName() == null
-                ) ||
-                (
-                    decl is KtProperty && decl.parent is KtFile && decl.receiverTypeReference == null &&
-                        !decl.isExternalBinding() && decl.declaredNativeName() == null
+                    isReservedAtTopLevel(name) &&
+                        (
+                            (
+                                decl is KtNamedFunction && decl.parent is KtFile && decl.receiverTypeReference == null &&
+                                    !decl.isExternalBinding() && decl.declaredNativeName() == null
+                            ) ||
+                                (
+                                    decl is KtProperty && decl.parent is KtFile && decl.receiverTypeReference == null &&
+                                        !decl.isExternalBinding() && decl.declaredNativeName() == null
+                                )
+                        )
                 )
         // A TYPE names a type, whatever a local nearby is called: Kotlin keeps types and values in separate
         // namespaces, so `val byKey: Map<String, Int>` still names Map with `val Map = 4` beside it. Only a VALUE
@@ -4339,7 +4356,7 @@ class KtoxLoweringPass(
                         ref.parent !is org.jetbrains.kotlin.psi.KtImportDirective &&
                         KtoxAnalysis.declarationOfReference(ref).let { target ->
                             when {
-                                target != null -> renames(target)
+                                target != null -> renames(target, name)
                                 // Bound by the frontend to something with no source - a library symbol, Kotlin's own
                                 // `error()` beside a local named `error` - is not a local, whatever is in scope.
                                 KtoxAnalysis.resolvedCallableFqn(ref) != null -> false
@@ -4350,7 +4367,7 @@ class KtoxLoweringPass(
         val declarations =
             org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
                 .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
-                .filter { decl -> decl.name?.let { isReserved(it) } == true && renames(decl) }
+                .filter { decl -> decl.name?.let { isReserved(it) && renames(decl, it) } == true }
         if (references.isEmpty() && declarations.isEmpty()) return
         // Every name the file spells, before anything is renamed: a declaration's, and a reference's to a declaration
         // in any file.

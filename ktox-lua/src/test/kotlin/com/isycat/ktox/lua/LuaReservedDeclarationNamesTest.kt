@@ -40,6 +40,16 @@ class LuaReservedDeclarationNamesTest {
     }
 
     @Test
+    fun `a top-level declaration keeps a name only another target reserves`() {
+        // `register` is a C++ keyword and `delete` a JS one; lua carries both, and the engine side calls a module's
+        // top-level functions by name, so neither renames here.
+        val transpiler = KotlinToLuaTranspiler()
+        val file = File(tempDir, "Face.kt").apply { writeText("fun register(): Int = 7\n\nfun delete(): Int = 8\n\nfun probe(): Int = register() + delete()\n") }
+        val lua = try { transpiler.transpile(file, allSourceFiles = listOf(file)) } finally { transpiler.close() }
+        assertEquals(true, lua.contains("function register()") && lua.contains("function delete()") && lua.contains("register() + delete()"), lua)
+    }
+
+    @Test
     fun `a ktox-named local and reserved-word top-level declarations load, across files`() {
         assertEquals(
             "[1, 2]|5|3|7|4",

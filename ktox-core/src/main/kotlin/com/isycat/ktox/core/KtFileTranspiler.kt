@@ -626,6 +626,13 @@ abstract class KtFileTranspiler(
     val resolution: KtoxResolution by lazy { KtoxResolution(file, allFiles) }
 
     /**
+     * The words THIS target reserves, which a top-level function or property renames for — see
+     * [KotlinMetadata.RESERVED_LOCAL_NAMES]. Every language names its own; the union is the default.
+     */
+    protected open val reservedTopLevelNames: Set<String>
+        get() = KotlinMetadata.RESERVED_LOCAL_NAMES
+
+    /**
      * True when [fqn] has a transpiled artifact in the program (its own module or a classpath
      * jar bundling transpiled output) — such a symbol has runtime identity in the emitted code.
      */
@@ -660,7 +667,7 @@ abstract class KtFileTranspiler(
                     // half-rewritten Kotlin).
                     KtoxAnalysis.prime(file)
                     KtoxTiming.count("KtoxLoweringPass.lower") {
-                        KtoxLoweringPass(resolution, ::hasTranspiledSymbol).lower(file)
+                        KtoxLoweringPass(resolution, ::hasTranspiledSymbol, reservedTopLevelNames).lower(file)
                     }
                 }
             }

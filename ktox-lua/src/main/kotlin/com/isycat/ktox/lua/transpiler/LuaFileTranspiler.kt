@@ -86,6 +86,9 @@ class LuaFileTranspiler(
      */
     val luaVersion: LuaVersion = LuaVersion.LUA_5_1,
 ) : KtFileTranspiler(file, allFiles, failOnUnsupported, symbolIndex) {
+    override val reservedTopLevelNames: Set<String>
+        get() = KotlinMetadata.LUA_RESERVED_NAMES
+
     private val extensionFunctions by lazy { collectExtensionFunctions() }
     private val extensionProperties by lazy { collectExtensionProperties() }
     private val classExtensionProperties by lazy { collectClassExtensionProperties() }

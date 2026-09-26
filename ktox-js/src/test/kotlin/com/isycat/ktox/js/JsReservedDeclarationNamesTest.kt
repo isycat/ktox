@@ -40,6 +40,24 @@ class JsReservedDeclarationNamesTest {
     }
 
     @Test
+    fun `a top-level declaration keeps a name only another target reserves`() {
+        // `repeat` is a lua keyword and `register` a C++ one; JS carries both, and a page's markup calls a module's
+        // top-level functions by name, so neither renames here.
+        assertEquals(
+            "7|8",
+            probeFile(
+                """
+                fun repeat(): Int = 7
+
+                fun register(): Int = 8
+
+                fun probe(): String = "" + repeat() + "|" + register()
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `reserved-word top-level declarations and a ktox-named local load`() {
         assertEquals(
             "7|3|4|5",

@@ -5,6 +5,7 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.KtElementTranspiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtFileTranspiler
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.KtPropertyTranspiler
@@ -44,6 +45,9 @@ open class JsFileTranspiler(
     val envConfig: JsEnvConfig = JsEnvConfig(),
     failOnUnsupported: Boolean = true,
 ) : KtFileTranspiler(file, allFiles, failOnUnsupported, symbolIndex) {
+    override val reservedTopLevelNames: Set<String>
+        get() = KotlinMetadata.JS_RESERVED_NAMES
+
     internal val writer = JsWriter()
 
     /** The module system to use when emitting imports.  Defaults to ESModules. */

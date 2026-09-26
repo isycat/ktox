@@ -534,19 +534,46 @@ object KotlinMetadata {
      *
      * Members keep their names: a target reaches a member through its owner, and spells a reserved one in whatever form
      * its grammar allows (Lua's `owner["end"]`).
+     *
+     * A local renames for the UNION of the targets' words, since a local is internal to the emitted code and one
+     * spelling everywhere is simplest. A TOP-LEVEL function or property is a module's FACE — a console, a KV file, a
+     * panorama attribute or hand-written code of the target calls it by name — so it renames only for the words its
+     * own target reserves ([LUA_RESERVED_NAMES], [JS_RESERVED_NAMES], [CPP_RESERVED_NAMES]): a lua `register()` is a
+     * fine lua function, and renaming it for C++'s keyword left every engine-side caller with a nil.
      */
-    val RESERVED_LOCAL_NAMES: Set<String> =
+    val RESERVED_LOCAL_NAMES: Set<String> by lazy { LUA_RESERVED_NAMES + JS_RESERVED_NAMES + CPP_RESERVED_NAMES }
+
+    /** Lua's keywords, `self`, and the runtime names the emitted lua reads as free names. */
+    val LUA_RESERVED_NAMES: Set<String> =
         setOf(
-            // Lua
             "self",
             "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
             "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
-            // JavaScript (strict mode)
+            // runtime names the emitted code reads as free names
+            "debug", "error", "getmetatable", "ipairs", "pairs", "pcall", "rawequal", "rawget", "require",
+            "setmetatable", "table", "type",
+        )
+
+    /** JavaScript's reserved words (strict mode) and the runtime names the emitted JS reads as free names. */
+    val JS_RESERVED_NAMES: Set<String> =
+        setOf(
             "arguments", "await", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
-            "enum", "eval", "export", "extends", "finally", "implements", "import", "instanceof", "interface", "let",
+            "enum", "eval", "export", "extends", "finally", "function", "implements", "import", "instanceof", "interface", "let",
             "new", "null", "package", "private", "protected", "public", "static", "super", "switch", "this", "throw",
             "try", "typeof", "var", "void", "with", "yield",
-            // C++
+            // runtime names the emitted code reads as free names
+            "Array", "Error", "Map", "Math", "Number", "Object", "Set", "String", "parseFloat", "parseInt",
+            "undefined",
+        )
+
+    /**
+     * C++'s keywords and alternative operator spellings (those Kotlin allows as names, the ones it shares with lua
+     * and JS included), the standard library's object-like macros, and the namespaces the emitted C++ qualifies with.
+     */
+    val CPP_RESERVED_NAMES: Set<String> =
+        setOf(
+            "and", "case", "catch", "class", "const", "continue", "default", "delete", "enum", "export", "goto",
+            "new", "not", "or", "private", "protected", "public", "static", "switch", "this", "throw", "try", "void",
             "alignas", "alignof", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "char", "char8_t", "char16_t",
             "char32_t", "compl", "concept", "const_cast", "constexpr", "constinit", "co_await", "co_return",
             "co_yield", "decltype", "double", "dynamic_cast", "explicit", "extern", "float", "friend", "inline", "int",
@@ -555,13 +582,7 @@ object KotlinMetadata {
             "template", "thread_local", "typedef", "typeid", "typename", "union", "unsigned", "using", "virtual",
             "volatile", "wchar_t", "xor", "xor_eq",
             "EOF", "NULL", "errno", "stderr", "stdin", "stdout",
-            // Lua runtime names the emitted code reads as free names
-            "debug", "error", "getmetatable", "ipairs", "pairs", "pcall", "rawequal", "rawget", "require",
-            "setmetatable", "table", "type",
-            // JavaScript runtime names the emitted code reads as free names
-            "Array", "Error", "Map", "Math", "Number", "Object", "Set", "String", "parseFloat", "parseInt",
-            "undefined",
-            // C++ namespaces the emitted code qualifies with
+            // namespaces the emitted code qualifies with
             "ktox", "std",
         )
 
