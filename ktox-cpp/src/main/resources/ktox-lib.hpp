@@ -714,8 +714,15 @@ public:
     size_type size() const { return items_->size(); }
     bool empty() const { return items_->empty(); }
     reference operator[](size_type index) const { return (*items_)[index]; }
-    reference front() const { return items_->front(); }
-    reference back() const { return items_->back(); }
+    // Kotlin's first()/last() throw NoSuchElementException on an empty list; std::vector's front() is undefined there.
+    reference front() const {
+        if (items_->empty()) throw NoSuchElementException("List is empty.");
+        return items_->front();
+    }
+    reference back() const {
+        if (items_->empty()) throw NoSuchElementException("List is empty.");
+        return items_->back();
+    }
 
     void push_back(const T& element) const { items_->push_back(element); }
 
@@ -855,8 +862,14 @@ public:
     void clear() const { items_->clear(); }
     const_iterator begin() const { return items_->cbegin(); }
     const_iterator end() const { return items_->cend(); }
-    const T& front() const { return items_->front(); }
-    const T& back() const { return items_->back(); }
+    const T& front() const {
+        if (items_->empty()) throw NoSuchElementException("List is empty.");
+        return items_->front();
+    }
+    const T& back() const {
+        if (items_->empty()) throw NoSuchElementException("List is empty.");
+        return items_->back();
+    }
 
     // Kotlin's Set equality: the same elements, in any order.
     friend bool operator==(const LinkedSet& a, const LinkedSet& b) {
@@ -953,6 +966,16 @@ public:
 
     iterator begin() const { return entries_->begin(); }
     iterator end() const { return entries_->end(); }
+    // `entries.first()` / `entries.last()`: the first and the last entry in insertion order, or Kotlin's
+    // NoSuchElementException when there is none.
+    const value_type& front() const {
+        if (entries_->empty()) throw NoSuchElementException("Collection is empty.");
+        return entries_->front();
+    }
+    const value_type& back() const {
+        if (entries_->empty()) throw NoSuchElementException("Collection is empty.");
+        return entries_->back();
+    }
     size_type size() const { return entries_->size(); }
     bool empty() const { return entries_->empty(); }
     void clear() const { entries_->clear(); }
