@@ -291,6 +291,56 @@ class JsLanguageShapes2Test {
     }
 
     @Test
+    fun `an inner class reads its outer`() {
+        assertEquals(
+            innerProbe(),
+            probe(
+                """
+                class Outer(val tag: String) {
+                    inner class Inner(val n: Int) {
+                        fun label(): String = tag + n
+                    }
+
+                    fun make(): Inner = Inner(7)
+                }
+
+                fun probe(): String = Outer("t").make().label() + "|" + Outer("u").Inner(2).label()
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `an anonymous object keeps state and sees a captured var`() {
+        assertEquals(
+            anonymousObjectProbe(),
+            probe(
+                """
+                interface Counter {
+                    fun next(): Int
+                }
+
+                fun probe(): String {
+                    var base = 10
+                    val counter =
+                        object : Counter {
+                            var calls = 0
+
+                            override fun next(): Int {
+                                calls += 1
+                                return base + calls
+                            }
+                        }
+                    val first = counter.next()
+                    base = 20
+                    return "" + first + "|" + counter.next() + "|" + counter.calls
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `let with an elvis run answers either branch`() {
         assertEquals(
             letRunProbe(),
