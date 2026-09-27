@@ -1477,14 +1477,6 @@ class CppExpressionTranspiler(
         return if (escapesItsFrame(e)) "[=]($params) mutable {\n$innerWriter}" else "[&]($params) {\n$innerWriter}"
     }
 
-    /** Whether [reference] (itself, or as the selector of a qualified access) is the left side of an assignment. */
-    private fun isAssignmentTarget(reference: KtExpression): Boolean {
-        var node: PsiElement = reference
-        while ((node.parent as? KtQualifiedExpression)?.selectorExpression === node) node = node.parent
-        val binary = node.parent as? KtBinaryExpression ?: return false
-        return binary.left === node && org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS.contains(binary.operationToken)
-    }
-
     /** Whether [lambda] is what a function returns: the value of a `return`, or an expression body. */
     private fun escapesItsFrame(lambda: KtLambdaExpression): Boolean {
         var parent: PsiElement? = lambda.parent
@@ -1495,7 +1487,7 @@ class CppExpressionTranspiler(
             (parent is KtNamedFunction && parent.bodyExpression === lambda)
     }
 
-    /** A lateinit the program tests lives in an optional slot (core's LATEINIT_CHECKED): initialized when it has a value. */
+    /** A lateinit property lives in an optional slot (core's LATEINIT_PROPERTY): initialized when it has a value. */
     override fun transpileLateinitCheck(
         holder: String,
         field: String,
@@ -1504,6 +1496,15 @@ class CppExpressionTranspiler(
         val arrow = receiver == null || holder == "this" || exprIsPointer(receiver)
         return "$holder${if (arrow) "->" else "."}$field.has_value()"
     }
+
+    /**
+     * A lateinit property's read (core's LATEINIT_READ): its value out of the optional slot, or Kotlin's
+     * UninitializedPropertyAccessException. A read used to unwrap the slot unchecked.
+     */
+    override fun transpileLateinitRead(
+        rendered: String,
+        name: String,
+    ): String = "ktox::lateinit($rendered, \"$name\")"
 
     /**
      * A LOCAL function, bound to its name: through a std::function of its declared signature, so its body can call
@@ -1710,10 +1711,6 @@ class CppExpressionTranspiler(
                         }
                         // A Char's `code` (core's CHAR_MEMBER): a char is its code, widened.
                         if (e.charMember() == "code") return "static_cast<int32_t>($receiver)"
-                        // A lateinit the program tests (core's LATEINIT_CHECKED_REF) is read out of its optional slot.
-                        (e.selectorExpression as? KtNameReferenceExpression)
-                            ?.takeIf { it.getUserData(KtoxLoweringPass.LATEINIT_CHECKED_REF) == true && !isAssignmentTarget(it) }
-                            ?.let { return "ktox::unwrap($receiver$sep$propName)" }
                         transpileDotProperty(
                             receiver,
                             propName,
@@ -1754,11 +1751,6 @@ class CppExpressionTranspiler(
         e: KtNameReferenceExpression,
         rendered: String,
     ): String {
-        // A lateinit the program tests (core's LATEINIT_CHECKED_REF) is read out of its optional slot; an assignment
-        // to it stores into the slot as it is.
-        if (e.getUserData(KtoxLoweringPass.LATEINIT_CHECKED_REF) == true && !isAssignmentTarget(e)) {
-            return "ktox::unwrap($rendered)"
-        }
         val narrowed = e.getUserData(KtoxLoweringPass.SMART_CAST_TYPE)
         // A boxed local (core's BOXED_LOCAL_REF): the variable in its shared box, read or assigned.
         if (e.getUserData(KtoxLoweringPass.BOXED_LOCAL_REF) == true) return "(*$rendered)"

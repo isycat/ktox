@@ -8,7 +8,7 @@ import kotlin.test.Test
  * collections (getOrPut, counting, toMap, maxByOrNull, average, joinToString's limit), set algebra, a class with its
  * own contains/get/set/iterator operators, explicit iterators with a mutable iterator's remove, a generic interface, a third string batch, a `when` with several conditions
  * per branch, labelled returns, enum entries with bodies, a vararg before a named parameter, comparators with thenBy,
- * a companion invoke factory, and lateinit with lazy. Every expected value is what the same Kotlin answers in this JVM.
+ * a companion invoke factory, lateinit with lazy, and a lateinit read before its assignment. Every expected value is what the same Kotlin answers in this JVM.
  */
 class CppLanguageShapes4Test {
     private class Outer(val tag: String) {
@@ -157,6 +157,30 @@ class CppLanguageShapes4Test {
             entries += e.key + "=" + e.value + ";"
         }
         return seen + "|" + xs.joinToString(",") + "|" + joined + "|" + entries
+    }
+
+    private class Holder {
+        lateinit var name: String
+
+        fun describe(): String =
+            try {
+                name
+            } catch (e: UninitializedPropertyAccessException) {
+                e.message ?: "?"
+            }
+    }
+
+    private fun lateinitReadProbe(): String {
+        val h = Holder()
+        val before = h.describe()
+        h.name = "ann"
+        val outside =
+            try {
+                Holder().name
+            } catch (e: UninitializedPropertyAccessException) {
+                "none"
+            }
+        return before + "|" + h.describe() + "|" + h.name.length + "|" + outside
     }
 
     private fun genericInterfaceProbe(): String {
@@ -455,6 +479,38 @@ class CppLanguageShapes4Test {
             }
             """,
             iteratorsProbe(),
+        )
+    }
+
+    @Test
+    fun `a lateinit read before its assignment throws`() {
+        CppExecutionHarness.assertProbe(
+            """
+            class Holder {
+                lateinit var name: String
+
+                fun describe(): String =
+                    try {
+                        name
+                    } catch (e: UninitializedPropertyAccessException) {
+                        e.message ?: "?"
+                    }
+            }
+
+            fun probe(): String {
+                val h = Holder()
+                val before = h.describe()
+                h.name = "ann"
+                val outside =
+                    try {
+                        Holder().name
+                    } catch (e: UninitializedPropertyAccessException) {
+                        "none"
+                    }
+                return before + "|" + h.describe() + "|" + h.name.length + "|" + outside
+            }
+            """,
+            lateinitReadProbe(),
         )
     }
 

@@ -97,6 +97,15 @@ function ktox_cast(v, kind, nullable) {
     throw ktox_exception("ClassCastException", typeof v + " cannot be cast to " + kind, _KTOX_RUNTIME_SUPERTYPES);
 }
 
+// A lateinit property's read: its value, or Kotlin's UninitializedPropertyAccessException (with Kotlin's message) for
+// a read before the property's first assignment - the field is undefined until then.
+function ktox_lateinit(value, name) {
+    if (value === undefined || value === null) {
+        throw ktox_exception("UninitializedPropertyAccessException", "lateinit property " + name + " has not been initialized", _KTOX_RUNTIME_SUPERTYPES);
+    }
+    return value;
+}
+
 // `list.iterator()`: Kotlin's Iterator over an array - hasNext and next, which the lowering of a `for` over a
 // program's own iterator spells out, and which a program's `operator fun iterator()` answers with. `remove` (a
 // MutableIterator's) takes the element `next` last answered out of the array the program holds; a Set's or a Map's
@@ -1049,6 +1058,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_iterator = ktox_iterator;
     globalThis.ktox_setIterator = ktox_setIterator;
     globalThis.ktox_mapIterator = ktox_mapIterator;
+    globalThis.ktox_lateinit = ktox_lateinit;
     globalThis.ktox_split = ktox_split;
     globalThis.ktox_format = ktox_format;
     globalThis.ktox_format_pad = ktox_format_pad;

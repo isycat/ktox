@@ -166,9 +166,10 @@ class JsPropertyDelegationTest {
     }
 
     @Test
-    fun `lateinit stays a plain undefined field with no accessor routing`() {
-        // Pins the RECORDED decision: lateinit reads answer undefined where Kotlin throws — the
-        // hasDelegate() routing must not capture it.
+    fun `a lateinit read before its assignment throws, with no accessor routing`() {
+        // Kotlin throws UninitializedPropertyAccessException for a read of a lateinit property nothing has assigned
+        // yet (core's LATEINIT_READ; the field is undefined until then, and used to be answered as such). The
+        // hasDelegate() routing must not capture the property either way: the read stays the field's.
         assertProbe(
             """
                 class Late {
@@ -176,11 +177,18 @@ class JsPropertyDelegationTest {
                 }
 
                 fun probe(): String {
-                    val n: String? = Late().name
-                    return if (n == null) "undef" else n
+                    val late = Late()
+                    val before =
+                        try {
+                            late.name
+                        } catch (e: UninitializedPropertyAccessException) {
+                            e.message ?: "?"
+                        }
+                    late.name = "ann"
+                    return before + "|" + late.name
                 }
             """,
-            "undef",
+            "lateinit property name has not been initialized|ann",
         )
     }
 

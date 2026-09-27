@@ -54,8 +54,9 @@ data class SamHandoff(
  * [rendered], the language's rendering of [e], as the value core decided it is: a native call's one value
  * ([KtoxLoweringPass.NATIVE_CALL_VALUE]), rounded to a Float ([KtoxLoweringPass.FLOAT_PRECISION]), converted to a
  * `fun interface` object ([KtoxLoweringPass.SAM_CONVERSION]), handed to a native as a function
- * ([KtoxLoweringPass.SAM_HANDOFF]), and put into or taken out of a container slot that can hold a null
- * ([KtoxLoweringPass.NULL_SLOT_WRITE], [KtoxLoweringPass.NULL_SLOT_READ]).
+ * ([KtoxLoweringPass.SAM_HANDOFF]), read out of a lateinit property checked ([KtoxLoweringPass.LATEINIT_READ]), and put
+ * into or taken out of a container slot that can hold a null ([KtoxLoweringPass.NULL_SLOT_WRITE],
+ * [KtoxLoweringPass.NULL_SLOT_READ]).
  *
  * Every expression-position rendering goes through this: [KtExpressionTranspiler.asExpression] does, and a language
  * that overrides it must too (LanguageModulesApplyCoreStampsTest holds them to it).
@@ -81,11 +82,13 @@ fun KtExpressionTranspiler.withValueStamps(
                             e.operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS
                     )
             )
+    // A lateinit property's read is checked: Kotlin throws for one before the property's first assignment.
+    val assigned = e.getUserData(KtoxLoweringPass.LATEINIT_READ)?.let { transpileLateinitRead(single, it) } ?: single
     val rounded =
         if (!storesRatherThanAnswers && e.getUserData(KtoxLoweringPass.FLOAT_PRECISION) != null) {
-            roundedToFloat(single, e, context)
+            roundedToFloat(assigned, e, context)
         } else {
-            single
+            assigned
         }
     val converted = e.getUserData(KtoxLoweringPass.SAM_CONVERSION)?.let { samConversion(rounded, it, e, context) } ?: rounded
     val handed = e.getUserData(KtoxLoweringPass.SAM_HANDOFF)?.let { samHandoff(converted, it, e, context) } ?: converted

@@ -130,6 +130,13 @@ function ktox_throw(typeName, message)
     error(ktox_exception(typeName, message, _KTOX_RUNTIME_SUPERTYPES), 2)
 end
 
+-- A lateinit property's read: its value, or Kotlin's UninitializedPropertyAccessException (with Kotlin's message) for
+-- a read before the property's first assignment - the field is nil until then.
+function ktox_lateinit(value, name)
+    if value == nil then ktox_throw("UninitializedPropertyAccessException", "lateinit property " .. name .. " has not been initialized") end
+    return value
+end
+
 -- The Kotlin precondition family. `check`/`checkNotNull`/`requireNotNull` land here as the flat
 -- globals the classified calls name (nothing in lua claims them); bare `require` COLLIDES with
 -- lua's module loader -- a SATISFIED `require(x > 0)` aborted the caller with "string expected,

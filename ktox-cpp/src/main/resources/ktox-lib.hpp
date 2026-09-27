@@ -118,6 +118,7 @@ class IndexOutOfBoundsException : public RuntimeException { public: using Runtim
 class ArrayIndexOutOfBoundsException : public IndexOutOfBoundsException { public: using IndexOutOfBoundsException::IndexOutOfBoundsException; };
 class StringIndexOutOfBoundsException : public IndexOutOfBoundsException { public: using IndexOutOfBoundsException::IndexOutOfBoundsException; };
 class NullPointerException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class UninitializedPropertyAccessException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 class ArithmeticException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 class ClassCastException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 class ConcurrentModificationException : public RuntimeException { public: using RuntimeException::RuntimeException; };
@@ -562,6 +563,32 @@ template<typename T>
 const T& unwrap(const std::optional<T>& value) { return *value; }
 template<typename T>
 T unwrap(T&& value) { return std::forward<T>(value); }
+
+// lateinit: a lateinit property's value out of its optional slot, or Kotlin's UninitializedPropertyAccessException (with
+// Kotlin's message) for a read before the property's first assignment. A reference held outside a slot is checked
+// against null; a plain value outside one has nothing to be unset, and is answered as it is.
+template<typename T>
+T& lateinit(std::optional<T>& slot, const char* name) {
+    if (!slot.has_value()) throw UninitializedPropertyAccessException(std::string("lateinit property ") + name + " has not been initialized");
+    return *slot;
+}
+template<typename T>
+const T& lateinit(const std::optional<T>& slot, const char* name) {
+    if (!slot.has_value()) throw UninitializedPropertyAccessException(std::string("lateinit property ") + name + " has not been initialized");
+    return *slot;
+}
+template<typename T>
+std::shared_ptr<T>& lateinit(std::shared_ptr<T>& value, const char* name) {
+    if (!value) throw UninitializedPropertyAccessException(std::string("lateinit property ") + name + " has not been initialized");
+    return value;
+}
+template<typename T>
+const std::shared_ptr<T>& lateinit(const std::shared_ptr<T>& value, const char* name) {
+    if (!value) throw UninitializedPropertyAccessException(std::string("lateinit property ") + name + " has not been initialized");
+    return value;
+}
+template<typename T>
+T& lateinit(T& value, const char*) { return value; }
 
 // deref: the object behind a reference, or a value as it is - what a destructuring reads its components off.
 template<typename T> T& deref(T& value) { return value; }

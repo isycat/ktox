@@ -1653,6 +1653,16 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String = "($holder.$field != null)"
 
     /**
+     * Renders a READ of a lateinit property (core's LATEINIT_READ; [name] is the property's Kotlin name): [rendered],
+     * checked for having been assigned, throwing Kotlin's UninitializedPropertyAccessException with Kotlin's message
+     * otherwise. The default is the dynamic targets' runtime helper over their missing value.
+     */
+    open fun transpileLateinitRead(
+        rendered: String,
+        name: String,
+    ): String = "ktox_lateinit($rendered, \"$name\")"
+
+    /**
      * Renders a call to [superClass]'s [member]. The default REJECTS: a language that cannot reach a
      * base implementation must say so rather than emit a plain self-call, which would recurse forever.
      */

@@ -180,6 +180,30 @@ class LuaLanguageShapes4Test {
         return seen + "|" + xs.joinToString(",") + "|" + joined + "|" + entries
     }
 
+    private class Holder {
+        lateinit var name: String
+
+        fun describe(): String =
+            try {
+                name
+            } catch (e: UninitializedPropertyAccessException) {
+                e.message ?: "?"
+            }
+    }
+
+    private fun lateinitReadProbe(): String {
+        val h = Holder()
+        val before = h.describe()
+        h.name = "ann"
+        val outside =
+            try {
+                Holder().name
+            } catch (e: UninitializedPropertyAccessException) {
+                "none"
+            }
+        return before + "|" + h.describe() + "|" + h.name.length + "|" + outside
+    }
+
     private fun genericInterfaceProbe(): String {
         val repo: Repo<String> = Names(listOf("ann", "bo"))
         return describe(repo) + "|" + repo.get(1) + "|" + Names(emptyList()).count()
@@ -515,6 +539,40 @@ class LuaLanguageShapes4Test {
                         entries += e.key + "=" + e.value + ";"
                     }
                     return seen + "|" + xs.joinToString(",") + "|" + joined + "|" + entries
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `a lateinit read before its assignment throws`() {
+        assertEquals(
+            lateinitReadProbe(),
+            probe(
+                """
+                class Holder {
+                    lateinit var name: String
+
+                    fun describe(): String =
+                        try {
+                            name
+                        } catch (e: UninitializedPropertyAccessException) {
+                            e.message ?: "?"
+                        }
+                }
+
+                fun probe(): String {
+                    val h = Holder()
+                    val before = h.describe()
+                    h.name = "ann"
+                    val outside =
+                        try {
+                            Holder().name
+                        } catch (e: UninitializedPropertyAccessException) {
+                            "none"
+                        }
+                    return before + "|" + h.describe() + "|" + h.name.length + "|" + outside
                 }
                 """,
             ),

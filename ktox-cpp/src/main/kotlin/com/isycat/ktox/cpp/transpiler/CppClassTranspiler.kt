@@ -142,9 +142,9 @@ object CppClassTranspiler : KtClassTranspiler {
                             ?: decl.initializer?.let { KtoxAnalysis.expressionTypeText(it) }
                                 ?.let { fileTranspiler.mapType(it) }
                             ?: "auto"
-                    // A lateinit the program tests (core's LATEINIT_CHECKED) lives in an optional slot, so
-                    // `::x.isInitialized` has something to ask.
-                    val pType = if (decl.getUserData(KtoxLoweringPass.LATEINIT_CHECKED) == true) "std::optional<$declaredType>" else declaredType
+                    // A lateinit property (core's LATEINIT_PROPERTY) lives in an optional slot, so `::x.isInitialized`
+                    // has something to ask and a read before the first assignment (core's LATEINIT_READ) can throw.
+                    val pType = if (decl.getUserData(KtoxLoweringPass.LATEINIT_PROPERTY) == true) "std::optional<$declaredType>" else declaredType
                     val hasExplicitGetter = decl.getter?.bodyExpression != null
                     val isLazyDelegate = decl.isLazyDelegate()
                     // CORE settled which accessors actually touch the backing field. The regex over

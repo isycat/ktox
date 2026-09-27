@@ -282,15 +282,6 @@ hold, and all three backends throw what Kotlin throws.
 - **Workaround:** treat the result as a snapshot. To change the backing list, index it directly
   (`xs[1] = 99`); re-take the slice after a change to the receiver.
 
-### A `lateinit` property read before it is assigned answers the empty value
-
-Kotlin throws `UninitializedPropertyAccessException`. lua and panorama answer `nil` / `undefined`, and
-the program fails at the next use of the value, if it has one; C++ answers an empty optional's payload
-for a property the program tests with `isInitialized`, and a default-constructed value for any other.
-`::prop.isInitialized` itself answers correctly on every target.
-
-- **Backend:** all three. Scheduled: every read of a `lateinit` property checks, as Kotlin/JS does.
-
 ## 🟠 Invalid output (caught by the output check, not by the transpiler)
 
 ### C++ parameter default that references another parameter

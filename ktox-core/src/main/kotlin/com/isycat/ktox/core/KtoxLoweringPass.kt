@@ -677,15 +677,18 @@ class KtoxLoweringPass(
         /**
          * `this::x.isInitialized` / `obj::x.isInitialized` on a lateinit property - on the qualified expression, the
          * property's emitted field name. Each target renders its own storage test; a callable reference rendered as a
-         * bound lambda had no such member. [LATEINIT_CHECKED] marks the property itself, and [LATEINIT_CHECKED_REF]
-         * every reference to it, for a target that must hold such a property in an optional slot to answer.
+         * bound lambda had no such member. [LATEINIT_PROPERTY] marks every lateinit property, for a target that must
+         * hold one in an optional slot to answer, and [LATEINIT_READ] every READ of one - the property's Kotlin name,
+         * on the read expression: a bare reference, or the qualified expression whose selector it is - which each
+         * target renders checked: Kotlin throws UninitializedPropertyAccessException for a read before the first
+         * assignment, and the targets answered their missing value.
          */
         val LATEINIT_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lateinit.check")
-        val LATEINIT_CHECKED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
-            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lateinit.checked")
-        val LATEINIT_CHECKED_REF: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
-            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lateinit.checkedRef")
+        val LATEINIT_PROPERTY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lateinit.property")
+        val LATEINIT_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lateinit.read")
 
         /**
          * The runtime KIND ("number" / "string" / "boolean") that answers `filterIsInstance<T>()` when
@@ -2514,23 +2517,42 @@ class KtoxLoweringPass(
      * ([LATEINIT_CHECKED]) and every reference to it ([LATEINIT_CHECKED_REF]).
      */
     private fun stampLateinitChecks(file: KtFile) {
-        val checked = mutableSetOf<org.jetbrains.kotlin.psi.KtProperty>()
+        for (property in file.collectDescendantsOfType<KtProperty>()) {
+            if (property.isValid && property.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.LATEINIT_KEYWORD)) {
+                property.putUserData(LATEINIT_PROPERTY, true)
+            }
+        }
         for (qualified in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtDotQualifiedExpression>()) {
             if (!qualified.isValid) continue
             if ((qualified.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() != "isInitialized") continue
             val reference = qualified.receiverExpression as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression ?: continue
             val property = KtoxAnalysis.lateinitPropertyOf(reference.callableReference) ?: continue
             qualified.putUserData(LATEINIT_CHECK, property.declaredNativeName() ?: property.name ?: continue)
-            property.putUserData(LATEINIT_CHECKED, true)
-            checked.add(property)
         }
-        if (checked.isEmpty()) return
+        // Every READ of a lateinit property: the reference, or the qualified expression it is the selector of. A write
+        // target, a callable reference (`::x`) and a safe call's selector (`h?.x`, which answers null for a null `h`)
+        // are not reads.
         for (reference in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
             if (!reference.isValid) continue
             if (reference.parent is org.jetbrains.kotlin.psi.KtCallableReferenceExpression) continue
-            val target = KtoxAnalysis.declarationOfReference(reference) ?: continue
-            if (target in checked) reference.putUserData(LATEINIT_CHECKED_REF, true)
+            val name = KtoxAnalysis.lateinitPropertyNameOf(reference) ?: continue
+            val read: KtExpression =
+                (reference.parent as? org.jetbrains.kotlin.psi.KtDotQualifiedExpression)?.takeIf { it.selectorExpression === reference }
+                    ?: reference
+            if ((read.parent as? org.jetbrains.kotlin.psi.KtSafeQualifiedExpression)?.selectorExpression === read) continue
+            if (isWriteTarget(read)) continue
+            read.putUserData(LATEINIT_READ, name)
         }
+    }
+
+    /** Whether [e] is written rather than read: the left side of an assignment, or the operand of `++` / `--`. */
+    private fun isWriteTarget(e: KtExpression): Boolean {
+        val parent = e.parent
+        return (
+            parent is KtBinaryExpression && parent.left === e &&
+                parent.operationToken in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS
+        ) ||
+            (parent is org.jetbrains.kotlin.psi.KtUnaryExpression && parent.isStep())
     }
 
     /** Stamps the `is` operands, cast values, `when` subjects and elvis expressions described at [ANY_VALUE] and [ELVIS_NULLABLE_FALLBACK]. */

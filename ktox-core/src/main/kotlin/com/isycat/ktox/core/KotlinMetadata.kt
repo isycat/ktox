@@ -959,6 +959,9 @@ object KotlinMetadata {
             "ClassCastException" to runtime,
             "ConcurrentModificationException" to runtime,
             "NoSuchElementException" to runtime,
+            // What a lateinit property's read throws before the property's first assignment (the runtimes' lateinit
+            // helpers raise it); a clause naming it in JS took it for a user class and read an undeclared name.
+            "UninitializedPropertyAccessException" to runtime,
             // Kotlin's own throw for a when-EXPRESSION whose subject matches no branch. The emitters spell that
             // throw THEMSELVES, and it belongs in this table for the same reason the rest do: a clause naming it —
             // or naming RuntimeException, which it is one of — has to take it.
