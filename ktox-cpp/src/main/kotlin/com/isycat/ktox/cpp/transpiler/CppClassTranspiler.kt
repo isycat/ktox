@@ -941,6 +941,12 @@ object CppClassTranspiler : KtClassTranspiler {
         call: KtCallExpression,
         context: TranspilerContext,
     ): String {
+        // Kotlin's Regex(pattern[, option]) (core's REGEX_VALUE): the runtime's ktox::Regex over std::regex.
+        call.getUserData(KtoxLoweringPass.REGEX_VALUE)?.let { flags ->
+            val pattern =
+                call.valueArguments.firstOrNull()?.getArgumentExpression()?.let { context.expressionTranspiler.asExpression(it, context) } ?: "\"\""
+            return "ktox::Regex($pattern${if (flags.isEmpty()) "" else ", \"$flags\""})"
+        }
         val callee = call.calleeExpression?.text ?: ""
         val args =
             call.valueArguments.joinToString(", ") {

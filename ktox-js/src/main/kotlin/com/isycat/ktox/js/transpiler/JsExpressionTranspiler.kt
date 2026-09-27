@@ -323,6 +323,9 @@ private fun guardedReceiver(
     render: (String) -> String,
 ): String = if (REPEATABLE_RECEIVER.matches(receiver)) render(receiver) else "((__r) => ${render("__r")})($receiver)"
 
+/** The options a Regex was built with (core's REGEX_VALUE), as ktox_Regex's flags argument, or nothing. */
+private fun jsRegexFlags(flags: String): String = if (flags.isEmpty()) "" else ", \"$flags\""
+
 private fun jsComparator(body: String): String =
     "(function __mk(__c) { const __t = $JS_THREE_WAY; " +
         "__c.thenBy = (__s) => __mk((a, b) => __c(a, b) || __t(__s(a), __s(b))); " +
@@ -2843,10 +2846,16 @@ class JsExpressionTranspiler(
         // does have `RegExp`, but Kotlin's Regex is a CLASS with find/groups/matchEntire behind it, so
         // lowering the constructor alone would trade a loud ReferenceError for a silent partial API.
         // Refused until the class has a lowering; the lua target answers this one (with lua patterns).
-        call.engineMember()?.let {
-            // The printf formatter the runtime has (ktox_format, Java's spec); the regex members stay refused.
-            if (it == "format") return "ktox_format($receiver${if (args.isNotEmpty()) ", $args" else ""})"
-            throw KtoxUnsupportedException(com.isycat.ktox.core.KtoxStringSurface.noEngineMessage(call, it))
+        call.engineMember()?.let { member ->
+            // The printf formatter the runtime has (ktox_format, Java's spec).
+            if (member == "format") return "ktox_format($receiver${if (args.isNotEmpty()) ", $args" else ""})"
+            // Kotlin's Regex is the runtime's ktox_Regex: `toRegex()` builds one (core's REGEX_VALUE carries the
+            // options), and a String member taking a Regex is the object's method with the string first.
+            if (member == "toRegex") return "new ktox_Regex($receiver${jsRegexFlags(call.getUserData(KtoxLoweringPass.REGEX_VALUE) ?: "")})"
+            val rendered = call.valueArguments.mapNotNull { it.getArgumentExpression() }.map { asExpression(it, context) }
+            if (rendered.isEmpty()) throw KtoxUnsupportedException(com.isycat.ktox.core.KtoxStringSurface.noEngineMessage(call, member))
+            val method = if (member == "contains") "containsMatchIn" else member
+            return "${rendered[0]}.$method($receiver${rendered.drop(1).joinToString("") { ", $it" }})"
         }
 
         // A Char member: core typed the receiver, which is the one fact this emitter cannot work out
@@ -5362,6 +5371,11 @@ class JsExpressionTranspiler(
         val calleeName = calleeRef?.getReferencedName()
         val callee = calleeName ?: asExpression(e.calleeExpression ?: return "", context)
         val args = buildCallArgList(e, context)
+        // Kotlin's Regex(pattern[, option]) (core's REGEX_VALUE): the runtime's ktox_Regex over RegExp.
+        e.getUserData(KtoxLoweringPass.REGEX_VALUE)?.let { flags ->
+            val pattern = e.valueArguments.firstOrNull()?.getArgumentExpression()?.let { asExpression(it, context) } ?: "\"\""
+            return "new ktox_Regex($pattern${jsRegexFlags(flags)})"
+        }
 
         // An IMPLICIT `operator fun invoke`, classified by core: `d(3)` where `d` is an object is
         // "d is not a function" in JS. lua answers the same shape with a `__call` metamethod and
@@ -5685,6 +5699,11 @@ class JsExpressionTranspiler(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
+        // Kotlin's Regex(pattern[, option]) (core's REGEX_VALUE): the runtime's ktox_Regex over RegExp.
+        e.getUserData(KtoxLoweringPass.REGEX_VALUE)?.let { flags ->
+            val pattern = e.valueArguments.firstOrNull()?.getArgumentExpression()?.let { asExpression(it, context) } ?: "\"\""
+            return "new ktox_Regex($pattern${jsRegexFlags(flags)})"
+        }
         // A classpath data class with NO transpiled JS artifact (types-jar value shape) never
         // exists in the emitted program (`new X` would throw a ReferenceError) — core classified
         // the construction with per-argument keys, so it renders as an object literal. A class the

@@ -822,7 +822,14 @@ object KotlinMetadata {
     val RESULT_FUNCTIONS: Set<String> = setOf("runCatching")
 
     /** The types whose values every runtime defines as a class of its own, whose members are that class's. */
-    val RUNTIME_CLASS_FQNS: Set<String> = STRING_BUILDER_FQNS + ITERATOR_FQNS + RESULT_FQNS
+    /** Kotlin's Regex and its match results: runtime classes of their own in every target. */
+    val REGEX_FQNS: Set<String> =
+        setOf(
+            "kotlin.text.Regex", "kotlin.text.MatchResult", "kotlin.text.MatchGroupCollection",
+            "kotlin.text.MatchNamedGroupCollection", "kotlin.text.MatchGroup",
+        )
+
+    val RUNTIME_CLASS_FQNS: Set<String> = STRING_BUILDER_FQNS + ITERATOR_FQNS + RESULT_FQNS + REGEX_FQNS
 
     /** The types a Kotlin MAP value has, as the frontend names them (the JVM classes the aliases resolve to too). */
     val MAP_TYPE_FQNS: Set<String> =

@@ -31,6 +31,7 @@
 #include <type_traits>
 #include <utility>
 #include <iterator>
+#include <regex>
 
 namespace ktox {
 
@@ -4426,6 +4427,179 @@ inline auto reverseOrder() { return makeComparator([](const auto& a, const auto&
 // `as?` answers nullopt on a mismatch (anyAsOrNull). It was an empty polymorphic struct no value converted to, so
 // `val o: Any = "hi"` did not compile and `other is Money` on an `Any?` was a dynamic_cast of the box.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------------------
+// Kotlin's Regex over std::regex (ECMAScript), with Kotlin's surface: find / findAll / matchEntire / matches /
+// containsMatchIn / replace / replaceFirst / split, a MatchResult with value, range, groupValues, groups and next().
+// Options as flags: i (IGNORE_CASE), m (MULTILINE), L (LITERAL); DOT_MATCHES_ALL has no std::regex equivalent.
+class Regex;
+
+struct MatchGroup {
+    std::string value;
+    std::optional<Range<int32_t>> range;
+};
+
+struct MatchResult {
+    std::string value;
+    Range<int32_t> range = ktox::range(0, -1);
+    List<std::string> groupValues;
+    List<std::optional<MatchGroup>> groups;
+    std::string input_;
+    std::shared_ptr<const Regex> regex_;
+    int32_t end_ = 0;
+    std::optional<MatchResult> next() const;
+};
+
+inline std::string regexReplacement(const std::string& r) {
+    // Kotlin's replacement syntax into std::regex's format: `\$` a literal dollar, `\\` a backslash.
+    std::string out;
+    for (size_t i = 0; i < r.size(); i++) {
+        char c = r[i];
+        if (c == '\\' && i + 1 < r.size()) {
+            char n = r[i + 1];
+            if (n == '$') out += "$$"; else out += n;
+            i++;
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+class Regex {
+public:
+    std::string pattern;
+    std::string options;
+
+    Regex() = default;
+    explicit Regex(std::string p, std::string flags = "") : pattern(std::move(p)), options(std::move(flags)) {
+        auto f = std::regex::ECMAScript;
+        if (options.find('i') != std::string::npos) f |= std::regex::icase;
+        if (options.find('m') != std::string::npos) f |= std::regex::multiline;
+        std::string source = pattern;
+        if (options.find('L') != std::string::npos) {
+            source.clear();
+            for (char c : pattern) {
+                if (std::string(".*+?^${}()|[]\\").find(c) != std::string::npos) source += '\\';
+                source += c;
+            }
+        }
+        re_ = std::regex(source, f);
+    }
+
+    std::optional<MatchResult> find(const std::string& input, int32_t startIndex = 0) const {
+        if (startIndex < 0 || static_cast<size_t>(startIndex) > input.size()) {
+            throw IndexOutOfBoundsException("Start index out of bounds: " + std::to_string(startIndex) + ", input length: " + std::to_string(input.size()));
+        }
+        std::smatch m;
+        auto flags = startIndex > 0 ? std::regex_constants::match_prev_avail : std::regex_constants::match_default;
+        if (!std::regex_search(input.begin() + startIndex, input.end(), m, re_, flags)) return std::nullopt;
+        return result(m, input, startIndex);
+    }
+
+    KtoxSequence<MatchResult> findAll(const std::string& input, int32_t startIndex = 0) const {
+        std::vector<MatchResult> out;
+        auto m = find(input, startIndex);
+        while (m.has_value()) {
+            out.push_back(*m);
+            m = m->next();
+        }
+        return KtoxSequence<MatchResult>::of(List<MatchResult>(std::move(out)));
+    }
+
+    std::optional<MatchResult> matchEntire(const std::string& input) const {
+        std::smatch m;
+        if (!std::regex_match(input, m, re_)) return std::nullopt;
+        return result(m, input, 0);
+    }
+
+    bool matches(const std::string& input) const { return std::regex_match(input, re_); }
+    bool containsMatchIn(const std::string& input) const { return std::regex_search(input, re_); }
+
+    std::string replace(const std::string& input, const std::string& replacement) const {
+        return std::regex_replace(input, re_, regexReplacement(replacement));
+    }
+    template<typename F, typename = std::enable_if_t<!std::is_convertible_v<F, std::string>>>
+    std::string replace(const std::string& input, F transform) const {
+        std::string out;
+        int32_t last = 0;
+        auto m = find(input, 0);
+        while (m.has_value()) {
+            int32_t start = m->end_ - static_cast<int32_t>(m->value.size());
+            out += input.substr(last, start - last);
+            out += ktox::toString(transform(*m));
+            last = m->end_;
+            m = m->next();
+        }
+        return out + input.substr(last);
+    }
+    std::string replaceFirst(const std::string& input, const std::string& replacement) const {
+        return std::regex_replace(input, re_, regexReplacement(replacement), std::regex_constants::format_first_only);
+    }
+
+    List<std::string> split(const std::string& input, int32_t limit = 0) const {
+        List<std::string> out;
+        int32_t last = 0;
+        auto m = find(input, 0);
+        while (m.has_value()) {
+            if (!m->value.empty()) {
+                if (limit > 0 && static_cast<int32_t>(out.size()) == limit - 1) break;
+                int32_t start = m->end_ - static_cast<int32_t>(m->value.size());
+                out.push_back(input.substr(last, start - last));
+                last = m->end_;
+            }
+            m = m->next();
+        }
+        out.push_back(input.substr(last));
+        return out;
+    }
+
+    std::string toString() const { return pattern; }
+
+private:
+    std::regex re_;
+
+    MatchResult result(const std::smatch& m, const std::string& input, int32_t offset) const {
+        MatchResult r;
+        int32_t start = offset + static_cast<int32_t>(m.position(0));
+        int32_t length = static_cast<int32_t>(m.length(0));
+        r.value = m[0].str();
+        r.range = ktox::range(start, start + length - 1);
+        for (size_t i = 0; i < m.size(); i++) {
+            if (m[i].matched) {
+                int32_t gs = offset + static_cast<int32_t>(m.position(i));
+                int32_t gl = static_cast<int32_t>(m.length(i));
+                r.groupValues.push_back(m[i].str());
+                r.groups.push_back(MatchGroup{m[i].str(), ktox::range(gs, gs + gl - 1)});
+            } else {
+                r.groupValues.push_back("");
+                r.groups.push_back(std::nullopt);
+            }
+        }
+        r.input_ = input;
+        r.regex_ = std::make_shared<const Regex>(*this);
+        r.end_ = start + length;
+        return r;
+    }
+};
+
+inline std::optional<MatchResult> MatchResult::next() const {
+    int32_t from = end_ + (value.empty() ? 1 : 0);
+    if (from > static_cast<int32_t>(input_.size())) return std::nullopt;
+    return regex_->find(input_, from);
+}
+
+inline std::string toString(const Regex& re) { return re.pattern; }
+
+// The String members that take a Regex: the object's, with the string first.
+inline std::string replace_all(const std::string& s, const Regex& re, const std::string& replacement) { return re.replace(s, replacement); }
+template<typename F, typename = std::enable_if_t<!std::is_convertible_v<F, std::string>>>
+std::string replace_all(const std::string& s, const Regex& re, F transform) { return re.replace(s, transform); }
+inline std::string replaceFirst(const std::string& s, const Regex& re, const std::string& replacement) { return re.replaceFirst(s, replacement); }
+inline List<std::string> split(const std::string& s, const Regex& re) { return re.split(s); }
+inline List<std::string> split(const std::string& s, const Regex& re, int32_t limit) { return re.split(s, limit); }
+inline bool matches(const std::string& s, const Regex& re) { return re.matches(s); }
+inline bool contains(const std::string& s, const Regex& re) { return re.containsMatchIn(s); }
+
 class Any;
 template <typename T> std::optional<Any> toAnyOrNull(const T& value);
 template <typename T> std::optional<Any> toAnyOrNull(const std::optional<T>& value);

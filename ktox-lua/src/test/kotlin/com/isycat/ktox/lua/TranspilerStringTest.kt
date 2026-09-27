@@ -280,7 +280,8 @@ class TranspilerStringTest {
             fun test(s: String) = s.replace(Regex("a+"), "b")
             """.trimIndent()
         )
-        assertContains(lua, """ktox_replaceRegex(s, "a+", "b")""")
+        // The Regex is the runtime's object; the helper hands the string to it.
+        assertContains(lua, """ktox_replaceRegex(s, ktox_Regex("a+"), "b")""")
     }
 
     @Test

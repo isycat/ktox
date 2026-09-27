@@ -42,6 +42,9 @@ import org.jetbrains.kotlin.psi.*
  *   - `sequenceOf(1,2).filter{…}`    → intermediate op on top of constructor
  */
 fun isInSequenceChain(expr: KtExpression): Boolean {
+    // Core's answer first (SEQUENCE_VALUE): a Sequence a runtime class answers (`re.findAll(s)`) has no asSequence()
+    // in its spelling, and its map / toList are the KtoxSequence's own methods.
+    if (expr.getUserData(com.isycat.ktox.core.KtoxLoweringPass.SEQUENCE_VALUE) == true) return true
     var current: KtExpression = expr
     while (current is KtDotQualifiedExpression) {
         val selector = current.selectorExpression
@@ -842,16 +845,16 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         // array-backed `ktox_remove`, which scans for an equal VALUE and is a
                         // silent no-op on a map (pocket2 KTOX-ISSUES #203). Deeper steps act on an
                         // untypeable temp and keep the collection default.
+                        // Every step routes by its ORIGINAL receiver, which the frontend typed even where the emitted
+                        // temp is untypeable: `m?.groupValues?.get(1)` on a List reached the MAP helper at the raw key.
+                        val stepReceiver =
+                            if (i == 0) chain.root else (step.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)?.receiverExpression
                         val effectiveName =
-                            entryRouted ?: if (i == 0) {
-                                comparerAwareHelperName(
-                                    setAwareHelperName(name, chain.root),
-                                    chain.root,
-                                    resolution(),
-                                )
-                            } else {
-                                name
-                            }
+                            entryRouted ?: comparerAwareHelperName(
+                                setAwareHelperName(name, stepReceiver),
+                                stepReceiver,
+                                resolution(),
+                            )
                         val effectivePrev =
                             if (entryRouted == null && rootIsMapShaped) "ktox_entries($prev)" else prev
                         // The gated trailing comparer, appended without re-rendering the already

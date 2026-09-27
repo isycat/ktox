@@ -1876,12 +1876,22 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 235 - replace with a Regex answers Kotlin's, through the runtime's Regex`() {
+        val js = transpileSource("""fun f(s: String) = s.replace(Regex("[0-9]"), "#")""")
+        runNode(
+            js.lines().filterNot { it.startsWith("import ") }.joinToString("\n"),
+            """assert.strictEqual(f("a1b22"), "a#b##", "#235: the runtime's Regex replaces every match");""",
+        )
+    }
+
+    @Test
     fun `issue 235 - a member with no faithful JS answer fails the BUILD`() {
         // The loud half. Each of these used to emit clean JS that throws the first time it runs —
         // which in panorama abandons the rest of the script, taking the panel and its caller with it.
+        // (`s.replace(Regex(...), "#")` was here while no target had a Regex object; the runtime's Regex answers it now -
+        // see the executing twin below.)
         for (source in
             listOf(
-                """fun f(s: String) = s.replace(Regex("[0-9]"), "#")""",
                 """fun f(s: String) = s.substring(1..2)""",
                 """fun f(c: Char) = c.category""",
             )

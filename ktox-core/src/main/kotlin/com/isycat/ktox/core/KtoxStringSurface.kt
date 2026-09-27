@@ -208,10 +208,9 @@ object KtoxStringSurface {
             classifyCharMember(call, name, receiverIsIntegral = receiverType.isIntegral())
             return
         }
-        if (receiverType == "kotlin.text.Regex") {
-            classifyRegexReceiverMember(call, name)
-            return
-        }
+        // A member on a Regex is the runtime's Regex object's own (RUNTIME_CLASS_MEMBER, KotlinMetadata.REGEX_FQNS):
+        // find, findAll, matchEntire, matches, containsMatchIn, replace, split and the rest.
+        if (receiverType == "kotlin.text.Regex") return
         if (receiverType !in CHAR_SEQUENCE_TYPES) return
         call.putUserData(CHAR_SEQUENCE_RECEIVER, true)
         rejectionFor(call, name)?.let {
@@ -250,38 +249,6 @@ object KtoxStringSurface {
         }
         read.putUserData(CHAR_MEMBER, name)
     }
-
-    /**
-     * A member called ON a `Regex`. Two of them are a pattern test with the operands the other way
-     * round from the String spelling, and the rest of the class — `find`, `findAll`, `matchEntire`,
-     * `groupValues` — has no lowering in any target.
-     *
-     * The rest is the dangerous half: `find` is also an ITERABLE function, so `regex.find(input)`
-     * routed to the LIST helper `ktox_find(regex, input)` and answered nil rather than failing.
-     */
-    private fun classifyRegexReceiverMember(
-        call: KtCallExpression,
-        name: String,
-    ) {
-        if (name !in REGEX_RECEIVER_TESTS) {
-            call.putUserData(
-                SURFACE_REJECTION,
-                unsupported(
-                    call,
-                    "'Regex.$name'",
-                    "no target emits a Regex OBJECT — the two pattern TESTS (matches, " +
-                        "containsMatchIn) lower to a pattern search, and the match-result surface " +
-                        "(find/findAll/matchEntire/groupValues) has nothing to lower to",
-                ),
-            )
-            return
-        }
-        call.putUserData(REGEX_RECEIVER, true)
-        call.putUserData(ENGINE_MEMBER, name)
-    }
-
-    /** The `Regex` members that are a pattern test, and so need no match object. */
-    private val REGEX_RECEIVER_TESTS = setOf("matches", "containsMatchIn")
 
     /**
      * CLASSIFICATION tag: this call's RECEIVER is the `Regex` and its ARGUMENT is the input —

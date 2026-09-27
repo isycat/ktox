@@ -672,6 +672,10 @@ class LuaExpressionTranspiler(
         mapOf("plus" to "stringPlus", "get" to "charAt", "orEmpty" to "orEmptyString")
 
     /** The PATTERN-based helper for each String member that takes a Regex. */
+    /** The options a Regex was built with (core's REGEX_VALUE), as the runtime's flags argument, or nothing. */
+    private fun luaRegexFlags(call: KtCallExpression): String =
+        call.getUserData(KtoxLoweringPass.REGEX_VALUE)?.takeIf { it.isNotEmpty() }?.let { ", \"$it\"" } ?: ""
+
     private val REGEX_HELPERS =
         mapOf(
             "replace" to "replaceRegex",
@@ -3610,7 +3614,8 @@ class LuaExpressionTranspiler(
                 // Lua patterns are NOT regex (`%` escapes, no alternation, `\d` is a literal d), so an
                 // answer here agrees with Kotlin only for the syntax the two share. That is the lua
                 // target's standing Regex divergence — reported, not introduced by this fix.
-                if (selector.engineMember() == "toRegex") return receiver
+                // `toRegex()` builds the runtime's Regex (core's REGEX_VALUE carries the options as flags).
+                if (selector.engineMember() == "toRegex") return "ktox_Regex($receiver${luaRegexFlags(selector)})"
 
                 // A Char member: core typed the receiver, which is the one fact this emitter cannot
                 // work out for itself — a Char is a one-character lua string with no methods at all.
@@ -4889,10 +4894,11 @@ class LuaExpressionTranspiler(
         args: String,
         context: TranspilerContext,
     ): String? {
-        // Kotlin Regex("pattern") → transparent: just pass through the pattern string.
-        // In Lua there is no Regex type; ktox_matches / string.match use Lua patterns.
-        if (callee == "Regex" && e.valueArguments.size == 1) {
-            return transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
+        // Kotlin's Regex(pattern[, option]) (core's REGEX_VALUE): the runtime's Regex, a backtracking engine of
+        // ktox-lib's own - lua's patterns are not regex (`%` escapes, no alternation, `\d` a literal d).
+        if (callee == "Regex" && e.getUserData(KtoxLoweringPass.REGEX_VALUE) != null) {
+            val pattern = transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
+            return "ktox_Regex($pattern${luaRegexFlags(e)})"
         }
 
         // Kotlin Pair(a, b) / Triple(a, b, c) → the SAME literal the infix `to` renders.

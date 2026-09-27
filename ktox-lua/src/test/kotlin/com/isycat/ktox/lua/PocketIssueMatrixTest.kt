@@ -5957,12 +5957,11 @@ class PocketIssueMatrixTest {
     @Test
     fun `issue 235 - a member with no faithful lua answer fails the BUILD`() {
         // The loud half. Each of these used to emit output that loads clean and dies (or lies) at
-        // runtime: `Regex.find` routed to the LIST helper `ktox_find` and answered nil rather than failing.
-        // (`s.hashCode()` was here while ktox_hashCode was a nil global; the runtime hashes as Kotlin does now -
-        // see the executing twin below.)
+        // runtime. (`Regex.find` routed to the LIST helper `ktox_find` and answered nil while no target had a Regex
+        // object; the runtime's Regex answers it now - see the executing twin below. `s.hashCode()` was here while
+        // ktox_hashCode was a nil global; the runtime hashes as Kotlin does now.)
         for (source in
             listOf(
-                """fun f(s: String) = Regex("a").find(s)""",
                 """fun f(s: String) = s.substring(1..2)""",
             )
         ) {
@@ -5972,6 +5971,12 @@ class PocketIssueMatrixTest {
                 }
             assertContains(thrown.message.orEmpty(), "ktox:", message = "#235: the message must be actionable")
         }
+    }
+
+    @Test
+    fun `issue 235 - Regex find answers the match, through the runtime's Regex`() {
+        val lua = transpileSource("""fun f(s: String) = Regex("a+").find(s)?.value""")
+        assertEquals("aa", evalWith(lua, """f("xaay")"""), "#235: Regex.find is the runtime's Regex object's: $lua")
     }
 
     @Test

@@ -204,6 +204,22 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.innerClassOuter")
 
         /**
+         * `Regex(pattern[, option])` and `pattern.toRegex([option])`, on the call: the runtime's Regex value. The value
+         * is the options as flags ("" for none): `i` IGNORE_CASE, `m` MULTILINE, `s` DOT_MATCHES_ALL, `L` LITERAL -
+         * the ones every target's engine has; any other RegexOption is refused.
+         */
+        val REGEX_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.regexValue")
+
+        /**
+         * An expression the frontend types as a Sequence, on it: the receiver of a lazy chain step. A target that keeps
+         * a sequence as an object of its own (lua's KtoxSequence) calls that object's methods on it, where its list
+         * helpers walk an array part the object does not have.
+         */
+        val SEQUENCE_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.sequenceValue")
+
+        /**
          * The EXTENSION PROPERTY a `::name` reference binds
          * ([KtoxAnalysis.extensionPropertyOfReference]), stamped in the same pre-pass as
          * [RESOLVED_CALLEE]: a property reference is a read of the getter, and an extension
@@ -1567,6 +1583,10 @@ class KtoxLoweringPass(
         // Which `in` memberships the frontend bound to a program's own `contains`.
         stampUserContains(file)
         stampUserSteps(file)
+        // And every Regex built: the runtime's Regex value, with its options as flags.
+        stampRegexValues(file)
+        // And every receiver the frontend types as a Sequence.
+        stampSequenceValues(file)
         // Which `copy` calls are a data class's, and in what order its properties come.
         stampDataClassCopies(file)
         // Which enclosing locals each object literal reads, and which of them are boxed for it.
@@ -2682,6 +2702,61 @@ class KtoxLoweringPass(
         stampLateinitChecks(file)
         stampInferredReturnTypes(file)
         stampLambdaReceivers(file)
+    }
+
+    /**
+     * Stamps `Regex(pattern[, option])` and `pattern.toRegex([option])` ([REGEX_VALUE]): the runtime's Regex value,
+     * the options as flags. The option is read as written (`RegexOption.IGNORE_CASE`, `setOf(RegexOption.…)`): a
+     * RegexOption no target's engine has is refused here, where the frontend can still say what was written.
+     */
+    private fun stampRegexValues(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val name = callee.getReferencedName()
+            if (name != "Regex" && name != "toRegex") continue
+            val bound = KtoxAnalysis.resolvedCallableFqn(callee) ?: continue
+            val optionIndex =
+                when {
+                    name == "Regex" && bound == "kotlin.text.Regex.<init>" -> 1
+                    name == "toRegex" && bound == "kotlin.text.toRegex" -> 0
+                    else -> continue
+                }
+            val option = call.valueArguments.getOrNull(optionIndex)?.getArgumentExpression()
+            call.putUserData(REGEX_VALUE, option?.let { regexFlagsOf(call, it) } ?: "")
+        }
+    }
+
+    private val REGEX_OPTION_FLAGS: Map<String, String> =
+        mapOf("IGNORE_CASE" to "i", "MULTILINE" to "m", "DOT_MATCHES_ALL" to "s", "LITERAL" to "L")
+
+    private fun regexFlagsOf(
+        call: KtCallExpression,
+        option: KtExpression,
+    ): String {
+        val names = Regex("RegexOption\\.([A-Z_]+)").findAll(option.text).map { it.groupValues[1] }.toList()
+        if (names.isEmpty()) {
+            throw KtoxUnsupportedException(
+                "ktox: a Regex option that is not written as a RegexOption entry (`${option.text}`, ${call.containingKtFile.name} line " +
+                    "${call.kotlinLine()}) - write `RegexOption.IGNORE_CASE` or `setOf(RegexOption.…)`.",
+            )
+        }
+        return names.joinToString("") { name ->
+            REGEX_OPTION_FLAGS[name] ?: throw KtoxUnsupportedException(
+                "ktox: RegexOption.$name (${call.containingKtFile.name} line ${call.kotlinLine()}) has no engine in any target; IGNORE_CASE, " +
+                    "MULTILINE, DOT_MATCHES_ALL and LITERAL do.",
+            )
+        }
+    }
+
+    /** Stamps every qualified expression's receiver the frontend types as a Sequence ([SEQUENCE_VALUE]). */
+    private fun stampSequenceValues(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val receiver = qualified.receiverExpression
+            val type = KtoxAnalysis.typeFqnOf(receiver)?.substringBefore('<')?.removeSuffix("?") ?: continue
+            if (type == "kotlin.sequences.Sequence") receiver.putUserData(SEQUENCE_VALUE, true)
+        }
     }
 
     /**

@@ -2672,11 +2672,31 @@ class CppExpressionTranspiler(
             }
 
             "replace" -> {
-                "ktox::replace_all($receiver, $args)"
+                // `replace(regex) { match -> }`: the transform of each match, through the runtime's Regex.
+                if (functionArgument != null) {
+                    "ktox::replace_all($receiver, $args, ${lambdaStr("auto&& it", implicitReturn = true)})"
+                } else {
+                    "ktox::replace_all($receiver, $args)"
+                }
             }
 
             "split" -> {
                 "ktox::split($receiver, $args)"
+            }
+
+            // A String's matches(regex), replaceFirst(regex, r) and toRegex(): std::string has none of them; the
+            // runtime's Regex answers (core's REGEX_VALUE carries toRegex's options).
+            "matches" -> {
+                "ktox::matches($receiver, $args)"
+            }
+
+            "replaceFirst" -> {
+                "ktox::replaceFirst($receiver, $args)"
+            }
+
+            "toRegex" -> {
+                val flags = call.getUserData(KtoxLoweringPass.REGEX_VALUE).orEmpty()
+                "ktox::Regex($receiver${if (flags.isEmpty()) "" else ", \"$flags\""})"
             }
 
             // A String's compareTo and equals(ignoreCase): std::string has neither by Kotlin's name.
@@ -3062,6 +3082,11 @@ class CppExpressionTranspiler(
         (e.calleeExpression as? KtNameReferenceExpression)
             ?.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER)
             ?.let { enumName -> return "${enumName}_$callee(${buildArgList(e, context)})" }
+        // Kotlin's Regex(pattern[, option]) (core's REGEX_VALUE): the runtime's ktox::Regex over std::regex.
+        e.getUserData(KtoxLoweringPass.REGEX_VALUE)?.let { flags ->
+            val pattern = e.valueArguments.firstOrNull()?.getArgumentExpression()?.let { asExpression(it, context) } ?: "\"\""
+            return "ktox::Regex($pattern${if (flags.isEmpty()) "" else ", \"$flags\""})"
+        }
         // A callee that is not a NAME - a parenthesized lambda called where it is written (core parenthesizes the bare
         // form), a call answering a function, `make()(x)` - is an expression rendered, then called. Its Kotlin TEXT
         // was written before (`{ x: Int -> x + 1 }(3)`), which did not compile.
@@ -3645,6 +3670,11 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
+        // Kotlin's Regex(pattern[, option]) (core's REGEX_VALUE): the runtime's ktox::Regex over std::regex.
+        e.getUserData(KtoxLoweringPass.REGEX_VALUE)?.let { flags ->
+            val pattern = e.valueArguments.firstOrNull()?.getArgumentExpression()?.let { asExpression(it, context) } ?: "\"\""
+            return "ktox::Regex($pattern${if (flags.isEmpty()) "" else ", \"$flags\""})"
+        }
         sizedFactoryCall(e, callee, context)?.let { return it }
         // A generated C++ constructor carries no default parameter values (unlike a function), so
         // every omitted defaulted slot — trailing included — must be materialized at the call site.

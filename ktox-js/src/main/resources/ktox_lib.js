@@ -1172,6 +1172,141 @@ function ktox_hashCode(v) {
     return 0;
 }
 
+// Kotlin's Regex over JS's RegExp, with Kotlin's surface: find / findAll / matchEntire / matches / containsMatchIn /
+// replace / replaceFirst / split, a MatchResult with value, range, groupValues, groups (by number and by name) and
+// next(). Options as flags: i (IGNORE_CASE), m (MULTILINE), s (DOT_MATCHES_ALL), L (LITERAL).
+function ktox_regexReplacement(r) {
+    // Kotlin's replacement syntax into RegExp's: `\$` a literal dollar, `\\` a backslash, `${name}` a named group.
+    var out = "";
+    for (var i = 0; i < r.length; i++) {
+        var c = r[i];
+        if (c === "\\" && i + 1 < r.length) {
+            var n = r[i + 1];
+            out += n === "$" ? "$$" : n;
+            i++;
+        } else if (c === "$" && r[i + 1] === "{") {
+            var j = r.indexOf("}", i);
+            out += "$<" + r.substring(i + 2, j) + ">";
+            i = j;
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+class ktox_MatchGroup {
+    constructor(value, range) { this.value = value; this.range = range; }
+}
+
+class ktox_MatchResult {
+    constructor(regex, input, m) {
+        this._regex = regex;
+        this._input = input;
+        this.value = m[0];
+        this.range = ktox_rangeTo(m.index, m.index + m[0].length - 1);
+        this.groupValues = [];
+        this.groups = [];
+        for (var i = 0; i < m.length; i++) {
+            var g = m[i];
+            this.groupValues.push(g === undefined ? "" : g);
+            this.groups.push(g === undefined ? null : new ktox_MatchGroup(g, null));
+        }
+        if (m.groups) {
+            for (var name in m.groups) {
+                var v = m.groups[name];
+                this.groups[name] = v === undefined ? null : new ktox_MatchGroup(v, null);
+            }
+        }
+        this._end = m.index + m[0].length;
+        this._emptyAdvance = m[0].length === 0 ? 1 : 0;
+    }
+    next() {
+        var from = this._end + this._emptyAdvance;
+        if (from > this._input.length) return null;
+        return this._regex.find(this._input, from);
+    }
+}
+
+class ktox_Regex {
+    constructor(pattern, flags) {
+        this.pattern = pattern;
+        this.options = flags || "";
+        var f = "";
+        if (this.options.indexOf("i") >= 0) f += "i";
+        if (this.options.indexOf("m") >= 0) f += "m";
+        if (this.options.indexOf("s") >= 0) f += "s";
+        var source = this.options.indexOf("L") >= 0 ? pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : pattern;
+        this._re = new RegExp(source, f);
+        this._g = new RegExp(source, f + "g");
+    }
+    _fresh() { return new RegExp(this._g.source, this._g.flags); }
+    find(input, startIndex) {
+        startIndex = startIndex || 0;
+        if (startIndex < 0 || startIndex > input.length) {
+            throw ktox_exception("IndexOutOfBoundsException", "Start index out of bounds: " + startIndex + ", input length: " + input.length, { RuntimeException: true, Exception: true, Throwable: true });
+        }
+        var re = this._fresh();
+        re.lastIndex = startIndex;
+        var m = re.exec(input);
+        return m === null ? null : new ktox_MatchResult(this, input, m);
+    }
+    findAll(input, startIndex) {
+        var out = [];
+        var m = this.find(input, startIndex || 0);
+        while (m !== null) { out.push(m); m = m.next(); }
+        return typeof KtoxSequence !== "undefined" ? KtoxSequence.of(out) : out;
+    }
+    matchEntire(input) {
+        var re = new RegExp("^(?:" + this._re.source + ")$", this._re.flags);
+        var m = re.exec(input);
+        return m === null ? null : new ktox_MatchResult(this, input, m);
+    }
+    matches(input) { return this.matchEntire(input) !== null; }
+    containsMatchIn(input) { return this._re.test(input); }
+    replace(input, replacement) {
+        if (typeof replacement === "function") {
+            var self = this;
+            var out = "";
+            var last = 0;
+            var m = this.find(input, 0);
+            while (m !== null) {
+                out += input.substring(last, m.range.length === 0 ? m._end : m.range[0]) + String(replacement(m));
+                last = m._end;
+                m = m.next();
+            }
+            return out + input.substring(last);
+        }
+        return input.replace(this._g, ktox_regexReplacement(replacement));
+    }
+    replaceFirst(input, replacement) {
+        if (typeof replacement === "function") {
+            var m = this.find(input, 0);
+            if (m === null) return input;
+            var start = m._end - m.value.length;
+            return input.substring(0, start) + String(replacement(m)) + input.substring(m._end);
+        }
+        return input.replace(this._re, ktox_regexReplacement(replacement));
+    }
+    split(input, limit) {
+        limit = limit || 0;
+        var out = [];
+        var last = 0;
+        var m = this.find(input, 0);
+        while (m !== null) {
+            if (m.value.length > 0) {
+                if (limit > 0 && out.length === limit - 1) break;
+                out.push(input.substring(last, m._end - m.value.length));
+                last = m._end;
+            }
+            m = m.next();
+        }
+        out.push(input.substring(last));
+        return out;
+    }
+    toString() { return this.pattern; }
+}
+
 // The publishing block stands LAST: a class is in its temporal dead zone until its declaration runs, where a
 // function is hoisted, so a block before `class ktox_StringBuilder` threw at load.
 if (typeof globalThis !== "undefined") {
@@ -1255,4 +1390,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_toString = ktox_toString;
     globalThis.ktox_tupleToString = ktox_tupleToString;
     globalThis.ktox_StringBuilder = ktox_StringBuilder;
+    globalThis.ktox_regexReplacement = ktox_regexReplacement;
+    globalThis.ktox_MatchGroup = ktox_MatchGroup;
+    globalThis.ktox_MatchResult = ktox_MatchResult;
+    globalThis.ktox_Regex = ktox_Regex;
 }

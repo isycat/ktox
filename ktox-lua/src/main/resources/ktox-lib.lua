@@ -3944,6 +3944,7 @@ end
 -- matches: returns true if the entire string s matches the Lua pattern p.
 -- Corresponds to Kotlin's String.matches(Regex) / infix `matches`.
 function ktox_matches(s, p)
+    if type(p) == "table" and p.matches then return p:matches(s) end
     return string.match(s, "^" .. p .. "$") ~= nil
 end
 
@@ -4200,6 +4201,7 @@ end
 -- replaceRegex: replaces all pattern matches of pattern with replacement in s.
 -- Corresponds to Kotlin's String.replace(regex: Regex, replacement: String).
 function ktox_replaceRegex(s, pattern, replacement)
+    if type(pattern) == "table" and pattern.replace then return pattern:replace(s, replacement) end
     local escaped_repl = replacement:gsub("%%", "%%%%")
     return (s:gsub(pattern, escaped_repl))
 end
@@ -5335,11 +5337,13 @@ end
 -- These are lua PATTERNS, not regex: `%` is the escape, there is no alternation, and `\d` matches a
 -- literal d. That is the lua target's standing Regex divergence.
 function ktox_replaceFirstRegex(s, pattern, replacement)
+    if type(pattern) == "table" and pattern.replaceFirst then return pattern:replaceFirst(s, replacement) end
     local escaped_repl = replacement:gsub("%%", "%%%%")
     return (s:gsub(pattern, escaped_repl, 1))
 end
 
-function ktox_splitRegex(s, pattern)
+function ktox_splitRegex(s, pattern, limit)
+    if type(pattern) == "table" and pattern.split then return pattern:split(s, limit) end
     local r, n = {}, 0
     local at = 1
     while true do
@@ -5355,8 +5359,477 @@ function ktox_splitRegex(s, pattern)
 end
 
 function ktox_containsRegex(s, pattern)
+    if type(pattern) == "table" and pattern.containsMatchIn then return pattern:containsMatchIn(s) end
     return s:find(pattern) ~= nil
 end
+
+-- =====================================================================================================================
+-- Kotlin's Regex: a backtracking regular-expression engine of ktox-lib's own. Lua's patterns are not regex (no
+-- alternation, no `{n,m}`, `%` escapes, `\d` a literal d), so a Kotlin pattern needs an engine that reads Kotlin's
+-- (Java's) syntax: literals and escapes, `.`, classes `[a-z]` `[^…]` with `\d \w \s` inside, `\d \D \w \W \s \S`,
+-- `\b \B`, `^ $`, groups `( )` `(?: )` `(?<name> )`, backreferences `\1`, alternation `|`, quantifiers `* + ?`
+-- `{n} {n,} {n,m}` and their lazy forms. Options: i (IGNORE_CASE), m (MULTILINE), s (DOT_MATCHES_ALL), L (LITERAL).
+-- A MatchResult carries value, range, groupValues, groups (by number and by name) and next().
+local KtoxRegex = {}
+KtoxRegex.__index = KtoxRegex
+KtoxRegex.__tostring = function(r) return r.pattern end
+
+local function regexError(pattern, msg, at)
+    error(ktox_exception("IllegalArgumentException", "regex /" .. pattern .. "/: " .. msg .. " at " .. tostring(at),
+        {RuntimeException = true, Exception = true, Throwable = true}))
+end
+
+local function regexClassEscape(c)
+    if c == "d" then return function(ch) return ch:match("%d") ~= nil end
+    elseif c == "D" then return function(ch) return ch:match("%d") == nil end
+    elseif c == "w" then return function(ch) return ch:match("[%w_]") ~= nil end
+    elseif c == "W" then return function(ch) return ch:match("[%w_]") == nil end
+    elseif c == "s" then return function(ch) return ch:match("%s") ~= nil end
+    elseif c == "S" then return function(ch) return ch:match("%s") == nil end
+    end
+    return nil
+end
+
+local function regexEscapeChar(c)
+    if c == "n" then return "\n" elseif c == "t" then return "\t" elseif c == "r" then return "\r"
+    elseif c == "f" then return "\f" elseif c == "0" then return "\0" end
+    return c
+end
+
+local function regexParse(pattern, flags)
+    local pos = 1
+    local ngroups = 0
+    local names = {}
+    local function peek() return pattern:sub(pos, pos) end
+    local function take() local c = pattern:sub(pos, pos); pos = pos + 1; return c end
+    local parseAlt
+
+    local function parseSet()
+        local negate = false
+        if peek() == "^" then negate = true; take() end
+        local items = {}
+        local first = true
+        while true do
+            local c = take()
+            if c == "" then regexError(pattern, "unterminated character class", pos) end
+            if c == "]" and not first then break end
+            first = false
+            local item = nil
+            if c == "\\" then
+                local e = take()
+                local pred = regexClassEscape(e)
+                if pred then item = pred else c = regexEscapeChar(e) end
+            end
+            if item == nil then
+                if peek() == "-" and pattern:sub(pos + 1, pos + 1) ~= "]" and pattern:sub(pos + 1, pos + 1) ~= "" then
+                    take()
+                    local hi = take()
+                    if hi == "\\" then hi = regexEscapeChar(take()) end
+                    item = {c, hi}
+                else
+                    item = {c, c}
+                end
+            end
+            items[#items + 1] = item
+        end
+        return {kind = "set", items = items, negate = negate}
+    end
+
+    local function parseAtom()
+        local c = peek()
+        if c == "(" then
+            take()
+            local index, name = nil, nil
+            if peek() == "?" then
+                take()
+                local k = take()
+                if k == ":" then
+                elseif k == "<" then
+                    local n = ""
+                    while peek() ~= ">" do
+                        if peek() == "" then regexError(pattern, "unterminated group name", pos) end
+                        n = n .. take()
+                    end
+                    take()
+                    ngroups = ngroups + 1; index = ngroups; name = n; names[n] = index
+                else
+                    regexError(pattern, "unsupported group construct (?" .. k, pos)
+                end
+            else
+                ngroups = ngroups + 1; index = ngroups
+            end
+            local inner = parseAlt()
+            if take() ~= ")" then regexError(pattern, "missing )", pos) end
+            return {kind = "group", node = inner, index = index, name = name}
+        elseif c == "[" then take(); return parseSet()
+        elseif c == "." then take(); return {kind = "any"}
+        elseif c == "^" then take(); return {kind = "bol"}
+        elseif c == "$" then take(); return {kind = "eol"}
+        elseif c == "\\" then
+            take()
+            local e = take()
+            if e == "" then regexError(pattern, "trailing backslash", pos) end
+            local pred = regexClassEscape(e)
+            if pred then return {kind = "set", items = {pred}, negate = false} end
+            if e == "b" then return {kind = "wordb", negate = false} end
+            if e == "B" then return {kind = "wordb", negate = true} end
+            if e == "A" then return {kind = "bos"} end
+            if e == "z" or e == "Z" then return {kind = "eos"} end
+            if e:match("%d") then return {kind = "backref", index = tonumber(e)} end
+            return {kind = "char", c = regexEscapeChar(e)}
+        elseif c == "" or c == "|" or c == ")" then
+            return nil
+        else
+            take(); return {kind = "char", c = c}
+        end
+    end
+
+    local function parseQuant(atom)
+        local c = peek()
+        local min, max
+        if c == "*" then min, max = 0, math.huge; take()
+        elseif c == "+" then min, max = 1, math.huge; take()
+        elseif c == "?" then min, max = 0, 1; take()
+        elseif c == "{" then
+            local full = pattern:match("^{%d+,?%d*}", pos)
+            if not full then return atom end
+            local a, comma, b = pattern:match("^{(%d+)(,?)(%d*)}", pos)
+            pos = pos + #full
+            min = tonumber(a)
+            if comma == "" then max = min elseif b == "" then max = math.huge else max = tonumber(b) end
+        else
+            return atom
+        end
+        local greedy = true
+        if peek() == "?" then greedy = false; take() elseif peek() == "+" then take() end
+        return {kind = "rep", node = atom, min = min, max = max, greedy = greedy}
+    end
+
+    local function parseSeq()
+        local items = {}
+        while true do
+            local atom = parseAtom()
+            if atom == nil then break end
+            local k = atom.kind
+            if k == "char" or k == "any" or k == "set" or k == "group" or k == "backref" then atom = parseQuant(atom) end
+            items[#items + 1] = atom
+        end
+        return {kind = "seq", items = items}
+    end
+
+    parseAlt = function()
+        local branches = {parseSeq()}
+        while peek() == "|" do take(); branches[#branches + 1] = parseSeq() end
+        if #branches == 1 then return branches[1] end
+        return {kind = "alt", branches = branches}
+    end
+
+    local node
+    if flags:find("L", 1, true) then
+        local items = {}
+        for i = 1, #pattern do items[i] = {kind = "char", c = pattern:sub(i, i)} end
+        node = {kind = "seq", items = items}
+    else
+        node = parseAlt()
+        if pos <= #pattern then regexError(pattern, "unexpected " .. peek(), pos) end
+    end
+    return node, ngroups, names
+end
+
+local function regexIsWord(ch) return ch ~= "" and ch:match("[%w_]") ~= nil end
+
+-- The matcher: continuation-passing backtracking. `k(p)` continues at position p and answers the match end or nil;
+-- `caps[i]` is group i's {start, end} while it holds.
+local function regexMatch(node, s, i, caps, opts, k)
+    local kind = node.kind
+    if kind == "char" then
+        local ch = s:sub(i, i)
+        if ch == "" then return nil end
+        if opts.ignoreCase then
+            if ch:lower() ~= node.c:lower() then return nil end
+        elseif ch ~= node.c then
+            return nil
+        end
+        return k(i + 1)
+    elseif kind == "any" then
+        local ch = s:sub(i, i)
+        if ch == "" then return nil end
+        if not opts.dotAll and ch == "\n" then return nil end
+        return k(i + 1)
+    elseif kind == "set" then
+        local ch = s:sub(i, i)
+        if ch == "" then return nil end
+        local hit = false
+        for _, item in ipairs(node.items) do
+            if type(item) == "function" then
+                if item(ch) then hit = true; break end
+            else
+                local lo, hi = item[1], item[2]
+                if ch >= lo and ch <= hi then hit = true; break end
+                if opts.ignoreCase then
+                    local l, u = ch:lower(), ch:upper()
+                    if (l >= lo and l <= hi) or (u >= lo and u <= hi) then hit = true; break end
+                end
+            end
+        end
+        if hit == node.negate then return nil end
+        return k(i + 1)
+    elseif kind == "seq" then
+        local items = node.items
+        local function step(idx, p)
+            if idx > #items then return k(p) end
+            return regexMatch(items[idx], s, p, caps, opts, function(q) return step(idx + 1, q) end)
+        end
+        return step(1, i)
+    elseif kind == "alt" then
+        for _, br in ipairs(node.branches) do
+            local r = regexMatch(br, s, i, caps, opts, k)
+            if r then return r end
+        end
+        return nil
+    elseif kind == "group" then
+        local idx = node.index
+        if idx == nil then return regexMatch(node.node, s, i, caps, opts, k) end
+        local saved = caps[idx]
+        local r = regexMatch(node.node, s, i, caps, opts, function(p)
+            local prev = caps[idx]
+            caps[idx] = {i, p - 1}
+            local r2 = k(p)
+            if r2 == nil then caps[idx] = prev end
+            return r2
+        end)
+        if r == nil then caps[idx] = saved end
+        return r
+    elseif kind == "rep" then
+        local min, max, greedy, inner = node.min, node.max, node.greedy, node.node
+        local function try(count, p)
+            if greedy then
+                if count < max then
+                    local r = regexMatch(inner, s, p, caps, opts, function(q)
+                        if q == p and count >= min then return nil end
+                        return try(count + 1, q)
+                    end)
+                    if r then return r end
+                end
+                if count >= min then return k(p) end
+                return nil
+            else
+                if count >= min then
+                    local r = k(p)
+                    if r then return r end
+                end
+                if count < max then
+                    return regexMatch(inner, s, p, caps, opts, function(q)
+                        if q == p and count >= min then return nil end
+                        return try(count + 1, q)
+                    end)
+                end
+                return nil
+            end
+        end
+        return try(0, i)
+    elseif kind == "bol" then
+        if i == 1 or (opts.multiline and s:sub(i - 1, i - 1) == "\n") then return k(i) end
+        return nil
+    elseif kind == "eol" then
+        if i == #s + 1 or (opts.multiline and s:sub(i, i) == "\n") then return k(i) end
+        return nil
+    elseif kind == "bos" then
+        if i == 1 then return k(i) end
+        return nil
+    elseif kind == "eos" then
+        if i == #s + 1 then return k(i) end
+        return nil
+    elseif kind == "wordb" then
+        local atBoundary = regexIsWord(s:sub(i - 1, i - 1)) ~= regexIsWord(s:sub(i, i))
+        if atBoundary ~= node.negate then return k(i) end
+        return nil
+    elseif kind == "backref" then
+        local c = caps[node.index]
+        if not c then return nil end
+        local text = s:sub(c[1], c[2])
+        local candidate = s:sub(i, i + #text - 1)
+        if opts.ignoreCase then
+            if candidate:lower() ~= text:lower() then return nil end
+        elseif candidate ~= text then
+            return nil
+        end
+        return k(i + #text)
+    end
+    error("regex: unknown node " .. tostring(kind))
+end
+
+function ktox_Regex(pattern, flags)
+    flags = flags or ""
+    local node, ngroups, names = regexParse(pattern, flags)
+    return setmetatable({
+        pattern = pattern,
+        options = flags,
+        __node = node,
+        __ngroups = ngroups,
+        __names = names,
+        __opts = {ignoreCase = flags:find("i", 1, true) ~= nil, multiline = flags:find("m", 1, true) ~= nil, dotAll = flags:find("s", 1, true) ~= nil},
+    }, KtoxRegex)
+end
+
+local KtoxMatchResult = {}
+KtoxMatchResult.__index = KtoxMatchResult
+
+-- The match starting at 1-based `i` (nil when none), with its captures: {start, endInclusive, caps}.
+local function regexMatchAt(self, s, i, entire)
+    local caps = {}
+    local e = regexMatch(self.__node, s, i, caps, self.__opts, function(p)
+        if entire and p ~= #s + 1 then return nil end
+        return p
+    end)
+    if e == nil then return nil end
+    return i, e - 1, caps
+end
+
+local function regexResult(self, s, start, stop, caps)
+    local groupValues = {s:sub(start, stop)}
+    local groups = {[0] = {value = s:sub(start, stop), range = ktox_range(start - 1, stop - 1)}}
+    for g = 1, self.__ngroups do
+        local c = caps[g]
+        if c then
+            groupValues[g + 1] = s:sub(c[1], c[2])
+            groups[g] = {value = s:sub(c[1], c[2]), range = ktox_range(c[1] - 1, c[2] - 1)}
+        else
+            groupValues[g + 1] = ""
+            groups[g] = nil
+        end
+    end
+    for name, g in pairs(self.__names) do groups[name] = groups[g] end
+    return setmetatable({
+        value = s:sub(start, stop),
+        range = ktox_range(start - 1, stop - 1),
+        groupValues = groupValues,
+        groups = groups,
+        __regex = self,
+        __input = s,
+        __end = stop,
+        __empty = stop < start,
+    }, KtoxMatchResult)
+end
+
+function KtoxRegex:__find(s, from)
+    local i = from
+    while i <= #s + 1 do
+        local start, stop, caps = regexMatchAt(self, s, i, false)
+        if start then return regexResult(self, s, start, stop, caps) end
+        i = i + 1
+    end
+    return nil
+end
+
+-- find(input, startIndex): the first match at or after the (0-based) index, or nil.
+function KtoxRegex:find(s, startIndex)
+    startIndex = startIndex or 0
+    if startIndex < 0 or startIndex > #s then
+        ktox_throw("IndexOutOfBoundsException", "Start index out of bounds: " .. startIndex .. ", input length: " .. #s)
+    end
+    return self:__find(s, startIndex + 1)
+end
+
+function KtoxMatchResult:next()
+    local from = self.__end + 1
+    if self.__empty then from = from + 1 end
+    if from > #self.__input + 1 then return nil end
+    return self.__regex:__find(self.__input, from)
+end
+
+-- findAll(input, startIndex): every match, as a sequence.
+function KtoxRegex:findAll(s, startIndex)
+    local out, n = {}, 0
+    local m = self:find(s, startIndex or 0)
+    while m do
+        n = n + 1; out[n] = m
+        m = m:next()
+    end
+    return ktox_asSequence(out)
+end
+
+function KtoxRegex:matchEntire(s)
+    local start, stop, caps = regexMatchAt(self, s, 1, true)
+    if start == nil then return nil end
+    return regexResult(self, s, start, stop, caps)
+end
+
+function KtoxRegex:matches(s) return self:matchEntire(s) ~= nil end
+function KtoxRegex:containsMatchIn(s) return self:__find(s, 1) ~= nil end
+
+-- Kotlin's replacement syntax: `$1` / `${name}` a group, `\$` a literal dollar, `\\` a backslash.
+local function regexExpand(m, replacement)
+    local out, i, n = {}, 1, #replacement
+    while i <= n do
+        local c = replacement:sub(i, i)
+        if c == "\\" and i < n then
+            out[#out + 1] = replacement:sub(i + 1, i + 1); i = i + 2
+        elseif c == "$" then
+            local name = replacement:match("^%${([%w_]+)}", i)
+            if name then
+                local g = m.groups[name]
+                out[#out + 1] = g and g.value or ""
+                i = i + #name + 3
+            else
+                local digits = replacement:match("^%$(%d+)", i)
+                if digits then
+                    out[#out + 1] = m.groupValues[tonumber(digits) + 1] or ""
+                    i = i + #digits + 1
+                else
+                    out[#out + 1] = c; i = i + 1
+                end
+            end
+        else
+            out[#out + 1] = c; i = i + 1
+        end
+    end
+    return table.concat(out)
+end
+
+-- replace(input, replacement): every match, the replacement a string with `$1` groups or a function of the match.
+function KtoxRegex:replace(s, replacement)
+    local out, last, n = {}, 1, 0
+    local m = self:__find(s, 1)
+    while m do
+        local start = m.__end - #m.value + 1
+        out[#out + 1] = s:sub(last, start - 1)
+        if type(replacement) == "function" then out[#out + 1] = tostring(replacement(m)) else out[#out + 1] = regexExpand(m, replacement) end
+        last = m.__end + 1
+        m = m:next()
+    end
+    out[#out + 1] = s:sub(last)
+    return table.concat(out)
+end
+
+function KtoxRegex:replaceFirst(s, replacement)
+    local m = self:__find(s, 1)
+    if m == nil then return s end
+    local start = m.__end - #m.value + 1
+    local rendered
+    if type(replacement) == "function" then rendered = tostring(replacement(m)) else rendered = regexExpand(m, replacement) end
+    return s:sub(1, start - 1) .. rendered .. s:sub(m.__end + 1)
+end
+
+-- split(input, limit): the pieces between matches; a limit of n keeps at most n pieces, the last holding the rest.
+function KtoxRegex:split(s, limit)
+    limit = limit or 0
+    local out, last, n = {}, 1, 0
+    local m = self:__find(s, 1)
+    while m do
+        if not m.__empty then
+            if limit > 0 and n == limit - 1 then break end
+            local start = m.__end - #m.value + 1
+            n = n + 1; out[n] = s:sub(last, start - 1)
+            last = m.__end + 1
+        end
+        m = m:next()
+    end
+    n = n + 1; out[n] = s:sub(last)
+    return out
+end
+
+function KtoxRegex:toString() return self.pattern end
 
 
 
