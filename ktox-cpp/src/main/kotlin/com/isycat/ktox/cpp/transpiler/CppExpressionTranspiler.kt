@@ -496,7 +496,9 @@ class CppExpressionTranspiler(
             val advance = if (counted.descending) "-=" else "+="
             writer.beginBlock("for (auto $loopVar = $start; $loopVar $test $end; $loopVar $advance $stride)")
         } else {
-            val rangeExpr = asExpression(range, context)
+            // A string LITERAL is a char array to C++, whose walk includes the terminator: `for (c in "banana")` counted
+            // seven. The std::string is the Kotlin value.
+            val rangeExpr = asExpression(range, context).let { if (range is KtStringTemplateExpression) "std::string($it)" else it }
             // A forwarding reference: an element of a container binds as before, and an element a range object
             // yields BY VALUE (`ktox::range('a', 'c')`, whose iterator makes each char) binds too, where `auto&`
             // cannot bind a temporary.
@@ -2378,6 +2380,18 @@ class CppExpressionTranspiler(
             "indexOfLast" -> {
                 val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::indexOfLast($receiver, $lambda)"
+            }
+
+            "getOrNull" -> {
+                "ktox::getOrNull($receiver, $args)"
+            }
+
+            "average" -> {
+                "ktox::average($receiver)"
+            }
+
+            "toCharArray" -> {
+                "ktox::toCharArray($receiver)"
             }
 
             "subList" -> {

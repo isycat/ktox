@@ -2404,7 +2404,14 @@ class KtoxLoweringPass(
             val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
             // A SOURCE function only. The stdlib and the host's surface are lowered by name into each target's own
             // shapes, where Kotlin's type arguments mean nothing and writing them would only get in the way.
-            if (KtoxAnalysis.declarationOfReference(callee) !is org.jetbrains.kotlin.psi.KtNamedFunction) continue
+            // ...except an EMPTY collection constructor (`mutableListOf()` as a getOrPut default), whose element type a
+            // statically typed target can take from nowhere else: it rendered a `{}` no lambda could answer with.
+            val emptyCollection =
+                call.valueArguments.isEmpty() &&
+                    (callee.getReferencedName() in KotlinMetadata.LIST_CONSTRUCTORS ||
+                        callee.getReferencedName() in KotlinMetadata.SET_CONSTRUCTORS ||
+                        callee.getReferencedName() in KotlinMetadata.MAP_CONSTRUCTORS)
+            if (!emptyCollection && KtoxAnalysis.declarationOfReference(callee) !is org.jetbrains.kotlin.psi.KtNamedFunction) continue
             val arguments = KtoxAnalysis.resolvedTypeArgumentsOf(call) ?: continue
             // By SIMPLE name, as every other type a stamp carries: emission is flat, and a package qualifier is a
             // Kotlin spelling no target writes.

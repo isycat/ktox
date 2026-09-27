@@ -327,6 +327,28 @@ class CppLanguageShapes4Test {
     }
 
     @Test
+    fun `nested collections - getOrPut, counting, toMap, maxByOrNull, average, a limited joinToString`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val groups = mutableMapOf<String, MutableList<Int>>()
+                for (n in listOf(1, 2, 3, 4, 5)) groups.getOrPut(if (n % 2 == 0) "even" else "odd") { mutableListOf() }.add(n)
+                val counts = mutableMapOf<Char, Int>()
+                for (c in "banana") counts[c] = (counts[c] ?: 0) + 1
+                val pairs = listOf("a" to 3, "b" to 1, "c" to 2)
+                val m = pairs.toMap()
+                val best = pairs.maxByOrNull { it.second }
+                val worst = pairs.minByOrNull { it.second }
+                val avg = listOf(1, 2, 3, 4).average()
+                val limited = (1..10).toList().joinToString(", ", "[", "]", 3, "...")
+                return groups.entries.joinToString(";") { it.key + "=" + it.value.joinToString("") } + "|" + counts.entries.joinToString(",") { "" + it.key + it.value } + "|" + m["b"] + m.size + "|" + best?.first + worst?.first + "|" + avg + "|" + limited + "|" + m.toList().sortedBy { it.second }.joinToString("") { it.first }
+            }
+            """,
+            nestedCollectionsProbe(),
+        )
+    }
+
+    @Test
     fun `set algebra and list arithmetic`() {
         CppExecutionHarness.assertProbe(
             """
@@ -404,6 +426,53 @@ class CppLanguageShapes4Test {
             }
             """,
             iteratorsProbe(),
+        )
+    }
+
+    @Test
+    fun `a generic interface with a default, implemented and passed generically`() {
+        CppExecutionHarness.assertProbe(
+            """
+            interface Repo<T> {
+                fun get(id: Int): T?
+
+                fun all(): List<T>
+
+                fun count(): Int = all().size
+            }
+
+            class Names(private val items: List<String>) : Repo<String> {
+                override fun get(id: Int): String? = items.getOrNull(id)
+
+                override fun all(): List<String> = items
+            }
+
+            fun <T> describe(repo: Repo<T>): String = "" + repo.count() + ":" + repo.all().joinToString("+") + ":" + (repo.get(9) ?: "none")
+
+            fun probe(): String {
+                val repo: Repo<String> = Names(listOf("ann", "bo"))
+                return describe(repo) + "|" + repo.get(1) + "|" + Names(emptyList()).count()
+            }
+            """,
+            genericInterfaceProbe(),
+        )
+    }
+
+    @Test
+    fun `a third batch of string operations`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val s = "key=value; other=42"
+                val digits = s.filter { it.isDigit() }
+                val parts = s.split("; ").map { it.substringBefore("=") to it.substringAfter("=") }
+                val idx = "" + s.indexOf("=") + s.lastIndexOf("=") + s.indexOf("zz") + s.startsWith("key") + s.endsWith("42") + s.contains("other")
+                val chars = "abcdef".chunked(2).joinToString("-") + "|" + "abcdef".windowed(3).joinToString(",") + "|" + "hello".toCharArray().reversed().joinToString("") + "|" + "a1b2".count { it.isLetter() }
+                val padded = "7".padEnd(3, '.') + "|" + "x".padStart(3) + "|" + "Hello World".lowercase().replace(" ", "_") + "|" + "a,b;c".split(",", ";").size + "|" + "  ".isBlank() + "".isEmpty() + "|" + "abc".compareTo("abd").coerceIn(-1, 1)
+                return digits + "|" + parts.joinToString(",") { it.first + ":" + it.second } + "|" + idx + "|" + chars + "|" + padded
+            }
+            """,
+            stringBatchProbe(),
         )
     }
 

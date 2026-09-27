@@ -16,6 +16,7 @@
 #include <tuple>
 #include <initializer_list>
 #include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -2337,6 +2338,25 @@ auto zip(const C1& c1, const C2& c2, F transform) -> List<std::decay_t<decltype(
     while (it1 != c1.end() && it2 != c2.end()) result.push_back(transform(*it1++, *it2++));
     return result;
 }
+
+// getOrNull: the element at an index, or nullopt past the ends.
+template<typename C>
+auto getOrNull(const C& container, int32_t index) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (index < 0 || static_cast<size_t>(index) >= container.size()) return std::nullopt;
+    return *(container.begin() + index);
+}
+
+// average: the mean of a number list as a double (NaN for an empty one, as Kotlin's).
+template<typename C>
+double average(const C& container) {
+    if (container.size() == 0) return std::numeric_limits<double>::quiet_NaN();
+    double sum = 0;
+    for (const auto& item : container) sum += static_cast<double>(item);
+    return sum / static_cast<double>(container.size());
+}
+
+// toCharArray: a String's chars as a list.
+inline List<char> toCharArray(const std::string& s) { return List<char>(s.begin(), s.end()); }
 
 // take: first n elements
 template<typename C>

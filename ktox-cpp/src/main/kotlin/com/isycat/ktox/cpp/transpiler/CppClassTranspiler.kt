@@ -65,17 +65,13 @@ object CppClassTranspiler : KtClassTranspiler {
 
         // Additional interfaces (KtSuperTypeEntry, no constructor args) appear as
         // additional public bases in C++ multiple inheritance.
+        // With their TYPE ARGUMENTS: `Names : Repo<String>` derives the template's instance.
         val extraBases =
             cls.superTypeListEntries
                 .filterIsInstance<KtSuperTypeEntry>()
-                .mapNotNull {
-                    it.typeReference
-                        ?.text
-                        ?.substringBefore("<")
-                        ?.trim()
-                }
+                .mapNotNull { it.typeReference?.text?.trim() }
                 // `Comparable<T>` is no C++ class: a declared compareTo is what the free ordering operators read.
-                .filterNot { it == "Comparable" }
+                .filterNot { it.substringBefore("<").trim() == "Comparable" }
 
         // Map the super-class name through the type mapper so that Kotlin exception types
         // (e.g. RuntimeException → std::runtime_error) resolve to their C++ equivalents.
@@ -680,7 +676,10 @@ object CppClassTranspiler : KtClassTranspiler {
         // designated initialiser, which is only legal on an aggregate; the old emission (empty
         // class, unconditional virtual dtor) made every such literal a compile error three files
         // from its cause, and the properties were not members at all.
+        // A GENERIC interface is a template.
+        val template = ctx.fileTranspiler.buildTemplateParams(iface.typeParameters)
         if (functions.isEmpty()) {
+            template?.let { writer.line(it) }
             writer.beginBlock("struct $name")
             for (prop in properties) {
                 // Kotlin requires a type on an interface property, so the reference is always there.
@@ -691,6 +690,7 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.line()
             return
         }
+        template?.let { writer.line(it) }
         writer.beginBlock("class $name")
         writer.dedent()
         writer.line("public:")
