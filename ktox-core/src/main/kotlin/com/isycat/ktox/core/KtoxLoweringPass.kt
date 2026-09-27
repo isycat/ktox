@@ -544,6 +544,13 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.enumIdentityRead")
 
         /**
+         * A read of an enum's CONSTRUCTOR property (`op.symbol`) - the enum's name, on the qualified expression. A
+         * target whose enum is a bare enumerator (C++) answers it from a value-keyed sidecar, `Op_symbol(op)`.
+         */
+        val ENUM_PROPERTY_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumPropertyRead")
+
+        /**
          * A read of a numeric type's CONSTANT — `Int.MAX_VALUE`, `Double.NaN`, `Float.SIZE_BITS`. The constant is a
          * member of a type no target has, so the read emitted verbatim and named nothing: an index into a nil global
          * in lua, an undefined name in JS, an unknown type in C++. Core says WHICH value it is
@@ -1318,6 +1325,8 @@ class KtoxLoweringPass(
         rewriteUnboundMemberReferences(file)
         // After that rewrite, which can leave a lambda where a reference was called: `C::f.invoke(c, 3)`.
         parenthesizeLambdaCallees(file)
+        // An enum member the ENTRIES override is one member switching on the entry, before the members leave the enum.
+        lowerEnumEntryBodies(file)
         // After the stamps it reads: which members a body's bare names reach, and each member's emitted name.
         lowerEnumMemberFunctions(file)
         // Before any rewrite moves a call: the receiver's own type is what says a `compareTo` compares numbers.
@@ -2449,9 +2458,22 @@ class KtoxLoweringPass(
             if (!qualified.isValid) continue
             val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: continue
             val member = selector.getReferencedName()
-            if (member != "name" && member != "ordinal") continue
-            val enumName = KtoxAnalysis.enumTypeName(qualified.receiverExpression) ?: continue
-            qualified.putUserData(ENUM_IDENTITY_READ, enumName)
+            val receiver = qualified.receiverExpression
+            // The frontend's type, or the type a lowering gave a receiver it wrote (the enum member lowering's `this`).
+            val enumName =
+                KtoxAnalysis.enumTypeName(receiver)
+                    ?: receiver.getUserData(KtoxAnalysis.SYNTHESIZED_TYPE)?.removeSuffix("?")?.substringAfterLast('.')
+                        ?.takeIf { simple -> resolution.resolveSymbols(simple).any { (it as? KtClass)?.isEnum() == true } }
+                    ?: continue
+            if (member == "name" || member == "ordinal") {
+                qualified.putUserData(ENUM_IDENTITY_READ, enumName)
+                continue
+            }
+            // A CONSTRUCTOR property of the enum ([ENUM_PROPERTY_READ]).
+            val enum = resolution.resolveSymbols(enumName).filterIsInstance<KtClass>().firstOrNull { it.isEnum() } ?: continue
+            if (enum.primaryConstructorParameters.any { it.hasValOrVar() && it.name == member }) {
+                qualified.putUserData(ENUM_PROPERTY_READ, enumName)
+            }
         }
     }
 
@@ -3074,6 +3096,81 @@ class KtoxLoweringPass(
                 insertMoved(file, function, anchor)
                 file.addBefore(factory.createNewLine(2), function)
                 function.setReceiverTypeReference(factory.createType(enumName))
+            }
+        }
+    }
+
+    /**
+     * An enum member the ENTRIES override - `abstract fun apply(a: Int, b: Int)` with `ADD("+") { override fun apply
+     * ... }` - becomes one member switching on the entry:
+     *
+     *     fun apply(a: Int, b: Int): Int { when (this) { Op.ADD -> return a + b; Op.MUL -> return a * b; else -> throw ... } }
+     *
+     * The overrides' bodies move by node; the entries lose their bodies, the member its `abstract`/`open`. It is then
+     * an ordinary member for [lowerEnumMemberFunctions]. An entry body declaring anything else stays refused by the
+     * enum checks.
+     */
+    private fun lowerEnumEntryBodies(file: KtFile) {
+        for (enum in file.collectDescendantsOfType<KtClass> { it.isEnum() }) {
+            if (!enum.isValid) continue
+            val entries = enum.body?.declarations.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtEnumEntry>()
+            if (entries.none { it.body != null }) continue
+            val enumName = enum.name ?: continue
+            val members = enum.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>()
+            for (member in members) {
+                val memberName = member.name ?: continue
+                val overrides =
+                    entries.mapNotNull { entry ->
+                        entry.body?.declarations?.filterIsInstance<KtNamedFunction>()?.firstOrNull { it.name == memberName }?.let { entry to it }
+                    }
+                if (overrides.isEmpty()) continue
+                val returnType = member.typeReference?.text
+                val returns = returnType != null && returnType != "Unit"
+                fun branch(function: KtNamedFunction, index: Int): String {
+                    val block = function.bodyExpression is KtBlockExpression
+                    return if (block) "__ktox_b$index" else if (returns) "return __ktox_b$index" else "__ktox_b$index"
+                }
+                val branches = StringBuilder()
+                overrides.forEachIndexed { index, (entry, function) ->
+                    branches.append("        $enumName.${entry.name} -> ${branch(function, index)}\n")
+                }
+                val base = member.bodyExpression
+                branches.append(
+                    if (base != null) "        else -> ${branch(member, overrides.size)}\n"
+                    else "        else -> throw IllegalStateException(\"$memberName\")\n",
+                )
+                val parameterList = member.valueParameters.joinToString(", ") { it.text }
+                val text = "fun $memberName($parameterList)${returnType?.let { ": $it" }.orEmpty()} {\n    when (this) {\n$branches    }\n}"
+                val template = factory.createFunction(text)
+                val placeholders = template.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName().startsWith("__ktox_b") }
+                val bodies = overrides.map { it.second.bodyExpression!! } + listOfNotNull(base)
+                for ((placeholder, bodyExpression) in placeholders.sortedBy { it.getReferencedName().removePrefix("__ktox_b").toInt() }.zip(bodies)) {
+                    val node = bodyExpression.node
+                    node.treeParent.removeChild(node)
+                    placeholder.node.treeParent.replaceChild(placeholder.node, node)
+                }
+                // The body goes onto the ORIGINAL member, which keeps the frontend's descriptor (a fresh function has
+                // none, and analysis of one is fatal). Its own body, if it had one, moved into the else branch above.
+                val body = template.bodyBlockExpression!!.node
+                body.treeParent.removeChild(body)
+                member.equalsToken?.let { member.node.removeChild(it.node) }
+                member.node.addChild(factory.createWhiteSpace().node, null)
+                member.node.addChild(body, null)
+                member.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD)
+                member.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.OPEN_KEYWORD)
+                for ((_, function) in overrides) function.delete()
+            }
+            for (entry in entries) {
+                val body = entry.body ?: continue
+                if (body.declarations.isEmpty()) {
+                    body.delete()
+                } else {
+                    throw KtoxUnsupportedException(
+                        "enum '$enumName' entry '${entry.name}' declares '${body.declarations.first().text.lineSequence().first()}' in its " +
+                            "body (${file.name}) - only overrides of the enum's own member functions are lowered (into one " +
+                            "member switching on the entry). Make it a member of the enum taking the entry into account.",
+                    )
+                }
             }
         }
     }

@@ -783,6 +783,36 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.line("throw ktox::IllegalArgumentException(\"No enum constant $name.\" + name);")
             writer.endBlock()
             writer.line()
+            // A CONSTRUCTOR property of the enum is a value-keyed sidecar, `Op_symbol(entry)`, answering the argument
+            // the entry was declared with (core's ENUM_PROPERTY_READ routes the reads here) - an enumerator carries no
+            // fields. lua and JS keep it on the entry's table.
+            val expr = context.expressionTranspiler as? CppExpressionTranspiler
+            val fileTranspiler = (context as? CppFileTranspiler.CppTranspilerContext)?.fileTranspiler
+            val parameters = enum.primaryConstructorParameters.filter { it.hasValOrVar() }
+            if (expr != null && fileTranspiler != null) {
+                for ((index, parameter) in parameters.withIndex()) {
+                    val propName = parameter.name ?: continue
+                    val type = parameter.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    writer.beginBlock("inline $type ${name}_$propName($name value)")
+                    writer.beginBlock("switch (value)")
+                    for (entry in entries) {
+                        val enumerator = entry.declaredNativeName() ?: entry.name
+                        val call = entry.initializerList?.initializers?.firstOrNull() as? KtSuperTypeCallEntry
+                        val argument =
+                            call?.valueArguments?.firstOrNull { it.getArgumentName()?.asName?.asString() == propName }
+                                ?: call?.valueArguments?.filter { it.getArgumentName() == null }?.getOrNull(index)
+                        val value =
+                            argument?.getArgumentExpression()?.let { expr.asExpression(it, context) }
+                                ?: parameter.defaultValue?.let { expr.asExpression(it, context) }
+                                ?: "{}"
+                        writer.line("case $name::$enumerator: return $value;")
+                    }
+                    writer.endBlock()
+                    writer.line("return {};")
+                    writer.endBlock()
+                    writer.line()
+                }
+            }
         }
     }
 
