@@ -116,20 +116,24 @@ class LuaUnlowerableShapeTest {
         assertContains(failure.message ?: "", "SECONDARY")
     }
     @Test
-    fun `an inner class is rejected`() {
+    fun `an inner class reaching two levels out is rejected`() {
+        // An inner class takes the class it is declared in as its outer instance (LuaLanguageShapes4Test executes
+        // one); a member of the class outside THAT has no parameter to arrive through.
         val failure =
             assertFailsWith<KtoxUnsupportedException> {
                 transpile(
                     """
                     class Outer(val n: Int) {
-                        inner class In {
-                            fun get(): Int = n
+                        inner class Mid {
+                            inner class In {
+                                fun get(): Int = n
+                            }
                         }
                     }
                     """,
                 )
             }
-        assertContains(failure.message ?: "", "INNER")
+        assertContains(failure.message ?: "", "two levels out")
     }
 
     @Test

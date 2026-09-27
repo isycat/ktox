@@ -1295,6 +1295,8 @@ class KtoxLoweringPass(
         // And before anything resolves a callee by name: a SECONDARY constructor is a factory function from here on,
         // and every call that reached the constructor reaches the factory.
         lowerSecondaryConstructors(file)
+        // An INNER class takes its outer instance as a constructor parameter, and reads its outer's members through it.
+        lowerInnerClasses(file)
         // And before anything STAMPS a name: a reserved-word local or top-level declaration is respelled here, so
         // every stamp taken from a declaration or a reference below carries the spelling the emitters write.
         renameSelfCollisions(file)
@@ -2553,6 +2555,120 @@ class KtoxLoweringPass(
         }
     }
 
+    /**
+     * An INNER class takes its outer instance as a constructor parameter. For
+     *
+     *     class Outer(val tag: String) { inner class Inner(val n: Int) { fun label() = tag + n } }
+     *
+     * `Inner` becomes `class Inner(val __ktox_outer: Outer, val n: Int)`: inside it a read or call that reaches
+     * Outer's member through the implicit outer `this` is spelled `__ktox_outer.x`, and `this@Outer` is
+     * `__ktox_outer`; `Inner(7)` inside Outer is `Inner(this, 7)` (`Inner(__ktox_outer, 7)` inside Inner itself), and
+     * `outer.Inner(7)` outside it `Inner(outer, 7)`. Every target then emits a plain nested class. No target captures
+     * an outer receiver, so an inner class was refused outright.
+     *
+     * Constructions are rewritten in every file, from the frontend's binding; declarations one level deep. An inner
+     * class of an inner class reaching the outermost class's members stays refused.
+     */
+    private fun lowerInnerClasses(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            val outerFqn = KtoxAnalysis.innerClassOuterFqn(call) ?: continue
+            val list = call.valueArgumentList ?: continue
+            val qualified = (call.parent as? org.jetbrains.kotlin.psi.KtDotQualifiedExpression)?.takeIf { it.selectorExpression === call }
+            // By node, and PARSED rather than built by pattern: the PSI list helpers and the pattern builders reformat
+            // through a code-style manager this environment has none of.
+            val placeholder = (factory.createExpression("__ktox_f(__ktox_outer_arg)") as KtCallExpression).valueArguments.single()
+            val first = list.arguments.firstOrNull()
+            if (first == null) {
+                list.node.addChild(placeholder.node, list.rightParenthesis!!.node)
+            } else {
+                list.node.addChild(placeholder.node, first.node)
+                list.node.addChild(factory.createComma().node, first.node)
+                list.node.addChild(factory.createWhiteSpace().node, first.node)
+            }
+            val slot = placeholder.getArgumentExpression()!!
+            if (qualified != null) {
+                // `outer.Inner(7)`: the receiver moves into the first argument, and the call takes the receiver's place.
+                val receiverNode = qualified.receiverExpression.node
+                qualified.node.removeChild(receiverNode)
+                slot.node.treeParent.replaceChild(slot.node, receiverNode)
+                val callNode = call.node
+                qualified.node.removeChild(callNode)
+                qualified.node.treeParent.replaceChild(qualified.node, callNode)
+            } else {
+                // `Inner(7)` from inside Outer: the outer instance is `this`; from inside the inner class itself, the
+                // parameter that holds it.
+                val enclosing = org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(call, KtClass::class.java)
+                val fromInner = enclosing != null && enclosing.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.INNER_KEYWORD) &&
+                    enclosing.containingClassOrObject?.fqName?.asString() == outerFqn
+                val outerRef = factory.createExpression(if (fromInner) "__ktox_outer" else "this")
+                outerRef.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, outerFqn)
+                slot.node.treeParent.replaceChild(slot.node, outerRef.node)
+            }
+        }
+        for (cls in file.collectDescendantsOfType<KtClass> { it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.INNER_KEYWORD) }) {
+            if (!cls.isValid) continue
+            val outer = cls.containingClassOrObject as? KtClass ?: continue
+            val outerName = outer.name ?: continue
+            val outerFqn = outer.fqName?.asString() ?: outerName
+            val outerType = outerName + outer.typeParameters.takeIf { it.isNotEmpty() }?.joinToString(", ", "<", ">") { it.name ?: "T" }.orEmpty()
+            val body = cls.body
+            if (body != null) {
+                val calls =
+                    body.collectDescendantsOfType<KtCallExpression> { (it.parent as? KtQualifiedExpression)?.selectorExpression !== it }
+                val names =
+                    body.collectDescendantsOfType<KtNameReferenceExpression> { ref ->
+                        val parent = ref.parent
+                        (parent as? KtQualifiedExpression)?.selectorExpression !== ref &&
+                            (parent as? KtCallExpression)?.calleeExpression !== ref &&
+                            parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
+                            parent !is org.jetbrains.kotlin.psi.KtUserType &&
+                            parent !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression
+                    }
+                for (expression in calls + names) {
+                    val owner = KtoxAnalysis.implicitDispatchReceiverOf(expression)?.first ?: continue
+                    if (owner === cls) continue
+                    if (owner !== outer) {
+                        if (owner is KtClass && !owner.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.INNER_KEYWORD) && owner !== outer &&
+                            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(owner, cls, true)
+                        ) {
+                            throw KtoxUnsupportedException(
+                                "ktox: inner class '${cls.name}' reads '${expression.text}' from '${owner.name}', two levels out " +
+                                    "(${file.name} line ${expression.kotlinLine()}) - an inner class reaches only the class it is " +
+                                    "declared in. Take that value as a constructor parameter.",
+                            )
+                        }
+                        continue
+                    }
+                    qualifyMoved(expression, "__ktox_outer").receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, outerFqn)
+                }
+                for (thisExpression in body.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtThisExpression> { it.getLabelName() == outerName }) {
+                    val replacement = factory.createExpression("__ktox_outer")
+                    replacement.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, outerFqn)
+                    thisExpression.node.treeParent.replaceChild(thisExpression.node, replacement.node)
+                }
+            }
+            val constructor =
+                cls.primaryConstructor ?: run {
+                    val created = factory.createClass("class __ktox_C()").primaryConstructor!!
+                    val after = (cls.typeParameterList ?: cls.nameIdentifier)!!.node
+                    cls.node.addChild(created.node, after.treeNext)
+                    created
+                }
+            val parameters = constructor.valueParameterList!!
+            val parameter = factory.createClass("class __ktox_C(val __ktox_outer: $outerType)").primaryConstructor!!.valueParameters.single()
+            val firstParameter = parameters.parameters.firstOrNull()
+            if (firstParameter == null) {
+                parameters.node.addChild(parameter.node, parameters.rightParenthesis!!.node)
+            } else {
+                parameters.node.addChild(parameter.node, firstParameter.node)
+                parameters.node.addChild(factory.createComma().node, firstParameter.node)
+                parameters.node.addChild(factory.createWhiteSpace().node, firstParameter.node)
+            }
+            cls.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.INNER_KEYWORD)
+        }
+    }
+
     /** Stamps every class (not an interface) with the interface defaults it owes ([OWED_INTERFACE_DEFAULTS]). */
     private fun stampOwedInterfaceDefaults(file: KtFile) {
         val resolveClass = { simple: String ->
@@ -3056,6 +3172,9 @@ class KtoxLoweringPass(
         receiver: String,
     ): KtDotQualifiedExpression {
         val qualified = factory.createExpression("$receiver.__ktox_member") as KtDotQualifiedExpression
+        // The qualified node is fresh: it carries the type the moved selector has, so a target that asks what the
+        // whole read is (a String, for its concatenation) is answered.
+        KtoxAnalysis.typeFqnOf(expression)?.let { qualified.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
         val node = expression.node
         node.treeParent.replaceChild(node, qualified.node)
         val placeholder = qualified.selectorExpression!!

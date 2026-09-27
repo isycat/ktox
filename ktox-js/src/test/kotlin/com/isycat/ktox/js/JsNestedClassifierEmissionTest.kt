@@ -212,7 +212,9 @@ class JsNestedClassifierEmissionTest {
     }
 
     @Test
-    fun `an inner class is rejected loudly on the JS dispatch too`() {
+    fun `an inner class reaching two levels out is rejected loudly on the JS dispatch too`() {
+        // An inner class takes the class it is declared in as its outer instance (JsLanguageShapes4Test executes
+        // one); a member of the class outside THAT has no parameter to arrive through.
         val failure =
             assertFailsWith<KtoxUnsupportedException> {
                 transpile(
@@ -220,18 +222,20 @@ class JsNestedClassifierEmissionTest {
                     val n = 99
 
                     class Outer(val n: Int) {
-                        inner class In {
-                            fun get(): Int = n
-                        }
+                        inner class Mid {
+                            inner class In {
+                                fun get(): Int = n
+                            }
 
-                        fun make(): Int = In().get()
+                            fun make(): Int = In().get()
+                        }
                     }
 
-                    fun probe(): String = "" + Outer(7).make()
+                    fun probe(): String = "" + Outer(7).Mid().make()
                     """,
                 )
             }
-        assertContains(failure.message ?: "", "INNER")
+        assertContains(failure.message ?: "", "two levels out")
     }
 
     @Test

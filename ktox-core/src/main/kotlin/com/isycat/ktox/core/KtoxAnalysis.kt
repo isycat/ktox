@@ -2014,6 +2014,24 @@ object KtoxAnalysis {
             secondaryConstructorFactoryName(descriptor)
         }
 
+    /**
+     * The OUTER class (fqn) of the INNER class [call] constructs - the frontend's binding, so `outer.Inner(2)` in another
+     * file answers too - or null for any other call.
+     */
+    fun innerClassOuterFqn(call: KtCallExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.innerClassOuterFqn") {
+            val context = contextOf(call) ?: return@count null
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val constructor =
+                (descriptor as? org.jetbrains.kotlin.descriptors.impl.TypeAliasConstructorDescriptor)?.underlyingConstructorDescriptor
+                    ?: descriptor as? org.jetbrains.kotlin.descriptors.ClassConstructorDescriptor
+                    ?: return@count null
+            val inner = constructor.constructedClass
+            if (!inner.isInner) return@count null
+            val outer = inner.containingDeclaration as? ClassDescriptor ?: return@count null
+            outer.fqNameSafe.asString()
+        }
+
     private fun sourceOf(descriptor: org.jetbrains.kotlin.descriptors.DeclarationDescriptor): org.jetbrains.kotlin.psi.KtAnnotated? {
         val declaration = org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor.original)
         return when (descriptor) {
