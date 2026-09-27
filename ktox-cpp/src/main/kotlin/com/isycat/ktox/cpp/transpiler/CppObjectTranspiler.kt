@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 
 /**
@@ -29,10 +30,24 @@ object CppObjectTranspiler : KtObjectTranspiler {
         val superCall =
             element.superTypeListEntries.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>().firstOrNull()
         val superName = superCall?.typeReference?.text?.substringBefore('<')?.trim()
-        val asReference = superName != null && fileTranspiler?.typeModel?.isPointer(superName) == true
+        val extendsReference = superName != null && fileTranspiler?.typeModel?.isPointer(superName) == true
+        // The reference INTERFACES it implements (`data object Tick : Event`): a value struct is none of them, and could
+        // not stand in a list of Events.
+        val interfaceBases =
+            element.superTypeListEntries
+                .filter { it !is org.jetbrains.kotlin.psi.KtSuperTypeCallEntry }
+                .mapNotNull { it.typeReference?.text?.trim() }
+                .filter { fileTranspiler?.typeModel?.isPointer(it.substringBefore('<').trim()) == true }
+        val asReference = extendsReference || (superCall == null && interfaceBases.isNotEmpty())
+        // A data object prints its name (core's DATA_OBJECT_NAME).
+        val printed = element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DATA_OBJECT_NAME)
         val initBlocks = element.body?.declarations.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtAnonymousInitializer>()
         if (asReference && expr != null) {
-            writer.beginBlock("class $name : public $superName")
+            val bases =
+                listOfNotNull(superName.takeIf { extendsReference }) +
+                    interfaceBases.map { fileTranspiler!!.mapType(it, wrapPointer = false) } +
+                    listOfNotNull("ktox::KtObject".takeIf { !extendsReference })
+            writer.beginBlock("class $name : ${bases.joinToString(", ") { "public $it" }}")
             writer.line("public:")
             writer.line("static std::shared_ptr<$name> instance()")
             writer.beginBlock("")
@@ -40,14 +55,24 @@ object CppObjectTranspiler : KtObjectTranspiler {
             writer.line("return inst;")
             writer.endBlock()
             writer.line()
-            val superArgs = superCall!!.valueArguments.joinToString(", ") { arg -> arg.getArgumentExpression()?.let { expr.asExpression(it, context) } ?: "" }
-            writer.beginBlock("$name() : $superName($superArgs)")
+            val superArgs = superCall?.valueArguments?.joinToString(", ") { arg -> arg.getArgumentExpression()?.let { expr.asExpression(it, context) } ?: "" }
+            writer.beginBlock(if (extendsReference) "$name() : $superName($superArgs)" else "$name()")
             for (init in initBlocks) {
                 (init.body as? org.jetbrains.kotlin.psi.KtBlockExpression)?.let { expr.transpileBlock(it, context) }
             }
             writer.endBlock()
             writer.line()
             element.body?.declarations?.filter { it !is org.jetbrains.kotlin.psi.KtAnonymousInitializer }?.forEach { context.transpileDefault(it) }
+            // An overriding property with no accessor body is a member the base's virtual accessor answers with.
+            for (prop in element.body?.declarations.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtProperty>()) {
+                if (!prop.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) || prop.getter?.bodyExpression != null) continue
+                val field = prop.declaredNativeName() ?: prop.name ?: continue
+                val capName = (prop.name ?: continue).replaceFirstChar { it.uppercaseChar() }
+                val type = prop.typeReference?.text?.let { fileTranspiler!!.mapType(it) } ?: "std::decay_t<decltype($field)>"
+                writer.line("$type get$capName() const override { return $field; }")
+                if (prop.isVar) writer.line("void set$capName($type value) override { $field = value; }")
+            }
+            printed?.let { writer.line("std::string toString() override { return \"$it\"; }") }
             writer.endBlock(";")
             writer.line()
             return
@@ -72,6 +97,7 @@ object CppObjectTranspiler : KtObjectTranspiler {
             writer.line()
         }
         element.body?.declarations?.filter { it !is org.jetbrains.kotlin.psi.KtAnonymousInitializer }?.forEach { context.transpileDefault(it) }
+        printed?.let { writer.line("std::string toString() { return \"$it\"; }") }
         writer.endBlock(";")
         writer.line()
     }

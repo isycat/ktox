@@ -612,7 +612,11 @@ object JsClassTranspiler : KtClassTranspiler {
         val defaults =
             iface.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>()
                 .filter { it.bodyExpression != null && it.name !in INTERFACE_ANY_MEMBERS }
-        if (defaults.isEmpty()) {
+        // A property's getter BODY is a default too (`val shade get() = color + "-light"`).
+        val propertyDefaults =
+            iface.body?.declarations.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtProperty>()
+                .filter { it.getter?.bodyExpression != null }
+        if (defaults.isEmpty() && propertyDefaults.isEmpty()) {
             writer.line("// interface $name (not emitted; JS has no interface runtime representation)")
             writer.line()
             return
@@ -627,6 +631,15 @@ object JsClassTranspiler : KtClassTranspiler {
             // Under its emitted face: an overloaded default is `f_Int`, as its implementors carry it.
             writer.beginBlock("${fn.memberEmission()?.name ?: fn.declaredNativeName() ?: fn.name}($params)")
             when (val body = fn.bodyExpression) {
+                is org.jetbrains.kotlin.psi.KtBlockExpression -> bodyExpr.transpileBlock(body, bodyContext)
+                else -> writer.line("return ${bodyExpr.asExpression(body!!, bodyContext)};")
+            }
+            writer.endBlock()
+        }
+        for (prop in propertyDefaults) {
+            val capName = (prop.name ?: continue).replaceFirstChar { it.uppercaseChar() }
+            writer.beginBlock("${prop.declaredNativeName("get") ?: "get$capName"}()")
+            when (val body = prop.getter!!.bodyExpression) {
                 is org.jetbrains.kotlin.psi.KtBlockExpression -> bodyExpr.transpileBlock(body, bodyContext)
                 else -> writer.line("return ${bodyExpr.asExpression(body!!, bodyContext)};")
             }

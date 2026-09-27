@@ -791,7 +791,9 @@ bool eq(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
     if (!a || !b) return !a && !b;
     if constexpr (requires { { a->equals(b) } -> std::convertible_to<bool>; }) {
         return a->equals(b);
-    } else if constexpr (requires { { *a == *b } -> std::convertible_to<bool>; }) {
+    } else if constexpr (!std::is_abstract_v<A> && !std::is_abstract_v<B> && requires { { *a == *b } -> std::convertible_to<bool>; }) {
+        // (An ABSTRACT pointee - an interface - has no == of its own: the one found was the conversion of both sides to
+        // Any, which copies the pointee and cannot copy an abstract one. It compares by identity below.)
         return *a == *b;
     } else {
         return a.get() == b.get();

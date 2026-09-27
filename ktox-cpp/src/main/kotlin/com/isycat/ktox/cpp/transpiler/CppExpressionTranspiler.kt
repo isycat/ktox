@@ -1641,6 +1641,7 @@ class CppExpressionTranspiler(
     override fun transpileSuperPropertyRead(
         superClass: String,
         member: String,
+        e: KtDotQualifiedExpression,
         context: TranspilerContext,
     ): String = "$superClass::$member"
 
@@ -1687,8 +1688,12 @@ class CppExpressionTranspiler(
                 // Object singleton: Obj.func() → Obj::instance().func(); a reference object's through its pointer.
                 if (receiver in fileTranspiler.objectSingletonNames) {
                     val pointer = receiver in fileTranspiler.pointerObjectNames
-                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr, sep = if (pointer) "->" else ".")
-                    return inner.replaceFirst("$receiver${if (pointer) "->" else "."}", "$receiver::instance()${if (pointer) "->" else "."}")
+                    val sep = if (pointer) "->" else "."
+                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr, sep = sep)
+                    // A member call is spelled on the instance; a call the stdlib branches lowered to a free function
+                    // (`Tick.toString()` is `ktox::toString(...)`) takes the instance as its argument, not the type name.
+                    if (inner.contains("$receiver$sep")) return inner.replaceFirst("$receiver$sep", "$receiver::instance()$sep")
+                    return transpileDotCall("$receiver::instance()", funcName, selector, context, receiverExpr, sep = sep)
                 }
                 // An ENUM's companion member (core's ENUM_COMPANION_MEMBER): the free face beside the enum.
                 (selector.calleeExpression as? KtNameReferenceExpression)

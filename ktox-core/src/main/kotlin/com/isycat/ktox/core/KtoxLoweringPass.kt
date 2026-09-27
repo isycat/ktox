@@ -220,6 +220,13 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.sequenceValue")
 
         /**
+         * A `data object` that declares no toString of its own, on the declaration: the name it prints, as Kotlin
+         * generates it (`Tick`). The emitters give the object that toString.
+         */
+        val DATA_OBJECT_NAME: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.dataObjectName")
+
+        /**
          * The EXTENSION PROPERTY a `::name` reference binds
          * ([KtoxAnalysis.extensionPropertyOfReference]), stamped in the same pre-pass as
          * [RESOLVED_CALLEE]: a property reference is a read of the getter, and an extension
@@ -1513,6 +1520,8 @@ class KtoxLoweringPass(
         // What each wildcard import stands for, while every reference still carries its binding.
         stampWildcardImports(file)
         stampReturnTargets(file)
+        // A data object's generated toString.
+        stampDataObjects(file)
         stampMemberEmissions(file)
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
         // the synthesized lambda's arity and receiver type, and it can only be asked about the
@@ -3440,6 +3449,17 @@ class KtoxLoweringPass(
             val type = KtoxAnalysis.typeFqnOf(first)?.removeSuffix("?")?.substringBefore('<') ?: continue
             if (type in KotlinMetadata.NUMERIC_TYPE_FQNS || type == "kotlin.Char") continue
             call.putUserData(COMPARABLE_MINMAX, name)
+        }
+    }
+
+    /** Stamps every `data object` declaring no toString with the name its generated one prints ([DATA_OBJECT_NAME]). */
+    private fun stampDataObjects(file: KtFile) {
+        for (obj in file.collectDescendantsOfType<KtObjectDeclaration>()) {
+            if (!obj.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.DATA_KEYWORD)) continue
+            val name = obj.name ?: continue
+            val ownToString =
+                obj.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>().any { it.name == "toString" && it.valueParameters.isEmpty() }
+            if (!ownToString) obj.putUserData(DATA_OBJECT_NAME, name)
         }
     }
 

@@ -107,10 +107,9 @@ class CppFileTranspiler(
         emittedDeclarations
             .filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
             .filter { obj ->
-                obj.superTypeListEntries.any {
-                    it is org.jetbrains.kotlin.psi.KtSuperTypeCallEntry &&
-                        typeModel.isPointer(it.typeReference?.text?.substringBefore('<')?.trim())
-                }
+                // A reference class it extends, or a reference INTERFACE it implements (`data object Tick : Event`):
+                // either way the object stands where a reference of that type does.
+                obj.superTypeListEntries.any { typeModel.isPointer(it.typeReference?.text?.substringBefore('<')?.trim()) }
             }
             .mapNotNull { it.name }
             .toSet()

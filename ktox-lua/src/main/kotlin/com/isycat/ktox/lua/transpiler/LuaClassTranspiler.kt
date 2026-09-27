@@ -724,6 +724,12 @@ object LuaClassTranspiler : KtClassTranspiler {
                     }
 
                     is KtProperty -> {
+                        // A getter BODY is the interface's default, on its table as a default function is: `super.shade`
+                        // in an implementor reaches it as `Colored.getShade(self)`.
+                        if (member.getter?.bodyExpression != null) {
+                            context.transpileDefault(member)
+                            continue
+                        }
                         // Default stub getter/setter
                         val getterName =
                             member.declaredNativeName("get") ?: member.declaredNativeName()

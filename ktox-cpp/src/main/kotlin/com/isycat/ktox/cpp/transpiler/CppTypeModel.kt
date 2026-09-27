@@ -75,6 +75,9 @@ class CppTypeModel(allFiles: List<KtFile>) {
     /** Simple name → declaration, for supertype-chain walks (exception ancestry). */
     private val declarationsBySimpleName = HashMap<String, KtClassOrObject>()
 
+    /** The simple names a NAMED class or object lists among its supertypes (an object literal is no declaration). */
+    private val namedImplementors = HashSet<String>()
+
     /** A value class's simple name → the Kotlin type it erases to (its single underlying property's). */
     private val valueClassUnderlying = HashMap<String, String>()
 
@@ -98,6 +101,11 @@ class CppTypeModel(allFiles: List<KtFile>) {
             }
         }
         for (file in allFiles) collect(file.declarations, file.packageFqName.asString())
+        for ((decl, _) in all) {
+            for (entry in decl.superTypeListEntries) {
+                entry.typeReference?.typeElement?.text?.substringBefore('<')?.substringAfterLast('.')?.trim()?.let { namedImplementors += it }
+            }
+        }
         for ((decl, fqn) in all) {
             val kind = classify(decl, mutableSetOf()) ?: continue
             byFqn[fqn] = kind
@@ -147,7 +155,18 @@ class CppTypeModel(allFiles: List<KtFile>) {
         if (cls.isEnum()) return CppClassKind.ENUM
         if (cls.isInterface()) {
             val functions = cls.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>()
-            return if (functions.isEmpty()) CppClassKind.AGGREGATE else CppClassKind.POINTER
+            // A pure-data interface is an aggregate only while nothing but an object literal makes one: a NAMED class
+            // or object implementing it answers its properties through members of its own (an override field, a
+            // getter), which an aggregate's fields would shadow - an interface-typed read took the empty field - and
+            // a property with an accessor body is a default no field holds.
+            val accessorBodies =
+                cls.body?.declarations.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtProperty>()
+                    .any { it.getter?.bodyExpression != null || it.setter?.bodyExpression != null }
+            return if (functions.isEmpty() && !accessorBodies && cls.name !in namedImplementors) {
+                CppClassKind.AGGREGATE
+            } else {
+                CppClassKind.POINTER
+            }
         }
         if (isExceptionFamily(cls, seen)) return CppClassKind.EXCEPTION
         if (cls.isData()) return CppClassKind.DATA

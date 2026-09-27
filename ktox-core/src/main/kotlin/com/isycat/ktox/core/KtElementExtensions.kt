@@ -3786,6 +3786,7 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
                             ?: "get${sourceName.replaceFirstChar { it.uppercaseChar() }}",
                     function = null,
                     body = body,
+                    declaration = prop,
                 )
         }
     }

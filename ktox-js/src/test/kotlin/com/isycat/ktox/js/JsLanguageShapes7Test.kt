@@ -700,6 +700,102 @@ class JsLanguageShapes7Test {
     }
 
     @Test
+    fun `a sealed interface with data classes and a data object, an enum member function, exhaustive when`() {
+        assertEquals(
+            sealedInterfaceProbe(),
+            probe(
+                """
+                sealed interface Event {
+                    val priority: Int
+                }
+
+                data class Click(val x: Int, val y: Int) : Event {
+                    override val priority: Int get() = 1
+                }
+
+                data class Key(val code: Char) : Event {
+                    override val priority: Int = 2
+                }
+
+                data object Tick : Event {
+                    override val priority: Int = 0
+                }
+
+                enum class Suit(val symbol: String) {
+                    HEARTS("h"),
+                    SPADES("s"),
+                    ;
+
+                    fun label(): String = name.lowercase() + symbol
+                }
+
+                fun describe(e: Event): String =
+                    when (e) {
+                        is Click -> "click" + e.x + e.y
+                        is Key -> "key" + e.code
+                        Tick -> "tick"
+                    }
+
+                fun probe(): String {
+                    val events: List<Event> = listOf(Click(1, 2), Tick, Key('k'), Tick)
+                    val described = events.joinToString(",") { describe(it) }
+                    val prios = events.map { it.priority }
+                    val ticks = events.count { it == Tick }
+                    val labels = Suit.entries.joinToString(",") { it.label() }
+                    val spades = Suit.valueOf("SPADES")
+                    return described + "|" + prios + ticks + "|" + labels + "|" + spades.label() + "|" + (Tick.toString()) + "|" + (Click(1, 2) == Click(1, 2)) + (events[1] === Tick)
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `abstract and interface properties - abstract val, open val with super, interface val with a default getter, overrides`() {
+        assertEquals(
+            propertiesProbe(),
+            probe(
+                """
+                abstract class Shape(val name: String) {
+                    abstract val sides: Int
+                    open val label: String get() = name + sides
+                    abstract fun area(): Double
+                    fun summary(): String = label + ":" + area()
+                }
+
+                interface Colored {
+                    val color: String
+                    val shade: String get() = color + "-light"
+                }
+
+                class Square(val side: Double) : Shape("square"), Colored {
+                    override val sides: Int = 4
+                    override val color: String = "red"
+                    override fun area(): Double = side * side
+                }
+
+                class Tri(val base: Double, val height: Double) : Shape("tri"), Colored {
+                    override val sides: Int get() = 3
+                    override val label: String get() = "T" + super.label
+                    override val color: String get() = "blue"
+                    override val shade: String get() = "dark-" + super.shade
+                    override fun area(): Double = base * height / 2
+                }
+
+                fun probe(): String {
+                    val shapes: List<Shape> = listOf(Square(2.0), Tri(4.0, 3.0))
+                    val summaries = shapes.joinToString(";") { it.summary() }
+                    val colored: List<Colored> = listOf(Square(1.0), Tri(1.0, 1.0))
+                    val shades = colored.joinToString(";") { it.shade }
+                    val total = shapes.sumOf { it.sides }
+                    return summaries + "|" + shades + "|" + total + "|" + shapes.maxByOrNull { it.area() }?.name
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `equals and hashCode overrides - as set elements and map keys, structural versus identity, indexOf`() {
         assertEquals(
             keysProbe(),

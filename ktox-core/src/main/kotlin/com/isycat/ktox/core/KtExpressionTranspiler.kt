@@ -1558,6 +1558,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         superExpression.superTypeQualifier?.let { return simpleSuperTypeName(it.text) }
         val entries = getOwnerClass()?.superTypeListEntries ?: return null
         val named = { entry: KtSuperTypeListEntry -> entry.typeReference?.text?.let(::simpleSuperTypeName) }
+        // Kotlin's unqualified `super` names the supertype that DECLARES the member, which is not the superclass when an
+        // interface beside it does (`super.shade` read Shape's, which has none): the declaration the frontend bound the
+        // member to says which, when its class is listed here.
+        val selector = e.selectorExpression
+        val memberRef =
+            (selector as? KtCallExpression)?.calleeExpression as? KtNameReferenceExpression ?: selector as? KtNameReferenceExpression
+        memberRef
+            ?.let { KtoxAnalysis.declarationOfReference(it) }
+            ?.let { org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(it, KtClassOrObject::class.java, false) }
+            ?.name
+            ?.let { declaring -> if (entries.any { named(it) == declaring }) return declaring }
         return entries.filterIsInstance<KtSuperTypeCallEntry>().firstNotNullOfOrNull(named)
             ?: entries.firstNotNullOfOrNull(named)
     }
@@ -1587,7 +1598,19 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 ?.getReferencedName()
                 ?: throw KtoxUnsupportedException.forElement(e)
         val emitted = superMemberEmittedName(name)
-        if (call == null) return transpileSuperPropertyRead(superClass, emitted, context)
+        if (call == null) {
+            // A property with a getter BODY is that getter, dispatched through the base as a call is
+            // (`Shape.getLabel(self)`, `Shape.prototype.getLabel.call(this)`, `Shape::getLabel()`); a plain property
+            // is the storage the instance holds.
+            val property =
+                (selector as? KtNameReferenceExpression)?.let { KtoxAnalysis.declarationOfReference(it) }
+                    as? org.jetbrains.kotlin.psi.KtProperty
+            if (property != null && property.getter?.bodyExpression != null) {
+                val getter = property.declaredNativeName("get") ?: "get${name.replaceFirstChar { it.uppercaseChar() }}"
+                return transpileSuperCall(superClass, getter, "", context)
+            }
+            return transpileSuperPropertyRead(superClass, emitted, e, context)
+        }
         val args =
             call.valueArguments
                 .mapNotNull { it.getArgumentExpression() }
@@ -1674,13 +1697,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String = throw KtoxUnsupportedException("ktox: `super.$member(...)` has no rendering in this target")
 
     /**
-     * Renders a read of [superClass]'s [member]. Rejects by default: a base property is only reachable
-     * where the target scopes storage by class, and both lua and JS keep fields on the instance, where
-     * the base name holds nothing.
+     * Renders a read of [superClass]'s PLAIN [member] - one without a getter body (a bodied getter is dispatched as a
+     * super CALL of the getter, on every target). Rejects by default: a base property's storage is only reachable where
+     * the target scopes storage by class, and both lua and JS keep fields on the instance, where an override that
+     * stores its own value shares the slot and the base's value is gone.
      */
     open fun transpileSuperPropertyRead(
         superClass: String,
         member: String,
+        e: KtDotQualifiedExpression,
         context: TranspilerContext,
     ): String = throw KtoxUnsupportedException("ktox: `super.$member` reads a base property, which has no rendering in this target")
 

@@ -26,8 +26,15 @@ object LuaObjectTranspiler : KtObjectTranspiler {
         // properties that constructor sets and answers an is-check for the whole chain. Emitting a
         // bare table instead left every inherited property nil and every `as?` null, silently
         // (pocket2: eleven side conditions that reported an empty field).
-        writer.line("$name = ${LuaClassTranspiler.superConstructorCall(element, context) ?: "{}"}")
+        val base = LuaClassTranspiler.superConstructorCall(element, context)
+        writer.line("$name = ${base ?: "{}"}")
         emitInterfaceMembership(element, name, context)
+        // A data object prints its name (core's DATA_OBJECT_NAME): its own toString, reached by tostring through the
+        // metatable - a base class's already dispatches to it, a bare table is given one.
+        element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DATA_OBJECT_NAME)?.let { printed ->
+            writer.line("function $name:toString() return \"$printed\" end")
+            if (base == null) writer.line("setmetatable($name, { __tostring = function(a) return a:toString() end })")
+        }
         writer.line()
 
         transpileObjectMembers(element, context)

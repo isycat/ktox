@@ -172,6 +172,9 @@ object CppClassTranspiler : KtClassTranspiler {
                     val setterUsesField = decl.setter.usesBackingField()
 
                     when {
+                        // An ABSTRACT property has no storage here: its accessor is pure virtual, the implementor's.
+                        decl.hasModifier(KtTokens.ABSTRACT_KEYWORD) -> {}
+
                         isLazyDelegate -> {
                             writer.line("mutable std::optional<$pType> __${pName}_lazy;")
                         }
@@ -361,9 +364,12 @@ object CppClassTranspiler : KtClassTranspiler {
             // both find.
             // A data class that EXTENDS a reference class (a sealed class's subclass) derives the root through it, and
             // ktox::eq reaches the root's identity equals first: it overrides the virtuals too.
+            // A reference INTERFACE is no root: a data class implementing one derives it without the root's virtuals.
             val reference =
                 fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER ||
-                    cls.superTypeListEntries.any { fileTranspiler.typeModel.isPointer(it.typeReference?.text?.substringBefore('<')?.trim()) }
+                    cls.superTypeListEntries.any {
+                        it is KtSuperTypeCallEntry && fileTranspiler.typeModel.isPointer(it.typeReference?.text?.substringBefore('<')?.trim())
+                    }
             if (!declaresHashCode) {
                 writer.beginBlock(if (reference) "int32_t hashCode() override" else "int32_t hashCode() const")
                 // `__h`, not `h`: a field of that name (a Rect's height) shadowed the local, and the hash read the local.
@@ -435,7 +441,11 @@ object CppClassTranspiler : KtClassTranspiler {
                                 org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
                                     .findChildrenOfType(body2, org.jetbrains.kotlin.psi.KtThisExpression::class.java)
                                     .any { it.parent is org.jetbrains.kotlin.psi.KtValueArgument }
-                            bodiedMember(context, cls, "$pType $getterName()${if (handsThisOn) "" else " const"}") { ex, cx, w ->
+                            // An OPEN property's getter is virtual, as an open function is: an override's is the one a
+                            // base-typed reference reaches.
+                            val getterSignature = "$pType $getterName()${if (handsThisOn) "" else " const"}"
+                            val getterDeclaredAs = if (decl.hasModifier(KtTokens.OPEN_KEYWORD)) "virtual $getterSignature" else getterSignature
+                            bodiedMember(context, cls, getterSignature, declaredAs = getterDeclaredAs) { ex, cx, w ->
                                 if (body2 is org.jetbrains.kotlin.psi.KtBlockExpression) {
                                     ex.transpileBlock(body2, cx)
                                 } else {
@@ -447,6 +457,11 @@ object CppClassTranspiler : KtClassTranspiler {
                             writer.beginBlock("$pType $getterName() const")
                             writer.line("return $fieldName;")
                             writer.endBlock()
+                            writer.line()
+                        } else if (decl.hasModifier(KtTokens.ABSTRACT_KEYWORD)) {
+                            // An ABSTRACT property: pure virtual accessors, which every read goes through (core's rule).
+                            writer.line("virtual $pType $getterName() const = 0;")
+                            if (decl.isVar) writer.line("virtual void $setterName($pType value) = 0;")
                             writer.line()
                         }
                         // `by lazy` delegate → emit cached getter. The memo is EMPLACED, never
@@ -764,7 +779,9 @@ object CppClassTranspiler : KtClassTranspiler {
         // from its cause, and the properties were not members at all.
         // A GENERIC interface is a template.
         val template = ctx.fileTranspiler.buildTemplateParams(iface.typeParameters)
-        if (functions.isEmpty()) {
+        // An AGGREGATE unless the type model says otherwise: a named class implementing it, or a property with a getter
+        // body, makes it a class of virtual accessors (CppTypeModel).
+        if (functions.isEmpty() && ctx.fileTranspiler.typeModel.kindOf(iface) != CppClassKind.POINTER) {
             template?.let { writer.line(it) }
             writer.beginBlock("struct $name")
             for (prop in properties) {
@@ -817,7 +834,22 @@ object CppClassTranspiler : KtClassTranspiler {
             val propType = prop.typeReference?.text?.let { ctx.fileTranspiler.mapType(it) } ?: "auto"
             val propName = prop.declaredNativeName() ?: prop.name ?: continue
             val capName = propName.replaceFirstChar { it.uppercaseChar() }
-            writer.line("virtual $propType get$capName() const = 0;")
+            val getterBody = prop.getter?.bodyExpression
+            if (getterBody != null && iface.typeParameters.isEmpty()) {
+                // A getter BODY is the interface's default, defined after it as a default function is: `super.shade` in
+                // an implementor reaches it as `Colored::getShade()`.
+                val savedOwner = ctx.fileTranspiler.outOfLineOwner
+                val savedAfter = ctx.fileTranspiler.outOfLineAfter
+                ctx.fileTranspiler.outOfLineOwner = name
+                ctx.fileTranspiler.outOfLineAfter = name
+                bodiedMember(context, iface, "$propType get$capName() const", declaredAs = "virtual $propType get$capName() const") { ex, cx, w ->
+                    if (getterBody is KtBlockExpression) ex.transpileBlock(getterBody, cx) else w.line("return ${ex.asExpression(getterBody, cx)};")
+                }
+                ctx.fileTranspiler.outOfLineOwner = savedOwner
+                ctx.fileTranspiler.outOfLineAfter = savedAfter
+            } else {
+                writer.line("virtual $propType get$capName() const = 0;")
+            }
             if (prop.isVar) writer.line("virtual void set$capName($propType value) = 0;")
         }
         writer.line("virtual ~$name() = default;")
