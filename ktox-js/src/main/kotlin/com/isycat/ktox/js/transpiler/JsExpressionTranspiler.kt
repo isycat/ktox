@@ -1675,6 +1675,12 @@ class JsExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.SAFE_CAST_INTERFACE)?.let { iface ->
             return "((__v) => ${jsInterfaceMembership("__v", iface)} ? __v : null)($left)"
         }
+        // A plain `as` to a built-in kind THROWS on a mismatch (core's CHECKED_CAST_PRIMITIVE): it used to answer the
+        // value unchecked. A cast to a class stays the pass-through core leaves it (see KtoxLoweringPass.classifySafeCast).
+        val nullable = e.getUserData(KtoxLoweringPass.CHECKED_CAST_NULLABLE) == true
+        e.getUserData(KtoxLoweringPass.CHECKED_CAST_PRIMITIVE)?.let { kind ->
+            return "ktox_cast($left, \"$kind\", $nullable)"
+        }
         return left
     }
 

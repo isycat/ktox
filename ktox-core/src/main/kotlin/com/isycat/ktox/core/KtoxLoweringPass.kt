@@ -602,6 +602,19 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.safeCast.interface")
 
         /**
+         * The primitive KIND ("number" / "string" / "boolean") of a plain `as` cast's target - the answer
+         * [SAFE_CAST_PRIMITIVE] gives an `as?`. A plain cast THROWS on a mismatch (ClassCastException;
+         * NullPointerException for a null into a non-null type) where the safe one answers null: `x as Int` on a
+         * String rendered as the value itself in lua and JS, and the exception Kotlin throws never came. A cast to a
+         * CLASS is not stamped: a program class's value may carry no runtime class identity (see classifySafeCast).
+         * [CHECKED_CAST_NULLABLE] says the target admits null.
+         */
+        val CHECKED_CAST_PRIMITIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.checkedCast.primitive")
+        val CHECKED_CAST_NULLABLE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.checkedCast.nullable")
+
+        /**
          * The runtime KIND ("number" / "string" / "boolean") that answers `filterIsInstance<T>()` when
          * `T` is a primitive — or a value class over one, whose instances ARE the underlying value.
          * Nothing else can answer it: a String and an Int are not class-shaped at runtime at all.
@@ -7999,22 +8012,31 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Classifies an `as?` safe-cast by its target's runtime checkability (KTOX-ISSUES #10): a
+     * Classifies an `as?` safe-cast - and a plain `as` - by its target's runtime checkability (KTOX-ISSUES #10): a
      * primitive kind, a transpiled source class, or a transpiled source INTERFACE (#176) stamps
      * the guard for language emitters; externs and generic containers stay a type-only
-     * pass-through. Plain `as` is a type-only cast by design and is never stamped.
+     * pass-through. The safe cast answers null on a mismatch, the plain one throws ([CHECKED_CAST_PRIMITIVE]).
      */
     private fun classifySafeCast(e: org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) {
-        if (e.operationReference.text != "as?") return
+        val safe = e.operationReference.text == "as?"
+        if (!safe && e.operationReference.text != "as") return
+        // A plain `as` to a BUILT-IN kind takes the same answer under its own key: it throws where `as?` answers null.
+        val primitiveKey = if (safe) SAFE_CAST_PRIMITIVE else CHECKED_CAST_PRIMITIVE
+        if (!safe && e.right?.text?.trim()?.endsWith("?") == true) e.putUserData(CHECKED_CAST_NULLABLE, true)
         val simple = e.right?.text?.substringBefore('<')?.trimEnd('?')?.trim() ?: return
         primitiveRuntimeKind(simple)?.let {
-            e.putUserData(SAFE_CAST_PRIMITIVE, it)
+            e.putUserData(primitiveKey, it)
             return
         }
+        // A plain cast to a CLASS stays a type-only pass-through: a value of a program class may never have gone
+        // through its constructor (an engine object, a networked record), so it carries no class identity for a
+        // runtime check to find, and the check would refuse the very values the cast is written for. `as?` keeps
+        // its guard, which is the documented edge of the same fact.
+        if (!safe) return
         // The extern gate below filters `external` only, so a SOURCE interface carrying a class-level
         // `@NativeName` was stamped SAFE_CAST_INTERFACE and emitted a guard against a table that is
         // never emitted — nil, so the cast was null for every value (#237's `as?` twin).
-        enforceCheckableClassifier(e, "as? $simple", simple)
+        enforceCheckableClassifier(e, "${e.operationReference.text} $simple", simple)
         val source =
             resolution
                 .resolveSymbols(simple)
@@ -8034,14 +8056,14 @@ class KtoxLoweringPass(
             // null ALWAYS, #143). Discriminate by the UNDERLYING runtime kind, exactly like
             // `is` does for typeof-discriminated sealed unions.
             if (cls.isValueClass()) {
-                valueClassRuntimeKind(cls)?.let { e.putUserData(SAFE_CAST_PRIMITIVE, it) }
+                valueClassRuntimeKind(cls)?.let { e.putUserData(primitiveKey, it) }
                 // A value class over a non-primitive stays a type-only pass-through.
                 return
             }
             e.putUserData(SAFE_CAST_CLASS, cls.nativeName() ?: simple)
         }
         if (cls == null) {
-            warnUncheckedOpaqueSafeCast(e, simple)
+            if (safe) warnUncheckedOpaqueSafeCast(e, simple)
         }
     }
 

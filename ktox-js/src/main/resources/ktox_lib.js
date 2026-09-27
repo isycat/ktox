@@ -85,6 +85,18 @@ function ktox_exception_matches(err, typeName) {
     return err.__ktox_exception === typeName || supers[typeName] === true;
 }
 
+// A plain `as` to a built-in kind: the value when it is of the kind, Kotlin's ClassCastException when it is not, and
+// its NullPointerException for a null into a non-null type. `as?` answers null instead (the typeof guard the emitter
+// writes inline). A plain cast used to answer the value unchecked.
+function ktox_cast(v, kind, nullable) {
+    if (v === null || v === undefined) {
+        if (nullable) return null;
+        throw ktox_exception("NullPointerException", "null cannot be cast to non-null type " + kind, _KTOX_RUNTIME_SUPERTYPES);
+    }
+    if (typeof v === kind) return v;
+    throw ktox_exception("ClassCastException", typeof v + " cannot be cast to " + kind, _KTOX_RUNTIME_SUPERTYPES);
+}
+
 // Kotlin removeFirst/removeLast -- LOUD on an empty list; the OrNull variants answer null.
 function ktox_removeFirst(t) {
     if (t.length === 0) throw ktox_exception("NoSuchElementException", "List is empty.", _KTOX_RUNTIME_SUPERTYPES);
@@ -761,6 +773,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_samFn = ktox_samFn;
     globalThis.ktox_findAnyOf = ktox_findAnyOf;
     globalThis.ktox_hashCode = ktox_hashCode;
+    globalThis.ktox_cast = ktox_cast;
     globalThis.ktox_split = ktox_split;
     globalThis.ktox_replace = ktox_replace;
     globalThis.ktox_groupingBy = ktox_groupingBy;

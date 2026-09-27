@@ -217,6 +217,17 @@ function ktox_as_instance(v, cls)
     return nil
 end
 
+-- A plain `as` to a built-in kind: the value when it is of the kind, Kotlin's ClassCastException when it is not, and
+-- its NullPointerException for a nil into a non-null type. `as?` answers nil instead (ktox_as_type).
+function ktox_cast(v, t, nullable)
+    if v == nil then
+        if nullable then return nil end
+        ktox_throw("NullPointerException", "null cannot be cast to non-null type " .. t)
+    end
+    if type(v) == t then return v end
+    ktox_throw("ClassCastException", type(v) .. " cannot be cast to " .. t)
+end
+
 -- Tracks module load state: "loading" while the module body runs, true when done. A require
 -- RE-ENTERING a module that is still loading is a CYCLE. Valid Kotlin allows mutually-
 -- referencing files (on the JVM a partially-initialized class IS observable during circular
