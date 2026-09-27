@@ -114,6 +114,30 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val noReturnAttr = if (isNoReturn) "[[noreturn]] " else ""
         val funcSig = if (modifiers.isNotEmpty()) "$noReturnAttr$modifiers $returnType $resolvedName($params)" else "$noReturnAttr$returnType $resolvedName($params)"
 
+        // An inner class's member dereferences the outer, complete only after it (core's INNER_CLASS_OUTER;
+        // CppFileTranspiler.deferDefinition): declared here, defined after the outer, `inline` as a header's definition
+        // is. A generic member, an extension and an abstract one stay where they are.
+        val outOfLineOwner = fileTranspiler.outOfLineOwner
+        val outOfLineAfter = fileTranspiler.outOfLineAfter
+        if (outOfLineOwner != null && outOfLineAfter != null && element.bodyExpression != null &&
+            element.typeParameters.isEmpty() && receiverTypeRef == null
+        ) {
+            writer.line("$funcSig;")
+            writer.line()
+            val out = CppWriter()
+            val outExpr = CppExpressionTranspiler(out, expr.getOwnerClass(), fileTranspiler)
+            val outCtx = context.makeInner(out, outExpr)
+            val definition = "${noReturnAttr}inline $returnType $outOfLineOwner::$resolvedName(${fileTranspiler.buildParamList(element, withDefaults = false)})"
+            out.beginBlock(definition)
+            when (val body = element.bodyExpression) {
+                is KtBlockExpression -> outExpr.transpileBlock(body, outCtx)
+                else -> out.line("return ${outExpr.asExpression(body!!, outCtx)};")
+            }
+            out.endBlock()
+            out.line()
+            fileTranspiler.deferDefinition(outOfLineAfter, out.toString())
+            return
+        }
         // A rule core wrote into this file ([KtoxLoweringPass.SYNTHESIZED_DECLARATION]) is in EVERY file that needs
         // it, and a C++ header is included rather than loaded once: two such headers in one translation unit are two
         // definitions of the same function, which is an error. A guard makes the second one a no-op. lua and JS load

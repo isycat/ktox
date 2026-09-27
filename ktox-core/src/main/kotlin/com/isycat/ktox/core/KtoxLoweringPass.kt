@@ -196,6 +196,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.capturedOuterThis")
 
         /**
+         * The OUTER class of a lowered inner class (the type of its `__ktox_outer` parameter), on the class. A target
+         * that reads a translation unit in order declares the outer ahead of the inner class and defines the inner
+         * class's members after the outer, which they dereference.
+         */
+        val INNER_CLASS_OUTER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.innerClassOuter")
+
+        /**
          * The EXTENSION PROPERTY a `::name` reference binds
          * ([KtoxAnalysis.extensionPropertyOfReference]), stamped in the same pre-pass as
          * [RESOLVED_CALLEE]: a property reference is a read of the getter, and an extension
@@ -3212,6 +3220,7 @@ class KtoxLoweringPass(
                 parameters.node.addChild(factory.createWhiteSpace().node, firstParameter.node)
             }
             cls.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.INNER_KEYWORD)
+            cls.putUserData(INNER_CLASS_OUTER, outerName)
         }
     }
 

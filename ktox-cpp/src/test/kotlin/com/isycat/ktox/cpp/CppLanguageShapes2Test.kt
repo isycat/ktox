@@ -262,6 +262,24 @@ class CppLanguageShapes2Test {
     }
 
     @Test
+    fun `an inner class reads its outer`() {
+        CppExecutionHarness.assertProbe(
+            """
+            class Outer(val tag: String) {
+                inner class Inner(val n: Int) {
+                    fun label(): String = tag + n
+                }
+
+                fun make(): Inner = Inner(7)
+            }
+
+            fun probe(): String = Outer("t").make().label() + "|" + Outer("u").Inner(2).label()
+            """,
+            innerProbe(),
+        )
+    }
+
+    @Test
     fun `an anonymous object keeps state and sees a captured var`() {
         CppExecutionHarness.assertProbe(
             """

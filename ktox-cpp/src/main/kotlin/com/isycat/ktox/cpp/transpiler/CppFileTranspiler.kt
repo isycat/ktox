@@ -131,6 +131,22 @@ class CppFileTranspiler(
     /** Names of classes that have a companion object, visible from this file. */
     internal val companionClasses: Set<String> by lazy { collectClassesWithCompanions() }
 
+    /**
+     * The class whose bodied members are DECLARED in its body and DEFINED after [outOfLineAfter] (an inner class, core's
+     * INNER_CLASS_OUTER: its members dereference the outer, which is complete only after it), or null.
+     */
+    internal var outOfLineOwner: String? = null
+    internal var outOfLineAfter: String? = null
+    private val deferredDefinitions = mutableMapOf<String, MutableList<String>>()
+
+    /** Keeps [text], a member definition, for emission right after the class named [after]. */
+    internal fun deferDefinition(
+        after: String,
+        text: String,
+    ) {
+        deferredDefinitions.getOrPut(after) { mutableListOf() }.add(text)
+    }
+
     private fun collectExtensionFunctions(): Map<String, String> {
         val result = mutableMapOf<String, String>()
         // Every extension VISIBLE to this file routes — own declarations, same-package files,
@@ -277,8 +293,21 @@ class CppFileTranspiler(
             if (usings.isNotEmpty()) writer.line()
         }
 
+        val forwardDeclared = mutableSetOf<String>()
         for (declaration in emittedDeclarations) {
+            // An inner class (core's INNER_CLASS_OUTER) precedes the outer that types its `__ktox_outer`: the outer is
+            // declared ahead of it, and the members that dereference the outer are defined after the outer.
+            (declaration as? org.jetbrains.kotlin.psi.KtClass)?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INNER_CLASS_OUTER)?.let { outer ->
+                if (forwardDeclared.add(outer)) {
+                    val outerClass = emittedDeclarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>().firstOrNull { it.name == outer }
+                    val typeParams = outerClass?.typeParameters.orEmpty()
+                    if (typeParams.isNotEmpty()) writer.line("template <${typeParams.joinToString(", ") { "typename ${it.name ?: "T"}" }}>")
+                    writer.line("class $outer;")
+                    writer.line()
+                }
+            }
             transpileElement(declaration)
+            (declaration as? KtClassOrObject)?.name?.let { name -> deferredDefinitions.remove(name)?.forEach { writer.raw(it) } }
         }
 
         if (pkg.isNotEmpty()) {
@@ -485,7 +514,10 @@ class CppFileTranspiler(
     fun firstSignatureDefault(params: List<org.jetbrains.kotlin.psi.KtParameter>): Int =
         params.indexOfLast { !defaultIsEmittable(it, params) } + 1
 
-    fun buildParamList(func: KtNamedFunction): String {
+    fun buildParamList(
+        func: KtNamedFunction,
+        withDefaults: Boolean = true,
+    ): String {
         val params = func.valueParameters
         // C++ takes defaults only on a TRAILING run of parameters. A Kotlin default before a parameter
         // without one (`extra: String = "none", block: () -> Int`) was a signature MSVC rejects; every
@@ -505,7 +537,8 @@ class CppFileTranspiler(
                 }
             // Known limitation (docs/known-limitations.md): raw Kotlin default text — a non-C++-literal
             // default, or one that references another parameter (`b: Int = a * 2`), is ill-formed C++.
-            val default = param.defaultValue?.takeIf { index >= firstTrailingDefault }?.text?.let { " = $it" } ?: ""
+            // An out-of-line DEFINITION carries none: the declaration in the class already did.
+            val default = param.defaultValue?.takeIf { withDefaults && index >= firstTrailingDefault }?.text?.let { " = $it" } ?: ""
             "$type $name$default"
         }
     }

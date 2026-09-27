@@ -44,6 +44,15 @@ object CppClassTranspiler : KtClassTranspiler {
         }
 
         val isData = cls.hasModifier(KtTokens.DATA_KEYWORD)
+        // An inner class (core's INNER_CLASS_OUTER) declares its bodied members here and defines them after the outer
+        // they dereference (CppFileTranspiler.deferDefinition); a generic one, whose definitions would be templates,
+        // stays inline.
+        val savedOutOfLineOwner = fileTranspiler.outOfLineOwner
+        val savedOutOfLineAfter = fileTranspiler.outOfLineAfter
+        cls.getUserData(KtoxLoweringPass.INNER_CLASS_OUTER)?.takeIf { cls.typeParameters.isEmpty() }?.let { outer ->
+            fileTranspiler.outOfLineOwner = name
+            fileTranspiler.outOfLineAfter = outer
+        }
         val isOpen = cls.hasModifier(KtTokens.OPEN_KEYWORD)
         val isAbstract = cls.hasModifier(KtTokens.ABSTRACT_KEYWORD)
         val isSealed = cls.hasModifier(KtTokens.SEALED_KEYWORD)
@@ -256,8 +265,19 @@ object CppClassTranspiler : KtClassTranspiler {
                     } else {
                         "$name()"
                     }
-                writer.beginBlock(ctorHeader)
-                transpileConstructorParamInits(cls, context)
+                // An inner class's constructor body may dereference the outer (a property initializer reading it):
+                // declared here, defined after the outer (core's INNER_CLASS_OUTER; CppFileTranspiler.deferDefinition).
+                val deferredAfter = fileTranspiler.outOfLineAfter
+                val bodyWriter = if (deferredAfter == null) writer else CppWriter()
+                val bodyExpr = if (deferredAfter == null) expr else CppExpressionTranspiler(bodyWriter, cls, fileTranspiler)
+                val bodyContext = if (deferredAfter == null) context else context.makeInner(bodyWriter, bodyExpr)
+                if (deferredAfter != null) {
+                    writer.line(if (ctorParams.isNotEmpty()) "$name($paramList);" else "$name();")
+                    bodyWriter.beginBlock("inline $name::$ctorHeader")
+                } else {
+                    bodyWriter.beginBlock(ctorHeader)
+                }
+                transpileConstructorParamInits(cls, bodyContext)
                 // FIRST, before any init block: Kotlin runs a property's initializer before the code that reads it.
                 for (property in parameterInitialized) {
                     val fieldName = property.declaredNativeName() ?: property.name ?: continue
@@ -267,13 +287,17 @@ object CppClassTranspiler : KtClassTranspiler {
                         property.getter?.bodyExpression != null &&
                             (property.getter.usesBackingField() || property.setter.usesBackingField())
                     val storage = if (hidden) "__${fieldName}_field" else fieldName
-                    writer.line("this->$storage = ${expr.asExpression(initializer, context)};")
+                    bodyWriter.line("this->$storage = ${bodyExpr.asExpression(initializer, bodyContext)};")
                 }
                 for (initBlock in initBlocks) {
                     val blockBody = initBlock.body as? KtBlockExpression ?: continue
-                    expr.transpileBlock(blockBody, context)
+                    bodyExpr.transpileBlock(blockBody, bodyContext)
                 }
-                writer.endBlock()
+                bodyWriter.endBlock()
+                if (deferredAfter != null) {
+                    bodyWriter.line()
+                    fileTranspiler.deferDefinition(deferredAfter, bodyWriter.toString())
+                }
             } else {
                 val ctorSig = if (initList.isNotEmpty()) "$name($paramList) : $initList" else "$name($paramList)"
                 writer.line("$ctorSig {}")
@@ -405,16 +429,13 @@ object CppClassTranspiler : KtClassTranspiler {
                         // Explicit getter → emit as a member function
                         if (getter?.bodyExpression != null) {
                             val body2 = getter.bodyExpression!!
-                            if (body2 is org.jetbrains.kotlin.psi.KtBlockExpression) {
-                                writer.beginBlock("$pType $getterName() const")
-                                expr.transpileBlock(body2, context)
-                                writer.endBlock()
-                            } else {
-                                writer.beginBlock("$pType $getterName() const")
-                                writer.line("return ${expr.asExpression(body2, context)};")
-                                writer.endBlock()
+                            bodiedMember(context, cls, "$pType $getterName() const") { ex, cx, w ->
+                                if (body2 is org.jetbrains.kotlin.psi.KtBlockExpression) {
+                                    ex.transpileBlock(body2, cx)
+                                } else {
+                                    w.line("return ${ex.asExpression(body2, cx)};")
+                                }
                             }
-                            writer.line()
                         } else if ((decl.declaredNativeName("get") != null || decl.hasModifier(KtTokens.OVERRIDE_KEYWORD)) && hasBackingField) {
                             // Annotated, or overriding an interface's property: the accessor the interface declares.
                             writer.beginBlock("$pType $getterName() const")
@@ -446,16 +467,13 @@ object CppClassTranspiler : KtClassTranspiler {
                         if (decl.isVar && setter?.bodyExpression != null) {
                             val setterBody = setter.bodyExpression!!
                             val paramName = setter.parameter?.name ?: "value"
-                            if (setterBody is org.jetbrains.kotlin.psi.KtBlockExpression) {
-                                writer.beginBlock("void $setterName($pType $paramName)")
-                                expr.transpileBlock(setterBody, context)
-                                writer.endBlock()
-                            } else {
-                                writer.beginBlock("void $setterName($pType $paramName)")
-                                writer.line("${expr.asExpression(setterBody, context)};")
-                                writer.endBlock()
+                            bodiedMember(context, cls, "void $setterName($pType $paramName)") { ex, cx, w ->
+                                if (setterBody is org.jetbrains.kotlin.psi.KtBlockExpression) {
+                                    ex.transpileBlock(setterBody, cx)
+                                } else {
+                                    w.line("${ex.asExpression(setterBody, cx)};")
+                                }
                             }
-                            writer.line()
                         } else if (decl.isVar && (decl.declaredNativeName("set") != null || decl.hasModifier(KtTokens.OVERRIDE_KEYWORD)) && hasBackingField) {
                             writer.beginBlock("void $setterName($pType value)")
                             writer.line("$fieldName = value;")
@@ -517,6 +535,8 @@ object CppClassTranspiler : KtClassTranspiler {
         }
 
         writer.line()
+        fileTranspiler.outOfLineOwner = savedOutOfLineOwner
+        fileTranspiler.outOfLineAfter = savedOutOfLineAfter
     }
 
     /**
@@ -544,6 +564,43 @@ object CppClassTranspiler : KtClassTranspiler {
             "inc" to "++",
             "dec" to "--",
         )
+
+    /**
+     * Emits a member with a body: in the class, or - for an inner class, whose members dereference an outer that is
+     * complete only after it (fileTranspiler.outOfLineAfter) - declared in the class and defined after the outer.
+     */
+    private fun bodiedMember(
+        context: TranspilerContext,
+        cls: KtClass,
+        signature: String,
+        body: (CppExpressionTranspiler, TranspilerContext, CppWriter) -> Unit,
+    ) {
+        val writer = context.writer as CppWriter
+        val expr = context.expressionTranspiler as CppExpressionTranspiler
+        val fileTranspiler = (context as CppFileTranspiler.CppTranspilerContext).fileTranspiler
+        val after = fileTranspiler.outOfLineAfter
+        val owner = fileTranspiler.outOfLineOwner
+        if (after == null || owner == null) {
+            writer.beginBlock(signature)
+            body(expr, context, writer)
+            writer.endBlock()
+            writer.line()
+            return
+        }
+        writer.line("$signature;")
+        writer.line()
+        val out = CppWriter()
+        val outExpr = CppExpressionTranspiler(out, cls, fileTranspiler)
+        val outContext = context.makeInner(out, outExpr)
+        // `R name() const` -> `inline R Owner::name() const`
+        val open = signature.indexOf('(')
+        val nameStart = signature.lastIndexOf(' ', open) + 1
+        out.beginBlock("inline " + signature.substring(0, nameStart) + "$owner::" + signature.substring(nameStart))
+        body(outExpr, outContext, out)
+        out.endBlock()
+        out.line()
+        fileTranspiler.deferDefinition(after, out.toString())
+    }
 
     private fun emitOperatorOverloads(
         className: String,
