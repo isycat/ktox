@@ -229,17 +229,6 @@ member `operator==`, `copy()` answers a fresh reference, destructuring derefs). 
 - `this` used as a value inside a data-class method does not compile (data classes carry no
   `shared_from_this`, keeping destructuring legal).
 
-### C++ `equals` taking the class's own type is equality; `equals(Any?)` is not renderable
-
-`ktox::eq` (the C++ lowering of `==` on references) calls a declared `equals` member when it can —
-its emitted face takes the reference (`bool equals(std::shared_ptr<T>)`). Kotlin's true override
-signature `equals(other: Any?)` maps to `std::optional<ktox::Any>`, which no reference converts
-to, so a class using the `Any?` form falls back to a shape that fails the C++ compile at the first
-`==` (loud, never silently identity). Until `Any` unification lands, declare
-`fun equals(other: MyClass): Boolean` for structural equality in C++.
-
-- **Backend:** C++.
-
 ### C++ exception-family classes keep value semantics permanently
 
 A class whose supertype chain reaches a mapped Kotlin exception throws by value and catches by
@@ -293,6 +282,15 @@ hold, and all three backends throw what Kotlin throws.
 - **Workaround:** treat the result as a snapshot. To change the backing list, index it directly
   (`xs[1] = 99`); re-take the slice after a change to the receiver.
 
+### A `lateinit` property read before it is assigned answers the empty value
+
+Kotlin throws `UninitializedPropertyAccessException`. lua and panorama answer `nil` / `undefined`, and
+the program fails at the next use of the value, if it has one; C++ answers an empty optional's payload
+for a property the program tests with `isInitialized`, and a default-constructed value for any other.
+`::prop.isInitialized` itself answers correctly on every target.
+
+- **Backend:** all three. Scheduled: every read of a `lateinit` property checks, as Kotlin/JS does.
+
 ## 🟠 Invalid output (caught by the output check, not by the transpiler)
 
 ### C++ parameter default that references another parameter
@@ -336,11 +334,12 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   holds no storage to read. `super.method(...)` is supported on every target; C++ scopes members by
   class and accepts both. Override the property's getter, or read the field directly.
 
-- **C++ object literal that CAPTURES an enclosing local/parameter, or with an accessor-bodied
-  property** — a behavior literal (`object : Iface { override fun … }`) over a reference-model
-  supertype emits a function-local derived struct and works; one that reads an enclosing local
-  cannot (the struct outlives the frame) and is rejected. The capture scan is conservative: any
-  bare name binding a local visible at the literal counts, even if shadowed inside.
+- **C++ object literal with an accessor-bodied property, or reading its enclosing class through a
+  labelled `this`** — a behavior literal (`object : Iface { override fun … }`) over a reference-model
+  supertype emits a function-local derived struct; the enclosing locals and parameters it reads are
+  its members (a `val` by value, a `var` as a box the function shares with it). A property with an
+  accessor body, or a read through `this@Outer`, has no such member and is rejected: read the value
+  into a local first.
 
 - **C++ `this` used as a VALUE inside a constructor/init block** — the object is not owned by any
   `shared_ptr` yet, so `shared_from_this` would be `bad_weak_ptr` at runtime. Rejected at
@@ -355,11 +354,9 @@ there today, tracked as follow-ons:
 
 - **Smart-cast member use after `is`** — `if (a is Dog) a.bark()` still reads the base-typed
   variable; the proper `dynamic_pointer_cast` temp lowering is unlocked but not implemented.
-- **`Any` unification** — `Any`-typed slots do not carry references (`ktox::Any` is unrelated to
-  user roots); `equals(Any?)`, heterogeneous `Any` collections and the like do not compile.
-- **A `lateinit`-shaped read of an uninitialized reference field** is a null `shared_ptr` — a
-  member-initializer-less field read before assignment is UB where the value model
-  default-constructed. Kotlin would not have compiled such code; `lateinit` is not modeled.
+- **An `inner class`** — the nested class it lowers to (its outer instance a constructor parameter)
+  is emitted before its owner, whose members its bodies read; C++ needs the two defined out of line
+  for that, which the emitter does not do yet. lua and panorama answer it.
 - **A singleton `object` used as a typed value** stays the value emission (rare; loud today).
 - **Container equality helpers** (`contains`, `indexOf`, `remove`, `distinct`, `minus`) compare
   reference ELEMENTS by identity until the data-class stage lands deref-aware overloads — for
