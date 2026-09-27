@@ -31,6 +31,7 @@
 #include <type_traits>
 #include <utility>
 #include <iterator>
+#include <regex>
 
 namespace ktox {
 
@@ -96,14 +97,22 @@ class Throwable : public std::exception {
 public:
     Throwable() : message_(), hasMessage_(false) {}
     explicit Throwable(std::string message) : message_(std::move(message)), hasMessage_(true) {}
+    // Kotlin's (message, cause): the cause is kept as a Throwable - its message and string form - since the
+    // `Throwable?` Kotlin types it as maps to an optional of the base; `e.cause?.message` reads it back.
+    Throwable(std::string message, const std::optional<Throwable>& cause) : message_(std::move(message)), hasMessage_(true) {
+        if (cause.has_value()) cause_ = std::make_shared<Throwable>(*cause);
+    }
     const char* what() const noexcept override { return message_.c_str(); }
     // Kotlin's `message`: a String?, null when the exception was given none - what() is a const char* and read as
     // Kotlin's property it neither took `?:` nor `?.`.
     std::optional<std::string> message() const { return hasMessage_ ? std::optional<std::string>(message_) : std::nullopt; }
+    // Kotlin's `cause`: a Throwable?, the one the exception was built with.
+    std::optional<Throwable> cause() const { return cause_ ? std::optional<Throwable>(*cause_) : std::nullopt; }
 
 private:
     std::string message_;
     bool hasMessage_;
+    std::shared_ptr<Throwable> cause_;
 };
 
 class Exception : public Throwable { public: using Throwable::Throwable; };
@@ -923,6 +932,8 @@ public:
     template<typename Cmp>
     void sortWith(Cmp compare) const { std::stable_sort(items_->begin(), items_->end(), [&](const T& a, const T& b) { return compare(a, b) < 0; }); }
     void reverse() const { std::reverse(items_->begin(), items_->end()); }
+    // Kotlin's MutableList.fill: every element the value.
+    void fill(const T& value) const { std::fill(items_->begin(), items_->end(), value); }
     template<typename F>
     bool removeAll(F predicate) const {
         const auto before = items_->size();
@@ -1545,6 +1556,14 @@ inline int32_t indexOfElement(const std::string& s, const std::string& sub) {
     return at == std::string::npos ? -1 : static_cast<int32_t>(at);
 }
 
+// Kotlin's indexOf(string, startIndex): the first occurrence at or after the index, or -1.
+inline int32_t indexOfElement(const std::string& s, const std::string& sub, int32_t from) {
+    if (from < 0) from = 0;
+    if (static_cast<size_t>(from) > s.size()) return -1;
+    auto at = s.find(sub, static_cast<size_t>(from));
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
+inline int32_t indexOfElement(const std::string& s, const char* sub, int32_t from) { return indexOfElement(s, std::string(sub), from); }
 inline int32_t indexOfElement(const std::string& s, const char* sub) {
     return indexOfElement(s, std::string(sub));
 }
@@ -2982,16 +3001,29 @@ auto lastOrNull(const C& container) -> std::optional<std::decay_t<decltype(*cont
     return *last;
 }
 
+// Declared ahead of its first use, for a call over a container of numbers (no namespace to find it by).
+template<typename T>
+int32_t compareValues(const T& a, const T& b);
+
+// By compareValues (a declared compareTo through the reference): std::min_element on shared_ptrs ordered by address.
 template<typename C>
 auto minOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
-    return *std::min_element(container.begin(), container.end());
+    auto best = *container.begin();
+    for (const auto& item : container) {
+        if (compareValues(item, best) < 0) best = item;
+    }
+    return best;
 }
 
 template<typename C>
 auto maxOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
-    return *std::max_element(container.begin(), container.end());
+    auto best = *container.begin();
+    for (const auto& item : container) {
+        if (compareValues(item, best) > 0) best = item;
+    }
+    return best;
 }
 
 // sumOf: sum of projected values
@@ -3663,6 +3695,9 @@ inline bool contains(const std::string& s, const std::string& sub) {
     return s.find(sub) != std::string::npos;
 }
 
+// `'c' in "str"`: a Char in a String.
+inline bool contains(const std::string& s, char c) { return s.find(c) != std::string::npos; }
+inline bool contains(const char* s, char c) { return std::string(s).find(c) != std::string::npos; }
 inline bool contains(const std::string& s, const char* sub) {
     return s.find(sub) != std::string::npos;
 }
@@ -4193,6 +4228,39 @@ R foldIndexed(const C& container, R initial, F operation) {
     for (const auto& item : container) acc = operation(index++, acc, item);
     return acc;
 }
+// A string LITERAL as the initial value (`fold("") { }`): the accumulator is a std::string, not the literal's
+// pointer, which the first step could not assign a string to.
+template<typename C, typename F>
+auto fold(const C& container, const char* initial, F operation) { return fold(container, std::string(initial), operation); }
+template<typename C, typename F>
+auto foldIndexed(const C& container, const char* initial, F operation) { return foldIndexed(container, std::string(initial), operation); }
+template<typename C, typename F>
+auto runningFold(const C& container, const char* initial, F operation) { return runningFold(container, std::string(initial), operation); }
+template<typename C, typename F>
+auto foldRight(const C& container, const char* initial, F operation);
+
+// Kotlin's flatMapIndexed: the lists each (index, element) answers, concatenated.
+template<typename C, typename F>
+auto flatMapIndexed(const C& container, F block) {
+    using Inner = std::decay_t<decltype(block(0, *container.begin()))>;
+    using E = std::decay_t<decltype(*std::declval<Inner>().begin())>;
+    std::vector<E> out;
+    int32_t index = 0;
+    for (const auto& item : container) {
+        for (const auto& e : block(index++, item)) out.push_back(e);
+    }
+    return List<E>(std::move(out));
+}
+
+// Kotlin's toDouble / toFloat on any receiver: a String parses, a number widens - `it.toDouble()` on a `T : Number`
+// is one spelling for both.
+inline double toDouble(const std::string& s) { return std::stod(s); }
+inline float toFloat(const std::string& s) { return std::stof(s); }
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+double toDouble(T value) { return static_cast<double>(value); }
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+float toFloat(T value) { return static_cast<float>(value); }
+
 template<typename C, typename R, typename F>
 R foldRight(const C& container, R initial, F operation) {
     std::vector<std::decay_t<decltype(*container.begin())>> items(container.begin(), container.end());
@@ -4200,6 +4268,9 @@ R foldRight(const C& container, R initial, F operation) {
     for (auto it = items.rbegin(); it != items.rend(); ++it) acc = operation(*it, acc);
     return acc;
 }
+template<typename C, typename F>
+auto foldRight(const C& container, const char* initial, F operation) { return foldRight(container, std::string(initial), operation); }
+
 template<typename C, typename F>
 auto reduceRight(const C& container, F operation) {
     std::vector<std::decay_t<decltype(*container.begin())>> items(container.begin(), container.end());
@@ -4300,7 +4371,52 @@ auto compareByDescending(Fs... selectors) {
     auto ascending = compareBy(selectors...);
     return makeComparator([=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); });
 }
+// compareValuesBy(a, b, selectors...): the first selector whose values differ decides, Kotlin's way.
+template<typename A, typename B, typename... S>
+int32_t compareValuesBy(const A& a, const B& b, S... selectors) {
+    int32_t result = 0;
+    ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
+    return result;
+}
+
+// maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by compareValues, two or more.
+template<typename T>
+T maxOf(const T& a, const T& b) { return compareValues(a, b) >= 0 ? a : b; }
+template<typename T, typename... R>
+T maxOf(const T& a, const T& b, const R&... rest) { return maxOf(maxOf(a, b), rest...); }
+template<typename T>
+T minOf(const T& a, const T& b) { return compareValues(a, b) <= 0 ? a : b; }
+template<typename T, typename... R>
+T minOf(const T& a, const T& b, const R&... rest) { return minOf(minOf(a, b), rest...); }
+
+// Kotlin's selector-less max() / min() of a container: NoSuchElementException on an empty one, by compareValues.
+template<typename C>
+auto max(const C& container) -> std::decay_t<decltype(*container.begin())> {
+    if (container.begin() == container.end()) throw NoSuchElementException("Collection is empty.");
+    auto best = *container.begin();
+    for (const auto& item : container) {
+        if (compareValues(item, best) > 0) best = item;
+    }
+    return best;
+}
+template<typename C>
+auto min(const C& container) -> std::decay_t<decltype(*container.begin())> {
+    if (container.begin() == container.end()) throw NoSuchElementException("Collection is empty.");
+    auto best = *container.begin();
+    for (const auto& item : container) {
+        if (compareValues(item, best) < 0) best = item;
+    }
+    return best;
+}
+
+// `v in lo..hi` over Comparables that are not numbers (core's COMPARABLE_RANGE_CHECK): ClosedRange.contains.
+template<typename T>
+bool inRange(const T& lo, const T& v, const T& hi) { return compareValues(lo, v) <= 0 && compareValues(v, hi) <= 0; }
+
+// Templates, so that Kotlin's explicit argument (`naturalOrder<String>()`) is a legal spelling; the type plays no part.
+template<typename T = void>
 inline auto naturalOrder() { return makeComparator([](const auto& a, const auto& b) -> int32_t { return compareValues(a, b); }); }
+template<typename T = void>
 inline auto reverseOrder() { return makeComparator([](const auto& a, const auto& b) -> int32_t { return compareValues(b, a); }); }
 
 
@@ -4311,6 +4427,179 @@ inline auto reverseOrder() { return makeComparator([](const auto& a, const auto&
 // `as?` answers nullopt on a mismatch (anyAsOrNull). It was an empty polymorphic struct no value converted to, so
 // `val o: Any = "hi"` did not compile and `other is Money` on an `Any?` was a dynamic_cast of the box.
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------------------
+// Kotlin's Regex over std::regex (ECMAScript), with Kotlin's surface: find / findAll / matchEntire / matches /
+// containsMatchIn / replace / replaceFirst / split, a MatchResult with value, range, groupValues, groups and next().
+// Options as flags: i (IGNORE_CASE), m (MULTILINE), L (LITERAL); DOT_MATCHES_ALL has no std::regex equivalent.
+class Regex;
+
+struct MatchGroup {
+    std::string value;
+    std::optional<Range<int32_t>> range;
+};
+
+struct MatchResult {
+    std::string value;
+    Range<int32_t> range = ktox::range(0, -1);
+    List<std::string> groupValues;
+    List<std::optional<MatchGroup>> groups;
+    std::string input_;
+    std::shared_ptr<const Regex> regex_;
+    int32_t end_ = 0;
+    std::optional<MatchResult> next() const;
+};
+
+inline std::string regexReplacement(const std::string& r) {
+    // Kotlin's replacement syntax into std::regex's format: `\$` a literal dollar, `\\` a backslash.
+    std::string out;
+    for (size_t i = 0; i < r.size(); i++) {
+        char c = r[i];
+        if (c == '\\' && i + 1 < r.size()) {
+            char n = r[i + 1];
+            if (n == '$') out += "$$"; else out += n;
+            i++;
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+class Regex {
+public:
+    std::string pattern;
+    std::string options;
+
+    Regex() = default;
+    explicit Regex(std::string p, std::string flags = "") : pattern(std::move(p)), options(std::move(flags)) {
+        auto f = std::regex::ECMAScript;
+        if (options.find('i') != std::string::npos) f |= std::regex::icase;
+        if (options.find('m') != std::string::npos) f |= std::regex::multiline;
+        std::string source = pattern;
+        if (options.find('L') != std::string::npos) {
+            source.clear();
+            for (char c : pattern) {
+                if (std::string(".*+?^${}()|[]\\").find(c) != std::string::npos) source += '\\';
+                source += c;
+            }
+        }
+        re_ = std::regex(source, f);
+    }
+
+    std::optional<MatchResult> find(const std::string& input, int32_t startIndex = 0) const {
+        if (startIndex < 0 || static_cast<size_t>(startIndex) > input.size()) {
+            throw IndexOutOfBoundsException("Start index out of bounds: " + std::to_string(startIndex) + ", input length: " + std::to_string(input.size()));
+        }
+        std::smatch m;
+        auto flags = startIndex > 0 ? std::regex_constants::match_prev_avail : std::regex_constants::match_default;
+        if (!std::regex_search(input.begin() + startIndex, input.end(), m, re_, flags)) return std::nullopt;
+        return result(m, input, startIndex);
+    }
+
+    KtoxSequence<MatchResult> findAll(const std::string& input, int32_t startIndex = 0) const {
+        std::vector<MatchResult> out;
+        auto m = find(input, startIndex);
+        while (m.has_value()) {
+            out.push_back(*m);
+            m = m->next();
+        }
+        return KtoxSequence<MatchResult>::of(List<MatchResult>(std::move(out)));
+    }
+
+    std::optional<MatchResult> matchEntire(const std::string& input) const {
+        std::smatch m;
+        if (!std::regex_match(input, m, re_)) return std::nullopt;
+        return result(m, input, 0);
+    }
+
+    bool matches(const std::string& input) const { return std::regex_match(input, re_); }
+    bool containsMatchIn(const std::string& input) const { return std::regex_search(input, re_); }
+
+    std::string replace(const std::string& input, const std::string& replacement) const {
+        return std::regex_replace(input, re_, regexReplacement(replacement));
+    }
+    template<typename F, typename = std::enable_if_t<!std::is_convertible_v<F, std::string>>>
+    std::string replace(const std::string& input, F transform) const {
+        std::string out;
+        int32_t last = 0;
+        auto m = find(input, 0);
+        while (m.has_value()) {
+            int32_t start = m->end_ - static_cast<int32_t>(m->value.size());
+            out += input.substr(last, start - last);
+            out += ktox::toString(transform(*m));
+            last = m->end_;
+            m = m->next();
+        }
+        return out + input.substr(last);
+    }
+    std::string replaceFirst(const std::string& input, const std::string& replacement) const {
+        return std::regex_replace(input, re_, regexReplacement(replacement), std::regex_constants::format_first_only);
+    }
+
+    List<std::string> split(const std::string& input, int32_t limit = 0) const {
+        List<std::string> out;
+        int32_t last = 0;
+        auto m = find(input, 0);
+        while (m.has_value()) {
+            if (!m->value.empty()) {
+                if (limit > 0 && static_cast<int32_t>(out.size()) == limit - 1) break;
+                int32_t start = m->end_ - static_cast<int32_t>(m->value.size());
+                out.push_back(input.substr(last, start - last));
+                last = m->end_;
+            }
+            m = m->next();
+        }
+        out.push_back(input.substr(last));
+        return out;
+    }
+
+    std::string toString() const { return pattern; }
+
+private:
+    std::regex re_;
+
+    MatchResult result(const std::smatch& m, const std::string& input, int32_t offset) const {
+        MatchResult r;
+        int32_t start = offset + static_cast<int32_t>(m.position(0));
+        int32_t length = static_cast<int32_t>(m.length(0));
+        r.value = m[0].str();
+        r.range = ktox::range(start, start + length - 1);
+        for (size_t i = 0; i < m.size(); i++) {
+            if (m[i].matched) {
+                int32_t gs = offset + static_cast<int32_t>(m.position(i));
+                int32_t gl = static_cast<int32_t>(m.length(i));
+                r.groupValues.push_back(m[i].str());
+                r.groups.push_back(MatchGroup{m[i].str(), ktox::range(gs, gs + gl - 1)});
+            } else {
+                r.groupValues.push_back("");
+                r.groups.push_back(std::nullopt);
+            }
+        }
+        r.input_ = input;
+        r.regex_ = std::make_shared<const Regex>(*this);
+        r.end_ = start + length;
+        return r;
+    }
+};
+
+inline std::optional<MatchResult> MatchResult::next() const {
+    int32_t from = end_ + (value.empty() ? 1 : 0);
+    if (from > static_cast<int32_t>(input_.size())) return std::nullopt;
+    return regex_->find(input_, from);
+}
+
+inline std::string toString(const Regex& re) { return re.pattern; }
+
+// The String members that take a Regex: the object's, with the string first.
+inline std::string replace_all(const std::string& s, const Regex& re, const std::string& replacement) { return re.replace(s, replacement); }
+template<typename F, typename = std::enable_if_t<!std::is_convertible_v<F, std::string>>>
+std::string replace_all(const std::string& s, const Regex& re, F transform) { return re.replace(s, transform); }
+inline std::string replaceFirst(const std::string& s, const Regex& re, const std::string& replacement) { return re.replaceFirst(s, replacement); }
+inline List<std::string> split(const std::string& s, const Regex& re) { return re.split(s); }
+inline List<std::string> split(const std::string& s, const Regex& re, int32_t limit) { return re.split(s, limit); }
+inline bool matches(const std::string& s, const Regex& re) { return re.matches(s); }
+inline bool contains(const std::string& s, const Regex& re) { return re.containsMatchIn(s); }
+
 class Any;
 template <typename T> std::optional<Any> toAnyOrNull(const T& value);
 template <typename T> std::optional<Any> toAnyOrNull(const std::optional<T>& value);
