@@ -362,6 +362,21 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.elvis.nullableFallback")
 
         /**
+         * The receiver of a Comparator MEMBER call (`cmp.reversed()`, `.thenBy`) is typed `Comparator`: the call is the
+         * comparator's, not the same-named list operation. `compareBy { }.reversed()` reversed a LIST in lua and JS.
+         */
+        val COMPARATOR_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.comparatorValue")
+
+        /**
+         * A value argument typed as a FUNCTION (`xs.map(f)`, `xs.filter(::pred)`): where a target's route expects a
+         * lambda literal, this argument stands in for one.
+         */
+        val FUNCTION_TYPED_ARGUMENT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.functionTypedArgument")
+
+
+        /**
          * A NUMBER converted to another number — `1.9.toInt()`, `wide.toFloat()` — on the CALL, naming the type it
          * answers.
          *
@@ -1391,6 +1406,8 @@ class KtoxLoweringPass(
         // And what Kotlin INFERRED a generic call's type arguments to be, since a statically typed target's own
         // inference is not Kotlin's.
         stampResolvedTypeArguments(file)
+        // And which arguments are FUNCTION values, and which receivers are Comparators: the same question, for the emitters.
+        stampValueKinds(file)
         // And, while the frontend can still say which argument fills which slot: a call whose NAMED arguments are
         // written out of their declared order evaluates them where they are WRITTEN, not where they land.
         lowerOutOfOrderNamedArguments(file)
@@ -2225,6 +2242,22 @@ class KtoxLoweringPass(
                     else -> null
                 } ?: continue
             unary.putUserData(INT_ARITHMETIC, kind)
+        }
+    }
+
+    /** Stamps [COMPARATOR_VALUE] receivers and [FUNCTION_TYPED_ARGUMENT] arguments - questions about the frontend's types. */
+    private fun stampValueKinds(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            for (argument in call.valueArguments) {
+                val expression = argument.getArgumentExpression() ?: continue
+                if (expression is org.jetbrains.kotlin.psi.KtLambdaExpression || argument is org.jetbrains.kotlin.psi.KtLambdaArgument) continue
+                if (KtoxAnalysis.isFunctionTyped(expression)) expression.putUserData(FUNCTION_TYPED_ARGUMENT, true)
+            }
+            val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: continue
+            if (name !in KotlinMetadata.COMPARATOR_MEMBERS) continue
+            val receiver = (call.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === call }?.receiverExpression ?: continue
+            if (KtoxAnalysis.isComparatorTyped(receiver)) receiver.putUserData(COMPARATOR_VALUE, true)
         }
     }
 

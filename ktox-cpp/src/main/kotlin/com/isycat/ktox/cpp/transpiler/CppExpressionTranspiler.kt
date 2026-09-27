@@ -1761,7 +1761,7 @@ class CppExpressionTranspiler(
     ): String {
         val resolvedSep = sep ?: if (receiver == "this") "->" else "."
         val receiverIsRef = resolvedSep == "->"
-        val regularArgs =
+        val allRegular =
             call.valueArguments
                 .filter { it.getArgumentExpression() !is KtLambdaExpression }
         val trailingLambda =
@@ -1770,6 +1770,17 @@ class CppExpressionTranspiler(
                     .lastOrNull()
                     ?.takeIf { it.getArgumentExpression() is KtLambdaExpression }
                     ?.let { it.getArgumentExpression() as KtLambdaExpression }
+        // A FUNCTION-TYPED argument where a lambda literal would stand (core's FUNCTION_TYPED_ARGUMENT): `xs.map(f)`,
+        // `xs.first(isEven)`. It leaves the regular list and stands in the lambda's slot, so every route below asks
+        // `functionArgument` where it used to ask for a trailing lambda. The argument rendered nothing there.
+        val functionValue: KtExpression? =
+            if (trailingLambda == null) {
+                allRegular.singleOrNull()?.getArgumentExpression()?.takeIf { it.getUserData(KtoxLoweringPass.FUNCTION_TYPED_ARGUMENT) == true }
+            } else {
+                null
+            }
+        val regularArgs = allRegular.filter { it.getArgumentExpression() !== functionValue }
+        val functionArgument: KtExpression? = trailingLambda ?: functionValue
         val lambdaBody = trailingLambda?.bodyExpression
 
         fun lambdaStr(
@@ -1779,10 +1790,8 @@ class CppExpressionTranspiler(
             innerReceiverAliasIsPointer: Boolean = false,
         ): String {
             if (trailingLambda == null) {
-                // A FUNCTION REFERENCE where a lambda literal would stand (`map(::twice)`, `map(fmt::wrap)`): the
-                // reference renders as the callable. It rendered nothing, leaving `ktox::map(xs, )`.
-                val reference = regularArgs.singleOrNull()?.getArgumentExpression() as? KtCallableReferenceExpression
-                return reference?.let { asExpression(it, context) } ?: ""
+                // A function VALUE where a lambda literal would stand (`map(::twice)`, `map(f)`): the value itself.
+                return functionValue?.let { asExpression(it, context) } ?: ""
             }
             val params = trailingLambda.valueParameters
             val bindings = mutableListOf<String>()
@@ -1854,7 +1863,7 @@ class CppExpressionTranspiler(
             // the final name).
             val nativeName = funcName
             val params = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.valueParameters.orEmpty()
-            if (trailingLambda == null && params.lastOrNull()?.isVararg == true) {
+            if (functionArgument == null && params.lastOrNull()?.isVararg == true) {
                 // A trailing vararg: [buildArgList] braces its arguments into the std::initializer_list.
                 return "$receiver$resolvedSep$nativeName(${buildArgList(call, context)})"
             }
@@ -1914,7 +1923,7 @@ class CppExpressionTranspiler(
         // WHICH op, and whether this call is the numeric overload at all, is core's decision (#238) —
         // the name alone also matches Kotlin's Comparable overload, which no math op can render.
         call.getUserData(KtoxLoweringPass.COERCE_LOWERING)?.let { op ->
-            if (trailingLambda == null) return "std::$op($receiver, $args)"
+            if (functionArgument == null) return "std::$op($receiver, $args)"
         }
 
         return when (funcName) {
@@ -2033,7 +2042,7 @@ class CppExpressionTranspiler(
 
             "sortedWith" -> {
                 // A comparator VALUE (`compareBy(...)`, a variable) is the argument; a trailing lambda is the comparator.
-                if (trailingLambda == null) {
+                if (functionArgument == null) {
                     "ktox::sortedWith($receiver, $args)"
                 } else {
                     val lambda = lambdaStr("auto& a, auto& b", implicitReturn = true)
@@ -2088,21 +2097,22 @@ class CppExpressionTranspiler(
             "joinToString" -> {
                 // Kotlin's separator, prefix and postfix are positional, and a trailing lambda transforms each
                 // element - which is how a list of enums reaches its Kotlin form.
-                if (trailingLambda != null) {
-                    // The transform is LAST in C++, so the three text arguments before it are filled from what
-                    // Kotlin was given - counted as ARGUMENTS, since a separator may itself contain a comma.
+                if (functionArgument != null) {
+                    // The transform is LAST in C++, so the five arguments before it (separator, prefix, postfix, limit,
+                    // truncated) are filled from what Kotlin was given - counted as ARGUMENTS, since a separator may
+                    // itself contain a comma.
                     val written = regularArgs.mapNotNull { it.getArgumentExpression() }.map { asExpression(it, context) }
-                    val defaults = listOf("\", \"", "\"\"", "\"\"")
-                    val three = (0..2).map { written.getOrNull(it) ?: defaults[it] }
+                    val defaults = listOf("\", \"", "\"\"", "\"\"", "-1", "\"...\"")
+                    val five = (0..4).map { written.getOrNull(it) ?: defaults[it] }
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
-                    "ktox::joinToString($receiver, ${three.joinToString(", ")}, $lambda)"
+                    "ktox::joinToString($receiver, ${five.joinToString(", ")}, $lambda)"
                 } else {
                     "ktox::joinToString($receiver, ${if (args.isNotEmpty()) args else "\", \""})"
                 }
             }
 
             "count" -> {
-                if (trailingLambda != null) {
+                if (functionArgument != null) {
                     // The predicate ANSWERS: without the implicit return its body was a void statement. Through the
                     // runtime, which takes the receiver ONCE: `std::count_if(r.begin(), r.end(), ...)` named a
                     // temporary receiver twice, two different strings, and read between them.
@@ -2122,7 +2132,7 @@ class CppExpressionTranspiler(
             }
 
             "first" -> {
-                if (trailingLambda != null) {
+                if (functionArgument != null) {
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
                     "*std::find_if($receiver.begin(), $receiver.end(), $lambda)"
                 } else {
@@ -2131,7 +2141,7 @@ class CppExpressionTranspiler(
             }
 
             "last" -> {
-                if (trailingLambda != null) {
+                if (functionArgument != null) {
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
                     "*std::find_if($receiver.rbegin(), $receiver.rend(), $lambda)"
                 } else {
@@ -2140,7 +2150,7 @@ class CppExpressionTranspiler(
             }
 
             "firstOrNull" -> {
-                if (trailingLambda != null) {
+                if (functionArgument != null) {
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
                     "([&]() -> std::optional<std::decay_t<decltype($receiver.front())>> { auto __it = std::find_if($receiver.begin(), $receiver.end(), $lambda); return __it != $receiver.end() ? std::optional{*__it} : std::nullopt; })()"
                 } else {
@@ -2149,7 +2159,7 @@ class CppExpressionTranspiler(
             }
 
             "lastOrNull" -> {
-                if (trailingLambda == null) {
+                if (functionArgument == null) {
                     "ktox::lastOrNull($receiver)"
                 } else {
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
@@ -2209,9 +2219,9 @@ class CppExpressionTranspiler(
                 } else {
                     val combinedArgs =
                         if (args.isEmpty()) {
-                            if (trailingLambda != null) lambdaStr() else ""
+                            if (functionArgument != null) lambdaStr() else ""
                         } else {
-                            if (trailingLambda != null) "$args, ${lambdaStr()}" else args
+                            if (functionArgument != null) "$args, ${lambdaStr()}" else args
                         }
                     return "$receiver.add($combinedArgs)"
                 }
@@ -2268,7 +2278,7 @@ class CppExpressionTranspiler(
 
             "zip" -> {
                 // `zip(other) { a, b -> }` answers the transform's values, not pairs.
-                if (trailingLambda != null) "ktox::zip($receiver, $args, ${lambdaStr(implicitReturn = true)})" else "ktox::zip($receiver, $args)"
+                if (functionArgument != null) "ktox::zip($receiver, $args, ${lambdaStr(implicitReturn = true)})" else "ktox::zip($receiver, $args)"
             }
 
             "take" -> {
@@ -2284,10 +2294,10 @@ class CppExpressionTranspiler(
             "elementAtOrNull" -> "ktox::elementAtOrNull($receiver, $args)"
             "elementAtOrElse" -> "ktox::elementAtOrElse($receiver, $args, ${lambdaStr("auto&& it", implicitReturn = true)})"
             "single" -> {
-                if (trailingLambda != null) "ktox::single($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})" else "ktox::single($receiver)"
+                if (functionArgument != null) "ktox::single($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})" else "ktox::single($receiver)"
             }
             "singleOrNull" -> {
-                if (trailingLambda != null) "ktox::singleOrNull($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})" else "ktox::singleOrNull($receiver)"
+                if (functionArgument != null) "ktox::singleOrNull($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})" else "ktox::singleOrNull($receiver)"
             }
 
             "partition" -> {
@@ -2652,7 +2662,8 @@ class CppExpressionTranspiler(
             }
 
             "reversed" -> {
-                "ktox::reversed($receiver)"
+                // A COMPARATOR's reversed (core's COMPARATOR_VALUE on the receiver) is the comparator's own member.
+                if (receiverExpr?.getUserData(KtoxLoweringPass.COMPARATOR_VALUE) == true) "$receiver.reversed()" else "ktox::reversed($receiver)"
             }
 
             // ---- Arrays ----
@@ -2752,7 +2763,8 @@ class CppExpressionTranspiler(
             }
 
             "reversed" -> {
-                "ktox::reversed($receiver)"
+                // A COMPARATOR's reversed (core's COMPARATOR_VALUE on the receiver) is the comparator's own member.
+                if (receiverExpr?.getUserData(KtoxLoweringPass.COMPARATOR_VALUE) == true) "$receiver.reversed()" else "ktox::reversed($receiver)"
             }
 
             "keys" -> {

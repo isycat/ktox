@@ -1286,6 +1286,19 @@ object KtoxAnalysis {
      * the standard library's. Their calls are the language lowering's — `remove` is
      * `ktox_removeKey`, never `remove_K`.
      */
+    /** Whether the frontend types [expr] as a FUNCTION (`(Int) -> Int`, a KFunction). */
+    fun isFunctionTyped(expr: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isFunctionTyped") {
+            typeOf(expr)?.isBuiltinFunctionalTypeOrSubtype == true
+        }
+
+    /** Whether the frontend types [expr] as a `Comparator`. */
+    fun isComparatorTyped(expr: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isComparatorTyped") {
+            val fqn = typeOf(expr)?.let { fqnOf(it) }?.removeSuffix("?")?.substringBefore('<') ?: return@count false
+            fqn == "kotlin.Comparator" || fqn == "java.util.Comparator"
+        }
+
     private fun isRuntimeOwned(
         owner: ClassDescriptor,
         project: Project,

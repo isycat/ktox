@@ -289,6 +289,27 @@ class CppLanguageShapes4Test {
     }
 
     @Test
+    fun `function-typed values handed to map, filter, sortedBy and friends`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun twice(n: Int): Int = n * 2
+
+            fun applyAll(xs: List<Int>, f: (Int) -> Int, keep: (Int) -> Boolean): List<Int> = xs.map(f).filter(keep)
+
+            fun probe(): String {
+                val f: (Int) -> Int = ::twice
+                val g = { n: Int -> n + 1 }
+                val isEven: (Int) -> Boolean = { it % 2 == 0 }
+                val xs = listOf(3, 1, 2)
+                val key: (Int) -> Int = { -it }
+                return applyAll(xs, f, isEven).joinToString(",") + "|" + xs.map(g).joinToString(",") + "|" + xs.filter(isEven).size + "|" + xs.sortedBy(key).joinToString(",") + "|" + xs.any(isEven) + xs.count(isEven) + xs.first(isEven)
+            }
+            """,
+            functionValuesProbe(),
+        )
+    }
+
+    @Test
     fun `destructuring in for loops`() {
         CppExecutionHarness.assertProbe(
             """
@@ -486,6 +507,25 @@ class CppLanguageShapes4Test {
             fun probe(): String = join(1, 2, 3) + "|" + join(1, 2, sep = "-") + "|" + join(9, wrap = true) + "|" + join(sep = ";", wrap = true) + "|" + join(*intArrayOf(4, 5), sep = "+")
             """,
             varargTailProbe(),
+        )
+    }
+
+    @Test
+    fun `comparators with thenBy, descending, reversed and two selectors`() {
+        CppExecutionHarness.assertProbe(
+            """
+            data class Emp(val name: String, val dept: String, val age: Int)
+
+            fun probe(): String {
+                val emps = listOf(Emp("bo", "ops", 30), Emp("al", "dev", 25), Emp("cy", "dev", 30), Emp("di", "ops", 25))
+                val byDeptThenAge = emps.sortedWith(compareBy<Emp> { it.dept }.thenBy { it.age }).joinToString(",") { it.name }
+                val byAgeDescThenName = emps.sortedWith(compareByDescending<Emp> { it.age }.thenBy { it.name }).joinToString(",") { it.name }
+                val reversed = emps.sortedWith(compareBy<Emp> { it.name }.reversed()).joinToString(",") { it.name }
+                val byTwo = emps.sortedWith(compareBy({ it.dept }, { it.name })).joinToString(",") { it.name }
+                return byDeptThenAge + "|" + byAgeDescThenName + "|" + reversed + "|" + byTwo
+            }
+            """,
+            comparatorsProbe(),
         )
     }
 

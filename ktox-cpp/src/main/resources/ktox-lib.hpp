@@ -1748,6 +1748,44 @@ std::string joinToString(
     return oss.str();
 }
 
+// joinToString with Kotlin's LIMIT: at most `limit` elements (a negative limit is none), then `truncated`.
+template<typename C, typename F>
+std::string joinToString(
+    const C& container,
+    const std::string& separator,
+    const std::string& prefix,
+    const std::string& postfix,
+    int32_t limit,
+    const std::string& truncated,
+    F transform
+) {
+    std::ostringstream oss;
+    oss << prefix;
+    int32_t count = 0;
+    for (const auto& item : container) {
+        if (++count > 1) oss << separator;
+        if (limit >= 0 && count > limit) {
+            oss << truncated;
+            break;
+        }
+        oss << transform(item);
+    }
+    oss << postfix;
+    return oss.str();
+}
+
+template<typename C>
+std::string joinToString(
+    const C& container,
+    const std::string& separator,
+    const std::string& prefix,
+    const std::string& postfix,
+    int32_t limit,
+    const std::string& truncated
+) {
+    return joinToString(container, separator, prefix, postfix, limit, truncated, [](const auto& item) { return toString(item); });
+}
+
 
 // String utilities
 inline std::string to_upper(std::string s) {
@@ -3825,22 +3863,65 @@ int32_t compareValues(const T& a, const T& b) {
         return a < b ? -1 : (b < a ? 1 : 0);
     }
 }
+// A Kotlin Comparator is a VALUE that carries thenBy / thenByDescending / thenComparator / reversed: a functor over
+// the three-way function, which sortedWith and friends call as they call any comparator. A bare lambda had no
+// members, so `compareBy { }.thenBy { }` did not compile.
+template<typename F>
+struct Comparator;
+
+template<typename F>
+Comparator<F> makeComparator(F f) { return Comparator<F>{f}; }
+
+template<typename F>
+struct Comparator {
+    F cmp;
+    template<typename A, typename B>
+    int32_t operator()(const A& a, const B& b) const { return cmp(a, b); }
+    template<typename S>
+    auto thenBy(S selector) const {
+        auto first = *this;
+        return makeComparator([=](const auto& a, const auto& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : compareValues(selector(a), selector(b));
+        });
+    }
+    template<typename S>
+    auto thenByDescending(S selector) const {
+        auto first = *this;
+        return makeComparator([=](const auto& a, const auto& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : compareValues(selector(b), selector(a));
+        });
+    }
+    template<typename O>
+    auto thenComparator(O other) const {
+        auto first = *this;
+        return makeComparator([=](const auto& a, const auto& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : other(a, b);
+        });
+    }
+    auto reversed() const {
+        auto first = *this;
+        return makeComparator([=](const auto& a, const auto& b) -> int32_t { return -first(a, b); });
+    }
+};
+
 template<typename... Fs>
 auto compareBy(Fs... selectors) {
-    return [=](const auto& a, const auto& b) -> int32_t {
+    return makeComparator([=](const auto& a, const auto& b) -> int32_t {
         int32_t result = 0;
         ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
         return result;
-    };
+    });
 }
 template<typename... Fs>
 auto compareByDescending(Fs... selectors) {
     auto ascending = compareBy(selectors...);
-    return [=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); };
+    return makeComparator([=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); });
 }
-inline auto naturalOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(a, b); }; }
-inline auto reverseOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(b, a); }; }
-
+inline auto naturalOrder() { return makeComparator([](const auto& a, const auto& b) -> int32_t { return compareValues(a, b); }); }
+inline auto reverseOrder() { return makeComparator([](const auto& a, const auto& b) -> int32_t { return compareValues(b, a); }); }
 
 
 // ---------------------------------------------------------------------------

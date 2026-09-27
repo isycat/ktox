@@ -3728,6 +3728,13 @@ class LuaExpressionTranspiler(
                     return groupingCall(op, receiver, selector, transpileArgs(selector, context))
                 }
                 integralToInt(selector, receiver)?.let { return it }
+                // A COMPARATOR's member (core's COMPARATOR_VALUE on the receiver): the comparator table's own method,
+                // never the same-named list helper - `compareBy { }.reversed()` reversed a LIST.
+                if (funcName in KotlinMetadata.COMPARATOR_MEMBERS &&
+                    e.receiverExpression.getUserData(KtoxLoweringPass.COMPARATOR_VALUE) == true
+                ) {
+                    return "$receiver:$funcName(${transpileArgs(selector, context)})"
+                }
                 if (isKtoxLibFunction(funcName) &&
                     selector.isStdlibEligibleCall() &&
                     // A stdlib MODULE receiver shares names with the collection mutators —

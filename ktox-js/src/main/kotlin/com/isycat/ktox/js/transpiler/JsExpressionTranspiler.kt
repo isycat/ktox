@@ -3471,7 +3471,14 @@ class JsExpressionTranspiler(
             }
 
             "reversed" -> {
-                if (receiverIsSequence) plainDotCall() else "[...$listReceiver].reverse()"
+                // A COMPARATOR's reversed (core's COMPARATOR_VALUE on the receiver) is the comparator's own member.
+                if (receiverExpr?.getUserData(KtoxLoweringPass.COMPARATOR_VALUE) == true) {
+                    "$receiver.reversed()"
+                } else if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "[...$listReceiver].reverse()"
+                }
             }
 
             // Kotlin's FULL signature, every argument read BY NAME:
