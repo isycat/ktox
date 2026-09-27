@@ -2453,6 +2453,11 @@ class CppExpressionTranspiler(
                 "ktox::mapIndexed($receiver, $lambda)"
             }
 
+            "flatMapIndexed" -> {
+                val lambda = lambdaStr("int32_t index, auto&& it", implicitReturn = true)
+                "ktox::flatMapIndexed($receiver, $lambda)"
+            }
+
             "filterIndexed" -> {
                 val lambda = lambdaStr("int32_t index, auto&& it", implicitReturn = true)
                 "ktox::filterIndexed($receiver, $lambda)"
@@ -2763,8 +2768,9 @@ class CppExpressionTranspiler(
                     "toInt" -> "ktox::toInt($receiver${if (args.isNotEmpty()) ", $args" else ""})"
                     // Not std::stol: it is 32-bit on Windows, and reads a prefix as std::stoi does.
                     "toLong" -> "ktox::toLong($receiver${if (args.isNotEmpty()) ", $args" else ""})"
-                    "toDouble" -> "std::stod($receiver)"
-                    "toFloat" -> "std::stof($receiver)"
+                    // The runtime's, which parses a String and widens a number: a `T : Number` receiver is either.
+                    "toDouble" -> "ktox::toDouble($receiver)"
+                    "toFloat" -> "ktox::toFloat($receiver)"
                     else -> "static_cast<${CPP_NUMERIC_TYPES.getValue(KotlinMetadata.NUMERIC_CONVERSIONS.getValue(funcName))}>($receiver)"
                 }
             }
@@ -2882,6 +2888,13 @@ class CppExpressionTranspiler(
 
             "lastIndex" -> {
                 "static_cast<int32_t>($receiver$sep" + "size()) - 1"
+            }
+
+            // A range's `first` / `last` (`indices.last`, core's RANGE_BOUND_READ): the runtime's Range answers them as
+            // members; a Pair's `first` is its field.
+            "first", "last" -> {
+                val qualified = receiverExpr?.parent as? org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+                if (qualified?.getUserData(KtoxLoweringPass.RANGE_BOUND_READ) == true) "$receiver$sep$propName()" else "$receiver$sep$propName"
             }
 
             "isEmpty" -> {

@@ -242,7 +242,7 @@ class TranspilerStringMethodsTest {
     }
 
     @Test
-    fun `toDouble maps to std-stod`() {
+    fun `toDouble goes through the runtime, which parses a String and widens a number`() {
         val cpp = transpileSource(
             """
             fun parseDouble(s: String): Double {
@@ -254,14 +254,14 @@ class TranspilerStringMethodsTest {
             cpp,
             """
             double parseDouble(std::string s) {
-                return std::stod(s);
+                return ktox::toDouble(s);
             }
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `toFloat maps to std-stof`() {
+    fun `toFloat goes through the runtime, which parses a String and widens a number`() {
         val cpp = transpileSource(
             """
             fun parseAsFloat(s: String): Float {
@@ -273,7 +273,7 @@ class TranspilerStringMethodsTest {
             cpp,
             """
             float parseAsFloat(std::string s) {
-                return std::stof(s);
+                return ktox::toFloat(s);
             }
             """.trimIndent(),
         )

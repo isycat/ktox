@@ -3031,6 +3031,15 @@ class JsExpressionTranspiler(
                 "$listReceiver.map(${funcExpr("it")})"
             }
 
+            // Kotlin's flatMapIndexed: JS's flatMap flattens the array each call answers, one level, as Kotlin's does.
+            "flatMapIndexed" -> {
+                if (receiverIsSequence) {
+                    "$receiver.flatMapIndexed(${funcExpr()})"
+                } else {
+                    "$listReceiver.flatMap(${indexedFuncExpr(implicitReturn = true)})"
+                }
+            }
+
             "mapIndexed" -> {
                 if (receiverIsSequence) {
                     "$receiver.mapIndexed(${funcExpr()})"
@@ -4035,6 +4044,21 @@ class JsExpressionTranspiler(
             // Kotlin's `require(n >= 0)`. `take(-1)` was `slice(0, -1)`, which drops the LAST element,
             // and `drop(-1)` was `slice(-1)`, which KEEPS only the last — both answered a plausible
             // list where Kotlin throws IllegalArgumentException.
+            // Kotlin's takeWhile / dropWhile on a list: JS's array has neither; the predicate runs until it first fails.
+            "takeWhile" ->
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __p) => { const __r = []; for (const __x of __a) { if (!__p(__x)) break; __r.push(__x); } return __r; })" +
+                        "($listReceiver, ${funcExpr("it")})"
+                }
+            "dropWhile" ->
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __p) => { let __i = 0; while (__i < __a.length && __p(__a[__i])) __i++; return __a.slice(__i); })" +
+                        "($listReceiver, ${funcExpr("it")})"
+                }
             "drop" ->
                 if (receiverIsSequence) {
                     plainDotCall()

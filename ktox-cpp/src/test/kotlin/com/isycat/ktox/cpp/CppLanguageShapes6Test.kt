@@ -477,6 +477,53 @@ class CppLanguageShapes6Test {
     }
 
     @Test
+    fun `strings - padding, format, lines, prefixes, substringBeforeLast, ignoreCase, filter and count, sorted chars, indexOf from`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val s = "Hello, World"
+                val padded = "7".padStart(3, '0') + "|" + "ab".padEnd(4, '.') + "|"
+                val f = "%d-%s".format(5, "x") + "|" + "%05d".format(42) + "|" + "%3d|%-3d|".format(7, 7)
+                val lines = "a\nb\nc".lines().size
+                val pre = "prefix_name".removePrefix("prefix_") + "name.txt".removeSuffix(".txt")
+                val last = "a.b.c".substringBeforeLast('.') + "," + "a.b.c".substringAfterLast('.')
+                val eq = "ABC".equals("abc", ignoreCase = true)
+                val letters = s.count { it.isLetter() }
+                val onlyL = s.filter { it == 'l' }
+                val chars = "dcba".toCharArray().sorted().joinToString("")
+                val idx = s.indexOf("o", 5)
+                val cap = "word".replaceFirstChar { it.uppercase() }
+                return padded + f + lines + "|" + pre + "|" + last + "|" + eq + letters + onlyL + "|" + chars + idx + cap + "|" + s.lowercase() + s.uppercase().reversed() + "|" + "ab".repeat(3) + s.length
+            }
+            """,
+            stringsProbe(),
+        )
+    }
+
+    @Test
+    fun `characters - arithmetic, ranges, code and toChar, digitToInt, kinds, comparisons and membership`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val c = 'a' + 2
+                val d = 'z' - 'a'
+                var run = ""
+                for (ch in 'a'..'e') run += ch
+                val code = 'A'.code
+                val back = (code + 1).toChar()
+                val n = '7'.digitToInt() + '3'.digitToInt()
+                val kinds = "" + 'x'.isLetter() + '9'.isDigit() + 'Q'.isUpperCase() + ' '.isWhitespace()
+                val cmp = ('b' > 'a') && ('a' < 'b')
+                val inStr = 'l' in "hello"
+                val up = 'q'.uppercaseChar()
+                return "" + c + d + "|" + run + "|" + code + back + n + "|" + kinds + cmp + inStr + up + "|" + 'a'.compareTo('c') + ('c' - 1)
+            }
+            """,
+            charsProbe(),
+        )
+    }
+
+    @Test
     fun `interface delegation - a class implements an interface by a delegate and overrides some of it`() {
         CppExecutionHarness.assertProbe(
             """
@@ -512,6 +559,73 @@ class CppLanguageShapes6Test {
             }
             """,
             delegationProbe(),
+        )
+    }
+
+    @Test
+    fun `property delegation - a custom getValue and setValue delegate, and lazy`() {
+        CppExecutionHarness.assertProbe(
+            """
+            import kotlin.reflect.KProperty
+
+            class Counted(private var value: Int) {
+                var reads = 0
+                operator fun getValue(thisRef: Any?, property: KProperty<*>): Int {
+                    reads += 1
+                    return value
+                }
+                operator fun setValue(thisRef: Any?, property: KProperty<*>, v: Int) {
+                    value = v
+                }
+            }
+
+            class Holder {
+                val counted = Counted(10)
+                var x: Int by counted
+                val heavy: String by lazy { "built" + x }
+                val name: String by lazy { "n" }
+            }
+
+            fun probe(): String {
+                val h = Holder()
+                val a = h.x
+                h.x = 5
+                val b = h.x
+                return "" + a + b + h.counted.reads + "|" + h.heavy + h.heavy + "|" + h.name
+            }
+            """,
+            propertyDelegationProbe(),
+        )
+    }
+
+    @Test
+    fun `bounded generics - a Comparable bound on an extension, a Number bound on a class, a generic member, swap and maxBy`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun <T : Comparable<T>> List<T>.topN(n: Int): List<T> = sortedDescending().take(n)
+
+            class Box<T : Number>(val items: List<T>) {
+                fun total(): Double = items.sumOf { it.toDouble() }
+                fun <R> mapAll(f: (T) -> R): List<R> = items.map(f)
+            }
+
+            fun <T> swap(p: Pair<T, T>): Pair<T, T> = Pair(p.second, p.first)
+
+            fun <T> firstOr(xs: List<T>, fallback: T): T = if (xs.isEmpty()) fallback else xs[0]
+
+            fun <T, R : Comparable<R>> maxOfBy(xs: List<T>, key: (T) -> R): T? = xs.maxByOrNull(key)
+
+            fun probe(): String {
+                val top = listOf(3, 9, 1, 7).topN(2)
+                val box = Box(listOf(1, 2, 3))
+                val strs = box.mapAll { "<" + it + ">" }
+                val sw = swap(Pair("a", "b"))
+                val f = firstOr(listOf<String>(), "none") + firstOr(listOf("x"), "none")
+                val longest = maxOfBy(listOf("aa", "b", "ccc")) { it.length }
+                return "" + top + "|" + box.total() + strs + "|" + sw.first + sw.second + "|" + f + "|" + longest + listOf("bb", "a").topN(1)
+            }
+            """,
+            boundedGenericsProbe(),
         )
     }
 
@@ -712,6 +826,32 @@ class CppLanguageShapes6Test {
     }
 
     @Test
+    fun `windows and folds - windowed, chunked, zipWithNext, flatMapIndexed, runningFold, runningReduce, foldRight, partition, associateWith, scan`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val xs = listOf(1, 2, 3, 4, 5)
+                val w2 = xs.windowed(2)
+                val w3 = xs.windowed(3, 2, partialWindows = true)
+                val ch = xs.chunked(2)
+                val zn = xs.zipWithNext { a, b -> b - a }
+                val fmi = listOf("ab", "c").flatMapIndexed { i, s -> s.map { "" + i + it } }
+                val rf = xs.runningFold(0) { acc, x -> acc + x }
+                val rr = xs.runningReduce { acc, x -> acc * x }
+                val fr = xs.foldRight("") { x, acc -> acc + x }
+                val (ev, od) = xs.partition { it % 2 == 0 }
+                val aw = listOf("a", "bb").associateWith { it.length }
+                val tw = xs.takeWhile { it < 3 } + xs.dropWhile { it < 4 }
+                val sm = xs.sumOf { it * it }
+                val sc = xs.scan(1) { acc, x -> acc * x }
+                return "" + w2 + "|" + w3 + "|" + ch + zn + "|" + fmi + "|" + rf + rr + "|" + fr + ev + od + "|" + aw + tw + sm + "|" + sc.last() + xs.reduce { a, b -> a + b }
+            }
+            """,
+            windowsProbe(),
+        )
+    }
+
+    @Test
     fun `comparators - an object, a lambda, compareBy chains, reversed, maxWith and minWith, naturalOrder and reverseOrder`() {
         CppExecutionHarness.assertProbe(
             """
@@ -734,6 +874,79 @@ class CppLanguageShapes6Test {
             }
             """,
             comparatorsProbe(),
+        )
+    }
+
+    @Test
+    fun `sets and list mutation - union, intersect, subtract, retainAll, removeAll, add at, set, removeAt, indexOf, subList, reverse, fill, swap`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun probe(): String {
+                val a = setOf(1, 2, 3)
+                val b = setOf(3, 4)
+                val u = a union b
+                val i = a intersect b
+                val d = a subtract b
+                val all = a.containsAll(listOf(1, 2))
+                val ms = a.toMutableSet()
+                ms.retainAll(listOf(2, 3, 9))
+                ms.add(2)
+                val ml = mutableListOf(5, 6, 7, 8)
+                ml.removeAll { it % 2 == 0 }
+                ml.add(0, 1)
+                ml[1] = 55
+                ml.removeAt(ml.size - 1)
+                ml.addAll(listOf(9, 9))
+                val idx = "" + ml.indexOf(9) + ml.lastIndexOf(9) + ml.indexOf(42)
+                val sub = listOf(1, 2, 3, 4).subList(1, 3)
+                val rev = mutableListOf(1, 2, 3)
+                rev.reverse()
+                val filled = MutableList(3) { 0 }
+                filled.fill(4)
+                val swapped = mutableListOf("a", "b", "c")
+                val t = swapped[0]
+                swapped[0] = swapped[2]
+                swapped[2] = t
+                return "" + u + i + d + all + "|" + ms.sorted() + "|" + ml + idx + "|" + sub + rev + filled + swapped + "|" + (a - 1) + (a + 7).size + listOf(1, 2, 2).toSet().size
+            }
+            """,
+            setsProbe(),
+        )
+    }
+
+    @Test
+    fun `matrices and loops - transpose, a 2D IntArray, stepped and downward ranges, reversed indices, a labelled continue, flatten`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun transpose(m: List<List<Int>>): List<List<Int>> = List(m[0].size) { c -> List(m.size) { r -> m[r][c] } }
+
+            fun probe(): String {
+                val m = listOf(listOf(1, 2, 3), listOf(4, 5, 6))
+                val t = transpose(m)
+                val grid = Array(3) { IntArray(3) { 0 } }
+                for (i in 0 until 3) for (j in 0 until 3) grid[i][j] = i * 3 + j
+                var diag = 0
+                for (i in grid.indices) diag += grid[i][i]
+                var evens = ""
+                for (i in 0 until 10 step 3) evens += i
+                var down = ""
+                for (i in 5 downTo 1 step 2) down += i
+                var rev = ""
+                for (i in m.indices.reversed()) rev += m[i].last()
+                var skipped = 0
+                rows@ for (row in m) {
+                    for (v in row) {
+                        if (v == 2) continue@rows
+                        skipped += v
+                    }
+                }
+                val flat = m.flatten()
+                val sums = m.map { it.sum() }
+                val col = m.map { it[1] }
+                return "" + t + "|" + diag + grid[2].contentToString() + "|" + evens + down + rev + "|" + skipped + flat + sums + col + m.lastIndex + m[0].indices.last
+            }
+            """,
+            matricesProbe(),
         )
     }
 }

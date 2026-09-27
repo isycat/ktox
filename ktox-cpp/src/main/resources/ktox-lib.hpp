@@ -931,6 +931,8 @@ public:
     template<typename Cmp>
     void sortWith(Cmp compare) const { std::stable_sort(items_->begin(), items_->end(), [&](const T& a, const T& b) { return compare(a, b) < 0; }); }
     void reverse() const { std::reverse(items_->begin(), items_->end()); }
+    // Kotlin's MutableList.fill: every element the value.
+    void fill(const T& value) const { std::fill(items_->begin(), items_->end(), value); }
     template<typename F>
     bool removeAll(F predicate) const {
         const auto before = items_->size();
@@ -1553,6 +1555,14 @@ inline int32_t indexOfElement(const std::string& s, const std::string& sub) {
     return at == std::string::npos ? -1 : static_cast<int32_t>(at);
 }
 
+// Kotlin's indexOf(string, startIndex): the first occurrence at or after the index, or -1.
+inline int32_t indexOfElement(const std::string& s, const std::string& sub, int32_t from) {
+    if (from < 0) from = 0;
+    if (static_cast<size_t>(from) > s.size()) return -1;
+    auto at = s.find(sub, static_cast<size_t>(from));
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
+inline int32_t indexOfElement(const std::string& s, const char* sub, int32_t from) { return indexOfElement(s, std::string(sub), from); }
 inline int32_t indexOfElement(const std::string& s, const char* sub) {
     return indexOfElement(s, std::string(sub));
 }
@@ -3684,6 +3694,9 @@ inline bool contains(const std::string& s, const std::string& sub) {
     return s.find(sub) != std::string::npos;
 }
 
+// `'c' in "str"`: a Char in a String.
+inline bool contains(const std::string& s, char c) { return s.find(c) != std::string::npos; }
+inline bool contains(const char* s, char c) { return std::string(s).find(c) != std::string::npos; }
 inline bool contains(const std::string& s, const char* sub) {
     return s.find(sub) != std::string::npos;
 }
@@ -4214,6 +4227,39 @@ R foldIndexed(const C& container, R initial, F operation) {
     for (const auto& item : container) acc = operation(index++, acc, item);
     return acc;
 }
+// A string LITERAL as the initial value (`fold("") { }`): the accumulator is a std::string, not the literal's
+// pointer, which the first step could not assign a string to.
+template<typename C, typename F>
+auto fold(const C& container, const char* initial, F operation) { return fold(container, std::string(initial), operation); }
+template<typename C, typename F>
+auto foldIndexed(const C& container, const char* initial, F operation) { return foldIndexed(container, std::string(initial), operation); }
+template<typename C, typename F>
+auto runningFold(const C& container, const char* initial, F operation) { return runningFold(container, std::string(initial), operation); }
+template<typename C, typename F>
+auto foldRight(const C& container, const char* initial, F operation);
+
+// Kotlin's flatMapIndexed: the lists each (index, element) answers, concatenated.
+template<typename C, typename F>
+auto flatMapIndexed(const C& container, F block) {
+    using Inner = std::decay_t<decltype(block(0, *container.begin()))>;
+    using E = std::decay_t<decltype(*std::declval<Inner>().begin())>;
+    std::vector<E> out;
+    int32_t index = 0;
+    for (const auto& item : container) {
+        for (const auto& e : block(index++, item)) out.push_back(e);
+    }
+    return List<E>(std::move(out));
+}
+
+// Kotlin's toDouble / toFloat on any receiver: a String parses, a number widens - `it.toDouble()` on a `T : Number`
+// is one spelling for both.
+inline double toDouble(const std::string& s) { return std::stod(s); }
+inline float toFloat(const std::string& s) { return std::stof(s); }
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+double toDouble(T value) { return static_cast<double>(value); }
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+float toFloat(T value) { return static_cast<float>(value); }
+
 template<typename C, typename R, typename F>
 R foldRight(const C& container, R initial, F operation) {
     std::vector<std::decay_t<decltype(*container.begin())>> items(container.begin(), container.end());
@@ -4221,6 +4267,9 @@ R foldRight(const C& container, R initial, F operation) {
     for (auto it = items.rbegin(); it != items.rend(); ++it) acc = operation(*it, acc);
     return acc;
 }
+template<typename C, typename F>
+auto foldRight(const C& container, const char* initial, F operation) { return foldRight(container, std::string(initial), operation); }
+
 template<typename C, typename F>
 auto reduceRight(const C& container, F operation) {
     std::vector<std::decay_t<decltype(*container.begin())>> items(container.begin(), container.end());

@@ -429,7 +429,13 @@ object CppClassTranspiler : KtClassTranspiler {
                         // Explicit getter → emit as a member function
                         if (getter?.bodyExpression != null) {
                             val body2 = getter.bodyExpression!!
-                            bodiedMember(context, cls, "$pType $getterName() const") { ex, cx, w ->
+                            // A getter that hands `this` on as a VALUE (a delegated property's `getValue(this, "x")`)
+                            // needs the non-const shared_from_this; every other bodied getter is const.
+                            val handsThisOn =
+                                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                                    .findChildrenOfType(body2, org.jetbrains.kotlin.psi.KtThisExpression::class.java)
+                                    .any { it.parent is org.jetbrains.kotlin.psi.KtValueArgument }
+                            bodiedMember(context, cls, "$pType $getterName()${if (handsThisOn) "" else " const"}") { ex, cx, w ->
                                 if (body2 is org.jetbrains.kotlin.psi.KtBlockExpression) {
                                     ex.transpileBlock(body2, cx)
                                 } else {

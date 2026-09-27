@@ -380,6 +380,13 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.anyValue")
 
         /**
+         * A range's or progression's `first` / `last` / `step` read (`indices.last`), on the qualified expression: the
+         * only receivers with these as PROPERTIES (a Pair's `first` is a field, a list's `last` a call).
+         */
+        val RANGE_BOUND_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.rangeBoundRead")
+
+        /**
          * A `when` branch's `in a..b` whose range is INTEGRAL (Int, Long, Short, Byte bounds) - on the condition. An
          * `Any` subject holding 2.5 is not in `1..9` (Kotlin's Iterable contains answers false), and a target with one
          * number type must ask for a whole number as well as the bounds.
@@ -1533,6 +1540,8 @@ class KtoxLoweringPass(
         stampNullBoundaries(file)
         // And which references Kotlin NARROWED here, which only the frontend knows and only about its own tree.
         stampSmartCasts(file)
+        // And a range's first / last / step read.
+        stampRangeBoundReads(file)
         // And an enum's companion members, and every reference bound to one.
         stampEnumCompanionMembers(file)
         // And the range checks and maxOf / minOf over Comparables that are not numbers.
@@ -2635,6 +2644,20 @@ class KtoxLoweringPass(
             reference.putUserData(ENUM_COMPANION_MEMBER, enumName)
         }
     }
+
+    /** Stamps a range's or progression's `first` / `last` / `step` read ([RANGE_BOUND_READ]). */
+    private fun stampRangeBoundReads(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: continue
+            if (selector.getReferencedName() !in RANGE_BOUND_NAMES) continue
+            val receiverType = KtoxAnalysis.typeFqnOf(qualified.receiverExpression) ?: continue
+            if (!receiverType.startsWith("kotlin.ranges.")) continue
+            qualified.putUserData(RANGE_BOUND_READ, true)
+        }
+    }
+
+    private val RANGE_BOUND_NAMES: Set<String> = setOf("first", "last", "step")
 
     /**
      * Stamps every reference Kotlin SMART CASTS with the type it is narrowed to here ([SMART_CAST_TYPE]).
