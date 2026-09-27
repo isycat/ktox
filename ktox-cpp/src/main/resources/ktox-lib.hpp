@@ -3187,4 +3187,120 @@ private:
 
 inline std::string toString(const StringBuilder& builder) { return builder.toString(); }
 
+// substringBefore / substringAfter and their -Last faces: Kotlin's, the missing-delimiter value defaulting to the
+// string itself. A Char delimiter is a one-character string.
+inline std::string substringBefore(const std::string& s, const std::string& delimiter, const std::string& missing) {
+    const auto i = s.find(delimiter);
+    return i == std::string::npos ? missing : s.substr(0, i);
+}
+inline std::string substringBefore(const std::string& s, const std::string& delimiter) { return substringBefore(s, delimiter, s); }
+inline std::string substringBefore(const std::string& s, char delimiter) { return substringBefore(s, std::string(1, delimiter), s); }
+inline std::string substringAfter(const std::string& s, const std::string& delimiter, const std::string& missing) {
+    const auto i = s.find(delimiter);
+    return i == std::string::npos ? missing : s.substr(i + delimiter.size());
+}
+inline std::string substringAfter(const std::string& s, const std::string& delimiter) { return substringAfter(s, delimiter, s); }
+inline std::string substringAfter(const std::string& s, char delimiter) { return substringAfter(s, std::string(1, delimiter), s); }
+inline std::string substringBeforeLast(const std::string& s, const std::string& delimiter, const std::string& missing) {
+    const auto i = s.rfind(delimiter);
+    return i == std::string::npos ? missing : s.substr(0, i);
+}
+inline std::string substringBeforeLast(const std::string& s, const std::string& delimiter) { return substringBeforeLast(s, delimiter, s); }
+inline std::string substringBeforeLast(const std::string& s, char delimiter) { return substringBeforeLast(s, std::string(1, delimiter), s); }
+inline std::string substringAfterLast(const std::string& s, const std::string& delimiter, const std::string& missing) {
+    const auto i = s.rfind(delimiter);
+    return i == std::string::npos ? missing : s.substr(i + delimiter.size());
+}
+inline std::string substringAfterLast(const std::string& s, const std::string& delimiter) { return substringAfterLast(s, delimiter, s); }
+inline std::string substringAfterLast(const std::string& s, char delimiter) { return substringAfterLast(s, std::string(1, delimiter), s); }
+
+// The fold family beyond fold/reduce: runningFold (scan), foldIndexed, foldRight, reduceRight, reduceIndexed,
+// runningReduce - each Kotlin's, the empty-receiver reductions throwing as Kotlin's do.
+template<typename C, typename R, typename F>
+auto runningFold(const C& container, R initial, F operation) {
+    List<R> out;
+    R acc = initial;
+    out.push_back(acc);
+    for (const auto& item : container) {
+        acc = operation(acc, item);
+        out.push_back(acc);
+    }
+    return out;
+}
+template<typename C, typename R, typename F>
+auto scan(const C& container, R initial, F operation) { return runningFold(container, initial, operation); }
+template<typename C, typename R, typename F>
+R foldIndexed(const C& container, R initial, F operation) {
+    int32_t index = 0;
+    R acc = initial;
+    for (const auto& item : container) acc = operation(index++, acc, item);
+    return acc;
+}
+template<typename C, typename R, typename F>
+R foldRight(const C& container, R initial, F operation) {
+    std::vector<std::decay_t<decltype(*container.begin())>> items(container.begin(), container.end());
+    R acc = initial;
+    for (auto it = items.rbegin(); it != items.rend(); ++it) acc = operation(*it, acc);
+    return acc;
+}
+template<typename C, typename F>
+auto reduceRight(const C& container, F operation) {
+    std::vector<std::decay_t<decltype(*container.begin())>> items(container.begin(), container.end());
+    if (items.empty()) throw UnsupportedOperationException("Empty list can't be reduced.");
+    auto acc = items.back();
+    for (auto i = items.size() - 1; i-- > 0;) acc = operation(items[i], acc);
+    return acc;
+}
+template<typename C, typename F>
+auto reduceIndexed(const C& container, F operation) {
+    auto it = container.begin();
+    if (it == container.end()) throw UnsupportedOperationException("Empty collection can't be reduced.");
+    auto acc = *it;
+    int32_t index = 1;
+    for (++it; it != container.end(); ++it) acc = operation(index++, acc, *it);
+    return acc;
+}
+template<typename C, typename F>
+auto runningReduce(const C& container, F operation) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    List<T> out;
+    auto it = container.begin();
+    if (it == container.end()) return out;
+    T acc = *it;
+    out.push_back(acc);
+    for (++it; it != container.end(); ++it) {
+        acc = operation(acc, *it);
+        out.push_back(acc);
+    }
+    return out;
+}
+
+// compareValues and the comparator factories: a three-way comparison Kotlin's way (a declared compareTo through the
+// reference, else operator<), and compareBy/compareByDescending over one or more selectors in order, naturalOrder
+// and reverseOrder - each a comparator sortedWith takes.
+template<typename T>
+int32_t compareValues(const T& a, const T& b) {
+    if constexpr (requires { { a->compareTo(b) } -> std::convertible_to<int32_t>; }) {
+        return a->compareTo(b);
+    } else {
+        return a < b ? -1 : (b < a ? 1 : 0);
+    }
+}
+template<typename... Fs>
+auto compareBy(Fs... selectors) {
+    return [=](const auto& a, const auto& b) -> int32_t {
+        int32_t result = 0;
+        ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
+        return result;
+    };
+}
+template<typename... Fs>
+auto compareByDescending(Fs... selectors) {
+    auto ascending = compareBy(selectors...);
+    return [=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); };
+}
+inline auto naturalOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(a, b); }; }
+inline auto reverseOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(b, a); }; }
+
+
 } // namespace ktox

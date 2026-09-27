@@ -1874,8 +1874,47 @@ class CppExpressionTranspiler(
             }
 
             "sortedWith" -> {
-                val lambda = lambdaStr("auto& a, auto& b", implicitReturn = true)
-                "ktox::sortedWith($receiver, $lambda)"
+                // A comparator VALUE (`compareBy(...)`, a variable) is the argument; a trailing lambda is the comparator.
+                if (trailingLambda == null) {
+                    "ktox::sortedWith($receiver, $args)"
+                } else {
+                    val lambda = lambdaStr("auto& a, auto& b", implicitReturn = true)
+                    "ktox::sortedWith($receiver, $lambda)"
+                }
+            }
+
+            "substringBefore", "substringAfter", "substringBeforeLast", "substringAfterLast" -> {
+                "ktox::$funcName($receiver, $args)"
+            }
+
+            "runningFold", "scan" -> {
+                val lambda = lambdaStr("auto acc, auto&& it", implicitReturn = true)
+                "ktox::$funcName($receiver, $args, $lambda)"
+            }
+
+            "foldIndexed" -> {
+                val lambda = lambdaStr("auto index, auto acc, auto&& it", implicitReturn = true)
+                "ktox::foldIndexed($receiver, $args, $lambda)"
+            }
+
+            "foldRight" -> {
+                val lambda = lambdaStr("auto&& it, auto acc", implicitReturn = true)
+                "ktox::foldRight($receiver, $args, $lambda)"
+            }
+
+            "reduceRight" -> {
+                val lambda = lambdaStr("auto&& it, auto acc", implicitReturn = true)
+                "ktox::reduceRight($receiver, $lambda)"
+            }
+
+            "reduceIndexed" -> {
+                val lambda = lambdaStr("auto index, auto acc, auto&& it", implicitReturn = true)
+                "ktox::reduceIndexed($receiver, $lambda)"
+            }
+
+            "runningReduce" -> {
+                val lambda = lambdaStr("auto acc, auto&& it", implicitReturn = true)
+                "ktox::runningReduce($receiver, $lambda)"
             }
 
             "sortedBy" -> {
@@ -2804,6 +2843,9 @@ class CppExpressionTranspiler(
             val typeArgs = buildTypeArgString(e)
             return if (typeArgs.isNotEmpty()) "ktox::setOfNotNull<$typeArgs>($args)" else "ktox::setOfNotNull($args)"
         }
+        // A comparator factory is the runtime's: `compareBy({ it.a }, { it.b })` rendered NOTHING inside a
+        // sortedWith and an unqualified name everywhere else.
+        if (callee in KotlinMetadata.COMPARATOR_FACTORIES && stdlibFactory) return "ktox::$callee($args)"
         if (callee in KotlinMetadata.SET_CONSTRUCTORS && stdlibFactory) {
             if (callee in KotlinMetadata.SORTED_SET_CONSTRUCTORS) {
                 throw KtoxUnsupportedException(
