@@ -439,6 +439,19 @@ class JsLanguageShapes3Test {
     }
 
     @Test
+    fun `String format`() {
+        assertEquals(
+            formatProbe(),
+            probe(
+                """
+                fun probe(): String =
+                    "%d-%s".format(3, "x") + "|" + String.format("%.2f", 3.14159) + "|" + "%05d".format(42) + "|" + "%s|%3d|%-3d|".format("a", 7, 7) + "|" + "%x %X %c %%".format(255, 255, 'q') + "|" + "%08.3f".format(-2.5)
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `a nullable batch - not-null assertion, safe cast, cast failure, smart casts, filterNotNull`() {
         assertEquals(
             nullableProbe(),

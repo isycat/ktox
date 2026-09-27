@@ -2506,6 +2506,11 @@ class CppExpressionTranspiler(
                 "ktox::str_repeat($receiver, $args)"
             }
 
+            // `"...".format(args)` (core spells `String.format(f, args)` this way too): Java's Formatter in the runtime.
+            "format" -> {
+                "ktox::format($receiver${if (args.isNotEmpty()) ", $args" else ""})"
+            }
+
             // A NUMBER's conversion is a CAST, not a parse — core said which calls those are, since the same name
             // reads a string too and a string parse of a double does not even compile. C++ truncates toward zero on
             // a narrowing cast, which is what Kotlin's own conversions do.

@@ -768,6 +768,234 @@ function ktox_samFn(object, method) {
     return function (...args) { return object[method](...args); };
 }
 
+// Kotlin's `"...".format(args)` / `String.format(f, args)`: Java's Formatter, the part of its spec a program spells by
+// hand. `%[index$][flags][width][.precision]conversion` - flags `-#+ 0,(`, conversions b B s S c C d o x X e E f g
+// G h H % n. Rounding is Java's HALF_UP on the value's exact decimal expansion, which toFixed / toExponential give
+// for a non-negative value (the sign goes on afterwards: their tie rule is "the larger", HALF_UP's is "away from
+// zero"). A `d` on a non-integer, a missing argument and an unknown conversion throw IllegalArgumentException
+// (Java's IllegalFormat family extends it). This target refused `format` outright before.
+function ktox_format_pad(text, flags, width) {
+    if (width < 0 || text.length >= width) return text;
+    var fill = " ".repeat(width - text.length);
+    return flags.indexOf("-") >= 0 ? text + fill : fill + text;
+}
+
+function ktox_format_group(digits) {
+    var out = "";
+    for (var i = 0; i < digits.length; i++) {
+        if (i > 0 && (digits.length - i) % 3 === 0) out += ",";
+        out += digits.charAt(i);
+    }
+    return out;
+}
+
+// A signed number's text: `body` the digits (a decimal point and fraction included), `intDigits` its integer part.
+function ktox_format_number(negative, body, flags, width, intDigits) {
+    if (intDigits !== undefined && flags.indexOf(",") >= 0) body = ktox_format_group(intDigits) + body.substring(intDigits.length);
+    var sign = "", tail = "";
+    if (negative) {
+        if (flags.indexOf("(") >= 0) { sign = "("; tail = ")"; } else sign = "-";
+    } else if (flags.indexOf("+") >= 0) {
+        sign = "+";
+    } else if (flags.indexOf(" ") >= 0) {
+        sign = " ";
+    }
+    if (flags.indexOf("0") >= 0 && width > sign.length + body.length + tail.length) {
+        body = "0".repeat(width - sign.length - body.length - tail.length) + body;
+    }
+    return ktox_format_pad(sign + body + tail, flags, width);
+}
+
+// The SHORTEST decimal spelling of a non-negative finite double, as its significant digits and the position of the
+// decimal point among them (`pointPos` digits precede it: 0.00125 is "125" at -2). Java's Formatter rounds THESE
+// digits half-up (2.675 prints "2.68" where the exact expansion toFixed rounds gives "2.67"), and String() spells
+// them.
+function ktox_format_digits(abs) {
+    if (abs === 0) return { digits: "0", pointPos: 1 };
+    var text = String(abs);
+    var e = text.search(/[eE]/);
+    var mantissa = e < 0 ? text : text.substring(0, e);
+    var exponent = e < 0 ? 0 : parseInt(text.substring(e + 1), 10);
+    var dot = mantissa.indexOf(".");
+    var int = dot < 0 ? mantissa : mantissa.substring(0, dot);
+    var frac = dot < 0 ? "" : mantissa.substring(dot + 1);
+    var digits = int + frac;
+    var pointPos = int.length + exponent;
+    var lead = digits.match(/^0*/)[0].length;
+    digits = digits.substring(lead);
+    pointPos -= lead;
+    digits = digits.replace(/0+$/, "");
+    if (digits === "") return { digits: "0", pointPos: 1 };
+    return { digits: digits, pointPos: pointPos };
+}
+
+// Keeps the first `keep` significant digits, rounding HALF_UP on the next; a carry out of the first digit adds one
+// and moves the point.
+function ktox_format_keep(d, keep) {
+    if (keep < 0) return { digits: "", pointPos: d.pointPos };
+    if (keep >= d.digits.length) return d;
+    var kept = d.digits.substring(0, keep);
+    var pointPos = d.pointPos;
+    if (d.digits.charAt(keep) >= "5") {
+        var chars = kept.split("");
+        var i = chars.length - 1;
+        var carry = true;
+        while (i >= 0 && carry) {
+            if (chars[i] === "9") { chars[i] = "0"; } else { chars[i] = String.fromCharCode(chars[i].charCodeAt(0) + 1); carry = false; }
+            i--;
+        }
+        kept = chars.join("");
+        if (carry) { kept = "1" + kept; pointPos += 1; }
+    }
+    return { digits: kept, pointPos: pointPos };
+}
+
+// Fixed notation with p decimals.
+function ktox_format_fixed(abs, p) {
+    var d = ktox_format_digits(abs);
+    d = ktox_format_keep(d, d.pointPos + p);
+    var int, frac;
+    if (d.pointPos <= 0) {
+        int = "0";
+        frac = "0".repeat(-d.pointPos) + d.digits;
+    } else {
+        int = d.digits.substring(0, d.pointPos) + "0".repeat(Math.max(0, d.pointPos - d.digits.length));
+        frac = d.digits.substring(d.pointPos);
+    }
+    frac = (frac + "0".repeat(p)).substring(0, p);
+    return p === 0 ? int : int + "." + frac;
+}
+
+// Scientific notation with p decimals: d.ddd e+xx.
+function ktox_format_exp(abs, p, upper) {
+    var d = ktox_format_keep(ktox_format_digits(abs), p + 1);
+    var digits = d.digits + "0".repeat(Math.max(0, p + 1 - d.digits.length));
+    var exponent = abs === 0 ? 0 : d.pointPos - 1;
+    var text = digits.charAt(0);
+    if (p > 0) text += "." + digits.substring(1, p + 1);
+    var ed = String(Math.abs(exponent));
+    if (ed.length < 2) ed = "0" + ed;
+    return text + (upper ? "E" : "e") + (exponent < 0 ? "-" : "+") + ed;
+}
+
+function ktox_format_mismatch(conv, v) {
+    return ktox_exception("IllegalArgumentException", conv + " != " + (v === null || v === undefined ? "null" : typeof v), _KTOX_RUNTIME_SUPERTYPES);
+}
+
+function ktox_format_one(v, flags, width, precision, conv, spec) {
+    var lower = conv.toLowerCase();
+    var upper = conv !== lower;
+    var isNull = v === null || v === undefined;
+    var isInteger = typeof v === "number" && Number.isInteger(v);
+    var text;
+    switch (lower) {
+        case "b":
+            text = isNull ? "false" : (typeof v === "boolean" ? String(v) : "true");
+            if (precision >= 0) text = text.substring(0, precision);
+            text = ktox_format_pad(text, flags, width);
+            break;
+        case "h":
+            text = isNull ? "null" : (ktox_hashCode(v) >>> 0).toString(16);
+            if (precision >= 0) text = text.substring(0, precision);
+            text = ktox_format_pad(text, flags, width);
+            break;
+        case "s":
+            text = isNull ? "null" : ktox_toString(v);
+            if (precision >= 0) text = text.substring(0, precision);
+            text = ktox_format_pad(text, flags, width);
+            break;
+        case "c":
+            if (isNull) text = "null";
+            else if (isInteger) text = String.fromCodePoint(v);
+            else if (typeof v === "string" && v.length === 1) text = v;
+            else throw ktox_format_mismatch(conv, v);
+            text = ktox_format_pad(text, flags, width);
+            break;
+        case "d": {
+            if (!isInteger) throw ktox_format_mismatch(conv, v);
+            var digits = Math.abs(v) < 1e21 ? Math.abs(v).toFixed(0) : String(Math.abs(v));
+            text = ktox_format_number(v < 0, digits, flags, width, digits);
+            break;
+        }
+        case "o":
+        case "x": {
+            if (!isInteger) throw ktox_format_mismatch(conv, v);
+            var radix = lower === "x" ? 16 : 8;
+            var body;
+            if (v >= 0) body = v.toString(radix);
+            else if (v >= -2147483648) body = (v >>> 0).toString(radix); // an Int: its 32-bit two's complement
+            else body = BigInt.asUintN(64, BigInt(v)).toString(radix);
+            var prefix = flags.indexOf("#") >= 0 ? (radix === 16 ? "0x" : "0") : "";
+            if (flags.indexOf("0") >= 0 && width > prefix.length + body.length) body = "0".repeat(width - prefix.length - body.length) + body;
+            text = ktox_format_pad(prefix + body, flags, width);
+            break;
+        }
+        case "f":
+        case "e":
+        case "g": {
+            if (typeof v !== "number") throw ktox_format_mismatch(conv, v);
+            if (v !== v) { text = ktox_format_pad("NaN", flags, width); break; }
+            if (!isFinite(v)) {
+                var inf = v > 0 ? (flags.indexOf("+") >= 0 ? "+Infinity" : "Infinity") : (flags.indexOf("(") >= 0 ? "(Infinity)" : "-Infinity");
+                text = ktox_format_pad(inf, flags, width);
+                break;
+            }
+            var negative = v < 0 || (v === 0 && 1 / v < 0);
+            var abs = Math.abs(v);
+            if (lower === "f") {
+                var fixed = ktox_format_fixed(abs, precision < 0 ? 6 : precision);
+                text = ktox_format_number(negative, fixed, flags, width, fixed.split(".")[0]);
+            } else if (lower === "e") {
+                text = ktox_format_number(negative, ktox_format_exp(abs, precision < 0 ? 6 : precision, upper), flags, width, undefined);
+            } else {
+                // %g: p significant digits; the ROUNDED magnitude decides between the two notations.
+                var p = precision < 0 ? 6 : (precision === 0 ? 1 : precision);
+                var rounded = ktox_format_keep(ktox_format_digits(abs), p);
+                var exponent = abs === 0 ? 0 : rounded.pointPos - 1;
+                if (exponent >= -4 && exponent < p) {
+                    var plain = ktox_format_fixed(abs, Math.max(0, p - 1 - exponent));
+                    text = ktox_format_number(negative, plain, flags, width, plain.split(".")[0]);
+                } else {
+                    text = ktox_format_number(negative, ktox_format_exp(abs, p - 1, upper), flags, width, undefined);
+                }
+            }
+            break;
+        }
+        default:
+            throw ktox_exception("IllegalArgumentException", "Conversion = '" + conv + "'", _KTOX_RUNTIME_SUPERTYPES);
+    }
+    return upper ? text.toUpperCase() : text;
+}
+
+function ktox_format(fmt) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    var out = "";
+    var i = 0, nextArg = 0, n = fmt.length;
+    while (i < n) {
+        var c = fmt.charAt(i);
+        if (c !== "%") {
+            var j = fmt.indexOf("%", i);
+            if (j < 0) j = n;
+            out += fmt.substring(i, j);
+            i = j;
+            continue;
+        }
+        var m = /^%(\d+\$)?([-#+ 0,(]*)(\d+)?(\.\d+)?([a-zA-Z%])/.exec(fmt.substring(i));
+        if (m === null) throw ktox_exception("IllegalArgumentException", "Unknown format specifier at " + i + " in '" + fmt + "'", _KTOX_RUNTIME_SUPERTYPES);
+        i += m[0].length;
+        var flags = m[2];
+        var width = m[3] === undefined ? -1 : parseInt(m[3], 10);
+        var precision = m[4] === undefined ? -1 : parseInt(m[4].substring(1), 10);
+        var conv = m[5];
+        if (conv === "%") { out += ktox_format_pad("%", flags, width); continue; }
+        if (conv === "n") { out += "\n"; continue; }
+        var index = m[1] === undefined ? nextArg++ : parseInt(m[1], 10) - 1;
+        if (index >= args.length) throw ktox_exception("IllegalArgumentException", "Format specifier '" + m[0] + "'", _KTOX_RUNTIME_SUPERTYPES);
+        out += ktox_format_one(args[index], flags, width, precision, conv, m[0]);
+    }
+    return out;
+}
+
 if (typeof globalThis !== "undefined") {
     globalThis.ktox_sam = ktox_sam;
     globalThis.ktox_samFn = ktox_samFn;
@@ -775,6 +1003,16 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_hashCode = ktox_hashCode;
     globalThis.ktox_cast = ktox_cast;
     globalThis.ktox_split = ktox_split;
+    globalThis.ktox_format = ktox_format;
+    globalThis.ktox_format_pad = ktox_format_pad;
+    globalThis.ktox_format_group = ktox_format_group;
+    globalThis.ktox_format_number = ktox_format_number;
+    globalThis.ktox_format_digits = ktox_format_digits;
+    globalThis.ktox_format_keep = ktox_format_keep;
+    globalThis.ktox_format_fixed = ktox_format_fixed;
+    globalThis.ktox_format_exp = ktox_format_exp;
+    globalThis.ktox_format_mismatch = ktox_format_mismatch;
+    globalThis.ktox_format_one = ktox_format_one;
     globalThis.ktox_replace = ktox_replace;
     globalThis.ktox_groupingBy = ktox_groupingBy;
     globalThis.ktox_grouping_aggregateTo = ktox_grouping_aggregateTo;

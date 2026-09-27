@@ -2832,6 +2832,8 @@ class JsExpressionTranspiler(
         // lowering the constructor alone would trade a loud ReferenceError for a silent partial API.
         // Refused until the class has a lowering; the lua target answers this one (with lua patterns).
         call.engineMember()?.let {
+            // The printf formatter the runtime has (ktox_format, Java's spec); the regex members stay refused.
+            if (it == "format") return "ktox_format($receiver${if (args.isNotEmpty()) ", $args" else ""})"
             throw KtoxUnsupportedException(com.isycat.ktox.core.KtoxStringSurface.noEngineMessage(call, it))
         }
 

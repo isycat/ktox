@@ -4613,14 +4613,289 @@ function ktox_isNullOrBlank(s)
 end
 
 -- format: formats the string as a printf-style format string.
--- Corresponds to Kotlin's String.format(vararg args).
---
--- NOT reachable from a Kotlin `String.format` any more: core rejects that member on both dynamic
--- targets, because Java's format spec is not lua's (`%1$s`, `%b`, `%,d`, locale rules) and JS has
--- nothing at all — so this answered plausibly for the specs the two happen to share and mangled the
--- rest, while the JS emitter threw. Kept for the engine-facing callers that pass a lua format string.
+-- Kotlin's `"...".format(args)` / `String.format(f, args)`: Java's Formatter, the part of its spec a program spells by
+-- hand. `%[index$][flags][width][.precision]conversion` - flags `-#+ 0,(`, conversions b B s S c C d o x X e E f g
+-- G h H % n. Rounding is Java's HALF_UP on the value's exact decimal expansion (the C library's is half-even), so
+-- the digits are taken with twenty extra places and rounded by hand. A `d` on a non-integer, a missing argument and
+-- an unknown conversion throw IllegalArgumentException (Java's IllegalFormat family extends it). This used to hand
+-- the spec to string.format, whose `%s` of a boolean is an error and whose `%d` of a Long is not one.
+local function ktox_format_pad(text, flags, width)
+    if width < 0 or #text >= width then return text end
+    local fill = string.rep(" ", width - #text)
+    if flags:find("-", 1, true) then return text .. fill end
+    return fill .. text
+end
+
+local function ktox_format_group(digits)
+    local out, n = {}, #digits
+    for i = 1, n do
+        if i > 1 and (n - i + 1) % 3 == 0 then out[#out + 1] = "," end
+        out[#out + 1] = digits:sub(i, i)
+    end
+    return table.concat(out)
+end
+
+-- A signed number's text: `body` the digits (a decimal point and fraction included), `intDigits` its integer part.
+local function ktox_format_number(negative, body, flags, width, intDigits)
+    if intDigits ~= nil and flags:find(",", 1, true) then
+        body = ktox_format_group(intDigits) .. body:sub(#intDigits + 1)
+    end
+    local sign, tail = "", ""
+    if negative then
+        if flags:find("(", 1, true) then sign, tail = "(", ")" else sign = "-" end
+    elseif flags:find("+", 1, true) then
+        sign = "+"
+    elseif flags:find(" ", 1, true) then
+        sign = " "
+    end
+    if flags:find("0", 1, true) and width > #sign + #body + #tail then
+        body = string.rep("0", width - #sign - #body - #tail) .. body
+    end
+    return ktox_format_pad(sign .. body .. tail, flags, width)
+end
+
+-- The SHORTEST decimal spelling of a non-negative finite double, as its significant digits and the position of the
+-- decimal point among them (`pointPos` digits precede it: 0.00125 is "125" at -2). Java's Formatter rounds THESE
+-- digits half-up (2.675 prints "2.68" where the C library's exact expansion gives "2.67"), and tostring spells them
+-- in every lua (the shortest form under LuaJ, fourteen significant digits under lua 5.1).
+local function ktox_format_digits(abs)
+    if abs == 0 then return "0", 1 end
+    local text = tostring(abs)
+    local mantissa, exponent = text:match("^([%d%.]+)[eE]([-+]?%d+)$")
+    if mantissa == nil then mantissa, exponent = text, "0" end
+    local int, frac = mantissa:match("^(%d*)%.?(%d*)$")
+    local digits = int .. frac
+    local pointPos = #int + tonumber(exponent)
+    local lead = digits:match("^0*")
+    digits = digits:sub(#lead + 1)
+    pointPos = pointPos - #lead
+    digits = digits:gsub("0+$", "")
+    if digits == "" then return "0", 1 end
+    return digits, pointPos
+end
+
+-- Keeps the first `keep` significant digits, rounding HALF_UP on the next; a carry out of the first digit adds one
+-- and moves the point. Answers the digits kept (possibly none) and the point position.
+local function ktox_format_keep(digits, pointPos, keep)
+    if keep < 0 then return "", pointPos end
+    if keep >= #digits then return digits, pointPos end
+    local kept = digits:sub(1, keep)
+    if digits:sub(keep + 1, keep + 1) >= "5" then
+        local i, carry, out = #kept, true, {}
+        while i >= 1 and carry do
+            local d = kept:byte(i) - 48 + 1
+            if d == 10 then out[i] = "0" else out[i] = string.char(48 + d); carry = false end
+            i = i - 1
+        end
+        kept = kept:sub(1, i) .. table.concat(out, "", i + 1, #kept)
+        if carry then kept = "1" .. kept; pointPos = pointPos + 1 end
+    end
+    return kept, pointPos
+end
+
+-- Fixed notation with p decimals.
+local function ktox_format_fixed(abs, p)
+    local digits, pointPos = ktox_format_digits(abs)
+    digits, pointPos = ktox_format_keep(digits, pointPos, pointPos + p)
+    local int, frac
+    if pointPos <= 0 then
+        int = "0"
+        frac = string.rep("0", -pointPos) .. digits
+    else
+        int = digits:sub(1, pointPos) .. string.rep("0", math.max(0, pointPos - #digits))
+        frac = digits:sub(pointPos + 1)
+    end
+    frac = (frac .. string.rep("0", p)):sub(1, p)
+    if p == 0 then return int end
+    return int .. "." .. frac
+end
+
+-- Scientific notation with p decimals: d.ddd e+xx.
+local function ktox_format_exp(abs, p, upper)
+    local digits, pointPos = ktox_format_digits(abs)
+    digits, pointPos = ktox_format_keep(digits, pointPos, p + 1)
+    digits = digits .. string.rep("0", p + 1 - #digits)
+    local exponent = abs == 0 and 0 or pointPos - 1
+    local text = digits:sub(1, 1)
+    if p > 0 then text = text .. "." .. digits:sub(2, p + 1) end
+    local ed = tostring(math.abs(exponent))
+    if #ed < 2 then ed = "0" .. ed end
+    return text .. (upper and "E" or "e") .. (exponent < 0 and "-" or "+") .. ed
+end
+
+-- An integer-valued double's digits, exactly (the host's `%.0f` is not to be trusted: LuaJ's answers "42.0").
+local function ktox_format_int_digits(n)
+    if n == 0 then return "0" end
+    local out = {}
+    while n > 0 do
+        local d = n % 10
+        out[#out + 1] = string.char(48 + d)
+        n = (n - d) / 10
+    end
+    return string.reverse(table.concat(out))
+end
+
+local function ktox_format_radix(n, radix)
+    if n == 0 then return "0" end
+    local out = {}
+    while n > 0 do
+        local d = n % radix
+        out[#out + 1] = string.sub("0123456789abcdef", d + 1, d + 1)
+        n = (n - d) / radix
+    end
+    return string.reverse(table.concat(out))
+end
+
+local function ktox_format_mismatch(conv, v)
+    local kind = v == nil and "null" or type(v)
+    return ktox_exception("IllegalArgumentException", conv .. " != " .. kind, {RuntimeException = true, Exception = true, Throwable = true})
+end
+
+local function ktox_format_one(v, flags, width, precision, conv, spec)
+    local lower = conv:lower()
+    local upper = conv ~= lower
+    local text
+    local isNumber = type(v) == "number"
+    local isInteger = isNumber and v == math.floor(v) and v ~= math.huge and v ~= -math.huge
+    if lower == "b" then
+        if v == nil then text = "false" elseif type(v) == "boolean" then text = tostring(v) else text = "true" end
+        if precision >= 0 then text = text:sub(1, precision) end
+        text = ktox_format_pad(text, flags, width)
+    elseif lower == "h" then
+        if v == nil then
+            text = "null"
+        else
+            local h = ktox_hashCode(v)
+            if h < 0 then h = h + 4294967296 end
+            text = ktox_format_radix(h, 16)
+        end
+        if precision >= 0 then text = text:sub(1, precision) end
+        text = ktox_format_pad(text, flags, width)
+    elseif lower == "s" then
+        if v == nil then text = "null" else text = ktox_tostring(v) end
+        if precision >= 0 then text = text:sub(1, precision) end
+        text = ktox_format_pad(text, flags, width)
+    elseif lower == "c" then
+        if v == nil then
+            text = "null"
+        elseif isInteger then
+            text = string.char(v)
+        elseif type(v) == "string" and #v == 1 then
+            text = v
+        else
+            error(ktox_format_mismatch(conv, v), 0)
+        end
+        text = ktox_format_pad(text, flags, width)
+    elseif lower == "d" then
+        if not isInteger then error(ktox_format_mismatch(conv, v), 0) end
+        local digits = ktox_format_int_digits(math.abs(v))
+        text = ktox_format_number(v < 0, digits, flags, width, digits)
+    elseif lower == "o" or lower == "x" then
+        if not isInteger then error(ktox_format_mismatch(conv, v), 0) end
+        local radix = lower == "x" and 16 or 8
+        local digits
+        if v >= 0 then
+            digits = ktox_format_radix(v, radix)
+        elseif v >= -2147483648 then
+            -- An Int: its 32-bit two's complement.
+            digits = ktox_format_radix(v + 4294967296, radix)
+        elseif radix == 16 then
+            local hi = math.floor(v / 4294967296)
+            local lo = v - hi * 4294967296
+            if hi < 0 then hi = hi + 4294967296 end
+            local loHex = ktox_format_radix(lo, 16)
+            digits = ktox_format_radix(hi, 16) .. string.rep("0", 8 - #loHex) .. loHex
+        else
+            error(ktox_exception("IllegalArgumentException", "%o of a negative Long is not answered here", {RuntimeException = true, Exception = true, Throwable = true}), 0)
+        end
+        local prefix = ""
+        if flags:find("#", 1, true) then prefix = radix == 16 and "0x" or "0" end
+        if flags:find("0", 1, true) and width > #prefix + #digits then
+            digits = string.rep("0", width - #prefix - #digits) .. digits
+        end
+        text = ktox_format_pad(prefix .. digits, flags, width)
+    elseif lower == "f" or lower == "e" or lower == "g" then
+        if not isNumber then error(ktox_format_mismatch(conv, v), 0) end
+        if v ~= v then
+            text = ktox_format_pad("NaN", flags, width)
+        elseif v == math.huge or v == -math.huge then
+            local inf
+            if v > 0 then
+                inf = flags:find("+", 1, true) and "+Infinity" or "Infinity"
+            else
+                inf = flags:find("(", 1, true) and "(Infinity)" or "-Infinity"
+            end
+            text = ktox_format_pad(inf, flags, width)
+        else
+            local negative = v < 0 or (v == 0 and 1 / v < 0)
+            local abs = math.abs(v)
+            if lower == "f" then
+                local body = ktox_format_fixed(abs, precision < 0 and 6 or precision)
+                text = ktox_format_number(negative, body, flags, width, body:match("^(%d+)"))
+            elseif lower == "e" then
+                local body = ktox_format_exp(abs, precision < 0 and 6 or precision, upper)
+                text = ktox_format_number(negative, body, flags, width, nil)
+            else
+                -- %g: p significant digits; the ROUNDED magnitude decides between the two notations.
+                local p = precision < 0 and 6 or (precision == 0 and 1 or precision)
+                local digits, pointPos = ktox_format_digits(abs)
+                local _, rounded = ktox_format_keep(digits, pointPos, p)
+                local exponent = abs == 0 and 0 or rounded - 1
+                if exponent >= -4 and exponent < p then
+                    local body = ktox_format_fixed(abs, math.max(0, p - 1 - exponent))
+                    text = ktox_format_number(negative, body, flags, width, body:match("^(%d+)"))
+                else
+                    text = ktox_format_number(negative, ktox_format_exp(abs, p - 1, upper), flags, width, nil)
+                end
+            end
+        end
+    else
+        error(ktox_exception("IllegalArgumentException", "Conversion = '" .. conv .. "'", {RuntimeException = true, Exception = true, Throwable = true}), 0)
+    end
+    if upper then return text:upper() end
+    return text
+end
+
 function ktox_format(fmt, ...)
-    return string.format(fmt, ...)
+    local args = {...}
+    local argCount = select("#", ...)
+    local out, i, nextArg, n = {}, 1, 1, #fmt
+    while i <= n do
+        local c = fmt:sub(i, i)
+        if c ~= "%" then
+            local j = fmt:find("%", i, true) or (n + 1)
+            out[#out + 1] = fmt:sub(i, j - 1)
+            i = j
+        else
+            local _, indexEnd, index = fmt:find("^%%(%d+)%$", i)
+            local s, e, flags, width, precision, conv = fmt:find("^([-#+ 0,(]*)(%d*)(%.?%d*)([%a%%])", indexEnd and (indexEnd + 1) or (i + 1))
+            if s == nil then
+                error(ktox_exception("IllegalArgumentException", "Unknown format specifier at " .. i .. " in '" .. fmt .. "'", {RuntimeException = true, Exception = true, Throwable = true}), 0)
+            end
+            local spec = fmt:sub(i, e)
+            i = e + 1
+            if conv == "%" then
+                out[#out + 1] = ktox_format_pad("%", flags, width == "" and -1 or tonumber(width))
+            elseif conv == "n" then
+                out[#out + 1] = "\n"
+            else
+                local argIndex
+                if index ~= nil then
+                    argIndex = tonumber(index)
+                else
+                    argIndex = nextArg
+                    nextArg = nextArg + 1
+                end
+                if argIndex > argCount then
+                    error(ktox_exception("IllegalArgumentException", "Format specifier '" .. spec .. "'", {RuntimeException = true, Exception = true, Throwable = true}), 0)
+                end
+                out[#out + 1] = ktox_format_one(
+                    args[argIndex], flags, width == "" and -1 or tonumber(width),
+                    precision == "" and -1 or tonumber(precision:sub(2)), conv, spec)
+            end
+        end
+    end
+    return table.concat(out)
 end
 
 -- ---------------------------------------------------------------------------

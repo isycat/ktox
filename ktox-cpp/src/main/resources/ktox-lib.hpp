@@ -18,6 +18,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
+#include <cctype>
+#include <charconv>
 #include <iostream>
 #include <memory>
 #include <concepts>
@@ -2787,6 +2790,331 @@ inline std::string remove_suffix(const std::string& s, const std::string& suffix
         s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0)
         return s.substr(0, s.size() - suffix.size());
     return s;
+}
+
+// Kotlin's `"...".format(args)` / `String.format(f, args)`: Java's Formatter, the part of its spec a program spells by
+// hand. `%[index$][flags][width][.precision]conversion` - flags `-#+ 0,(`, conversions b B s S c C d o x X e E f g
+// G h H % n. Rounding is Java's HALF_UP on the value's exact decimal expansion (the C library's is half-even), so
+// the digits are taken with twenty extra places and rounded by hand. A `d` on a non-integer, a missing argument and
+// an unknown conversion throw IllegalArgumentException (Java's IllegalFormat family extends it). Each argument
+// arrives as a FormatArg: what it is decides what a conversion may do with it.
+struct FormatArg {
+    enum Kind { None, Boolean, Character, Integer, Floating, Text } kind = None;
+    bool b = false;
+    char c = 0;
+    int64_t i = 0;
+    bool int32 = false;
+    double d = 0;
+    std::string s;
+    FormatArg(std::nullopt_t) : kind(None) {}
+    FormatArg(const Null&) : kind(None) {}
+    FormatArg(bool v) : kind(Boolean), b(v) {}
+    FormatArg(char v) : kind(Character), c(v) {}
+    FormatArg(int8_t v) : kind(Integer), i(v), int32(true) {}
+    FormatArg(int16_t v) : kind(Integer), i(v), int32(true) {}
+    FormatArg(int32_t v) : kind(Integer), i(v), int32(true) {}
+    FormatArg(int64_t v) : kind(Integer), i(v), int32(false) {}
+    FormatArg(uint8_t v) : kind(Integer), i(v), int32(true) {}
+    FormatArg(uint16_t v) : kind(Integer), i(v), int32(true) {}
+    FormatArg(uint32_t v) : kind(Integer), i(static_cast<int64_t>(v)), int32(false) {}
+    FormatArg(uint64_t v) : kind(Integer), i(static_cast<int64_t>(v)), int32(false) {}
+    FormatArg(double v) : kind(Floating), d(v) {}
+    FormatArg(float v) : kind(Floating), d(v) {}
+    FormatArg(const std::string& v) : kind(Text), s(v) {}
+    FormatArg(const char* v) : kind(Text), s(v) {}
+    template <size_t N>
+    FormatArg(const char (&v)[N]) : kind(Text), s(v) {}
+    template <typename T>
+    FormatArg(const std::optional<T>& v) : FormatArg(v.has_value() ? FormatArg(*v) : FormatArg(std::nullopt)) {}
+    template <typename T>
+    FormatArg(const T& v) : kind(Text), s(ktox::toString(v)) {}
+};
+
+inline std::string formatPad(const std::string& text, const std::string& flags, int width) {
+    if (width < 0 || static_cast<int>(text.size()) >= width) return text;
+    std::string fill(width - text.size(), ' ');
+    return flags.find('-') != std::string::npos ? text + fill : fill + text;
+}
+
+inline std::string formatGroup(const std::string& digits) {
+    std::string out;
+    for (size_t i = 0; i < digits.size(); ++i) {
+        if (i > 0 && (digits.size() - i) % 3 == 0) out += ',';
+        out += digits[i];
+    }
+    return out;
+}
+
+// A signed number's text: `body` the digits (a decimal point and fraction included), `intDigits` its integer part
+// (empty when the body has no groupable integer part).
+inline std::string formatNumber(bool negative, std::string body, const std::string& flags, int width, const std::string& intDigits) {
+    if (!intDigits.empty() && flags.find(',') != std::string::npos) body = formatGroup(intDigits) + body.substr(intDigits.size());
+    std::string sign, tail;
+    if (negative) {
+        if (flags.find('(') != std::string::npos) { sign = "("; tail = ")"; } else sign = "-";
+    } else if (flags.find('+') != std::string::npos) {
+        sign = "+";
+    } else if (flags.find(' ') != std::string::npos) {
+        sign = " ";
+    }
+    if (flags.find('0') != std::string::npos && width > static_cast<int>(sign.size() + body.size() + tail.size())) {
+        body = std::string(width - sign.size() - body.size() - tail.size(), '0') + body;
+    }
+    return formatPad(sign + body + tail, flags, width);
+}
+
+// The SHORTEST decimal spelling of a non-negative finite double, as its significant digits and the position of the
+// decimal point among them (`pointPos` digits precede it: 0.00125 is "125" at -2). Java's Formatter rounds THESE
+// digits half-up (2.675 prints "2.68" where the exact expansion snprintf rounds gives "2.67"), and std::to_chars
+// spells them.
+struct FormatDigits {
+    std::string digits;
+    int pointPos;
+};
+
+inline FormatDigits formatDigits(double abs) {
+    if (abs == 0) return {"0", 1};
+    char buffer[64];
+    auto result = std::to_chars(buffer, buffer + sizeof(buffer), abs);
+    std::string text(buffer, result.ptr);
+    auto e = text.find_first_of("eE");
+    std::string mantissa = e == std::string::npos ? text : text.substr(0, e);
+    int exponent = e == std::string::npos ? 0 : std::atoi(text.c_str() + e + 1);
+    auto dot = mantissa.find('.');
+    std::string integer = dot == std::string::npos ? mantissa : mantissa.substr(0, dot);
+    std::string fraction = dot == std::string::npos ? "" : mantissa.substr(dot + 1);
+    std::string digits = integer + fraction;
+    int pointPos = static_cast<int>(integer.size()) + exponent;
+    size_t lead = 0;
+    while (lead < digits.size() && digits[lead] == '0') ++lead;
+    digits = digits.substr(lead);
+    pointPos -= static_cast<int>(lead);
+    while (!digits.empty() && digits.back() == '0') digits.pop_back();
+    if (digits.empty()) return {"0", 1};
+    return {digits, pointPos};
+}
+
+// Keeps the first `keep` significant digits, rounding HALF_UP on the next; a carry out of the first digit adds one
+// and moves the point.
+inline FormatDigits formatKeep(const FormatDigits& d, int keep) {
+    if (keep < 0) return {"", d.pointPos};
+    if (keep >= static_cast<int>(d.digits.size())) return d;
+    std::string kept = d.digits.substr(0, keep);
+    int pointPos = d.pointPos;
+    if (d.digits[keep] >= '5') {
+        int k = static_cast<int>(kept.size()) - 1;
+        bool carry = true;
+        while (k >= 0 && carry) {
+            if (kept[k] == '9') { kept[k] = '0'; } else { kept[k] += 1; carry = false; }
+            --k;
+        }
+        if (carry) { kept = "1" + kept; pointPos += 1; }
+    }
+    return {kept, pointPos};
+}
+
+// Fixed notation with p decimals.
+inline std::string formatFixed(double abs, int p) {
+    FormatDigits d = formatDigits(abs);
+    d = formatKeep(d, d.pointPos + p);
+    std::string integer, fraction;
+    if (d.pointPos <= 0) {
+        integer = "0";
+        fraction = std::string(-d.pointPos, '0') + d.digits;
+    } else {
+        integer = d.digits.substr(0, d.pointPos) + std::string(std::max(0, d.pointPos - static_cast<int>(d.digits.size())), '0');
+        fraction = static_cast<int>(d.digits.size()) > d.pointPos ? d.digits.substr(d.pointPos) : "";
+    }
+    fraction = (fraction + std::string(p, '0')).substr(0, p);
+    return p == 0 ? integer : integer + "." + fraction;
+}
+
+// Scientific notation with p decimals: d.ddd e+xx.
+inline std::string formatExp(double abs, int p, bool upper) {
+    FormatDigits d = formatKeep(formatDigits(abs), p + 1);
+    std::string digits = d.digits + std::string(std::max(0, p + 1 - static_cast<int>(d.digits.size())), '0');
+    int exponent = abs == 0 ? 0 : d.pointPos - 1;
+    std::string text(1, digits[0]);
+    if (p > 0) text += "." + digits.substr(1, p);
+    std::string ed = std::to_string(std::abs(exponent));
+    if (ed.size() < 2) ed = "0" + ed;
+    return text + (upper ? "E" : "e") + (exponent < 0 ? "-" : "+") + ed;
+}
+
+inline std::string formatRadix(uint64_t n, int radix) {
+    if (n == 0) return "0";
+    std::string out;
+    while (n > 0) {
+        out += "0123456789abcdef"[n % radix];
+        n /= radix;
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
+inline std::string formatKindName(const FormatArg& a) {
+    switch (a.kind) {
+        case FormatArg::None: return "null";
+        case FormatArg::Boolean: return "boolean";
+        case FormatArg::Character: return "char";
+        case FormatArg::Integer: return "number";
+        case FormatArg::Floating: return "number";
+        default: return "string";
+    }
+}
+
+inline std::string formatOne(const FormatArg& a, const std::string& flags, int width, int precision, char conv) {
+    char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(conv)));
+    bool upper = conv != lower;
+    std::string text;
+    auto mismatch = [&]() { return IllegalArgumentException(std::string(1, conv) + " != " + formatKindName(a)); };
+    switch (lower) {
+        case 'b':
+            text = a.kind == FormatArg::None ? "false" : (a.kind == FormatArg::Boolean ? (a.b ? "true" : "false") : "true");
+            if (precision >= 0) text = text.substr(0, precision);
+            text = formatPad(text, flags, width);
+            break;
+        case 'h': {
+            if (a.kind == FormatArg::None) text = "null";
+            else {
+                int32_t h = a.kind == FormatArg::Text ? hashCode(a.s) : a.kind == FormatArg::Integer ? (a.int32 ? hashCode(static_cast<int32_t>(a.i)) : hashCode(a.i)) : a.kind == FormatArg::Floating ? hashCode(a.d) : a.kind == FormatArg::Boolean ? hashCode(a.b) : hashCode(a.c);
+                text = formatRadix(static_cast<uint32_t>(h), 16);
+            }
+            if (precision >= 0) text = text.substr(0, precision);
+            text = formatPad(text, flags, width);
+            break;
+        }
+        case 's':
+            switch (a.kind) {
+                case FormatArg::None: text = "null"; break;
+                case FormatArg::Boolean: text = a.b ? "true" : "false"; break;
+                case FormatArg::Character: text = std::string(1, a.c); break;
+                case FormatArg::Integer: text = ktox::toString(a.i); break;
+                case FormatArg::Floating: text = ktox::toString(a.d); break;
+                default: text = a.s;
+            }
+            if (precision >= 0) text = text.substr(0, precision);
+            text = formatPad(text, flags, width);
+            break;
+        case 'c':
+            if (a.kind == FormatArg::None) text = "null";
+            else if (a.kind == FormatArg::Character) text = std::string(1, a.c);
+            else if (a.kind == FormatArg::Integer) text = std::string(1, static_cast<char>(a.i));
+            else if (a.kind == FormatArg::Text && a.s.size() == 1) text = a.s;
+            else throw mismatch();
+            text = formatPad(text, flags, width);
+            break;
+        case 'd': {
+            if (a.kind != FormatArg::Integer) throw mismatch();
+            uint64_t magnitude = a.i < 0 ? static_cast<uint64_t>(-(a.i + 1)) + 1 : static_cast<uint64_t>(a.i);
+            std::string digits = std::to_string(magnitude);
+            text = formatNumber(a.i < 0, digits, flags, width, digits);
+            break;
+        }
+        case 'o':
+        case 'x': {
+            if (a.kind != FormatArg::Integer) throw mismatch();
+            int radix = lower == 'x' ? 16 : 8;
+            // A negative Int is its 32-bit two's complement, a negative Long its 64-bit one.
+            uint64_t n = a.int32 ? static_cast<uint64_t>(static_cast<uint32_t>(a.i)) : static_cast<uint64_t>(a.i);
+            std::string body = formatRadix(n, radix);
+            std::string prefix = flags.find('#') != std::string::npos ? (radix == 16 ? "0x" : "0") : "";
+            if (flags.find('0') != std::string::npos && width > static_cast<int>(prefix.size() + body.size())) body = std::string(width - prefix.size() - body.size(), '0') + body;
+            text = formatPad(prefix + body, flags, width);
+            break;
+        }
+        case 'f':
+        case 'e':
+        case 'g': {
+            if (a.kind != FormatArg::Floating) throw mismatch();
+            double v = a.d;
+            if (std::isnan(v)) { text = formatPad("NaN", flags, width); break; }
+            if (std::isinf(v)) {
+                std::string inf = v > 0 ? (flags.find('+') != std::string::npos ? "+Infinity" : "Infinity") : (flags.find('(') != std::string::npos ? "(Infinity)" : "-Infinity");
+                text = formatPad(inf, flags, width);
+                break;
+            }
+            bool negative = std::signbit(v);
+            double abs = std::fabs(v);
+            if (lower == 'f') {
+                std::string fixed = formatFixed(abs, precision < 0 ? 6 : precision);
+                text = formatNumber(negative, fixed, flags, width, fixed.substr(0, fixed.find('.')));
+            } else if (lower == 'e') {
+                text = formatNumber(negative, formatExp(abs, precision < 0 ? 6 : precision, upper), flags, width, "");
+            } else {
+                // %g: p significant digits; the ROUNDED magnitude decides between the two notations.
+                int p = precision < 0 ? 6 : (precision == 0 ? 1 : precision);
+                FormatDigits rounded = formatKeep(formatDigits(abs), p);
+                int exponent = abs == 0 ? 0 : rounded.pointPos - 1;
+                if (exponent >= -4 && exponent < p) {
+                    std::string plain = formatFixed(abs, std::max(0, p - 1 - exponent));
+                    text = formatNumber(negative, plain, flags, width, plain.substr(0, plain.find('.')));
+                } else {
+                    text = formatNumber(negative, formatExp(abs, p - 1, upper), flags, width, "");
+                }
+            }
+            break;
+        }
+        default:
+            throw IllegalArgumentException(std::string("Conversion = '") + conv + "'");
+    }
+    if (upper) for (auto& ch : text) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return text;
+}
+
+inline std::string formatArgs(const std::string& fmt, const std::vector<FormatArg>& args) {
+    std::string out;
+    size_t i = 0, nextArg = 0, n = fmt.size();
+    while (i < n) {
+        if (fmt[i] != '%') {
+            size_t j = fmt.find('%', i);
+            if (j == std::string::npos) j = n;
+            out.append(fmt, i, j - i);
+            i = j;
+            continue;
+        }
+        size_t k = i + 1;
+        size_t digitsStart = k;
+        while (k < n && std::isdigit(static_cast<unsigned char>(fmt[k]))) ++k;
+        int argIndex = -1;
+        if (k < n && fmt[k] == '$' && k > digitsStart) {
+            argIndex = std::atoi(fmt.substr(digitsStart, k - digitsStart).c_str()) - 1;
+            ++k;
+        } else {
+            k = digitsStart;
+        }
+        std::string flags;
+        while (k < n && std::strchr("-#+ 0,(", fmt[k]) != nullptr) flags += fmt[k++];
+        int width = -1;
+        if (k < n && std::isdigit(static_cast<unsigned char>(fmt[k]))) {
+            width = 0;
+            while (k < n && std::isdigit(static_cast<unsigned char>(fmt[k]))) width = width * 10 + (fmt[k++] - '0');
+        }
+        int precision = -1;
+        if (k < n && fmt[k] == '.') {
+            ++k;
+            precision = 0;
+            while (k < n && std::isdigit(static_cast<unsigned char>(fmt[k]))) precision = precision * 10 + (fmt[k++] - '0');
+        }
+        if (k >= n || !(std::isalpha(static_cast<unsigned char>(fmt[k])) || fmt[k] == '%')) {
+            throw IllegalArgumentException("Unknown format specifier at " + std::to_string(i) + " in '" + fmt + "'");
+        }
+        char conv = fmt[k++];
+        std::string spec = fmt.substr(i, k - i);
+        i = k;
+        if (conv == '%') { out += formatPad("%", flags, width); continue; }
+        if (conv == 'n') { out += '\n'; continue; }
+        size_t index = argIndex >= 0 ? static_cast<size_t>(argIndex) : nextArg++;
+        if (index >= args.size()) throw IllegalArgumentException("Format specifier '" + spec + "'");
+        out += formatOne(args[index], flags, width, precision, conv);
+    }
+    return out;
+}
+
+template <typename... Args>
+std::string format(const std::string& fmt, const Args&... args) {
+    std::vector<FormatArg> collected{FormatArg(args)...};
+    return formatArgs(fmt, collected);
 }
 
 inline std::string str_repeat(const std::string& s, int32_t n) {

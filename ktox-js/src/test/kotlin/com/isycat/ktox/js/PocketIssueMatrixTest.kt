@@ -1880,7 +1880,6 @@ class PocketIssueMatrixTest {
         for (source in
             listOf(
                 """fun f(s: String) = s.replace(Regex("[0-9]"), "#")""",
-                """fun f(s: String) = "%d".format(1)""",
                 """fun f(s: String) = s.substring(1..2)""",
                 """fun f(c: Char) = c.category""",
             )

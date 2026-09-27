@@ -1272,6 +1272,8 @@ class KtoxLoweringPass(
         // And before anything STAMPS a name: a reserved-word local or top-level declaration is respelled here, so
         // every stamp taken from a declaration or a reference below carries the spelling the emitters write.
         renameSelfCollisions(file)
+        // `String.format(f, a)` is `f.format(a)`: one spelling for the member every target renders.
+        lowerStringCompanionFormat(file)
         stampResolvedTargets(file)
         stampSafeResultsThatCanBeFalse(file)
         // Which same-file declarations each top-level declaration's load-time code reads: only the pristine tree has the
@@ -2413,6 +2415,40 @@ class KtoxLoweringPass(
             if ((cls as? org.jetbrains.kotlin.psi.KtClass)?.isInterface() == true) continue
             val owed = cls.unprovidedInterfaceDefaults(resolveClass)
             if (owed.isNotEmpty()) cls.putUserData(OWED_INTERFACE_DEFAULTS, owed)
+        }
+    }
+
+    /**
+     * `String.format(f, args)` is `f.format(args)`: one spelling for the member every target renders. The companion
+     * form rendered its receiver, `String`, as a VALUE - a nil global in lua, a refusal in JS, an undeclared name in
+     * C++. The format string and the arguments move by node, bindings with them.
+     */
+    private fun lowerStringCompanionFormat(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            if ((call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() != "format") continue
+            val receiver = qualified.receiverExpression as? KtNameReferenceExpression ?: continue
+            if (receiver.getReferencedName() != "String") continue
+            // The frontend's word when it has one: a program's own `String` object is the program's.
+            KtoxAnalysis.typeFqnOf(receiver)?.let { if (it.removeSuffix("?") != "kotlin.String.Companion") continue }
+            val arguments = call.valueArguments
+            if (arguments.isEmpty() || arguments.any { it.getArgumentName() != null }) continue
+            val format = arguments.first().getArgumentExpression() ?: continue
+            val rest = arguments.drop(1).map { it.getArgumentExpression() ?: continue }
+            val template =
+                factory.createExpression(
+                    "__ktox_f.format(${rest.indices.joinToString(", ") { "__ktox_a$it" }})",
+                ) as org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+            val slots = (template.selectorExpression as KtCallExpression).valueArguments.map { it.getArgumentExpression()!! }
+            rest.forEachIndexed { index, expression ->
+                expression.node.treeParent.removeChild(expression.node)
+                slots[index].node.treeParent.replaceChild(slots[index].node, expression.node)
+            }
+            val placeholder = template.receiverExpression
+            format.node.treeParent.removeChild(format.node)
+            placeholder.node.treeParent.replaceChild(placeholder.node, format.node)
+            qualified.node.treeParent.replaceChild(qualified.node, template.node)
         }
     }
 
