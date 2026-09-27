@@ -833,6 +833,21 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.boxedLocalRef")
 
         /**
+         * A read the frontend bound to the PROGRAM's extension property (`"education".vowels`, `list.second`), on the
+         * qualified expression: the declaration, whose free getter a target that names it by the receiver renders.
+         */
+        val EXTENSION_PROPERTY_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<KtProperty> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.extensionPropertyRead")
+
+        /**
+         * On a plain `override` property of an object literal, true when the interface property it answers is
+         * read through its accessor ([isAbstractMember]): the literal carries that accessor beside the field, as a
+         * class's override field does, or the read was a nil call.
+         */
+        val LITERAL_ACCESSOR: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.literalAccessor")
+
+        /**
          * An object literal whose value keeps its OWN type, as Kotlin types it: the initializer of a local declared
          * without a type. The local reads the literal's own members (`counter.calls`), which its supertype does not
          * have; a target that hands a literal out as its supertype (C++) hands this one out as itself.
@@ -2516,12 +2531,31 @@ class KtoxLoweringPass(
      * captured `var` as a boxed local ([BOXED_LOCAL], every reference [BOXED_LOCAL_REF]), and a literal a local holds
      * without a declared type as keeping its own type ([OBJECT_LITERAL_OWN_TYPE]).
      */
+    /** Stamps each plain override property of [literal] whose interface property is accessor-read ([LITERAL_ACCESSOR]). */
+    private fun stampLiteralAccessors(literal: org.jetbrains.kotlin.psi.KtObjectLiteralExpression) {
+        val declaration = literal.objectDeclaration
+        val supertypes =
+            declaration.superTypeListEntries.mapNotNull { entry ->
+                entry.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim()?.substringAfterLast('.')
+                    ?.let { name -> resolution.resolveSymbols(name).filterIsInstance<org.jetbrains.kotlin.psi.KtClass>().firstOrNull() }
+            }
+        for (property in declaration.body?.properties.orEmpty()) {
+            if (property.getter?.bodyExpression != null || !property.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) continue
+            val accessorRead =
+                supertypes.any { owner ->
+                    owner.body?.properties.orEmpty().any { it.name == property.name && it.isAbstractMember() }
+                }
+            if (accessorRead) property.putUserData(LITERAL_ACCESSOR, true)
+        }
+    }
+
     private fun stampObjectLiteralCaptures(file: KtFile) {
         val boxed = mutableSetOf<PsiElement>()
         for (literal in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtObjectLiteralExpression>()) {
             if (!literal.isValid) continue
             val holder = (literal.parent as? KtProperty)?.takeIf { it.isLocal && it.typeReference == null && it.initializer === literal }
             if (holder != null) literal.putUserData(OBJECT_LITERAL_OWN_TYPE, true)
+            stampLiteralAccessors(literal)
             val captures = linkedMapOf<String, CapturedLocal>()
             for (reference in literal.collectDescendantsOfType<KtNameReferenceExpression>()) {
                 if ((reference.parent as? KtQualifiedExpression)?.selectorExpression === reference) continue
@@ -8765,6 +8799,13 @@ class KtoxLoweringPass(
             // A runtime class's property (a StringBuilder's `length`) is the plain field read every target has.
             if (receiverExpr != null && isRuntimeClassValue(receiverExpr)) {
                 e.putUserData(RUNTIME_CLASS_MEMBER, true)
+                return null
+            }
+            // The PROGRAM's extension property, as the frontend bound it (`val <T> List<T>.second`), is its own, whatever
+            // standard library member shares its name: taken for one, `list.second` read a Pair's `[2]`.
+            val boundDeclaration = (selector as? KtNameReferenceExpression)?.let { KtoxAnalysis.declarationOfReference(it) }
+            if (boundDeclaration is KtProperty && boundDeclaration.receiverTypeReference != null) {
+                e.putUserData(EXTENSION_PROPERTY_READ, boundDeclaration)
                 return null
             }
             if ((receiverExpr != null && KtoxAnalysis.isStandardLibraryOwnedReceiver(receiverExpr)) ||

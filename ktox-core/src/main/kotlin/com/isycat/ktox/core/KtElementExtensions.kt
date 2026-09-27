@@ -452,6 +452,14 @@ fun KtExpression.isLocalVariableName(name: String): Boolean {
             is KtClass -> {
                 if (current.primaryConstructorParameters.any { it.name == name }) return true
             }
+            // A setter's parameter (`set(value) { field = value.trim() }`) and a secondary constructor's are bindings
+            // of their bodies as a function's are: a setter's `value` was qualified into another class's `this.value`.
+            is org.jetbrains.kotlin.psi.KtPropertyAccessor -> {
+                if (current.parameter?.name == name) return true
+            }
+            is org.jetbrains.kotlin.psi.KtSecondaryConstructor -> {
+                if (current.valueParameters.any { it.name == name }) return true
+            }
         }
         current = current.parent
     }
@@ -3007,6 +3015,8 @@ fun KtExpression.isShadowedByLocalBinding(name: String): Boolean {
             }
             is KtNamedFunction -> if (current.valueParameters.any { it.name == name }) return true
             is KtFunctionLiteral -> if (current.valueParameters.any { it.name == name }) return true
+            is org.jetbrains.kotlin.psi.KtPropertyAccessor -> if (current.parameter?.name == name) return true
+            is org.jetbrains.kotlin.psi.KtSecondaryConstructor -> if (current.valueParameters.any { it.name == name }) return true
             is KtForExpression -> {
                 val loop = current.loopParameter
                 if (loop?.name == name) return true
@@ -4086,7 +4096,11 @@ fun KtObjectLiteralExpression.validateObjectExpressionMembers(
     val members = declaration.body?.declarations.orEmpty()
 
     for (prop in members.filterIsInstance<KtProperty>()) {
-        if (prop.getter?.bodyExpression != null || prop.setter?.bodyExpression != null || prop.delegate != null) {
+        // A GETTER-ONLY property is its accessor, which every target emits on the object (and every read goes through):
+        // only a setter body, a getter reading `field`, or a delegate has no place on a literal.
+        val getterOnly = prop.getter?.bodyExpression != null && prop.setter?.bodyExpression == null && prop.delegate == null &&
+            !prop.getter.usesBackingField()
+        if (!getterOnly && (prop.getter?.bodyExpression != null || prop.setter?.bodyExpression != null || prop.delegate != null)) {
             throw KtoxUnsupportedException.forObjectExpressionMember(
                 prop,
                 "property '${prop.name}' has an accessor body or delegate",

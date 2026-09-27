@@ -289,6 +289,8 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
                 receiverAliasIsPointer = selfIsPointer,
             )
         val bodyCtx = context.makeInner(writer, bodyExpr)
+        // A GENERIC extension property (`val <T> List<T>.second: T`) is a template over its type parameters.
+        fileTranspiler.buildTemplateParams(element.typeParameters)?.let { writer.line(it) }
         writer.beginBlock("$type ${prefix}_$emittedName($receiverType self)")
         if (body is KtBlockExpression) {
             bodyExpr.transpileBlock(body, bodyCtx)

@@ -1974,6 +1974,12 @@ class KtoxResolution(
             }
         }
         boundPropertyAccessor(receiverExpr, propName, isSetter)?.let { return PropertyAccessInfo(it, isFunctionCall = true) }
+        // A member of an OBJECT LITERAL, as the frontend bound it (`val g = object : Greeter { .. }`, then `g.who`),
+        // decides its own access: the literal's type names no class, so the by-name routes below never find it, and
+        // a getter-only `who` read as a field was nil.
+        objectLiteralMemberOf(receiverExpr, propName)?.let {
+            return resolvePropertyAccess(it, propName, null, isSetter, receiverExpr?.containingKtFile)
+        }
         // A MEMBER always beats a same-named extension, and the frontend has already bound the
         // selector. On `DotaUnit : BaseNPC, PureUnit`, `unit.dota.health` is BaseNPC's member even
         // inside `val PureUnit.health`'s own getter; by name, the extension claimed it, so the getter
@@ -2140,6 +2146,17 @@ class KtoxResolution(
         val selector = qualifiedSelectorOf(receiverExpr, propName) ?: return null
         val bound = selector.getUserData(KtoxLoweringPass.RESOLVED_PROPERTY) ?: KtoxAnalysis.boundPropertyOf(selector) ?: return null
         return if (isSetter) bound.setter else bound.getter
+    }
+
+    /** The object literal's own property the qualified access `receiverExpr.propName` is bound to, or null. */
+    private fun objectLiteralMemberOf(
+        receiverExpr: KtExpression?,
+        propName: String,
+    ): KtProperty? {
+        val selector = qualifiedSelectorOf(receiverExpr, propName) ?: return null
+        val declaration = KtoxAnalysis.declarationOfReference(selector) as? KtProperty ?: return null
+        val owner = declaration.containingClassOrObject as? org.jetbrains.kotlin.psi.KtObjectDeclaration ?: return null
+        return declaration.takeIf { owner.isObjectLiteral() }
     }
 
     /** The selector of the qualified access `receiverExpr.propName` whose receiver [receiverExpr] is, or null. */

@@ -75,6 +75,7 @@ import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
 import com.isycat.ktox.core.findDeclaringProperty
 import com.isycat.ktox.core.stripNotNullAssertions
+import com.isycat.ktox.core.declaredNativeName
 
 /**
  * Converts Kotlin PSI expressions and statements to their Lua equivalents.
@@ -3010,6 +3011,11 @@ class LuaExpressionTranspiler(
                 }
 
                 is KtProperty -> {
+                    // A getter-only property is its accessor, which every read of it calls.
+                    if (decl.getter?.bodyExpression != null) {
+                        parts.add("$innerIndent${objectGetterName(decl)} = ${objectMemberGetter(decl, e, context)}")
+                        continue
+                    }
                     // Key honors @NativeName via core's shared resolver (same as the JS target), so a
                     // native arg table — e.g. ExecuteOrderFromTable(object : ExecuteOrderOptions { … })
                     // — gets the engine's keys (`OrderType = …`), not the bare Kotlin names.
@@ -3021,6 +3027,10 @@ class LuaExpressionTranspiler(
                             "nil"
                         }
                     parts.add("$innerIndent$key = $value")
+                    // The accessor an accessor-read interface property is read through (core's LITERAL_ACCESSOR).
+                    if (decl.getUserData(KtoxLoweringPass.LITERAL_ACCESSOR) == true) {
+                        parts.add("$innerIndent${objectGetterName(decl)} = function(self) return ${luaDot("self", key)} end")
+                    }
                 }
 
                 else -> {
@@ -3077,11 +3087,20 @@ class LuaExpressionTranspiler(
                 }
 
                 is KtProperty -> {
+                    // A getter-only property is its accessor, which every read of it calls.
+                    if (decl.getter?.bodyExpression != null) {
+                        inner.line("${luaDot("self", objectGetterName(decl))} = ${objectMemberGetter(decl, e, memberContext)}")
+                        continue
+                    }
                     // Written in declaration order into the SAME writer the value hoists into, so a
                     // value that needs statements gets them before the field it initialises.
                     val key = objectLiteralPropertyKey(decl, e)
                     val value = decl.initializer?.let { memberExpr.asExpression(it, memberContext) } ?: "nil"
                     inner.line("${luaDot("self", key)} = $value")
+                    // The accessor an accessor-read interface property is read through (core's LITERAL_ACCESSOR).
+                    if (decl.getUserData(KtoxLoweringPass.LITERAL_ACCESSOR) == true) {
+                        inner.line("${luaDot("self", objectGetterName(decl))} = function(self) return ${luaDot("self", key)} end")
+                    }
                 }
 
                 is KtAnonymousInitializer -> {
@@ -3120,6 +3139,31 @@ class LuaExpressionTranspiler(
      * transpiler's builders so a defaulted or vararg parameter behaves as it does everywhere else
      * — the naive name join dropped the default and `add(1)` arithmetic'd against nil.
      */
+    /** The accessor an object expression's getter-only [property] is read through. */
+    private fun objectGetterName(property: KtProperty): String =
+        property.declaredNativeName("get") ?: "get${(property.name ?: "_").replaceFirstChar { it.uppercaseChar() }}"
+
+    /** An object expression's getter-only [property] as its accessor function, rendered as a member function is. */
+    private fun objectMemberGetter(
+        property: KtProperty,
+        e: KtObjectLiteralExpression,
+        context: TranspilerContext,
+    ): String {
+        val luaContext = context as LuaFileTranspiler.LuaTranspilerContext
+        val ft = luaContext.fileTranspiler
+        val outerWriter = context.writer as BaseTranspilerWriter
+        val bodyWriter = outerWriter.createInnerWriter().also { it.indent() }
+        val bodyExpr = ft.makeExpression(e.objectDeclaration).makeInner(bodyWriter)
+        val bodyContext = luaContext.makeInner(bodyWriter, bodyExpr)
+        when (val body = property.getter!!.bodyExpression) {
+            is KtBlockExpression -> bodyExpr.transpile(body, bodyContext)
+            null -> Unit
+            else -> bodyWriter.line("return ${bodyExpr.asExpression(body, bodyContext)}")
+        }
+        val closingIndent = outerWriter.indentOf(outerWriter.currentIndent + 1)
+        return "function(self)\n${bodyWriter.toString().trimEnd()}\n$closingIndent end"
+    }
+
     private fun objectMemberFunction(
         fn: KtNamedFunction,
         e: KtObjectLiteralExpression,

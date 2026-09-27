@@ -35,6 +35,7 @@ import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSetType
+import com.isycat.ktox.core.usesBackingField
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -165,8 +166,18 @@ class CppExpressionTranspiler(
             receiverStr == "this" -> "->"
             receiverAlias != null && receiverStr == receiverAlias && receiverAliasIsPointer -> "->"
             exprIsPointer(receiverExpr) -> "->"
+            // A local holding an object literal this target builds as a shared object (it has behavior or a supertype):
+            // its anonymous type names no class, and the value is the reference all the same.
+            holdsSharedObjectLiteral(receiverExpr) -> "->"
             else -> "."
         }
+
+    private fun holdsSharedObjectLiteral(expr: KtExpression?): Boolean {
+        val ref = expr as? KtNameReferenceExpression ?: return false
+        val literal = ref.resolveLocalPropertyDeclaration(ref.getReferencedName())?.initializer as? KtObjectLiteralExpression ?: return false
+        val declaration = literal.objectDeclaration
+        return declaration.superTypeListEntries.isNotEmpty() || declaration.body?.declarations.orEmpty().any { it is KtNamedFunction }
+    }
 
     override fun getOwnerClass(): KtClassOrObject? = ownerClass
 
@@ -1000,6 +1011,11 @@ class CppExpressionTranspiler(
         if (fileTranspiler.typeModel.kindOf(superBase) == CppClassKind.POINTER) {
             return transpileBehaviorObjectLiteral(e, superTypeText!!, context)
         }
+        // No supertype at all, but behavior (`object { var total = 0; fun add(x: Int) { .. } }`): a local struct deriving
+        // the root, held as its own type, as a behavior literal over an interface is.
+        if (superEntry == null && hasFunctions) {
+            return transpileBehaviorObjectLiteral(e, null, context)
+        }
 
         // Everything else keeps the designated-initialiser aggregate path — which carries DATA
         // only. A method override has no place in an aggregate initialiser, and silently
@@ -1048,11 +1064,14 @@ class CppExpressionTranspiler(
      */
     private fun transpileBehaviorObjectLiteral(
         e: KtObjectLiteralExpression,
-        superTypeText: String,
+        superTypeText: String?,
         context: TranspilerContext,
     ): String {
         val decl = e.objectDeclaration
-        decl.body?.properties.orEmpty().firstOrNull { it.getter != null || it.setter != null }?.let {
+        // A getter-only property is its accessor (below); a setter body or a getter reading `field` has no storage here.
+        decl.body?.properties.orEmpty().firstOrNull {
+            it.setter?.bodyExpression != null || it.delegate != null || (it.getter?.bodyExpression != null && it.getter.usesBackingField())
+        }?.let {
             throw KtoxUnsupportedException(
                 "ktox-cpp: cannot emit an object literal with an ACCESSOR-BODIED property " +
                     "('${it.name}', ${e.containingKtFile.name}) — declare a named class instead.",
@@ -1069,7 +1088,7 @@ class CppExpressionTranspiler(
         // as the shared box the enclosing function keeps it in (core's BOXED_LOCAL), so both see one variable. The
         // literal used to be refused for reading any.
         val captures = e.getUserData(KtoxLoweringPass.OBJECT_LITERAL_CAPTURES).orEmpty()
-        val superName = fileTranspiler.mapType(superTypeText, wrapPointer = false)
+        val superName = superTypeText?.let { fileTranspiler.mapType(it, wrapPointer = false) } ?: "ktox::KtObject"
         val structName = "__ktox_obj_${fileTranspiler.nextObjectLiteralId()}"
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, decl, fileTranspiler)
@@ -1082,6 +1101,22 @@ class CppExpressionTranspiler(
         for (prop in decl.body?.properties.orEmpty()) {
             val name = objectLiteralPropertyKey(prop, e)
             val declaredType = prop.typeReference?.text?.let { fileTranspiler.mapType(it) }
+            val capName = (prop.name ?: "_").replaceFirstChar { it.uppercaseChar() }
+            val getterName = prop.declaredNativeName("get") ?: "get$capName"
+            val overrideMark = if (prop.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) " override" else ""
+            // A getter-only property is its accessor, which every read calls (an interface's is pure virtual).
+            prop.getter?.bodyExpression?.let { getterBody ->
+                innerWriter.beginBlock("${declaredType ?: "auto"} $getterName() const$overrideMark")
+                if (getterBody is org.jetbrains.kotlin.psi.KtBlockExpression) {
+                    innerExpr.transpileBlock(getterBody, innerCtx)
+                } else {
+                    innerWriter.line("return ${innerExpr.asExpression(getterBody, innerCtx)};")
+                }
+                innerWriter.endBlock()
+                continue
+            }
+            // A plain OVERRIDE answers the interface's accessor with its field, as a class's does.
+            if (overrideMark.isNotEmpty() && declaredType != null) innerWriter.line("$declaredType $getterName() const override { return $name; }")
             val init = prop.initializer?.let { innerExpr.asExpression(it, innerCtx) }
             when {
                 declaredType != null && init != null -> innerWriter.line("$declaredType $name = $init;")
@@ -1715,6 +1750,11 @@ class CppExpressionTranspiler(
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
+                // The program's extension property on a receiver the standard library owns (core's EXTENSION_PROPERTY_READ):
+                // the free getter this target declares for it, `<Receiver>_<name>(receiver)` (CppPropertyTranspiler).
+                e.getUserData(KtoxLoweringPass.EXTENSION_PROPERTY_READ)?.takeIf { it.declaredExtensionReceiverPrefix() == null }?.let { extension ->
+                    return "${fileTranspiler.stdlibExtensionPrefix(extension)}_${extension.declaredNativeName() ?: propName}($receiver)"
+                }
                 when {
                     // An ENUM's companion property (core's ENUM_COMPANION_MEMBER): the free variable beside the enum.
                     selector.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER) != null -> {

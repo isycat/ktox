@@ -60,6 +60,7 @@ import com.isycat.ktox.core.isLocalVariableName
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSetType
+import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
@@ -1548,8 +1549,19 @@ class JsExpressionTranspiler(
         val body = declaration.body
         val members = mutableListOf<String>()
         body?.properties.orEmpty().forEach { prop ->
+            // A getter-only property is its accessor, which every read of it calls.
+            if (prop.getter?.bodyExpression != null) {
+                members.add(transpileObjectLiteralGetter(prop, declaration, context))
+                return@forEach
+            }
             val initializer = prop.initializer ?: return@forEach
-            members.add("${objectLiteralPropertyKey(prop, e)}: ${asExpression(initializer, context)}")
+            val key = objectLiteralPropertyKey(prop, e)
+            members.add("$key: ${asExpression(initializer, context)}")
+            // The accessor an accessor-read interface property is read through (core's LITERAL_ACCESSOR).
+            if (prop.getUserData(KtoxLoweringPass.LITERAL_ACCESSOR) == true) {
+                val getterName = prop.declaredNativeName("get") ?: "get${(prop.name ?: "_").replaceFirstChar { it.uppercaseChar() }}"
+                members.add("$getterName() { return this.$key; }")
+            }
         }
         body?.functions.orEmpty().forEach { fn ->
             // Abstract overrides (no body) have no runtime representation — skip them, as core
@@ -1635,6 +1647,25 @@ class JsExpressionTranspiler(
      * [JsFunctionTranspiler.buildParamList]) so @NativeName overrides and ES6 parameter defaults
      * behave as they do on every other emitted function.
      */
+    /** An object expression's getter-only [property] as its accessor method, rendered as a member method is. */
+    private fun transpileObjectLiteralGetter(
+        property: org.jetbrains.kotlin.psi.KtProperty,
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        context: TranspilerContext,
+    ): String {
+        val name = property.declaredNativeName("get") ?: "get${(property.name ?: "_").replaceFirstChar { it.uppercaseChar() }}"
+        val innerWriter = writer.createInnerWriter().also { it.indent() }
+        val innerExpr = JsExpressionTranspiler(innerWriter, owner, fileTranspiler, receiverAlias = null)
+        val innerCtx = context.makeInner(innerWriter, innerExpr)
+        when (val body = property.getter!!.bodyExpression) {
+            is org.jetbrains.kotlin.psi.KtBlockExpression -> body.statements.forEach { innerExpr.transpile(it, innerCtx) }
+            null -> Unit
+            else -> innerWriter.line("return ${innerExpr.asExpression(body, innerCtx)};")
+        }
+        val closingIndent = writer.indentOf(writer.currentIndent)
+        return "$name() {\n$innerWriter$closingIndent}"
+    }
+
     private fun transpileObjectLiteralMethod(
         fn: org.jetbrains.kotlin.psi.KtNamedFunction,
         owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,

@@ -242,24 +242,24 @@ class JsObjectExpressionSupertypeTest {
     }
 
     @Test
-    fun `an accessor-bodied property member is rejected loudly`() {
-        val ex =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    interface Greeter {
-                        val who: String
-                        fun greet(): String = "hi " + who
-                    }
+    fun `an accessor-bodied property member answers through its accessor`() {
+        // A getter-only property (no field, no setter body) is the accessor it is read through; it was refused.
+        val js =
+            transpile(
+                """
+                interface Greeter {
+                    val who: String
+                    fun greet(): String = "hi " + who
+                }
 
-                    fun probe(): String {
-                        val g = object : Greeter { override val who: String get() = "bob" }
-                        return g.greet()
-                    }
-                    """,
-                )
-            }
-        assertContains(ex.message.orEmpty(), "who")
+                fun probe(): String {
+                    var calls = 0
+                    val g = object : Greeter { override val who: String get() = "bob" + (++calls) }
+                    return g.greet() + "/" + g.who
+                }
+                """,
+            )
+        assertProbeAnswers(js, "hi bob1/bob2")
     }
 
     @Test

@@ -189,6 +189,26 @@ class KtoxSymbolIndex private constructor(
                     }
                 }
             }
+            // An object LITERAL that answers an interface property with a getter body implements it as a class would: its
+            // reads go through the accessor the literal carries. (A literal of plain values keeps the interface a shape
+            // over data, read as fields.)
+            for (f in allFiles) {
+                for (literal in org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.collectElementsOfType(
+                    f,
+                    org.jetbrains.kotlin.psi.KtObjectLiteralExpression::class.java,
+                )) {
+                    val declaration = literal.objectDeclaration
+                    val answersWithGetter =
+                        declaration.body?.properties.orEmpty().any {
+                            it.getter?.bodyExpression != null && it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)
+                        }
+                    if (!answersWithGetter) continue
+                    for (entry in declaration.superTypeListEntries) {
+                        entry.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim()?.substringAfterLast('.')
+                            ?.let { supertypes.add(it) }
+                    }
+                }
+            }
             return KtoxSymbolIndex(short, deep, fqn, supertypes)
         }
     }
