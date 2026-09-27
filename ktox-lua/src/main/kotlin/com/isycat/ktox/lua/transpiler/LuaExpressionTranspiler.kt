@@ -3935,7 +3935,12 @@ class LuaExpressionTranspiler(
             // Enum CONSTRUCTOR-property reads (`stat.wire`): the entry IS a raw wire
             // string at runtime, so declared ctor vals live in per-property sidecars
             // exactly like ordinal (#131: `it.wire` in fromWire read nil off a string
-            // and the find never matched).
+            // and the find never matched). Core's answer first ([KtoxLoweringPass.ENUM_PROPERTY_READ], stamped on
+            // the READ, a safe one included): `a?.symbol` on a `Suit?` read a field off the wire string.
+            e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_PROPERTY_READ) != null -> {
+                "${e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_PROPERTY_READ)}.__ktox_prop_$propName[$receiver]"
+            }
+
             resolvedEnumClassOf(e.receiverExpression) != null &&
                 enumDeclaresCtorProperty(resolvedEnumClassOf(e.receiverExpression)!!, propName) -> {
                 "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_prop_$propName[$receiver]"

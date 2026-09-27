@@ -2863,6 +2863,39 @@ auto single(const C& container, F predicate) -> std::decay_t<decltype(*container
     return *found;
 }
 
+// first / last / firstOrNull / lastOrNull with a predicate: the receiver taken ONCE. An inlined `std::find_if` over a
+// receiver spelled three times built three temporaries of a call receiver and compared the iterators of two of them.
+template<typename C, typename F>
+auto firstOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    for (const auto& item : container) {
+        if (predicate(item)) return item;
+    }
+    return std::nullopt;
+}
+
+template<typename C, typename F>
+auto lastOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    std::optional<std::decay_t<decltype(*container.begin())>> found;
+    for (const auto& item : container) {
+        if (predicate(item)) found = item;
+    }
+    return found;
+}
+
+template<typename C, typename F>
+auto first(const C& container, F predicate) -> std::decay_t<decltype(*container.begin())> {
+    auto found = firstOrNull(container, predicate);
+    if (!found.has_value()) throw NoSuchElementException("Collection contains no element matching the predicate.");
+    return *found;
+}
+
+template<typename C, typename F>
+auto last(const C& container, F predicate) -> std::decay_t<decltype(*container.begin())> {
+    auto found = lastOrNull(container, predicate);
+    if (!found.has_value()) throw NoSuchElementException("Collection contains no element matching the predicate.");
+    return *found;
+}
+
 template<typename C>
 auto singleOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
     if (container.size() != 1) return std::nullopt;

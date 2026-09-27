@@ -7735,8 +7735,15 @@ class KtoxLoweringPass(
             } ?: return null
         if (receiver.isLocalVariableName(name)) return null
         val enumName = sourceEnumNamed(name) ?: return null
-        return qualified.replace(factory.createExpression("$enumName.values()"))
+        return qualified.replace(factory.createExpression("$enumName.values()")).also { it.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, enumListType(enumName)) }
     }
+
+    /**
+     * The type the entries rewrite answers, on the `Enum.values()` it writes: a List of the enum. The frontend never
+     * saw the call, and a target that asks the type of an indexed receiver (lua's 1-based read of
+     * `Suit.entries[n - 1]`) or names a local's type (C++) has nothing else to go on.
+     */
+    private fun enumListType(enumName: String): String = "kotlin.collections.List<$enumName>"
 
     /** The bare face of [rewriteQualifiedEnumEntries]: `entries` under Kotlin's implicit enum scope. */
     private fun rewriteBareEnumEntries(
@@ -7756,7 +7763,9 @@ class KtoxLoweringPass(
         var scope: KtClassOrObject? = owner
         while (scope != null) {
             val enumName = (scope as? KtClass)?.takeIf { it.isEnum() && !it.shadowsEnumEntries() }?.name
-            if (enumName != null) return ref.replace(factory.createExpression("$enumName.values()"))
+            if (enumName != null) {
+                return ref.replace(factory.createExpression("$enumName.values()")).also { it.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, enumListType(enumName)) }
+            }
             scope = scope.containingClassOrObject
         }
         return null

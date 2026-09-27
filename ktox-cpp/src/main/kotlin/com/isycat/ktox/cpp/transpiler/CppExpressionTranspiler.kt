@@ -2187,10 +2187,12 @@ class CppExpressionTranspiler(
                 "!$receiver.empty()"
             }
 
+            // With a predicate, through the runtime, which takes the receiver ONCE (as `count` does): an inlined
+            // std::find_if spelled a call receiver three times and compared the iterators of two temporaries.
             "first" -> {
                 if (functionArgument != null) {
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
-                    "*std::find_if($receiver.begin(), $receiver.end(), $lambda)"
+                    "ktox::first($receiver, $lambda)"
                 } else {
                     "$receiver.front()"
                 }
@@ -2199,7 +2201,7 @@ class CppExpressionTranspiler(
             "last" -> {
                 if (functionArgument != null) {
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
-                    "*std::find_if($receiver.rbegin(), $receiver.rend(), $lambda)"
+                    "ktox::last($receiver, $lambda)"
                 } else {
                     "$receiver.back()"
                 }
@@ -2208,7 +2210,7 @@ class CppExpressionTranspiler(
             "firstOrNull" -> {
                 if (functionArgument != null) {
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
-                    "([&]() -> std::optional<std::decay_t<decltype($receiver.front())>> { auto __it = std::find_if($receiver.begin(), $receiver.end(), $lambda); return __it != $receiver.end() ? std::optional{*__it} : std::nullopt; })()"
+                    "ktox::firstOrNull($receiver, $lambda)"
                 } else {
                     "ktox::firstOrNull($receiver)"
                 }
@@ -2219,7 +2221,7 @@ class CppExpressionTranspiler(
                     "ktox::lastOrNull($receiver)"
                 } else {
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
-                    "([&]() -> std::optional<std::decay_t<decltype($receiver.back())>> { auto __it = std::find_if($receiver.rbegin(), $receiver.rend(), $lambda); return __it != $receiver.rend() ? std::optional{*__it} : std::nullopt; })()"
+                    "ktox::lastOrNull($receiver, $lambda)"
                 }
             }
 
@@ -2945,6 +2947,12 @@ class CppExpressionTranspiler(
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
+                // An enum's identity (core's ENUM_IDENTITY_READ) or constructor property (ENUM_PROPERTY_READ) on a
+                // nullable enum (`color?.name`): the sidecar beside the enum, over the unwrapped value - an enumerator
+                // has no members.
+                (e.getUserData(KtoxLoweringPass.ENUM_IDENTITY_READ) ?: e.getUserData(KtoxLoweringPass.ENUM_PROPERTY_READ))?.let { enumName ->
+                    return "ktox::safe_get($receiver, [&](auto&& __it) { return ${enumName}_$propName(__it); })"
+                }
                 // A map entry's key / value (core's MAP_ENTRY_MEMBER) on a pair: first and second.
                 e.getUserData(KtoxLoweringPass.MAP_ENTRY_MEMBER)?.let { member ->
                     return "ktox::safe_get($receiver, [&](auto&& __it) { return __it$innerSep${if (member == "key") "first" else "second"}; })"

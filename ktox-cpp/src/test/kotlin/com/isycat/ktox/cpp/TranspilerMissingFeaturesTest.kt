@@ -67,36 +67,24 @@ class TranspilerMissingFeaturesTest {
     }
 
     @Test
-    fun `lastOrNull with predicate uses find_if on reverse iterators`() {
+    fun `lastOrNull with predicate goes through the runtime, which takes the receiver once`() {
         val cpp = transpileSource(
             """
             fun lastEven(items: List<Int>): Int? = items.lastOrNull { it % 2 == 0 }
             """.trimIndent(),
         )
-        // The transpiled output must use reverse iterators to search from the back.
+        // The runtime's lastOrNull(container, predicate) searches from the back over ONE receiver: an inlined
+        // std::find_if over reverse iterators spelled the receiver three times, and a call receiver built three
+        // temporaries whose iterators were compared.
         assertContains(
             cpp,
             """
             std::optional<int32_t> lastEven(ktox::List<int32_t> items) {
             """.trimIndent(),
         )
-        assertContains(
-            cpp,
-            """
-            std::find_if(items.rbegin(), items.rend(),
-            """.trimIndent(),
-        )
-        assertContains(
-            cpp,
-            """
-            return __it != items.rend()
-            """.trimIndent(),
-        )
-        assertFalse(
-            cpp.contains("""items.back()""") &&
-                !cpp.contains("""rbegin"""),
-            "lastOrNull with predicate must use rbegin/rend, not always return back()",
-        )
+        assertContains(cpp, "ktox::lastOrNull(items, [&](auto&& it) {")
+        assertFalse(cpp.contains("std::find_if"), "lastOrNull with a predicate must not inline std::find_if over the receiver")
+        assertFalse(cpp.contains("items.back()"), "lastOrNull with a predicate is not back()")
     }
 
     // -------------------------------------------------------------------------
