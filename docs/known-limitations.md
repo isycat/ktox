@@ -121,6 +121,24 @@ units: every ASCII string agrees, a non-ASCII one does not.
 
 ---
 
+### 🔴 A C++ closure that outlives its frame holds its own copies
+
+A lambda a C++ function *answers* — the value of a `return`, or an expression body — captures by value
+(`[=] mutable`), because the frame it was written in is gone by the time it runs; a lambda passed along
+captures by reference, and shares the enclosing locals as Kotlin's does.
+
+```kotlin
+fun counter(): () -> Int {
+    var n = 0
+    return { n++ }
+}
+```
+
+The closure counts in its own copy of `n`, which answers the same values as Kotlin's closure would — until
+two closures are meant to share one variable (`val inc = { n++ }; val get = { n }` returned as a pair), or
+the enclosing function reads `n` after handing the closure out. lua and panorama share the variable, as
+Kotlin does.
+
 ## 🔴 Silent miscompilation
 
 ### `as?` on an extern/engine class — a pass-through that never yields null
