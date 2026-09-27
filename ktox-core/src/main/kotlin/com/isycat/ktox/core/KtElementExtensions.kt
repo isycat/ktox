@@ -2468,7 +2468,7 @@ fun KtExpression.resolvesToMutableMapType(): Boolean {
 
 /** List type bases and factories that produce a MUTABLE list. */
 private val MUTABLE_LIST_TYPE_BASES =
-    setOf("MutableList", "ArrayList")
+    setOf("MutableList", "ArrayList", "ArrayDeque")
 
 private val MUTABLE_LIST_FACTORY_NAMES =
     setOf("mutableListOf", "arrayListOf")
@@ -2510,7 +2510,7 @@ private val LIST_PRESERVING_OPS =
 
 /** Type-name bases (the part before any `<...>`) that denote a List/Array. */
 private val LIST_TYPE_BASES =
-    setOf("List", "MutableList", "ArrayList", "Array", "Collection", "MutableCollection", "Iterable")
+    setOf("List", "MutableList", "ArrayList", "ArrayDeque", "Array", "Collection", "MutableCollection", "Iterable")
 
 /**
  * Whether [this] expression's TYPE is `kotlin.sequences.Sequence` — a POSITIVE answer, unlike
@@ -3485,6 +3485,7 @@ private val LIST_SHAPED_RECEIVERS =
         "kotlin.collections.MutableCollection",
         "kotlin.collections.Iterable",
         "kotlin.collections.ArrayList",
+        "kotlin.collections.ArrayDeque",
     )
 
 /** The receivers whose JS form is a `Set` — `HashSet` under its `java.util` typealias expansion. */

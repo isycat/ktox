@@ -1527,6 +1527,10 @@ class KtoxLoweringPass(
         lowerEnumMemberFunctions(file)
         // Before any rewrite moves a call: the receiver's own type is what says a `compareTo` compares numbers.
         lowerNumericCompareTo(file)
+        // And a Double's / Float's isNaN / isInfinite / isFinite, core's rules as well.
+        lowerNumberPredicates(file)
+        // kotlin.math's PI and E: the doubles they are.
+        lowerMathConstants(file)
         // And what says an ordering compares ENUM values, which order by ordinal in every target.
         lowerEnumComparisons(file)
         // `buildString { }` is `StringBuilder().apply { }.toString()`, which every target renders piecewise.
@@ -3517,6 +3521,60 @@ class KtoxLoweringPass(
             }
             val value = KotlinMetadata.NUMERIC_TYPE_CONSTANTS[typeName]?.get(constantName) ?: continue
             qualified.putUserData(NUMERIC_CONSTANT, NumericTypeConstant(typeName, constantName, value))
+        }
+    }
+
+    /**
+     * Rewrites every read of kotlin.math's `PI` and `E` to the literal double it is - written as the shortest decimal
+     * that reads back as that double, which every target parses to the same value. lua mapped them by name to its own
+     * library; JS and C++ emitted a bare `PI` nothing declared.
+     */
+    private fun lowerMathConstants(file: KtFile) {
+        for (ref in file.collectDescendantsOfType<KtNameReferenceExpression>().reversed()) {
+            if (!ref.isValid) continue
+            val literal = MATH_CONSTANT_LITERALS[ref.getReferencedName()] ?: continue
+            if (KtoxAnalysis.resolvedCallableFqn(ref) != "kotlin.math.${ref.getReferencedName()}") continue
+            val qualified = ref.parent as? KtDotQualifiedExpression
+            val target: KtExpression = if (qualified != null && qualified.selectorExpression === ref) qualified else ref
+            val rewritten = factory.createExpression(literal)
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Double")
+            target.node.treeParent.replaceChild(target.node, rewritten.node)
+        }
+    }
+
+    private val MATH_CONSTANT_LITERALS: Map<String, String> = mapOf("PI" to "3.141592653589793", "E" to "2.718281828459045")
+
+    /**
+     * Rewrites `x.isNaN()` / `x.isInfinite()` / `x.isFinite()` on a Double or Float to core's rules ([IS_NAN],
+     * [IS_INFINITE], [IS_FINITE]), written once as Kotlin. No target lowered them: the names were declared as number
+     * members and classified nowhere, so each was refused in lua and JS as an unlowered standard library call.
+     */
+    private fun lowerNumberPredicates(file: KtFile) {
+        val rules = KtoxSharedRules(file, factory)
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val name = callee.getReferencedName()
+            val rule =
+                when (name) {
+                    "isNaN" -> IS_NAN
+                    "isInfinite" -> IS_INFINITE
+                    "isFinite" -> IS_FINITE
+                    else -> continue
+                }
+            if (call.valueArguments.isNotEmpty()) continue
+            if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.$name") continue
+            val function = rules.require(rule)
+            val safe = qualified is KtSafeQualifiedExpression
+            val text = if (safe) "__ktox_recv?.let { __ktox_v -> $function(__ktox_v) }" else "$function(__ktox_recv)"
+            val rewritten = factory.createExpression(text)
+            val slot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_recv" }.single()
+            val receiverNode = qualified.receiverExpression.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            slot.node.treeParent.replaceChild(slot.node, receiverNode)
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, if (safe) "kotlin.Boolean?" else "kotlin.Boolean")
+            qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
         }
     }
 

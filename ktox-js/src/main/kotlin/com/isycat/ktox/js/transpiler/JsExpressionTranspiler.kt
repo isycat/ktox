@@ -1347,10 +1347,14 @@ class JsExpressionTranspiler(
             val parts =
                 stringTemplate.entries.joinToString("") { entry ->
                     when (entry) {
+                        // A RAW string's literal text carries its line breaks as they are, which a double-quoted JS
+                        // string cannot: `"""..."""` spanning lines was a SyntaxError that took the file with it.
                         is KtLiteralStringTemplateEntry -> {
                             entry.text
                                 .replace("\\", "\\\\")
                                 .replace("\"", "\\\"")
+                                .replace("\n", "\\n")
+                                .replace("\r", "\\r")
                         }
 
                         is KtEscapeStringTemplateEntry -> {
@@ -3971,6 +3975,9 @@ class JsExpressionTranspiler(
                 }
             }
 
+            // A MutableList's (and ArrayDeque's) ends: Kotlin's addFirst / addLast answer Unit.
+            "addFirst" -> "$receiver.unshift($args)"
+            "addLast" -> "$receiver.push($args)"
             "removeFirst" -> "ktox_removeFirst($receiver)"
             "removeFirstOrNull" -> "ktox_removeFirstOrNull($receiver)"
             "removeLast" -> "ktox_removeLast($receiver)"

@@ -59,6 +59,7 @@ internal class KtoxNativeEnumLowering(
                 "kotlin.collections.List", "kotlin.collections.MutableList", "kotlin.collections.Collection",
                 "kotlin.collections.MutableCollection", "kotlin.collections.Iterable", "kotlin.collections.MutableIterable",
                 "kotlin.collections.Set", "kotlin.collections.MutableSet", "kotlin.collections.ArrayList",
+                "kotlin.collections.ArrayDeque",
                 "kotlin.collections.LinkedHashSet", "kotlin.collections.HashSet", "java.util.ArrayList",
                 "java.util.LinkedHashSet", "java.util.HashSet",
             )

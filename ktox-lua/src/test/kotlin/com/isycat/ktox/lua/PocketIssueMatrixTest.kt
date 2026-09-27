@@ -1105,7 +1105,8 @@ class PocketIssueMatrixTest {
         )
         assertContains(lua, "ktox_math.min(min.x, max.x)", message = "#61: the CALL must still map:\n$lua")
         assertContains(lua, "ktox_math.max(1, 2)", message = "#61: the CALL must still map:\n$lua")
-        assertContains(lua, "ktox_math.PI", message = "#61: constants stay mapped in value position:\n$lua")
+        // (A constant in value position is its value: core writes kotlin.math's PI as the double it is.)
+        assertContains(lua, "3.141592653589793", message = "#61: constants stay mapped in value position:\n$lua")
     }
 
     @Test

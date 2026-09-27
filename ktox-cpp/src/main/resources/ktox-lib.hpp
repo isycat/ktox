@@ -895,6 +895,25 @@ public:
 
     void push_back(const T& element) const { items_->push_back(element); }
 
+    // A MutableList's (and ArrayDeque's) ends, Kotlin's: removeFirst / removeLast throw on an empty list, their OrNull
+    // forms answer null.
+    void addFirst(const T& element) const { items_->insert(items_->begin(), element); }
+    void addLast(const T& element) const { items_->push_back(element); }
+    T removeFirst() const {
+        if (items_->empty()) throw NoSuchElementException("List is empty.");
+        T element = items_->front();
+        items_->erase(items_->begin());
+        return element;
+    }
+    T removeLast() const {
+        if (items_->empty()) throw NoSuchElementException("List is empty.");
+        T element = items_->back();
+        items_->pop_back();
+        return element;
+    }
+    std::optional<T> removeFirstOrNull() const { return items_->empty() ? std::nullopt : std::optional<T>(removeFirst()); }
+    std::optional<T> removeLastOrNull() const { return items_->empty() ? std::nullopt : std::optional<T>(removeLast()); }
+
     // Kotlin's addAll: appends every element. The range is read ONCE, and copied out first so that appending a list
     // to itself is defined; the emitted call used to spell its argument twice, which for a temporary built one list
     // per spelling and ran the range from one list's begin to another's end.
@@ -3232,6 +3251,118 @@ auto maxByOrNull(const C& container, F selector)
         [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
 }
 
+// kotlin.math's sign(x): -1.0 or 1.0 by the sign; a zero (either) or a NaN is itself.
+inline double sign(double x) { return x > 0 ? 1.0 : (x < 0 ? -1.0 : x); }
+inline float sign(float x) { return x > 0 ? 1.0f : (x < 0 ? -1.0f : x); }
+// kotlin.math's log(x, base): NaN for a base that is not positive, or is 1.
+inline double log(double x, double base) {
+    if (base <= 0.0 || base == 1.0) return std::numeric_limits<double>::quiet_NaN();
+    return std::log(x) / std::log(base);
+}
+
+// maxOf / minOf { selector } and their OrNull forms: the largest / smallest SELECTED value (not the element), by
+// Kotlin's comparison; maxOf / minOf throw on an empty collection.
+template<typename C, typename F>
+auto maxOfOrNullSelector(const C& container, F selector) -> std::optional<std::decay_t<decltype(selector(*container.begin()))>> {
+    std::optional<std::decay_t<decltype(selector(*container.begin()))>> best;
+    for (const auto& item : container) {
+        auto v = selector(item);
+        if (!best.has_value() || compareValues(v, *best) > 0) best = v;
+    }
+    return best;
+}
+template<typename C, typename F>
+auto minOfOrNullSelector(const C& container, F selector) -> std::optional<std::decay_t<decltype(selector(*container.begin()))>> {
+    std::optional<std::decay_t<decltype(selector(*container.begin()))>> best;
+    for (const auto& item : container) {
+        auto v = selector(item);
+        if (!best.has_value() || compareValues(v, *best) < 0) best = v;
+    }
+    return best;
+}
+template<typename C, typename F>
+auto maxOfSelector(const C& container, F selector) {
+    auto best = maxOfOrNullSelector(container, selector);
+    if (!best.has_value()) throw NoSuchElementException("Collection is empty.");
+    return *best;
+}
+template<typename C, typename F>
+auto minOfSelector(const C& container, F selector) {
+    auto best = minOfOrNullSelector(container, selector);
+    if (!best.has_value()) throw NoSuchElementException("Collection is empty.");
+    return *best;
+}
+
+// Kotlin's trimMargin / trimIndent. The lines are Kotlin's (split at \r\n, \n or \r); the first and the last are
+// dropped when blank; then trimMargin removes each line's leading whitespace and the margin prefix after it (a line
+// without one is kept as it is), and trimIndent the indent every non-blank line shares.
+inline std::vector<std::string> kotlinLines(const std::string& s) {
+    std::vector<std::string> lines;
+    std::string current;
+    for (size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c == '\r' || c == '\n') {
+            lines.push_back(current);
+            current.clear();
+            if (c == '\r' && i + 1 < s.size() && s[i + 1] == '\n') ++i;
+        } else {
+            current += c;
+        }
+    }
+    lines.push_back(current);
+    return lines;
+}
+inline bool isBlankLine(const std::string& line) {
+    for (char c : line) {
+        if (!std::isspace(static_cast<unsigned char>(c))) return false;
+    }
+    return true;
+}
+template<typename F>
+std::string reindentLines(const std::string& s, F cut) {
+    const auto lines = kotlinLines(s);
+    std::string out;
+    bool first = true;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if ((i == 0 || i + 1 == lines.size()) && isBlankLine(lines[i])) continue;
+        if (!first) out += '\n';
+        out += cut(lines[i]);
+        first = false;
+    }
+    return out;
+}
+inline std::string trimMargin(const std::string& s, const std::string& marginPrefix = "|") {
+    return reindentLines(s, [&](const std::string& line) {
+        size_t start = 0;
+        while (start < line.size() && std::isspace(static_cast<unsigned char>(line[start]))) ++start;
+        if (start < line.size() && line.compare(start, marginPrefix.size(), marginPrefix) == 0) return line.substr(start + marginPrefix.size());
+        return line;
+    });
+}
+inline std::string trimIndent(const std::string& s) {
+    size_t indent = std::string::npos;
+    for (const auto& line : kotlinLines(s)) {
+        if (isBlankLine(line)) continue;
+        size_t width = 0;
+        while (width < line.size() && std::isspace(static_cast<unsigned char>(line[width]))) ++width;
+        indent = std::min(indent, width);
+    }
+    if (indent == std::string::npos) indent = 0;
+    return reindentLines(s, [&](const std::string& line) { return line.size() > indent ? line.substr(indent) : std::string(); });
+}
+
+// A String's zip, with a String (a literal argument is a String here too): pairs of characters, or their transform.
+template<typename F>
+auto zip(const std::string& a, const std::string& b, F transform) -> List<std::decay_t<decltype(transform(a[0], b[0]))>> {
+    List<std::decay_t<decltype(transform(a[0], b[0]))>> result;
+    const auto n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i) result.push_back(transform(a[i], b[i]));
+    return result;
+}
+inline List<std::pair<char, char>> zip(const std::string& a, const std::string& b) {
+    return zip(a, b, [](char x, char y) { return std::make_pair(x, y); });
+}
+
 // toMap: convert a list of pairs to a map, in the order the pairs come
 template<typename K, typename V>
 LinkedMap<K, V> toMap(const List<std::pair<K, V>>& pairs) {
@@ -4171,6 +4302,27 @@ public:
     const StringBuilder& deleteAt(int32_t index) const { text_->erase(static_cast<size_t>(index), 1); length = size32(); return *this; }
     char get(int32_t index) const { return (*text_)[static_cast<size_t>(index)]; }
     char operator[](int32_t index) const { return get(index); }
+    // setLength: Kotlin's - truncates, or pads with the NUL character.
+    void setLength(int32_t n) const { text_->resize(static_cast<size_t>(n), '\0'); length = size32(); }
+    int32_t indexOf(const std::string& s, int32_t startIndex = 0) const { return ktox::indexOfElement(*text_, s, std::max<int32_t>(0, startIndex)); }
+    int32_t lastIndexOf(const std::string& s) const {
+        const auto i = text_->rfind(s);
+        return i == std::string::npos ? -1 : static_cast<int32_t>(i);
+    }
+    int32_t lastIndexOf(const std::string& s, int32_t startIndex) const {
+        if (startIndex < 0) return -1;
+        const auto i = text_->rfind(s, static_cast<size_t>(startIndex));
+        return i == std::string::npos ? -1 : static_cast<int32_t>(i);
+    }
+    std::string substring(int32_t startIndex) const { return ktox::substring(*text_, startIndex); }
+    std::string substring(int32_t startIndex, int32_t endIndex) const { return ktox::substring(*text_, startIndex, endIndex); }
+    void set(int32_t index, char c) const { (*text_)[static_cast<size_t>(index)] = c; }
+    void setCharAt(int32_t index, char c) const { set(index, c); }
+    const StringBuilder& deleteRange(int32_t startIndex, int32_t endIndex) const {
+        text_->erase(static_cast<size_t>(startIndex), static_cast<size_t>(endIndex - startIndex));
+        length = size32();
+        return *this;
+    }
     mutable int32_t length = 0;
 private:
     int32_t size32() const { return static_cast<int32_t>(text_->size()); }

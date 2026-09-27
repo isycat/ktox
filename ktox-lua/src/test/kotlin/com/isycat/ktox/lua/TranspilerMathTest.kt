@@ -149,7 +149,7 @@ class TranspilerMathTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `PI constant routes to ktox_math dot PI`() {
+    fun `PI is the double it is, as core writes it for every target`() {
         val lua = transpileSource(
             """
             import kotlin.math.PI
@@ -160,14 +160,14 @@ class TranspilerMathTest {
             lua,
             """
             function test()
-                return ktox_math.PI
+                return 3.141592653589793
             end
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `E constant routes to ktox_math dot E`() {
+    fun `E is the double it is, as core writes it for every target`() {
         val lua = transpileSource(
             """
             import kotlin.math.E
@@ -178,7 +178,7 @@ class TranspilerMathTest {
             lua,
             """
             function test()
-                return ktox_math.E
+                return 2.718281828459045
             end
             """.trimIndent(),
         )

@@ -490,7 +490,7 @@ object KotlinMetadata {
     val STDLIB_DISPATCH_TYPES: Set<String> =
         setOf(
             "String", "CharSequence", "Char",
-            "List", "MutableList", "ArrayList",
+            "List", "MutableList", "ArrayList", "ArrayDeque",
             "Set", "MutableSet", "HashSet", "LinkedHashSet",
             "Collection", "MutableCollection", "Iterable", "Sequence",
             "Array", "IntArray", "LongArray", "FloatArray", "DoubleArray",
@@ -781,6 +781,9 @@ object KotlinMetadata {
     val COLLECTION_CLASS_CONSTRUCTORS: Map<String, String> =
         mapOf(
             "ArrayList" to "mutableListOf",
+            // Kotlin's ArrayDeque IS a MutableList (addFirst / removeLast and the rest are members every target's list
+            // answers); a class no target defines, as ArrayList is.
+            "ArrayDeque" to "mutableListOf",
             "HashSet" to "mutableSetOf",
             "LinkedHashSet" to "mutableSetOf",
             "HashMap" to "mutableMapOf",
@@ -1689,6 +1692,7 @@ object KotlinMetadata {
             "MutableSet",
             "Array",
             "ArrayList",
+            "ArrayDeque",
             "Map",
             "MutableMap",
             "HashMap",

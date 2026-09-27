@@ -1118,6 +1118,14 @@ class ktox_StringBuilder {
     reverse() { this._text = Array.from(this._text).reverse().join(""); return this; }
     deleteAt(index) { this._text = this._text.slice(0, index) + this._text.slice(index + 1); return this; }
     get(index) { return this._text[index]; }
+    // setLength: Kotlin's - truncates, or pads with the NUL character.
+    setLength(n) { this._text = n <= this._text.length ? this._text.slice(0, n) : this._text + "\0".repeat(n - this._text.length); }
+    indexOf(s, startIndex) { return this._text.indexOf(s, startIndex === undefined ? 0 : Math.max(0, startIndex)); }
+    lastIndexOf(s, startIndex) { return startIndex === undefined ? this._text.lastIndexOf(s) : (startIndex < 0 ? -1 : this._text.lastIndexOf(s, startIndex)); }
+    substring(startIndex, endIndex) { return ktox_substring(this._text, startIndex, endIndex); }
+    set(index, c) { this._text = this._text.slice(0, index) + c + this._text.slice(index + 1); }
+    setCharAt(index, c) { this.set(index, c); }
+    deleteRange(startIndex, endIndex) { this._text = this._text.slice(0, startIndex) + this._text.slice(endIndex); return this; }
 }
 
 // hashCode: Kotlin's (Java's) hash of a value. An Int is itself; a Boolean 1231/1237; a Char (a one-character

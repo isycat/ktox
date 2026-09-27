@@ -1253,7 +1253,7 @@ class KtoxResolution(
         val args = genericArguments(declared)
         return when {
             base in MAP_TYPE_BASES && args.size == 2 -> args[1]
-            base in listOf("List", "MutableList", "ArrayList", "Array", "Collection") &&
+            base in listOf("List", "MutableList", "ArrayList", "ArrayDeque", "Array", "Collection") &&
                 args.size == 1 -> args[0]
             else -> null
         }

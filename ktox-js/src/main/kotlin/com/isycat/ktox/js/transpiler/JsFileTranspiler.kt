@@ -408,6 +408,7 @@ open class JsFileTranspiler(
                 "List" to "Array",
                 "MutableList" to "Array",
                 "ArrayList" to "Array",
+                "ArrayDeque" to "Array",
                 "Set" to "Set",
                 "MutableSet" to "Set",
                 "Map" to "Map",

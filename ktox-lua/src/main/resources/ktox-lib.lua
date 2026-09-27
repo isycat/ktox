@@ -6166,6 +6166,26 @@ function ktox_StringBuilder_mt:deleteAt(index)
     return self
 end
 function ktox_StringBuilder_mt:get(index) return self.text:sub(index + 1, index + 1) end
+-- setLength: Kotlin's - truncates, or pads with the NUL character.
+function ktox_StringBuilder_mt:setLength(n)
+    local len = #self.text
+    if n < len then self.text = self.text:sub(1, n) else self.text = self.text .. string.rep("\0", n - len) end
+    self.length = #self.text
+end
+function ktox_StringBuilder_mt:indexOf(s, startIndex) return ktox_indexOf(self.text, s, startIndex) end
+function ktox_StringBuilder_mt:lastIndexOf(s, startIndex) return ktox_lastIndexOf(self.text, s, startIndex) end
+function ktox_StringBuilder_mt:substring(startIndex, endIndex) return ktox_substring(self.text, startIndex, endIndex) end
+-- set / setCharAt: the character at the index replaced.
+function ktox_StringBuilder_mt:set(index, c)
+    self.text = self.text:sub(1, index) .. c .. self.text:sub(index + 2)
+end
+ktox_StringBuilder_mt.setCharAt = ktox_StringBuilder_mt.set
+-- deleteRange: the characters from startIndex up to (not including) endIndex removed.
+function ktox_StringBuilder_mt:deleteRange(startIndex, endIndex)
+    self.text = self.text:sub(1, startIndex) .. self.text:sub(endIndex + 1)
+    self.length = #self.text
+    return self
+end
 
 -- -------------------------------------------------------------------------
 -- hashCode: Kotlin's (Java's) hash of a value. An Int is itself; a Boolean 1231/1237; a Char (a one-character

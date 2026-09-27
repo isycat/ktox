@@ -159,3 +159,14 @@ internal val FLOOR_DIV_LONG =
         }
         """.trimIndent(),
     )
+
+/**
+ * Kotlin's `Double.isNaN()`, `isInfinite()` and `isFinite()`, by the IEEE facts every target's arithmetic keeps: a NaN
+ * is the one value unequal to itself, and `v - v` is 0.0 exactly when `v` is finite (an infinity minus itself is NaN).
+ * No constant is spelled, so no target needs one.
+ */
+internal val IS_NAN = SharedRule("__ktox_isNaN", "fun __ktox_isNaN(v: Double): Boolean = v != v")
+
+internal val IS_INFINITE = SharedRule("__ktox_isInfinite", "fun __ktox_isInfinite(v: Double): Boolean = v == v && v - v != v - v")
+
+internal val IS_FINITE = SharedRule("__ktox_isFinite", "fun __ktox_isFinite(v: Double): Boolean = v - v == v - v")

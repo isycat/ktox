@@ -797,10 +797,14 @@ class CppExpressionTranspiler(
         val parts =
             stringTemplate.entries.map { entry ->
                 when (entry) {
+                    // A RAW string's literal text carries its line breaks as they are, which a C++ string literal
+                    // cannot: `"""..."""` spanning lines did not compile.
                     is KtLiteralStringTemplateEntry -> {
                         entry.text
                             .replace("\\", "\\\\")
                             .replace("\"", "\\\"")
+                            .replace("\n", "\\n")
+                            .replace("\r", "\\r")
                     }
 
                     is KtEscapeStringTemplateEntry -> {
@@ -869,7 +873,9 @@ class CppExpressionTranspiler(
         for (entry in stringTemplate.entries) {
             when (entry) {
                 is KtLiteralStringTemplateEntry ->
-                    literalRun.append(entry.text.replace("\\", "\\\\").replace("\"", "\\\""))
+                    literalRun.append(
+                        entry.text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r"),
+                    )
                 is org.jetbrains.kotlin.psi.KtStringTemplateEntryWithExpression -> {
                     flush()
                     parts += "ktox::toString(${entry.expression?.let { asExpression(it, context) } ?: ""})"
@@ -2178,15 +2184,24 @@ class CppExpressionTranspiler(
             "joinToString" -> {
                 // Kotlin's separator, prefix and postfix are positional, and a trailing lambda transforms each
                 // element - which is how a list of enums reaches its Kotlin form.
-                if (functionArgument != null) {
-                    // The transform is LAST in C++, so the five arguments before it (separator, prefix, postfix, limit,
-                    // truncated) are filled from what Kotlin was given - counted as ARGUMENTS, since a separator may
-                    // itself contain a comma.
-                    val written = regularArgs.mapNotNull { it.getArgumentExpression() }.map { asExpression(it, context) }
+                // The five arguments before the transform (separator, prefix, postfix, limit, truncated) are slotted as
+                // Kotlin binds them: a NAMED one to its parameter, the positional ones in order - counted as ARGUMENTS,
+                // since a separator may itself contain a comma. `joinToString(limit = 2, truncated = "...")` went out
+                // positionally, the limit in the separator's slot.
+                val named = regularArgs.any { it.getArgumentName() != null }
+                if (functionArgument != null || named) {
+                    val byName = regularArgs.filter { it.getArgumentName() != null }.associateBy { it.getArgumentName()!!.asName.asString() }
+                    val positional = regularArgs.filter { it.getArgumentName() == null }.iterator()
                     val defaults = listOf("\", \"", "\"\"", "\"\"", "-1", "\"...\"")
-                    val five = (0..4).map { written.getOrNull(it) ?: defaults[it] }
-                    val lambda = lambdaStr("auto&& it", implicitReturn = true)
-                    "ktox::joinToString($receiver, ${five.joinToString(", ")}, $lambda)"
+                    val five =
+                        JOIN_TO_STRING_PARAMETERS.mapIndexed { i, parameter ->
+                            (byName[parameter] ?: positional.takeIf { it.hasNext() }?.next())
+                                ?.getArgumentExpression()
+                                ?.let { asExpression(it, context) }
+                                ?: defaults[i]
+                        }
+                    val transform = if (functionArgument != null) ", ${lambdaStr("auto&& it", implicitReturn = true)}" else ""
+                    "ktox::joinToString($receiver, ${five.joinToString(", ")}$transform)"
                 } else {
                     "ktox::joinToString($receiver, ${if (args.isNotEmpty()) args else "\", \""})"
                 }
@@ -2539,6 +2554,17 @@ class CppExpressionTranspiler(
                 "ktox::maxByOrNull($receiver, $lambda)"
             }
 
+            // The selected VALUE's extreme (`children.maxOfOrNull { it.depth() }`), through the runtime: no container has
+            // such a member.
+            "maxOf", "minOf", "maxOfOrNull", "minOfOrNull" -> {
+                if (functionArgument == null) {
+                    "$receiver.$funcName($args)"
+                } else {
+                    val lambda = lambdaStr("auto&& it", implicitReturn = true)
+                    "ktox::${funcName}Selector($receiver, $lambda)"
+                }
+            }
+
             // ---- Map operations ----
             "containsKey" -> {
                 "$receiver.count($args) > 0"
@@ -2659,8 +2685,14 @@ class CppExpressionTranspiler(
                 }
             }
 
-            "trimIndent", "trimMargin" -> {
-                "ktox::trim($receiver)"
+            // Kotlin's: the first and last lines dropped when blank, then the common indent (trimIndent) or each line's
+            // whitespace-and-margin (trimMargin) removed. A plain trim kept every margin character.
+            "trimIndent" -> {
+                "ktox::trimIndent($receiver)"
+            }
+
+            "trimMargin" -> {
+                if (args.isNotEmpty()) "ktox::trimMargin($receiver, $args)" else "ktox::trimMargin($receiver)"
             }
 
             "startsWith" -> {
@@ -3105,6 +3137,11 @@ class CppExpressionTranspiler(
         // kotlin.math's max / min (core's MATH_FUNCTION): the standard library's, which no header declares bare.
         e.getUserData(KtoxLoweringPass.MATH_FUNCTION)?.takeIf { it == "max" || it == "min" }?.let { name ->
             return "std::$name(${buildArgList(e, context)})"
+        }
+        // And the kotlin.math functions C spells differently or not at all: `truncate` is std::trunc, `sign` and
+        // `log(x, base)` the runtime's, `abs` the overloaded std::abs (C's `abs` takes an int), `ln` std::log.
+        e.getUserData(KtoxLoweringPass.MATH_FUNCTION)?.let { name -> CPP_MATH_FUNCTIONS[name] }?.let { function ->
+            return "$function(${buildArgList(e, context)})"
         }
         // Built when first read: a default that reads another parameter is materialized only by the scoped rendering
         // ([callWithDefaults]), never by a list a branch below does not use.
@@ -3670,6 +3707,7 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
+        val analyzedType by lazy { KtoxAnalysis.expressionTypeText(e) }
         // Kotlin's Regex(pattern[, option]) (core's REGEX_VALUE): the runtime's ktox::Regex over std::regex.
         e.getUserData(KtoxLoweringPass.REGEX_VALUE)?.let { flags ->
             val pattern = e.valueArguments.firstOrNull()?.getArgumentExpression()?.let { asExpression(it, context) } ?: "\"\""
@@ -3693,6 +3731,25 @@ class CppExpressionTranspiler(
                     ?.let { asExpression(it, context) } ?: ""
             return "ktox::StringBuilder($initial)"
         }
+        // A standard library collection CLASS (`ArrayList<Int>()`, `ArrayDeque<Int>()`, `HashSet(xs)`) is the runtime
+        // container its factory builds, which no header declares under the Kotlin name: a capacity is dropped, another
+        // collection copied.
+        KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS[callee]
+            ?.takeIf { it != KotlinMetadata.STRING_BUILDER_KIND && e.getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) == true }
+            ?.let { kind ->
+                val type =
+                    analyzedType?.let { fileTranspiler.mapType(it, wrapPointer = false) }
+                        ?: throw KtoxUnsupportedException(
+                            "ktox-cpp: `$callee(…)` has no element type to build (${e.containingKtFile.name} line ${e.kotlinLine()}).",
+                        )
+                val argument = e.valueArguments.singleOrNull()?.getArgumentExpression()
+                return when {
+                    argument == null || producesInteger(argument) -> "$type()"
+                    kind == "mutableListOf" -> "ktox::toList(${asExpression(argument, context)})"
+                    kind == "mutableSetOf" -> "ktox::toSet(${asExpression(argument, context)})"
+                    else -> "([&](const auto& __c) { return $type(__c.begin(), __c.end()); })(${asExpression(argument, context)})"
+                }
+            }
 
         // Map Kotlin exception constructors to the runtime's exception classes. Keyed on the EXCEPTION map rather
         // than on the target's spelling: the general table also maps `Any` to a ktox type, and a prefix test would
@@ -3710,7 +3767,7 @@ class CppExpressionTranspiler(
             if (typeArgsStr.isNotEmpty()) {
                 "$callee<$typeArgsStr>"
             } else {
-                KtoxAnalysis.expressionTypeText(e)
+                analyzedType
                     ?.takeIf { it.contains('<') && it.substringBefore('<').trim() == callee }
                     ?.let { fileTranspiler.mapType(it, wrapPointer = false) }
                     ?: callee
@@ -3924,3 +3981,17 @@ class CppExpressionTranspiler(
             receiverAliasIsPointer,
         )
 }
+
+/** The kotlin.math functions whose C++ spelling is not their Kotlin name (CppExpressionTranspiler, MATH_FUNCTION). */
+private val CPP_MATH_FUNCTIONS: Map<String, String> =
+    mapOf(
+        "truncate" to "std::trunc",
+        "sign" to "ktox::sign",
+        "abs" to "std::abs",
+        "ln" to "std::log",
+        "ln1p" to "std::log1p",
+        "log" to "ktox::log",
+    )
+
+/** joinToString's parameters before the transform, in Kotlin's order. */
+private val JOIN_TO_STRING_PARAMETERS: List<String> = listOf("separator", "prefix", "postfix", "limit", "truncated")

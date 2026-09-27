@@ -2411,7 +2411,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
          */
         private val LIST_RECEIVER_TYPE_NAMES: Set<String> =
             setOf(
-                "List", "MutableList", "ArrayList", "Array", "Collection", "MutableCollection",
+                "List", "MutableList", "ArrayList", "ArrayDeque", "Array", "Collection", "MutableCollection",
                 "IntArray", "LongArray", "ShortArray", "ByteArray",
                 "FloatArray", "DoubleArray", "BooleanArray", "CharArray",
             ) + KotlinMetadata.LIST_CONSTRUCTORS

@@ -691,6 +691,8 @@ class CppFileTranspiler(
                 "MutableIterator" to "ktox::Iterator",
                 "MutableList" to "ktox::List",
                 "ArrayList" to "ktox::List",
+                // Kotlin's ArrayDeque is a MutableList with both ends: a ktox::List, which has them.
+                "ArrayDeque" to "ktox::List",
                 // Kotlin's Set keeps one of each element, in insertion order: ktox::LinkedSet (ktox-lib.hpp).
                 "Set" to "ktox::LinkedSet",
                 "MutableSet" to "ktox::LinkedSet",
