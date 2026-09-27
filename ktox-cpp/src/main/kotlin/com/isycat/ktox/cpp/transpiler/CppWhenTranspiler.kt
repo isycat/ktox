@@ -73,6 +73,9 @@ object CppWhenTranspiler : KtWhenTranspiler {
         // A reference-classified subject carries its object in a shared_ptr: is-patterns check
         // through ktox::isInstance (dynamic_pointer_cast), never dynamic_cast on the wrapper.
         val subjectIsRef = subjectIsReference(element, expr, fileTranspiler)
+        // An `Any` subject (core's ANY_VALUE) is the runtime's box: an is-branch asks what it holds, an in-range branch
+        // whether it holds a value of the range's kind that the range contains.
+        val subjectIsAny = element.subjectExpression?.getUserData(KtoxLoweringPass.ANY_VALUE) == true
 
         var first = true
         for (entry in entries) {
@@ -96,10 +99,10 @@ object CppWhenTranspiler : KtWhenTranspiler {
                         is KtWhenConditionInRange -> {
                             val range = cond.rangeExpression?.let { expr.asExpression(it, context) } ?: ""
                             val neg = if (cond.isNegated) "!" else ""
-                            if (subject != null) {
-                                "${neg}ktox::contains($range, $subject)"
-                            } else {
-                                null
+                            when {
+                                subject == null -> null
+                                subjectIsAny -> "${neg}ktox::containsAny($range, $subject)"
+                                else -> "${neg}ktox::contains($range, $subject)"
                             }
                         }
 
@@ -108,6 +111,10 @@ object CppWhenTranspiler : KtWhenTranspiler {
                             val neg = if (cond.isNegated) "!" else ""
                             when {
                                 subject == null -> null
+
+                                subjectIsAny && fileTranspiler != null -> {
+                                    "${neg}ktox::isA<${fileTranspiler.mapType(type, wrapPointer = false)}>($subject)"
+                                }
 
                                 subjectIsRef && fileTranspiler?.typeModel?.isPointer(type) == true -> {
                                     val target = fileTranspiler.mapType(type, wrapPointer = false)

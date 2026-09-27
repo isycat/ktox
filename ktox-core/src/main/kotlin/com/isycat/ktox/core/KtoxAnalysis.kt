@@ -702,6 +702,19 @@ object KtoxAnalysis {
             isRuntimeOwned(classifier, ref.project)
         }
 
+    /**
+     * The DECLARED type of the variable, parameter or property [ref] names - before any smart cast at this position,
+     * which [typeFqnOf] answers with. Null when [ref] names no variable, or analysis is unavailable.
+     */
+    fun declaredTypeFqnOf(ref: org.jetbrains.kotlin.psi.KtNameReferenceExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.declaredTypeFqnOf") {
+            val context = contextOf(ref) ?: return@count null
+            val target =
+                context[BindingContext.REFERENCE_TARGET, ref] as? org.jetbrains.kotlin.descriptors.VariableDescriptor
+                    ?: return@count null
+            fqnOf(target.type)
+        }
+
     /** The frontend's type of [expr], the smart-cast one where it narrowed the expression. */
     private fun typeOf(expr: KtExpression): KotlinType? {
         val context = contextOf(expr) ?: return null

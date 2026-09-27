@@ -324,12 +324,26 @@ object CppClassTranspiler : KtClassTranspiler {
                     ?.declarations
                     ?.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedFunction>()
                     ?.any { it.name == "hashCode" } == true
+            // Only a class deriving the root (the POINTER kind) overrides its virtuals. A data class is held by reference
+            // without the root: its operator== is what ktox::eq and an Any's equality read, and its hashCode a plain member
+            // both find.
+            val reference = fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER
             if (!declaresHashCode) {
-                writer.beginBlock("int32_t hashCode() const")
+                writer.beginBlock(if (reference) "int32_t hashCode() override" else "int32_t hashCode() const")
                 writer.line("uint32_t h = static_cast<uint32_t>(ktox::hashCode(${ctorParams[0].name!!}));")
                 for (p in ctorParams.drop(1)) writer.line("h = h * 31u + static_cast<uint32_t>(ktox::hashCode(${p.name!!}));")
                 writer.line("return static_cast<int32_t>(h);")
                 writer.endBlock()
+            }
+            // equals(Any?): the structural comparison above, through the root's virtual, so a data class compared as
+            // an Any (a key, a set member, an `Any?` parameter) compares Kotlin's way.
+            val declaresEquals =
+                cls.body
+                    ?.declarations
+                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedFunction>()
+                    ?.any { it.name == "equals" } == true
+            if (!declaresEquals && reference) {
+                writer.line("bool equals(std::optional<ktox::Any> other) override { auto o = ktox::anyAsOrNull<$name>(other); return o.has_value() && *this == **o; }")
             }
         }
 

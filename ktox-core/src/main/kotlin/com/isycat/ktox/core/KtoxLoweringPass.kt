@@ -339,6 +339,29 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.owedInterfaceDefaults")
 
         /**
+         * The operand of an `is`, the value of an `as`/`as?`, or the subject of a `when` is typed `Any` (or `Any?`):
+         * a statically typed target holds such a value in its type-erased box, and asks the box what it holds rather
+         * than casting the box. A dynamic target needs it too, for a range check: `x in 1..9` on a String subject is
+         * an error in lua, false in Kotlin.
+         */
+        val ANY_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.anyValue")
+
+        /**
+         * A smart-cast reference ([SMART_CAST_TYPE]) whose DECLARED type is `Any`/`Any?`: the narrowing takes the
+         * value out of the box (C++'s anyAs), where a narrowing between classes converts the reference.
+         */
+        val SMART_CAST_FROM_ANY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.smartCast.fromAny")
+
+        /**
+         * An elvis whose RIGHT side is itself nullable (`a ?: b` where b is a `T?`): the whole is a `T?`, and a target
+         * that renders the elvis as an optional's value_or cannot hand it an optional.
+         */
+        val ELVIS_NULLABLE_FALLBACK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.elvis.nullableFallback")
+
+        /**
          * A NUMBER converted to another number — `1.9.toInt()`, `wide.toFloat()` — on the CALL, naming the type it
          * answers.
          *
@@ -2317,6 +2340,28 @@ class KtoxLoweringPass(
             val narrowed = KtoxAnalysis.smartCastFqnOf(reference) ?: continue
             reference.putUserData(SMART_CAST_TYPE, narrowed.removeSuffix("?").substringAfterLast('.'))
             if (KtoxAnalysis.smartCastDropsNull(reference)) reference.putUserData(SMART_CAST_DROPS_NULL, true)
+            if (KtoxAnalysis.declaredTypeFqnOf(reference)?.removeSuffix("?") == "kotlin.Any") {
+                reference.putUserData(SMART_CAST_FROM_ANY, true)
+            }
+        }
+        stampAnyValues(file)
+    }
+
+    /** Stamps the `is` operands, cast values, `when` subjects and elvis expressions described at [ANY_VALUE] and [ELVIS_NULLABLE_FALLBACK]. */
+    private fun stampAnyValues(file: KtFile) {
+        fun isAny(e: KtExpression?): Boolean = e != null && KtoxAnalysis.typeFqnOf(e)?.removeSuffix("?") == "kotlin.Any"
+        for (e in file.collectDescendantsOfType<KtExpression>()) {
+            if (!e.isValid) continue
+            when (e) {
+                is org.jetbrains.kotlin.psi.KtIsExpression -> if (isAny(e.leftHandSide)) e.leftHandSide.putUserData(ANY_VALUE, true)
+                is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS -> if (isAny(e.left)) e.left.putUserData(ANY_VALUE, true)
+                is org.jetbrains.kotlin.psi.KtWhenExpression -> e.subjectExpression?.let { if (isAny(it)) it.putUserData(ANY_VALUE, true) }
+                is KtBinaryExpression ->
+                    if (e.operationReference.text == "?:" && e.right?.let { KtoxAnalysis.typeFqnOf(it) }?.endsWith("?") == true) {
+                        e.putUserData(ELVIS_NULLABLE_FALLBACK, true)
+                    }
+                else -> {}
+            }
         }
     }
 

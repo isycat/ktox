@@ -1159,6 +1159,20 @@ class CppExpressionTranspiler(
         // Reference casts: checked (ktox::cast throws like ClassCastException — a
         // static_pointer_cast would answer a well-typed pointer to the wrong object with
         // exit 0), and `as?` answers Kotlin's nullable shape (optional<shared_ptr>).
+        // A cast TO Any boxes the value (a null into `Any` is Kotlin's NullPointerException; `Any?` keeps it).
+        if (typeText?.trimEnd('?') == "Any") {
+            return if (typeText.endsWith("?")) "ktox::toAnyOrNull($left)" else "ktox::toAny($left)"
+        }
+        // An `Any` value (core's ANY_VALUE) is the runtime's box: the cast takes the value out of it, or answers
+        // nullopt (`as?`). A static_cast of the box did not compile.
+        if (typeText != null && e.left.getUserData(KtoxLoweringPass.ANY_VALUE) == true) {
+            val target = fileTranspiler.mapType(typeText.trimEnd('?'), wrapPointer = false)
+            return when (op) {
+                "as" -> "ktox::anyAs<$target>($left)"
+                "as?" -> "ktox::anyAsOrNull<$target>($left)"
+                else -> left
+            }
+        }
         if (typeText != null &&
             exprIsPointerish(e.left) &&
             fileTranspiler.typeModel.isPointer(typeText)
@@ -1194,6 +1208,12 @@ class CppExpressionTranspiler(
     ): String {
         val neg = if (e.isNegated) "!" else ""
         val typeText = e.typeReference?.text
+        // An `Any` operand (core's ANY_VALUE) is the runtime's box: it is asked what it holds. A dynamic_cast on the
+        // box answered `is Int` with a compile error and `is Money` with false.
+        if (e.leftHandSide.getUserData(KtoxLoweringPass.ANY_VALUE) == true && typeText != null) {
+            val target = fileTranspiler.mapType(typeText, wrapPointer = false)
+            return "${neg}ktox::isA<$target>(${asExpression(e.leftHandSide, context)})"
+        }
         // Reference operand: the shared_ptr itself carries the object — is-check through
         // dynamic_pointer_cast (null is never an instance, matching Kotlin).
         if (typeText != null &&
@@ -1688,8 +1708,14 @@ class CppExpressionTranspiler(
         e: KtNameReferenceExpression,
         rendered: String,
     ): String {
+        val narrowed = e.getUserData(KtoxLoweringPass.SMART_CAST_TYPE)
+        // Narrowed from `Any` (core's SMART_CAST_FROM_ANY): the value comes out of the runtime's box, whatever it is -
+        // a reference, an Int, a String. A pointer cast of the box did not compile.
+        if (narrowed != null && e.getUserData(KtoxLoweringPass.SMART_CAST_FROM_ANY) == true) {
+            return "ktox::anyAs<${fileTranspiler.mapType(narrowed, wrapPointer = false)}>($rendered)"
+        }
         val unwrapped = if (e.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) "ktox::unwrap($rendered)" else rendered
-        val narrowed = e.getUserData(KtoxLoweringPass.SMART_CAST_TYPE) ?: return unwrapped
+        if (narrowed == null) return unwrapped
         if (!fileTranspiler.typeModel.isPointer(narrowed)) return unwrapped
         return "std::static_pointer_cast<$narrowed>($unwrapped)"
     }

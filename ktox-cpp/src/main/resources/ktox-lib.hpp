@@ -32,11 +32,8 @@
 
 namespace ktox {
 
-// Base type for Any
-struct Any {
-    virtual ~Any() = default;
-    virtual std::string toString() const { return "Any"; }
-};
+// Kotlin's Any: defined at the end of this header, once every kind it may hold has its toString/equality/hash.
+class Any;
 
 // The root base every ROOT user class (pointer model) derives: user classes emit as
 // std::shared_ptr references, and this base carries the two things a reference root needs —
@@ -52,6 +49,11 @@ struct KtObject : std::enable_shared_from_this<KtObject> {
         oss << typeid(*this).name() << "@" << this;
         return oss.str();
     }
+    // Any.equals and Any.hashCode: identity, until a class overrides them (a data class does, with its structure).
+    // Through the root's virtuals, a comparison or a hash reached through an Any or a base-typed reference dispatches
+    // as Kotlin's does. Defined after Any, whose value the parameter is.
+    virtual bool equals(std::optional<Any> other);
+    virtual int32_t hashCode() { return static_cast<int32_t>(std::hash<const void*>{}(this) & 0x7fffffffu); }
     virtual ~KtObject() = default;
 };
 
@@ -3757,5 +3759,175 @@ auto compareByDescending(Fs... selectors) {
 inline auto naturalOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(a, b); }; }
 inline auto reverseOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(b, a); }; }
 
+
+
+// ---------------------------------------------------------------------------
+// Kotlin's Any: a value of ANY kind. A program's class instance is its reference; a built-in (a number, a Boolean, a
+// Char, a String) or a runtime value (a List, a Map, a Pair) is held by value, with its toString, equality and hash
+// captured at construction. `x is T` asks the held kind (isA), a smart cast or `as` takes the value out (anyAs),
+// `as?` answers nullopt on a mismatch (anyAsOrNull). It was an empty polymorphic struct no value converted to, so
+// `val o: Any = "hi"` did not compile and `other is Money` on an `Any?` was a dynamic_cast of the box.
+// ---------------------------------------------------------------------------
+class Any {
+public:
+    std::any value;
+    std::shared_ptr<KtObject> object;
+    std::string (*str)(const std::any&) = nullptr;
+    bool (*same)(const std::any&, const std::any&) = nullptr;
+    int32_t (*hash)(const std::any&) = nullptr;
+
+    Any() = default;
+    Any(const char* text) : Any(std::string(text)) {}
+    template <typename T,
+              typename = std::enable_if_t<!std::is_same_v<std::decay_t<T>, Any> && !IsOptional<std::decay_t<T>>::value &&
+                                          !std::is_same_v<std::decay_t<T>, std::nullopt_t>>>
+    Any(T&& v) {
+        using V = std::decay_t<T>;
+        if constexpr (IsSharedPtr<V>::value && std::is_convertible_v<V, std::shared_ptr<KtObject>>) {
+            object = std::forward<T>(v);
+        } else {
+            value = V(std::forward<T>(v));
+            str = [](const std::any& a) -> std::string {
+                if constexpr (requires(const V& x) { { ktox::toString(x) } -> std::convertible_to<std::string>; }) {
+                    return ktox::toString(std::any_cast<const V&>(a));
+                } else {
+                    return typeid(V).name();
+                }
+            };
+            same = [](const std::any& a, const std::any& b) -> bool {
+                if (b.type() != typeid(V)) return false;
+                if constexpr (requires(const V& x, const V& y) { { ktox::eq(x, y) } -> std::convertible_to<bool>; }) {
+                    return ktox::eq(std::any_cast<const V&>(a), std::any_cast<const V&>(b));
+                } else {
+                    return false;
+                }
+            };
+            hash = [](const std::any& a) -> int32_t {
+                if constexpr (requires(const V& x) { { ktox::hashCode(x) } -> std::convertible_to<int32_t>; }) {
+                    return ktox::hashCode(std::any_cast<const V&>(a));
+                } else {
+                    return 0;
+                }
+            };
+        }
+    }
+};
+
+// `x is T` on an Any: a class by dynamic cast of the reference, a value by its exact type.
+template <typename T>
+bool isA(const Any& any) {
+    if constexpr (std::is_base_of_v<KtObject, T>) {
+        return any.object != nullptr && std::dynamic_pointer_cast<T>(any.object) != nullptr;
+    } else {
+        // A class held by reference without the root (a data class) sits in the box as its shared_ptr.
+        return any.value.has_value() && (any.value.type() == typeid(T) || any.value.type() == typeid(std::shared_ptr<T>));
+    }
+}
+
+template <typename T>
+bool isA(const std::optional<Any>& any) { return any.has_value() && isA<T>(*any); }
+
+// `x as T` / a smart cast on an Any: the value out of the box, or Kotlin's ClassCastException.
+template <typename T>
+auto anyAs(const Any& any) {
+    if constexpr (std::is_base_of_v<KtObject, T>) {
+        auto cast = any.object ? std::dynamic_pointer_cast<T>(any.object) : nullptr;
+        if (!cast) throw ClassCastException("the value is not of the requested type");
+        return cast;
+    } else if constexpr (std::is_class_v<T> && !std::is_same_v<T, std::string>) {
+        // A class held by reference without the root (a data class): the box holds its shared_ptr, and the value the
+        // program works with IS that reference.
+        if (any.value.has_value() && any.value.type() == typeid(std::shared_ptr<T>)) return std::any_cast<std::shared_ptr<T>>(any.value);
+        if (!any.value.has_value() || any.value.type() != typeid(T)) throw ClassCastException("the value is not of the requested type");
+        return std::make_shared<T>(std::any_cast<T>(any.value));
+    } else {
+        if (!any.value.has_value() || any.value.type() != typeid(T)) throw ClassCastException("the value is not of the requested type");
+        return std::any_cast<T>(any.value);
+    }
+}
+
+template <typename T>
+auto anyAs(const std::optional<Any>& any) {
+    if (!any.has_value()) throw NullPointerException("null cannot be cast to non-null type");
+    return anyAs<T>(*any);
+}
+
+// `x as? T` on an Any: nullopt on a mismatch.
+template <typename T>
+auto anyAsOrNull(const Any& any) -> std::optional<decltype(anyAs<T>(any))> {
+    if (!isA<T>(any)) return std::nullopt;
+    return anyAs<T>(any);
+}
+
+template <typename T>
+auto anyAsOrNull(const std::optional<Any>& any) -> std::optional<decltype(anyAs<T>(*any))> {
+    if (!any.has_value() || !isA<T>(*any)) return std::nullopt;
+    return anyAs<T>(*any);
+}
+
+// `x as Any` / `x as Any?`: into the box; a null into the non-null type is Kotlin's NullPointerException.
+template <typename T>
+Any toAny(const T& value) { return Any(value); }
+template <typename T>
+Any toAny(const std::optional<T>& value) {
+    if (!value.has_value()) throw NullPointerException("null cannot be cast to non-null type Any");
+    return Any(*value);
+}
+inline Any toAny(const Any& value) { return value; }
+inline Any toAny(const std::optional<Any>& value) {
+    if (!value.has_value()) throw NullPointerException("null cannot be cast to non-null type Any");
+    return *value;
+}
+template <typename T>
+std::optional<Any> toAnyOrNull(const T& value) { return Any(value); }
+template <typename T>
+std::optional<Any> toAnyOrNull(const std::optional<T>& value) {
+    if (!value.has_value()) return std::nullopt;
+    return Any(*value);
+}
+inline std::optional<Any> toAnyOrNull(const std::optional<Any>& value) { return value; }
+
+inline std::string toString(const Any& any) {
+    if (any.object) return toString(any.object);
+    if (any.str) return any.str(any.value);
+    return "null";
+}
+
+inline bool eq(const Any& a, const Any& b) {
+    if (a.object || b.object) return a.object && b.object && eq(a.object, b.object);
+    if (!a.same) return !b.same;
+    return a.same(a.value, b.value);
+}
+inline bool operator==(const Any& a, const Any& b) { return eq(a, b); }
+inline bool operator!=(const Any& a, const Any& b) { return !eq(a, b); }
+
+inline int32_t hashCode(const Any& any) {
+    if (any.object) return hashCode(any.object);
+    if (any.hash) return any.hash(any.value);
+    return 0;
+}
+
+inline bool KtObject::equals(std::optional<Any> other) {
+    return other.has_value() && other->object.get() == this;
+}
+
+// A when's `in range` branch on an Any subject: the range's kind of value, and within it.
+template <typename R>
+bool containsAny(const R& range, const Any& any) {
+    using E = std::decay_t<decltype(*range.begin())>;
+    return isA<E>(any) && contains(range, anyAs<E>(any));
+}
+template <typename R>
+bool containsAny(const R& range, const std::optional<Any>& any) { return any.has_value() && containsAny(range, *any); }
+
+// `a ?: b` where b is itself nullable: the whole is nullable.
+template <typename T, typename U>
+auto elvis(const std::optional<T>& value, const std::optional<U>& fallback) -> std::optional<std::common_type_t<T, U>> {
+    if (value.has_value()) return std::optional<std::common_type_t<T, U>>{*value};
+    if (fallback.has_value()) return std::optional<std::common_type_t<T, U>>{*fallback};
+    return std::nullopt;
+}
+template <typename T, typename U>
+T elvis(const std::optional<T>& value, const U& fallback) { return value.has_value() ? *value : static_cast<T>(fallback); }
 
 } // namespace ktox

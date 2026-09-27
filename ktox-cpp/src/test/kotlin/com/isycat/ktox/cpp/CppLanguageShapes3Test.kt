@@ -552,6 +552,31 @@ class CppLanguageShapes3Test {
     }
 
     @Test
+    fun `a class with its own equals, hashCode and toString inside collections`() {
+        CppExecutionHarness.assertProbe(
+            """
+            class Money(val cents: Int, val cur: String) {
+                override fun equals(other: Any?): Boolean = other is Money && other.cents == cents && other.cur == cur
+
+                override fun hashCode(): Int = cents * 31 + cur.hashCode()
+
+                override fun toString(): String = "" + cents + cur
+            }
+
+            fun probe(): String {
+                val a = Money(5, "eur")
+                val b = Money(5, "eur")
+                val c = Money(7, "eur")
+                val list = listOf(a, c)
+                val set = setOf(a, b, c)
+                return "" + (a == b) + (a == c) + (a != c) + "|" + (b in list) + list.indexOf(b) + "|" + set.size + "|" + listOf(a, b, c).distinct().size + "|" + a + "|" + (a.hashCode() == b.hashCode()) + "|" + mapOf(a to 1)[b]
+            }
+            """,
+            equalityProbe(),
+        )
+    }
+
+    @Test
     fun `String format`() {
         CppExecutionHarness.assertProbe(
             """
@@ -559,6 +584,46 @@ class CppLanguageShapes3Test {
                 "%d-%s".format(3, "x") + "|" + String.format("%.2f", 3.14159) + "|" + "%05d".format(42) + "|" + "%s|%3d|%-3d|".format("a", 7, 7) + "|" + "%x %X %c %%".format(255, 255, 'q') + "|" + "%08.3f".format(-2.5)
             """,
             formatProbe(),
+        )
+    }
+
+    @Test
+    fun `a nullable batch - not-null assertion, safe cast, cast failure, smart casts, filterNotNull`() {
+        CppExecutionHarness.assertProbe(
+            """
+            class Node(val v: Int, val next: Node? = null)
+
+            fun probe(): String {
+                val n = Node(1, Node(2))
+                val s: String? = null
+                val t: String? = "hi"
+                val o: Any = "hi"
+                val npe =
+                    try {
+                        s!!.length
+                    } catch (e: NullPointerException) {
+                        -1
+                    }
+                val cast = (o as? Int) ?: -2
+                val bad =
+                    try {
+                        o as Int
+                        0
+                    } catch (e: ClassCastException) {
+                        -3
+                    }
+                var v: String? = null
+                val len = if (v != null) v.length else 0
+                v = "abc"
+                val len2 = if (v != null) v.length else 0
+                val chain = n.next?.next?.v ?: n.next?.v ?: 0
+                val words = listOf("a", null, "bcd").filterNotNull().joinToString("")
+                val lens = listOf("a", null, "bcd").mapNotNull { it?.length }.sum()
+                val tk = 5.takeIf { it > 3 }?.let { it * 2 } ?: 0
+                return "" + npe + cast + bad + len + len2 + chain + "|" + words + lens + tk + "|" + (t?.uppercase() ?: "none") + (s?.uppercase() ?: "none")
+            }
+            """,
+            nullableProbe(),
         )
     }
 

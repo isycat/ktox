@@ -234,6 +234,13 @@ object LuaWhenTranspiler : KtWhenTranspiler {
 
             is KtWhenConditionInRange -> {
                 val target = subject ?: "it"
+                // An `Any` subject (core's ANY_VALUE) may hold a value of another kind, which lua cannot compare with
+                // the bound (`attempt to compare string with number`); Kotlin answers false. The guard asks the
+                // subject's kind against the bound's.
+                val subjectIsAny =
+                    (cond.parent?.parent as? org.jetbrains.kotlin.psi.KtWhenExpression)?.subjectExpression
+                        ?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ANY_VALUE) == true
+                fun anyGuard(target: String, bound: String): String = if (subjectIsAny) "type($target) == type($bound) and " else ""
                 val rangeExpression = cond.rangeExpression ?: return "true"
 
                 val check =
@@ -243,19 +250,19 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                             rangeExpression.operationToken == KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO -> {
                                 val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
                                 val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
-                                "($target >= $lo and $target <= $hi)"
+                                "(${anyGuard(target, lo)}$target >= $lo and $target <= $hi)"
                             }
 
                             opRef == KotlinInfix.UNTIL -> {
                                 val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
                                 val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
-                                "($target >= $lo and $target < $hi)"
+                                "(${anyGuard(target, lo)}$target >= $lo and $target < $hi)"
                             }
 
                             opRef == KotlinInfix.DOWN_TO -> {
                                 val lo = expressionTranspiler.asExpression(rangeExpression.right, context)
                                 val hi = expressionTranspiler.asExpression(rangeExpression.left, context)
-                                "($target >= $lo and $target <= $hi)"
+                                "(${anyGuard(target, lo)}$target >= $lo and $target <= $hi)"
                             }
 
                             else -> {

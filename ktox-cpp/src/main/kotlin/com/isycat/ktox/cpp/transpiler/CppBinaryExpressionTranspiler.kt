@@ -269,6 +269,11 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 if (rhs != null && rhs.isJumpExpression()) {
                     return "[&]() { auto&& __ktox_v = $left; if (!__ktox_v.has_value()) { $right; } return *__ktox_v; }()"
                 }
+                // A NULLABLE right side (core's ELVIS_NULLABLE_FALLBACK): the whole is nullable, and value_or cannot
+                // take an optional - `a?.b ?: c?.d ?: 0` did not compile.
+                if (e.getUserData(KtoxLoweringPass.ELVIS_NULLABLE_FALLBACK) == true) {
+                    return "ktox::elvis($left, $right)"
+                }
                 // Elvis operator: a ?: b → value_or() for std::optional (the C++ representation
                 // of Kotlin nullable types). Non-optional pointer handling is not implemented.
                 "$left.value_or($right)"
