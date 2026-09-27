@@ -98,7 +98,7 @@ cannot be written at all); the quiet middle is what this entry is about.
 
 ---
 
-### 🔴 A lua or panorama number is a double — `is Int` on an `Any`, and a whole `Double`'s hash
+### 🔴 A lua or panorama number is a double — `is Int` / `is Long` on an `Any`, and a whole `Double`'s hash
 
 ```kotlin
 fun classify(x: Any) = if (x is Int) "int" else "other"
@@ -108,8 +108,9 @@ classify(2.0)        // JVM: "other"; lua and panorama: "int"
 ```
 
 The same one-number-type fact as the `Long` entry above, seen from the type checks: a whole-number
-`Double` and an `Int` are the same value in lua and panorama, so `is Int` / `is Double` on an `Any`
-holding one cannot tell them apart (a fractional Double is still recognised), and `hashCode()` on a
+`Double`, a `Long` and an `Int` are the same value in lua and panorama, so `is Int` / `is Long` / `is Double` on
+an `Any` holding one cannot tell them apart (a fractional Double is still recognised) - nor can `as? Int`,
+`filterIsInstance<Int>()` or a reified `T` given `Int` - and `hashCode()` on a
 whole-number Double answers the Int's hash (a fractional Double hashes exactly as Kotlin's, from its
 IEEE bits). Lua's `String.hashCode()` runs over the string's bytes where Kotlin's runs over UTF-16
 units: every ASCII string agrees, a non-ASCII one does not.
@@ -118,6 +119,25 @@ units: every ASCII string agrees, a non-ASCII one does not.
   distinct numeric types and hashes exactly.
 - **Workaround:** keep an `Any` that may hold a number typed as `Number`/`Int`/`Double` where the
   distinction matters; do not key a map by a whole-number Double's hash across targets.
+
+---
+
+### A lua Set is an array — `is Set` and `is List` on an `Any`
+
+```kotlin
+fun kind(x: Any) = when (x) { is Set<*> -> "set"; is List<*> -> "list"; else -> "other" }
+kind(listOf(1))      // JVM and panorama: "list"; lua: "set"
+kind(setOf(1))       // "set" everywhere
+```
+
+A lua `Set` is the same array a `List` is (its elements kept distinct, in insertion order), so on a
+value typed `Any` the two shapes cannot be told apart: `is Set<*>` and `is List<*>` both answer true
+for either, and a reified `T` given `Set` or `List` does the same. A map, a `Pair`, a `Triple` and a
+class instance are each still recognised. Everything typed as what it is (a `Set<Int>` variable, a
+parameter) behaves as Kotlin's.
+
+- **Backends:** Lua. JS/panorama's sets are `Set`s and C++'s are their own type.
+- **Workaround:** test for the one the code needs first, or keep such values typed.
 
 ---
 
