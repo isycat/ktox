@@ -1740,7 +1740,7 @@ class TranspilerInfixAndExtensionTest {
             """
             function test(x)
                 return (function()
-                    if type(x) == "number" then
+                    if (type(x) == "number" and x == math.floor(x)) then
                         return "int"
                     else
                         return "other"

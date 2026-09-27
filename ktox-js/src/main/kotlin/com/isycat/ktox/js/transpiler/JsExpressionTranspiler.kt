@@ -1718,6 +1718,9 @@ class JsExpressionTranspiler(
      */
     fun jsIsCheck(operand: String, rawType: String): String {
         val type = rawType.substringBefore('<').trimEnd('?').trim()
+        // An integral type is a WHOLE number: `2.5 is Int` answered true on typeof alone. (A whole Double still
+        // passes - one number type; documented.)
+        if (type in INTEGRAL_IS_TYPES) return "Number.isInteger($operand)"
         val typeofName = KOTLIN_TYPE_TO_JS_TYPEOF[type] ?: valueClassUnderlyingJsTypeof(type)
         if (typeofName != null) return "(typeof $operand === \"$typeofName\")"
         if (type == "List" || type == "MutableList" || type == "Array") {
@@ -3532,8 +3535,11 @@ class JsExpressionTranspiler(
             }
 
             "associateBy" -> {
-                val keySelector = paramArg("keySelector", 0) ?: funcExpr("it")
-                val valueTransform = paramArg("valueTransform", 1)
+                // `associateBy({ it.id }, { it.name })`: two LAMBDA arguments in the parentheses, which the positional
+                // read skips (a lambda never fills a non-lambda slot); the value transform was dropped, silently.
+                val lambdas = call.valueArguments.mapNotNull { it.getArgumentExpression() as? KtLambdaExpression }
+                val keySelector = paramArg("keySelector", 0) ?: lambdas.getOrNull(0)?.let { asExpression(it, context) } ?: funcExpr("it")
+                val valueTransform = paramArg("valueTransform", 1) ?: lambdas.getOrNull(1)?.let { asExpression(it, context) }
                 val value = if (valueTransform != null) "($valueTransform)(__x)" else "__x"
                 val entries = "$listReceiver.map((__x) => [($keySelector)(__x), $value])"
                 callResultKeyComparer(call)?.let { eq -> "new Map(ktox_entriesDedupeBy($entries, $eq.__ktox_eq))" }
@@ -6131,6 +6137,9 @@ class JsExpressionTranspiler(
 }
 
 /** Kotlin primitive names → the JS `typeof` string that proves them at runtime (#132). */
+/** The integral types, whose `is` asks for a whole number. */
+internal val INTEGRAL_IS_TYPES: Set<String> = setOf("Int", "Long", "Short", "Byte")
+
 internal val KOTLIN_TYPE_TO_JS_TYPEOF: Map<String, String> =
     mapOf(
         "String" to "string",

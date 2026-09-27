@@ -462,7 +462,9 @@ object JsClassTranspiler : KtClassTranspiler {
             if (fields.isEmpty()) {
                 writer.line("return \"$name()\";")
             } else {
-                val parts = fields.joinToString(", ") { "$it=\${this.$it}" }
+                // Each field prints as Kotlin prints it: a list field interpolated raw printed "a,b" (an empty one
+                // nothing) where Kotlin prints "[a, b]".
+                val parts = fields.joinToString(", ") { "$it=\${ktox_toString(this.$it)}" }
                 writer.line("return `$name($parts)`;")
             }
             writer.endBlock()

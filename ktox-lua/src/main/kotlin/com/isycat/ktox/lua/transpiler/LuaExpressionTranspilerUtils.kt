@@ -275,7 +275,7 @@ private val KEY_COMPARER_HELPERS =
  * as a list; the selector's key type is nameable nowhere else). Gated to the single-selector
  * spelling: with a second value-transform argument the appended comparer would land in its slot.
  */
-private val RESULT_KEY_COMPARER_HELPERS = setOf("pairsToMap", "groupBy", "associateBy", "associate", "associateWith")
+private val RESULT_KEY_COMPARER_HELPERS = setOf("pairsToMap", "groupBy", "associateBy", "associateByValue", "associate", "associateWith")
 
 /** The node whose type IS the call's result: the qualified parent for a selector, else the call. */
 fun callResultNode(call: KtCallExpression): KtExpression =

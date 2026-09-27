@@ -1491,6 +1491,14 @@ function ktox_associateBy(t, fn, eq)
     return r
 end
 
+-- associateBy with a VALUE transform: `associateBy({ it.id }, { it.name })`. Its own helper, since the plain one's
+-- third slot is the key comparer, which the transform used to land in.
+function ktox_associateByValue(t, keyFn, valueFn, eq)
+    local r = ktox_mapOf()
+    for i = 1, #t do local v = unbox(t[i]); ktox_put(r, keyFn(v), valueFn(v), eq) end
+    return r
+end
+
 -- zip: pairs elements from two sequences up to the shorter length.
 -- Optional fn(a, b) transforms each pair; otherwise returns {a, b} tables.
 function ktox_zip(t1, t2, fn)
@@ -5486,6 +5494,8 @@ local function ktox_floating_string(v, shorten)
 end
 
 function ktox_tostring_double(v)
+    -- A Double? that is null prints as Kotlin prints it (the formatter compared nil with a number).
+    if v == nil then return "null" end
     return ktox_floating_string(v, nil)
 end
 

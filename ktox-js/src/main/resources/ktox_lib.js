@@ -774,6 +774,8 @@ function ktox_floating_string(v, isFloat) {
 }
 
 function ktox_tostring_double(v) {
+    // A Double? that is null prints as Kotlin prints it (the formatter read a member of null).
+    if (v === null || v === undefined) return "null";
     return ktox_floating_string(v, false);
 }
 

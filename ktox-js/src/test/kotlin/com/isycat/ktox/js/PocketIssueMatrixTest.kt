@@ -1078,7 +1078,8 @@ class PocketIssueMatrixTest {
             )
         assertContains(js, "equals(other) {", message = "#248: equals is synthesized: $js")
         assertContains(js, "return this.a === other.a && this.b === other.b;", message = "#248: field-wise: $js")
-        assertContains(js, "return `Row(a=\${this.a}, b=\${this.b})`;", message = "#248: toString: $js")
+        // Each field prints as Kotlin prints it (a list field is "[a, b]", not "a,b").
+        assertContains(js, "return `Row(a=\${ktox_toString(this.a)}, b=\${ktox_toString(this.b)})`;", message = "#248: toString: $js")
         // copy() takes per-field defaults read off the receiver, so an omitted slot keeps its value.
         assertContains(js, "copy(a = this.a, b = this.b) {", message = "#248: copy defaults: $js")
         assertContains(js, "return new Row(a, b);", message = "#248: copy rebuilds: $js")

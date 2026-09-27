@@ -355,6 +355,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.anyValue")
 
         /**
+         * A `when` branch's `in a..b` whose range is INTEGRAL (Int, Long, Short, Byte bounds) - on the condition. An
+         * `Any` subject holding 2.5 is not in `1..9` (Kotlin's Iterable contains answers false), and a target with one
+         * number type must ask for a whole number as well as the bounds.
+         */
+        val INTEGRAL_RANGE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.integralRange")
+
+        /**
          * A smart-cast reference ([SMART_CAST_TYPE]) whose DECLARED type is `Any`/`Any?`: the narrowing takes the
          * value out of the box (C++'s anyAs), where a narrowing between classes converts the reference.
          */
@@ -2563,7 +2571,17 @@ class KtoxLoweringPass(
             when (e) {
                 is org.jetbrains.kotlin.psi.KtIsExpression -> if (isAny(e.leftHandSide)) e.leftHandSide.putUserData(ANY_VALUE, true)
                 is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS -> if (isAny(e.left)) e.left.putUserData(ANY_VALUE, true)
-                is org.jetbrains.kotlin.psi.KtWhenExpression -> e.subjectExpression?.let { if (isAny(it)) it.putUserData(ANY_VALUE, true) }
+                is org.jetbrains.kotlin.psi.KtWhenExpression -> {
+                    e.subjectExpression?.let { if (isAny(it)) it.putUserData(ANY_VALUE, true) }
+                    // Which `in a..b` branches range over an integral type.
+                    for (entry in e.entries) {
+                        for (condition in entry.conditions) {
+                            val range = (condition as? org.jetbrains.kotlin.psi.KtWhenConditionInRange)?.rangeExpression as? KtBinaryExpression ?: continue
+                            val bound = KtoxAnalysis.typeFqnOf(range.left ?: continue)?.removeSuffix("?") ?: continue
+                            if (bound in INTEGRAL_FQNS) condition.putUserData(INTEGRAL_RANGE, true)
+                        }
+                    }
+                }
                 is KtBinaryExpression ->
                     if (e.operationReference.text == "?:" && e.right?.let { KtoxAnalysis.typeFqnOf(it) }?.endsWith("?") == true) {
                         e.putUserData(ELVIS_NULLABLE_FALLBACK, true)
@@ -2577,6 +2595,8 @@ class KtoxLoweringPass(
 
     private val MAP_ENTRY_TYPE_FQNS: Set<String> =
         setOf("kotlin.collections.Map.Entry", "kotlin.collections.MutableMap.MutableEntry")
+
+    private val INTEGRAL_FQNS: Set<String> = setOf("kotlin.Int", "kotlin.Long", "kotlin.Short", "kotlin.Byte")
 
     /**
      * Stamps every `entry.key` / `entry.value` read whose receiver the frontend types as a Map.Entry

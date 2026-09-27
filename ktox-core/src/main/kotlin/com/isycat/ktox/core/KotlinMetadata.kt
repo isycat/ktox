@@ -553,7 +553,7 @@ object KotlinMetadata {
             "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in",
             "local", "nil", "not", "or", "repeat", "return", "then", "true", "until", "while",
             // runtime names the emitted code reads as free names
-            "debug", "error", "getmetatable", "ipairs", "pairs", "pcall", "rawequal", "rawget", "require",
+            "debug", "error", "getmetatable", "ipairs", "math", "pairs", "pcall", "rawequal", "rawget", "require",
             "setmetatable", "table", "type",
         )
 

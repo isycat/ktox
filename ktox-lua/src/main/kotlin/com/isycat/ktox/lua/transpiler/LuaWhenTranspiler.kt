@@ -240,7 +240,10 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 val subjectIsAny =
                     (cond.parent?.parent as? org.jetbrains.kotlin.psi.KtWhenExpression)?.subjectExpression
                         ?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ANY_VALUE) == true
-                fun anyGuard(target: String, bound: String): String = if (subjectIsAny) "type($target) == type($bound) and " else ""
+                // ... and, for an INTEGRAL range (core's INTEGRAL_RANGE), for a whole number: 2.5 is not in `1..9`.
+                val integralRange = cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INTEGRAL_RANGE) == true
+                fun anyGuard(target: String, bound: String): String =
+                    if (!subjectIsAny) "" else "type($target) == type($bound) and " + (if (integralRange) "$target == math.floor($target) and " else "")
                 val rangeExpression = cond.rangeExpression ?: return "true"
 
                 val check =

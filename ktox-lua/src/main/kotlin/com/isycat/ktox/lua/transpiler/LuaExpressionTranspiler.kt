@@ -1359,6 +1359,9 @@ class LuaExpressionTranspiler(
          * Types absent from this map fall back to a `true --[[ is TYPE ]]` stub.
          * To add support for a new type mapping, add an entry here.
          */
+        /** The integral types, whose `is` asks for a whole number. */
+        val INTEGRAL_IS_TYPES: Set<String> = setOf("Int", "Long", "Short", "Byte")
+
         val KOTLIN_TYPE_TO_LUA_TYPE: Map<String, String> =
             mapOf(
                 "String" to "string",
@@ -1965,6 +1968,15 @@ class LuaExpressionTranspiler(
     )
 
     /**
+     * `associateBy(key, value)` with a VALUE transform is its own helper (ktox_associateByValue): the plain helper's
+     * third slot is the key comparer, which the transform landed in - every value was the element itself.
+     */
+    private fun valueTransformAware(
+        funcName: String,
+        selector: KtCallExpression,
+    ): String = if (funcName == "associateBy" && selector.valueArguments.size == 2) "associateByValue" else funcName
+
+    /**
      * Chooses the `ktox_` helper and the receiver shape for a collection/map op — the one place the
      * map-vs-list decision is made, so the plain-dot and safe-call paths cannot diverge.
      *
@@ -2006,7 +2018,7 @@ class LuaExpressionTranspiler(
         val name =
             entryRouted ?: mapFilterRouted
                 ?: comparerAwareHelperName(
-                    setAwareHelperName(funcName, receiverExpr),
+                    setAwareHelperName(valueTransformAware(funcName, selector), receiverExpr),
                     receiverExpr,
                     fileTranspiler?.resolution,
                 )
@@ -5447,6 +5459,9 @@ class LuaExpressionTranspiler(
         val typeName = rawTypeName.substringBefore('<').trimEnd('?').trim()
         val luaType = KOTLIN_TYPE_TO_LUA_TYPE[typeName]
         return when {
+            // An integral type is a WHOLE number: `2.5 is Int` answered true on the runtime kind alone. (A whole
+            // Double still passes - one number type; documented.)
+            typeName in INTEGRAL_IS_TYPES -> integralCheck(operand)
             luaType != null -> "type($operand) == \"$luaType\""
             typeName in KotlinMetadata.STDLIB_DISPATCH_TYPES ->
                 // Lists/maps/sets/arrays are all plain tables at runtime — the most a
@@ -5462,6 +5477,14 @@ class LuaExpressionTranspiler(
             else -> "ktox_isinstance($operand, $typeName)"
         }
     }
+
+    /** `x is Int`: a number, and a whole one; an operand that is not a plain name is bound once. */
+    private fun integralCheck(operand: String): String =
+        if (Regex("[A-Za-z_][A-Za-z0-9_.]*").matches(operand)) {
+            "(type($operand) == \"number\" and $operand == math.floor($operand))"
+        } else {
+            "(function(__v) return type(__v) == \"number\" and __v == math.floor(__v) end)($operand)"
+        }
 
     /**
      * Transpiles a collection literal expression.

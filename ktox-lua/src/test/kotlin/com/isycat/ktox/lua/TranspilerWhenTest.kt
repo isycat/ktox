@@ -291,7 +291,7 @@ class TranspilerWhenTest {
         assertContains(lua, """
             function test(x)
                 local r = ""
-                if type(x) == "number" then
+                if (type(x) == "number" and x == math.floor(x)) then
                     r = "int"
                 else
                     r = "other"
