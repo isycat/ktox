@@ -1642,6 +1642,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     }
 
     /**
+     * Renders `holder::field.isInitialized` on a lateinit property: whether [holder]'s [field] has been assigned. The
+     * default is the dynamic targets' test against their missing value; [receiver] is the holder's expression (null
+     * for the bare `::field`, whose holder is `this`).
+     */
+    open fun transpileLateinitCheck(
+        holder: String,
+        field: String,
+        receiver: KtExpression?,
+    ): String = "($holder.$field != null)"
+
+    /**
      * Renders a call to [superClass]'s [member]. The default REJECTS: a language that cannot reach a
      * base implementation must say so rather than emit a plain self-call, which would recurse forever.
      */
@@ -1687,6 +1698,14 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         }
         if (e.getUserData(KtoxLoweringPass.IDENTITY) == true) {
             return asExpression(e.receiverExpression, context)
+        }
+        // `this::x.isInitialized` on a lateinit property (core's LATEINIT_CHECK): each target tests its own storage.
+        e.getUserData(KtoxLoweringPass.LATEINIT_CHECK)?.let { field ->
+            val reference = e.receiverExpression as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression
+            val holder =
+                reference?.receiverExpression?.let { asExpression(it, context) }
+                    ?: asExpression(org.jetbrains.kotlin.psi.KtPsiFactory(e.project).createExpression("this"), context)
+            return transpileLateinitCheck(holder, field, reference?.receiverExpression)
         }
         // The lowering classified this read as the STANDARD LIBRARY's (or a runtime class's) member: no program
         // declaration can add a member to that receiver, so the by-name accessor resolution below has nothing to

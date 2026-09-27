@@ -267,7 +267,7 @@ class TranspilerPropertiesAndFunctionsTest {
             public:
                 mutable std::optional<int32_t> __expensive_lazy;
 
-                int32_t getExpensive() const {
+                int32_t getExpensive() {
                     if (!__expensive_lazy.has_value()) {
                         __expensive_lazy.emplace(computeIt());
                     }

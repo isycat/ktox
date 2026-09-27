@@ -653,6 +653,19 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.checkedCast.nullable")
 
         /**
+         * `this::x.isInitialized` / `obj::x.isInitialized` on a lateinit property - on the qualified expression, the
+         * property's emitted field name. Each target renders its own storage test; a callable reference rendered as a
+         * bound lambda had no such member. [LATEINIT_CHECKED] marks the property itself, and [LATEINIT_CHECKED_REF]
+         * every reference to it, for a target that must hold such a property in an optional slot to answer.
+         */
+        val LATEINIT_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lateinit.check")
+        val LATEINIT_CHECKED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lateinit.checked")
+        val LATEINIT_CHECKED_REF: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lateinit.checkedRef")
+
+        /**
          * The runtime KIND ("number" / "string" / "boolean") that answers `filterIsInstance<T>()` when
          * `T` is a primitive — or a value class over one, whose instances ARE the underlying value.
          * Nothing else can answer it: a String and an Int are not class-shaped at runtime at all.
@@ -2384,6 +2397,31 @@ class KtoxLoweringPass(
             }
         }
         stampAnyValues(file)
+        stampLateinitChecks(file)
+    }
+
+    /**
+     * Stamps `this::x.isInitialized` / `obj::x.isInitialized` on a lateinit property ([LATEINIT_CHECK]), the property
+     * ([LATEINIT_CHECKED]) and every reference to it ([LATEINIT_CHECKED_REF]).
+     */
+    private fun stampLateinitChecks(file: KtFile) {
+        val checked = mutableSetOf<org.jetbrains.kotlin.psi.KtProperty>()
+        for (qualified in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            if ((qualified.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() != "isInitialized") continue
+            val reference = qualified.receiverExpression as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression ?: continue
+            val property = KtoxAnalysis.lateinitPropertyOf(reference.callableReference) ?: continue
+            qualified.putUserData(LATEINIT_CHECK, property.declaredNativeName() ?: property.name ?: continue)
+            property.putUserData(LATEINIT_CHECKED, true)
+            checked.add(property)
+        }
+        if (checked.isEmpty()) return
+        for (reference in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (!reference.isValid) continue
+            if (reference.parent is org.jetbrains.kotlin.psi.KtCallableReferenceExpression) continue
+            val target = KtoxAnalysis.declarationOfReference(reference) ?: continue
+            if (target in checked) reference.putUserData(LATEINIT_CHECKED_REF, true)
+        }
     }
 
     /** Stamps the `is` operands, cast values, `when` subjects and elvis expressions described at [ANY_VALUE] and [ELVIS_NULLABLE_FALLBACK]. */

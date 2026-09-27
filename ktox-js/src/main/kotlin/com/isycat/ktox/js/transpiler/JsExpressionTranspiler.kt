@@ -453,6 +453,13 @@ class JsExpressionTranspiler(
     override fun orderedArguments(call: KtCallExpression): List<KtExpression?> =
         KtArgumentReorderer.reorderArgumentsWithPlaceholders(call, fileTranspiler)
 
+    /** A lateinit slot is undefined (or null) until assigned. */
+    override fun transpileLateinitCheck(
+        holder: String,
+        field: String,
+        receiver: KtExpression?,
+    ): String = "($holder.$field !== undefined && $holder.$field !== null)"
+
     override fun resolution(): KtoxResolution = fileTranspiler.resolution
 
     /**

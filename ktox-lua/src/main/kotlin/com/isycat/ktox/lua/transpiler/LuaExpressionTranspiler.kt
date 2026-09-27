@@ -3244,6 +3244,13 @@ class LuaExpressionTranspiler(
      */
     override fun guardLeadingParenStatement(rendered: String): String = "do $rendered end"
 
+    /** A lateinit slot is a nil field until assigned. */
+    override fun transpileLateinitCheck(
+        holder: String,
+        field: String,
+        receiver: KtExpression?,
+    ): String = "($holder.$field ~= nil)"
+
     /**
      * A `fun interface` object is a table whose method runs the function (`ktox_sam`, ktox-lib.lua). The interface's
      * default members are laid onto it the way an object expression's are ([transpileObjectInstance]).

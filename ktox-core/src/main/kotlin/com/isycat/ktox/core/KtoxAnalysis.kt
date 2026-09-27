@@ -793,6 +793,15 @@ object KtoxAnalysis {
             org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor)
         }
 
+    /** The lateinit property [ref] names, or null when it names none (or analysis is unavailable). */
+    fun lateinitPropertyOf(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): org.jetbrains.kotlin.psi.KtProperty? =
+        KtoxTiming.count("KtoxAnalysis.lateinitPropertyOf") {
+            val context = contextOf(ref) ?: return@count null
+            val descriptor = context[BindingContext.REFERENCE_TARGET, ref] as? org.jetbrains.kotlin.descriptors.PropertyDescriptor ?: return@count null
+            if (!descriptor.isLateInit) return@count null
+            org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor) as? org.jetbrains.kotlin.psi.KtProperty
+        }
+
     /**
      * Whether the frontend says [expression]'s VALUE is used — the last statement of a lambda that answers something,
      * an if-branch whose `if` is a value — as opposed to a statement whose value is thrown away. Null for a node it

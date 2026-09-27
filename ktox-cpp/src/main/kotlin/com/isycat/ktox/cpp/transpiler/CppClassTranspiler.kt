@@ -141,11 +141,14 @@ object CppClassTranspiler : KtClassTranspiler {
                     // `auto items;` and failed the compile before anything read it. The frontend types every
                     // initializer, so the field takes the C++ type that type maps to — the same mapping a property
                     // that spells its type gets — and keeps `auto` only where analysis can name none.
-                    val pType =
+                    val declaredType =
                         decl.typeReference?.text?.let { fileTranspiler.mapType(it) }
                             ?: decl.initializer?.let { KtoxAnalysis.expressionTypeText(it) }
                                 ?.let { fileTranspiler.mapType(it) }
                             ?: "auto"
+                    // A lateinit the program tests (core's LATEINIT_CHECKED) lives in an optional slot, so
+                    // `::x.isInitialized` has something to ask.
+                    val pType = if (decl.getUserData(KtoxLoweringPass.LATEINIT_CHECKED) == true) "std::optional<$declaredType>" else declaredType
                     val hasExplicitGetter = decl.getter?.bodyExpression != null
                     val isLazyDelegate = decl.isLazyDelegate()
                     // CORE settled which accessors actually touch the backing field. The regex over
@@ -410,8 +413,10 @@ object CppClassTranspiler : KtClassTranspiler {
                         // of why.
                         if (isLazyDelegate) {
                             val lazyBody = decl.lazyDelegateBody() as? KtBlockExpression
+                            // Not const: the initializer runs the first time, and may assign the object's members (a
+                            // `loads += 1` inside the lazy block did not compile against a const `this`).
                             writer.beginBlock(
-                                "$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const",
+                                "$pType get${pName.replaceFirstChar { it.uppercaseChar() }}()",
                             )
                             writer.beginBlock("if (!__${pName}_lazy.has_value())")
                             if (lazyBody != null) {
