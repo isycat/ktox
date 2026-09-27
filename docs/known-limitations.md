@@ -98,6 +98,29 @@ cannot be written at all); the quiet middle is what this entry is about.
 
 ---
 
+### 🔴 A lua or panorama number is a double — `is Int` on an `Any`, and a whole `Double`'s hash
+
+```kotlin
+fun classify(x: Any) = if (x is Int) "int" else "other"
+classify(2.0)        // JVM: "other"; lua and panorama: "int"
+2.0.hashCode()       // JVM: 1073741824; lua and panorama: 2
+"héllo".hashCode()   // JVM: over UTF-16 units; lua: over the string's bytes
+```
+
+The same one-number-type fact as the `Long` entry above, seen from the type checks: a whole-number
+`Double` and an `Int` are the same value in lua and panorama, so `is Int` / `is Double` on an `Any`
+holding one cannot tell them apart (a fractional Double is still recognised), and `hashCode()` on a
+whole-number Double answers the Int's hash (a fractional Double hashes exactly as Kotlin's, from its
+IEEE bits). Lua's `String.hashCode()` runs over the string's bytes where Kotlin's runs over UTF-16
+units: every ASCII string agrees, a non-ASCII one does not.
+
+- **Backends:** Lua and JS/panorama for the number faces; lua alone for the byte hash. C++ has
+  distinct numeric types and hashes exactly.
+- **Workaround:** keep an `Any` that may hold a number typed as `Number`/`Int`/`Double` where the
+  distinction matters; do not key a map by a whole-number Double's hash across targets.
+
+---
+
 ## 🔴 Silent miscompilation
 
 ### `as?` on an extern/engine class — a pass-through that never yields null
