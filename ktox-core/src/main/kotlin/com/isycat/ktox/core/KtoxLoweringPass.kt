@@ -1412,6 +1412,8 @@ class KtoxLoweringPass(
         lowerSecondaryConstructors(file)
         // An INNER class takes its outer instance as a constructor parameter, and reads its outer's members through it.
         lowerInnerClasses(file)
+        // A VALUE class's members are free functions over the underlying value the class erases to.
+        lowerValueClassMembers(file)
         // And before anything STAMPS a name: a reserved-word local or top-level declaration is respelled here, so
         // every stamp taken from a declaration or a reference below carries the spelling the emitters write.
         renameSelfCollisions(file)
@@ -2839,6 +2841,184 @@ class KtoxLoweringPass(
                 lowered.add(ctor)
             }
             for (ctor in lowered) ctor.delete()
+        }
+    }
+
+    /**
+     * A value class's MEMBER functions, getter properties and operators, as free functions over the underlying value.
+     * A value class erases to its single underlying value in every target (its construction and its underlying read
+     * are identity), so `d.show()` on a Meters that IS a double called a member the number does not have (nil in
+     * lua, a TypeError in JS), and `a + b` on two of them added the numbers, or did not compile. Each member becomes
+     * `V__name(__ktox_self: V, ...)` at the top level, its body moved by node: a bare read of the underlying property
+     * goes through `__ktox_self`, a bare call of another member becomes the free call, `this` is `__ktox_self`.
+     * Every use the frontend bound to such a member - `d.show()`, `m.km`, `a + b`, `a < b`, `-a` - becomes the free
+     * call with the receiver first, in whichever file it sits. Two members under one name stay refused.
+     */
+    private fun lowerValueClassMembers(file: KtFile) {
+        fun freeName(member: KtNamedDeclaration): String? {
+            val owner = member.containingClassOrObject as? KtClass ?: return null
+            if (!owner.isValueClass()) return null
+            return "${owner.name}__${member.name}"
+        }
+        fun isLoweredMember(declaration: PsiElement?): Boolean =
+            when (declaration) {
+                is KtNamedFunction -> freeName(declaration) != null && declaration.receiverTypeReference == null
+                is KtProperty -> freeName(declaration) != null && declaration.getter != null && !declaration.isLocal
+                else -> false
+            }
+        fun rewriteCall(target: KtExpression, name: String, receiver: KtExpression, arguments: List<org.jetbrains.kotlin.psi.KtValueArgument>) {
+            val placeholders =
+                listOf("__ktox_r") +
+                    arguments.mapIndexed { index, argument ->
+                        (argument.getArgumentName()?.asName?.asString()?.let { "$it = " } ?: "") + "__ktox_a$index"
+                    }
+            val rewritten = factory.createExpression("$name(${placeholders.joinToString(", ")})") as KtCallExpression
+            KtoxAnalysis.typeFqnOf(target)?.let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            val slots = rewritten.valueArguments.map { it.getArgumentExpression()!! }
+            val receiverNode = receiver.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            slots[0].node.treeParent.replaceChild(slots[0].node, receiverNode)
+            arguments.forEachIndexed { index, argument ->
+                val expression = argument.getArgumentExpression() ?: return@forEachIndexed
+                expression.node.treeParent.removeChild(expression.node)
+                slots[index + 1].node.treeParent.replaceChild(slots[index + 1].node, expression.node)
+            }
+            target.node.treeParent.replaceChild(target.node, rewritten.node)
+        }
+
+        // 1. Every USE the frontend bound to a value class's member, in this file: rewritten before the members move,
+        //    while the frontend's bindings still name them.
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>().reversed()) {
+            if (!qualified.isValid) continue
+            when (val selector = qualified.selectorExpression) {
+                is KtCallExpression -> {
+                    val callee = selector.calleeExpression as? KtNameReferenceExpression ?: continue
+                    val declaration = KtoxAnalysis.declarationOfReference(callee) as? KtNamedFunction ?: continue
+                    if (!isLoweredMember(declaration)) continue
+                    rewriteCall(qualified, freeName(declaration)!!, qualified.receiverExpression, selector.valueArguments)
+                }
+                is KtNameReferenceExpression -> {
+                    val declaration = KtoxAnalysis.declarationOfReference(selector) as? KtProperty ?: continue
+                    if (!isLoweredMember(declaration)) continue
+                    rewriteCall(qualified, freeName(declaration)!!, qualified.receiverExpression, emptyList())
+                }
+                else -> continue
+            }
+        }
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>().reversed()) {
+            if (!binary.isValid) continue
+            val declaration = KtoxAnalysis.programOperatorDeclarationOf(binary) ?: continue
+            if (!isLoweredMember(declaration)) continue
+            val left = binary.left ?: continue
+            val right = binary.right ?: continue
+            val name = freeName(declaration)!!
+            val type = KtoxAnalysis.typeFqnOf(binary) ?: "kotlin.Any"
+            val op = binary.operationReference.text
+            val text =
+                when {
+                    declaration.name == "compareTo" && op in setOf("<", ">", "<=", ">=") -> "($name(__ktox_l, __ktox_r) $op 0)"
+                    declaration.name == "contains" && op == "!in" -> "!$name(__ktox_r, __ktox_l)"
+                    declaration.name == "contains" && op == "in" -> "$name(__ktox_r, __ktox_l)"
+                    else -> "$name(__ktox_l, __ktox_r)"
+                }
+            replaceWithMovedOperands(binary, text, left, right, type)
+        }
+        for (unary in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtPrefixExpression>().reversed()) {
+            if (!unary.isValid) continue
+            val declaration = KtoxAnalysis.programUnaryDeclarationOf(unary) ?: continue
+            if (!isLoweredMember(declaration)) continue
+            val base = unary.baseExpression ?: continue
+            rewriteCall(unary, freeName(declaration)!!, base, emptyList())
+        }
+
+        // 2. The members of every value class THIS file declares move out as free functions.
+        for (cls in file.collectDescendantsOfType<KtClass> { it.isValueClass() }) {
+            if (!cls.isValid) continue
+            val body = cls.body ?: continue
+            val className = cls.name ?: continue
+            val underlying = cls.primaryConstructor?.valueParameters?.singleOrNull { it.hasValOrVar() } ?: continue
+            val members =
+                body.declarations.filter { isLoweredMember(it) }.filterIsInstance<KtNamedDeclaration>()
+            val names = members.mapNotNull { it.name }
+            names.groupBy { it }.filter { it.value.size > 1 }.keys.firstOrNull()?.let {
+                throw KtoxUnsupportedException(
+                    "ktox: value class '$className' declares '$it' more than once (${file.name}) - its members become free " +
+                        "functions over the underlying value, one per name. Give the overloads distinct names.",
+                )
+            }
+            for (member in members) {
+                val name = "${className}__${member.name}"
+                val bodyBlock: KtBlockExpression?
+                val bodyExpression: KtExpression?
+                val params: String
+                val declaredType: String?
+                when (member) {
+                    is KtNamedFunction -> {
+                        bodyBlock = member.bodyBlockExpression
+                        bodyExpression = if (bodyBlock == null) member.bodyExpression else null
+                        params = member.valueParameters.joinToString("") { ", " + it.text }
+                        declaredType = member.typeReference?.text
+                    }
+                    is KtProperty -> {
+                        val getter = member.getter!!
+                        bodyBlock = getter.bodyBlockExpression
+                        bodyExpression = if (bodyBlock == null) getter.bodyExpression else null
+                        params = ""
+                        declaredType = member.typeReference?.text
+                    }
+                    else -> continue
+                }
+                val header = "fun $name(__ktox_self: $className$params)" + (declaredType?.let { ": $it" } ?: "")
+                val function =
+                    if (bodyBlock != null) {
+                        factory.createFunction("$header {\n}")
+                    } else {
+                        factory.createFunction("$header = __ktox_body")
+                    }
+                // Inside the body: the underlying property and the class's other members through `__ktox_self`.
+                val moved: KtExpression = bodyBlock ?: bodyExpression ?: continue
+                for (reference in moved.collectDescendantsOfType<KtNameReferenceExpression>().reversed()) {
+                    if (!reference.isValid) continue
+                    if ((reference.parent as? KtQualifiedExpression)?.selectorExpression === reference) continue
+                    val target = KtoxAnalysis.declarationOfReference(reference) ?: continue
+                    when {
+                        target === underlying -> qualifyMoved(reference, "__ktox_self")
+                        (reference.parent as? KtCallExpression)?.calleeExpression === reference && isLoweredMember(target) -> {
+                            val call = reference.parent as KtCallExpression
+                            val self = factory.createExpression("__ktox_self")
+                            self.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, cls.fqName?.asString())
+                            // The receiver slot takes a fresh `__ktox_self`: attach it to the tree first, then move it.
+                            call.node.treeParent.addChild(self.node, call.node)
+                            rewriteCall(call, freeName(target as KtNamedDeclaration)!!, self, call.valueArguments)
+                        }
+                        isLoweredMember(target) && target is KtProperty -> {
+                            val self = factory.createExpression("__ktox_self")
+                            self.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, cls.fqName?.asString())
+                            reference.node.treeParent.addChild(self.node, reference.node)
+                            rewriteCall(reference, freeName(target as KtNamedDeclaration)!!, self, emptyList())
+                        }
+                    }
+                }
+                for (thisRef in moved.collectDescendantsOfType<KtThisExpression>().reversed()) {
+                    if (!thisRef.isValid) continue
+                    val self = factory.createExpression("__ktox_self")
+                    self.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, cls.fqName?.asString())
+                    thisRef.node.treeParent.replaceChild(thisRef.node, self.node)
+                }
+                if (bodyBlock != null) {
+                    val built = function.bodyBlockExpression!!
+                    bodyBlock.node.treeParent.removeChild(bodyBlock.node)
+                    built.node.treeParent.replaceChild(built.node, bodyBlock.node)
+                } else {
+                    val slot = function.bodyExpression!!
+                    bodyExpression!!.node.treeParent.removeChild(bodyExpression.node)
+                    slot.node.treeParent.replaceChild(slot.node, bodyExpression.node)
+                }
+                insertMoved(file, function, cls)
+                file.addBefore(factory.createNewLine(2), function)
+                registerSynthesized(null, function)
+                member.delete()
+            }
         }
     }
 

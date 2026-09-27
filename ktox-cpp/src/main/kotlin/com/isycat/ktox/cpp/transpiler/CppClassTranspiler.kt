@@ -34,6 +34,15 @@ object CppClassTranspiler : KtClassTranspiler {
         val fileTranspiler = ctx.fileTranspiler
         val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return
 
+        // A `value class` has NO emitted type, as in lua and JS: its construction and its underlying read erase to
+        // identity, its members are free functions core moved out, and its name maps to the underlying type. A class
+        // used to be emitted, whose `a + b` did not compile against the erased operands.
+        if (cls.hasModifier(KtTokens.VALUE_KEYWORD) || cls.annotationEntries.any { it.shortName?.asString() == "JvmInline" }) {
+            writer.line("// value class $name (erased to its underlying value)")
+            writer.line()
+            return
+        }
+
         val isData = cls.hasModifier(KtTokens.DATA_KEYWORD)
         val isOpen = cls.hasModifier(KtTokens.OPEN_KEYWORD)
         val isAbstract = cls.hasModifier(KtTokens.ABSTRACT_KEYWORD)

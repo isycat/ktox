@@ -75,6 +75,9 @@ class CppTypeModel(allFiles: List<KtFile>) {
     /** Simple name → declaration, for supertype-chain walks (exception ancestry). */
     private val declarationsBySimpleName = HashMap<String, KtClassOrObject>()
 
+    /** A value class's simple name → the Kotlin type it erases to (its single underlying property's). */
+    private val valueClassUnderlying = HashMap<String, String>()
+
     init {
         val all = mutableListOf<Pair<KtClassOrObject, String>>()
         fun collect(
@@ -86,6 +89,11 @@ class CppTypeModel(allFiles: List<KtFile>) {
                 val name = decl.name ?: continue
                 all += decl to (if (pkg.isEmpty()) name else "$pkg.$name")
                 declarationsBySimpleName.putIfAbsent(name, decl)
+                if (decl is KtClass && (decl.hasModifier(KtTokens.VALUE_KEYWORD) || decl.annotationEntries.any { it.shortName?.asString() == "JvmInline" })) {
+                    decl.primaryConstructor?.valueParameters?.singleOrNull { it.hasValOrVar() }?.typeReference?.text?.let {
+                        valueClassUnderlying[name] = it
+                    }
+                }
                 decl.body?.let { body: KtClassBody -> collect(body.declarations, pkg) }
             }
         }
@@ -114,6 +122,10 @@ class CppTypeModel(allFiles: List<KtFile>) {
         byFqn[n]?.let { return it }
         return bySimple[n.substringAfterLast('.')]
     }
+
+    /** The Kotlin type a value class named [name] erases to, or null for anything else. */
+    fun valueClassUnderlying(name: String?): String? =
+        name?.trim()?.removeSuffix("?")?.substringBefore('<')?.trim()?.substringAfterLast('.')?.let { valueClassUnderlying[it] }
 
     /** The kind of a declaration directly (the emitting transpiler holds the PSI). */
     fun kindOf(cls: KtClassOrObject?): CppClassKind? = cls?.let { classify(it, mutableSetOf()) }

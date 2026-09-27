@@ -364,6 +364,8 @@ class CppFileTranspiler(
         }
         withoutRedundantParens(t)?.let { return mapType(it, wrapPointer) }
         flattenedNestedTypeName(t)?.let { return mapType(it, wrapPointer) }
+        // A value class is its underlying value: the type it erases to, in every position.
+        typeModel.valueClassUnderlying(t)?.let { return mapType(it, wrapPointer) }
         // Function type: (A, B) -> C → std::function<C(A, B)>
         functionTypeParts(t)?.let { (paramsStr, returnStr) ->
             val params =

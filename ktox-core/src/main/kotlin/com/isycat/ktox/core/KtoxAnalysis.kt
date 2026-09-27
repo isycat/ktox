@@ -845,6 +845,22 @@ object KtoxAnalysis {
             descriptor.name.asString()
         }
 
+    /** The function the PROGRAM declares that [binary]'s operator is bound to, or null. */
+    fun programOperatorDeclarationOf(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): org.jetbrains.kotlin.psi.KtNamedFunction? =
+        KtoxTiming.count("KtoxAnalysis.programOperatorDeclarationOf") {
+            val context = contextOf(binary) ?: return@count null
+            val descriptor = binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction
+        }
+
+    /** The function the PROGRAM declares that [unary]'s operator is bound to, or null. */
+    fun programUnaryDeclarationOf(unary: org.jetbrains.kotlin.psi.KtUnaryExpression): org.jetbrains.kotlin.psi.KtNamedFunction? =
+        KtoxTiming.count("KtoxAnalysis.programUnaryDeclarationOf") {
+            val context = contextOf(unary) ?: return@count null
+            val descriptor = unary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction
+        }
+
     /**
      * Whether the frontend says [expression]'s VALUE is used — the last statement of a lambda that answers something,
      * an if-branch whose `if` is a value — as opposed to a statement whose value is thrown away. Null for a node it
