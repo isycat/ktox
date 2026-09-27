@@ -3543,6 +3543,8 @@ class CppExpressionTranspiler(
     ): String {
         val op = e.operationReference.text
         val base = e.baseExpression?.let { asExpression(it, context) } ?: return ""
+        // A step bound to the class's own inc / dec (core's USER_STEP) is that call on the reference.
+        e.getUserData(KtoxLoweringPass.USER_STEP)?.let { step -> return "$base = $base->$step()" }
         // An Int's negation and steps wrap at 32 bits (core's INT_ARITHMETIC), in 64-bit arithmetic rather than
         // through int32_t overflow, which is undefined behaviour; the steps bind the lvalue by reference.
         when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
@@ -3566,6 +3568,8 @@ class CppExpressionTranspiler(
     ): String {
         val op = e.operationReference.text
         val base = e.baseExpression?.let { asExpression(it, context) } ?: return ""
+        // A step bound to the class's own inc / dec (core's USER_STEP) is that call on the reference.
+        e.getUserData(KtoxLoweringPass.USER_STEP)?.let { step -> return "$base = $base->$step()" }
         when (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC)) {
             "inc" -> return "ktox::postInc32($base)"
             "dec" -> return "ktox::postDec32($base)"

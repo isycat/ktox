@@ -364,6 +364,13 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             return expr.transpileMemberPropertyAssignment(nativePropName, right, context)
         }
 
+        // A compound assignment bound to the class's own operator (core's USER_ASSIGN_OPERATOR): `bag += x` is
+        // `bag.plusAssign(x)`, or `v = v.plus(w)` when the class declares `plus`. JS's `+=` on an object concatenated
+        // strings, silently.
+        e.getUserData(KtoxLoweringPass.USER_ASSIGN_OPERATOR)?.let { member ->
+            return if (member.endsWith("Assign")) "$left.$member($right)" else "$left = $left.$member($right)"
+        }
+
         // Range constructors: produce iterable arrays via helper functions.
         when (op) {
             "..", "rangeTo" -> return "ktox_rangeTo($left, $right)"

@@ -95,6 +95,12 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         e.getUserData(KtoxLoweringPass.LONG_DIVISION)?.let { kind ->
             return if (op.endsWith("=")) "ktox::${kind}Assign64($left, $right)" else "ktox::${kind}64($left, $right)"
         }
+        // A compound assignment bound to the class's own operator (core's USER_ASSIGN_OPERATOR): `bag += x` is
+        // `bag->plusAssign(x)`, or `v = v->plus(w)` when the class declares `plus`. C++'s `+=` on the reference did
+        // not compile.
+        e.getUserData(KtoxLoweringPass.USER_ASSIGN_OPERATOR)?.let { member ->
+            return if (member.endsWith("Assign")) "$left->$member($right)" else "$left = $left->$member($right)"
+        }
         return when (op) {
             "==", "!=" -> {
                 // A reference operand routes through ktox::eq/neq — null-safe, structural when

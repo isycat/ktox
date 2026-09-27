@@ -662,6 +662,22 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.safeCast.interface")
 
         /**
+         * A `++` / `--` the frontend bound to an `inc` / `dec` the PROGRAM declares (a class's `operator fun inc`) -
+         * "inc" or "dec" on the unary: `v = v.inc()`, not a numeric step. JS stepped the object to NaN, silently
+         * until the next member call; C++ did not compile.
+         */
+        val USER_STEP: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.userStep")
+
+        /**
+         * A compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) the frontend bound to an operator the PROGRAM declares -
+         * the operator's name on the binary: "plusAssign" (`bag += x` is `bag.plusAssign(x)`) or "plus" (`v += w` on a
+         * class declaring only `plus` is `v = v.plus(w)`). JS's `+=` on an object concatenated strings, silently.
+         */
+        val USER_ASSIGN_OPERATOR: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.userAssignOperator")
+
+        /**
          * An `in` / `!in` the frontend bound to a `contains` the PROGRAM declares (a class's `operator fun contains`,
          * or an extension): the call, not a collection membership. `p in grid` was JS's `includes` and C++'s
          * ktox::contains on the object.
@@ -1381,6 +1397,7 @@ class KtoxLoweringPass(
         // Before anything stamps: every rewrite below sees the imported spelling, and the nodes this
         // moves keep the frontend's bindings.
         flattenPackageQualifiers(file)
+        flattenNestedTypeQualifiers(file)
         // And before anything resolves a callee by name: a SECONDARY constructor is a factory function from here on,
         // and every call that reached the constructor reaches the factory.
         lowerSecondaryConstructors(file)
@@ -1461,6 +1478,7 @@ class KtoxLoweringPass(
         stampPlainMemberAccesses(file)
         // Which `in` memberships the frontend bound to a program's own `contains`.
         stampUserContains(file)
+        stampUserSteps(file)
         // Which `copy` calls are a data class's, and in what order its properties come.
         stampDataClassCopies(file)
         // Which enclosing locals each object literal reads, and which of them are boxed for it.
@@ -2320,6 +2338,25 @@ class KtoxLoweringPass(
             if (!binary.isValid) continue
             val text = binary.operationReference.text
             if ((text == "in" || text == "!in") && KtoxAnalysis.containsIsProgramDeclaration(binary)) binary.putUserData(USER_CONTAINS, true)
+        }
+    }
+
+    /**
+     * Stamps every `++` / `--` the frontend bound to an `inc` / `dec` the program declares ([USER_STEP]), and every
+     * compound assignment it bound to an operator the program declares ([USER_ASSIGN_OPERATOR]).
+     */
+    private fun stampUserSteps(file: KtFile) {
+        for (unary in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>()) {
+            if (!unary.isValid || !unary.isStep()) continue
+            if (KtoxAnalysis.stepIsProgramDeclaration(unary)) {
+                unary.putUserData(USER_STEP, if (unary.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS) "inc" else "dec")
+            }
+        }
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid) continue
+            val token = binary.operationToken
+            if (token !in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS || token == org.jetbrains.kotlin.lexer.KtTokens.EQ) continue
+            KtoxAnalysis.programOperatorNameOf(binary)?.let { binary.putUserData(USER_ASSIGN_OPERATOR, it) }
         }
     }
 
@@ -5275,6 +5312,31 @@ class KtoxLoweringPass(
     }
 
     /**
+     * A TYPE written with a nested classifier's qualifier - `is Shape.Circle`, `as Outer.Nested`, `val x: Outer.Nested`
+     * - loses the qualifier, as an expression's does ([flattenNestedClassifierQualifier]): every target emits a nested
+     * class flat, and `ktox_isinstance(s, Shape.Circle)` / `s instanceof Shape.Circle` read a member the owner has no
+     * runtime face for (a nil, a TypeError; a sealed class's `when` fell to NoWhenBranchMatched). The same exclusions:
+     * an enum entry, a companion, an interface.
+     */
+    private fun flattenNestedTypeQualifiers(file: KtFile) {
+        for (userType in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUserType>()) {
+            if (!userType.isValid) continue
+            val qualifier = userType.qualifier ?: continue
+            val outerName = qualifier.referencedName ?: continue
+            val nestedName = userType.referencedName ?: continue
+            val outer = resolution.resolveSymbols(outerName).filterIsInstance<KtClassOrObject>().firstOrNull() ?: continue
+            if (outer is org.jetbrains.kotlin.psi.KtEnumEntry) continue
+            val nested = outer.declarations.filterIsInstance<KtClassOrObject>().firstOrNull { it.name == nestedName } ?: continue
+            if (nested is org.jetbrains.kotlin.psi.KtEnumEntry) continue
+            if ((nested as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() == true) continue
+            if ((nested as? KtClass)?.isInterface() == true) continue
+            val arguments = userType.typeArgumentList?.text ?: ""
+            val flat = factory.createType(nestedName + arguments).typeElement ?: continue
+            userType.replace(flat)
+        }
+    }
+
+    /**
      * A Kotlin LOCAL (or function/lambda parameter) whose name some target cannot carry is renamed `name_`
      * ([KotlinMetadata.RESERVED_LOCAL_NAMES]), or `name__` and so on when the file already uses `name_`. A local
      * named `ktox_…` renames the same way: ktox's own runtime helpers are globals of that spelling in every target,
@@ -6695,7 +6757,12 @@ class KtoxLoweringPass(
         receiverExpr: KtExpression?,
         owner: KtClassOrObject?,
     ) {
-        if (receiverExpr != null && isRuntimeClassValue(receiverExpr) && !boundToProgramDeclaration(call)) {
+        // Not a call bound to a stdlib extension on ANY receiver: `sb.apply(block)` is the scope function, which every
+        // target lowers, and taken for the class's member it rendered `sb:apply(block)` - a nil call. An extension
+        // on the class itself (`sb.clear()`, `sb.isEmpty()`) is the runtime class's member.
+        if (receiverExpr != null && isRuntimeClassValue(receiverExpr) && !boundToProgramDeclaration(call) &&
+            !KtoxAnalysis.calleeIsGenericExtension(call)
+        ) {
             call.putUserData(RUNTIME_CLASS_MEMBER, true)
             return
         }
@@ -6775,8 +6842,9 @@ class KtoxLoweringPass(
         source: String,
         receiverExpr: KtExpression?,
     ) {
-        // A runtime class's member (a StringBuilder's) is the plain member, not a name to lower.
-        if (receiverExpr != null && isRuntimeClassValue(receiverExpr)) {
+        // A runtime class's member (a StringBuilder's) is the plain member, not a name to lower; a stdlib extension on
+        // ANY receiver (`sb.apply { }`) is the lowering, as on any receiver.
+        if (receiverExpr != null && isRuntimeClassValue(receiverExpr) && !KtoxAnalysis.calleeIsGenericExtension(call)) {
             call.putUserData(RUNTIME_CLASS_MEMBER, true)
             return
         }

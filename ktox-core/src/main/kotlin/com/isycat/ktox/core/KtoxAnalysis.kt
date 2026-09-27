@@ -688,6 +688,40 @@ object KtoxAnalysis {
             sourceOf(descriptor) is org.jetbrains.kotlin.psi.KtNamedFunction
         }
 
+    /** Whether the `++` / `--` [unary] is bound to an `inc` / `dec` the PROGRAM declares. */
+    fun stepIsProgramDeclaration(unary: org.jetbrains.kotlin.psi.KtUnaryExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.stepIsProgramDeclaration") {
+            val context = contextOf(unary) ?: return@count false
+            val descriptor = unary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count false
+            sourceOf(descriptor) is org.jetbrains.kotlin.psi.KtNamedFunction
+        }
+
+    /**
+     * Whether [call] is bound to an extension on a TYPE PARAMETER receiver - a scope function (`T.apply`, `T.let`),
+     * a lowering on any receiver - as opposed to an extension on a concrete type (`CharSequence.isEmpty`,
+     * `StringBuilder.clear`), which a runtime class answers as its own member.
+     */
+    fun calleeIsGenericExtension(call: org.jetbrains.kotlin.psi.KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.calleeIsGenericExtension") {
+            val context = contextOf(call) ?: return@count false
+            // The ORIGINAL declaration's receiver: the resolved call's is substituted (`T.apply` on a StringBuilder
+            // reads as `StringBuilder.apply`), which named every scope function a runtime class's member.
+            val receiver = call.getResolvedCall(context)?.resultingDescriptor?.original?.extensionReceiverParameter ?: return@count false
+            receiver.type.constructor.declarationDescriptor is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor
+        }
+
+    /**
+     * The Kotlin name of the operator function the PROGRAM declares that [binary] is bound to (`plusAssign`, `plus`,
+     * `contains`...), or null for an operator of the language's own or the standard library's.
+     */
+    fun programOperatorNameOf(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.programOperatorNameOf") {
+            val context = contextOf(binary) ?: return@count null
+            val descriptor = binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            if (sourceOf(descriptor) !is org.jetbrains.kotlin.psi.KtNamedFunction) return@count null
+            descriptor.name.asString()
+        }
+
     /**
      * Whether [call] CONSTRUCTS a class the runtime owns ([isRuntimeOwned]) — a stdlib class, or the
      * JDK's behind a Kotlin alias (`HashMap()`, whose constructor the frontend reaches through the

@@ -5712,6 +5712,11 @@ class JsExpressionTranspiler(
         val op = e.operationReference.text
         val base = asExpression(e.baseExpression ?: return "", context)
         if (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) == "neg") return "((-$base) | 0)"
+        // A step bound to the class's own inc / dec (core's USER_STEP) is that call; JS's `++` on an object is NaN.
+        e.getUserData(KtoxLoweringPass.USER_STEP)?.let { step ->
+            val valueRead = e.getUserData(KtoxLoweringPass.STEP_VALUE_READ) == true
+            return "$base = $base.$step()".let { if (valueRead) "($it)" else it }
+        }
         if (op == "++" || op == "--") {
             // A prefix step whose value is read (core's STEP_VALUE_READ) answers the NEW value, which the assignment
             // expression does once parenthesized.
@@ -5759,6 +5764,11 @@ class JsExpressionTranspiler(
     ): String {
         val op = e.operationReference.text
         val base = asExpression(e.baseExpression ?: return "", context)
+        // A step bound to the class's own inc / dec (core's USER_STEP) is that call; a read answers the OLD value.
+        e.getUserData(KtoxLoweringPass.USER_STEP)?.let { step ->
+            val valueRead = e.getUserData(KtoxLoweringPass.STEP_VALUE_READ) == true
+            return if (valueRead) "((__ktox_old) => ($base = __ktox_old.$step(), __ktox_old))($base)" else "$base = $base.$step()"
+        }
         if (op == "++" || op == "--") {
             val increment = op == "++"
             // A postfix step whose value is read (core's STEP_VALUE_READ) answers the OLD value.

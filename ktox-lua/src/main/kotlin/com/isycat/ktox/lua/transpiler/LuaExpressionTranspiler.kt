@@ -3681,6 +3681,11 @@ class LuaExpressionTranspiler(
                         writer.dedent()
                         return "ktox_apply($receiver, function(${rebindingAliasInside(lambda)})\n$body\n${outerIndent}end)"
                     }
+                    // A function VALUE where the lambda would stand (`sb.apply(block)`, core's FUNCTION_TYPED_ARGUMENT):
+                    // the runtime calls it with the receiver and answers the receiver. It rendered as a member call.
+                    selector.valueArguments.firstOrNull()?.getArgumentExpression()?.let { fn ->
+                        return "ktox_apply($receiver, ${transpileExpression(fn, context)})"
+                    }
                 }
                 // obj.run { ... } → (function(self) body end)(obj)
                 if (selector.isScopeFunctionCall("run")) {
@@ -5042,6 +5047,8 @@ class LuaExpressionTranspiler(
     ): Pair<String, String> {
         val operand = transpileExpression(e.baseExpression, context)
         val increment = e.operationToken == KtTokens.PLUSPLUS
+        // A step the frontend bound to the class's own inc / dec (core's USER_STEP) is that call.
+        e.getUserData(KtoxLoweringPass.USER_STEP)?.let { step -> return operand to "$operand = $operand:$step()" }
         val methodName = KotlinMetadata.UNARY_OPERATOR_MAP[e.operationReference.text]
         val overload = methodName?.let { resolveUnaryOverload(it, operand, e.baseExpression) }
         if (overload != null) return operand to "$operand = $overload"
