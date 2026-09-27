@@ -138,9 +138,11 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
 
             "<", ">", "<=", ">=" -> {
-                // Reference operands order through the pointee's compareTo (ktox::lt-family
-                // dereferences) — raw shared_ptr </> would silently compare ADDRESSES.
-                if (expr.exprIsPointer(e.left) || expr.exprIsPointer(e.right)) {
+                // Two Strings order as Kotlin's compareTo does: a raw `<` on two LITERALS compared the arrays'
+                // addresses (and did not compile).
+                if (leftIsString(e)) {
+                    "(ktox::compareTo($left, $right) $op 0)"
+                } else if (expr.exprIsPointer(e.left) || expr.exprIsPointer(e.right)) {
                     val helper =
                         when (op) {
                             "<" -> "lt"

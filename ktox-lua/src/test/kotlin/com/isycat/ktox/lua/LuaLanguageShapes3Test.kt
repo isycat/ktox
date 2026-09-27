@@ -396,6 +396,33 @@ class LuaLanguageShapes3Test {
     }
 
     @Test
+    fun `named arguments on a member, a constructor and a function`() {
+        assertEquals(
+            namedArgumentsProbe(),
+            probe(
+                """
+                class Sink {
+                    fun put(a: Int, b: Int = a * 2, c: String = "c", d: Boolean = false): String = "" + a + "/" + b + "/" + c + "/" + d
+
+                    fun tag(prefix: String = "<", body: String, suffix: String = ">"): String = prefix + body + suffix
+                }
+
+                class Config(val host: String = "h", val port: Int = 80, val secure: Boolean = false) {
+                    fun show(): String = host + ":" + port + ":" + secure
+                }
+
+                fun top(x: Int, y: Int = x + 1, label: String = "t"): String = label + (x * y)
+
+                fun probe(): String {
+                    val s = Sink()
+                    return s.put(1) + "|" + s.put(2, c = "z") + "|" + s.put(d = true, a = 3) + "|" + s.put(4, 5, d = true) + "|" + s.tag(body = "b") + "|" + s.tag(suffix = "]", body = "x", prefix = "[") + "|" + Config(port = 8080).show() + "|" + Config(secure = true, host = "q").show() + "|" + top(y = 3, x = 2) + "|" + top(5, label = "L")
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `secondary constructors and init order`() {
         assertEquals(
             secondaryConstructorProbe(),
@@ -465,6 +492,90 @@ class LuaLanguageShapes3Test {
                             steps.add("f")
                         }
                     return attempt("7") + "|" + attempt("x") + "|" + attempt("-1") + "|" + attempt("200") + "|" + attempt("42") + "|" + r + steps.joinToString("")
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `zip, chunked, windowed, partition, associateWith and groupBy`() {
+        assertEquals(
+            collectionsAProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val xs = listOf(5, 3, 8, 1, 9, 2)
+                    val names = listOf("ann", "bob", "cy")
+                    val zipped = names.zip(xs).joinToString(",") { (n, x) -> n + x }
+                    val zipped2 = names.zip(xs) { n, x -> n.length + x }.sum()
+                    val chunks = xs.chunked(4).joinToString(";") { it.joinToString("") }
+                    val windows = xs.windowed(3, 2).map { it.sum() }.joinToString(",")
+                    val (evens, odds) = xs.partition { it % 2 == 0 }
+                    val byLen = names.associateWith { it.length }.entries.joinToString(",") { it.key + "=" + it.value }
+                    val grouped = xs.groupBy { it % 3 }.mapValues { it.value.size }.entries.joinToString(",") { "" + it.key + ":" + it.value }
+                    return zipped + "|" + zipped2 + "|" + chunks + "|" + windows + "|" + evens + odds + "|" + byLen + "|" + grouped
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `mutation, getOrPut, sortedByDescending, predicates, flatten and distinct`() {
+        assertEquals(
+            collectionsBProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val xs = listOf(5, 3, 8, 1, 9, 2)
+                    val mutable = xs.toMutableList()
+                    mutable.removeAt(0)
+                    mutable.add(0, 7)
+                    mutable[1] = 4
+                    val m = mutableMapOf("a" to 1)
+                    m["b"] = 2
+                    m.getOrPut("c") { 3 }
+                    m.getOrPut("a") { 9 }
+                    m.remove("b")
+                    val sorted = xs.sortedByDescending { it }.take(3).joinToString("")
+                    val stats = "" + xs.any { it > 8 } + xs.all { it > 0 } + xs.none { it == 4 } + xs.count { it < 4 } + xs.indexOfFirst { it > 6 } + xs.last { it < 5 } + (xs.firstOrNull { it > 100 } ?: -1)
+                    val flat = listOf(listOf(1, 2), listOf(3)).flatten().joinToString("") + listOf(1, 2, 3).flatMap { listOf(it, it * 10) }.joinToString(",")
+                    val distinct = listOf(1, 1, 2, 3, 3).distinct().joinToString("") + listOf("b", "a", "b").toSet().size
+                    return mutable.joinToString("") + "|" + m + "|" + sorted + "|" + stats + "|" + flat + "|" + distinct
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `repeat, labelled break and continue, do-while`() {
+        assertEquals(
+            loopsProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val sb = StringBuilder()
+                    repeat(3) { sb.append(it) }
+                    outer@ for (i in 1..3) {
+                        for (j in 1..3) {
+                            if (j == 2) continue@outer
+                            if (i == 3) break@outer
+                            sb.append("" + i + j)
+                        }
+                    }
+                    var n = 0
+                    do {
+                        n += 2
+                    } while (n < 5)
+                    var k = 10
+                    while (k > 0) {
+                        k -= 3
+                        if (k == 4) continue
+                        sb.append(k)
+                    }
+                    return sb.toString() + "|" + n
                 }
                 """,
             ),
@@ -609,6 +720,72 @@ class LuaLanguageShapes3Test {
     }
 
     @Test
+    fun `extension functions and properties on own and stdlib types`() {
+        assertEquals(
+            extensionsProbe(),
+            probe(
+                """
+                class Vec(val x: Int, val y: Int)
+
+                fun Vec.len2(): Int = x * x + y * y
+
+                val Vec.sum: Int get() = x + y
+
+                fun String.shout(): String = uppercase() + "!"
+
+                val String.initials: String get() = split(" ").joinToString("") { it.take(1) }
+
+                fun List<Int>.second(): Int = this[1]
+
+                fun Int.times2(): Int = this * 2
+
+                fun <T> List<T>.penultimate(): T = this[size - 2]
+
+                fun probe(): String {
+                    val v = Vec(3, 4)
+                    return "" + v.len2() + v.sum + "|" + "hi there".shout() + "|" + "ada lovelace".initials + "|" + listOf(4, 5, 6).second() + 7.times2() + listOf("p", "q", "r").penultimate()
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `function references, bound references and function-typed values`() {
+        assertEquals(
+            functionValuesProbe(),
+            probe(
+                """
+                fun twice(n: Int): Int = n * 2
+
+                class Fmt(val prefix: String) {
+                    fun wrap(s: String): String = prefix + s
+                }
+
+                fun compose(f: (Int) -> Int, g: (Int) -> Int): (Int) -> Int = { f(g(it)) }
+
+                fun adder(k: Int): (Int) -> Int = { it + k }
+
+                fun apply2(x: Int, f: (Int) -> Int): Int = f(f(x))
+
+                fun probe(): String {
+                    val fmt = Fmt("<")
+                    val ops: List<(Int) -> Int> = listOf(::twice, adder(3), compose(::twice, adder(1)))
+                    val applied = ops.map { it(5) }.joinToString(",")
+                    val mapped = listOf(1, 2).map(::twice).joinToString("")
+                    val bound = listOf("a", "b").map(fmt::wrap).joinToString("")
+                    var op: (Int, Int) -> Int = { a, b -> a + b }
+                    val r1 = op(2, 3)
+                    op = { a, b -> a * b }
+                    val r2 = op(2, 3)
+                    return applied + "|" + mapped + "|" + bound + "|" + r1 + r2 + "|" + apply2(1, ::twice) + apply2(1) { it + 10 }
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `an abstract base, open overrides and super calls`() {
         assertEquals(
             inheritanceProbe(),
@@ -639,6 +816,75 @@ class LuaLanguageShapes3Test {
                 fun probe(): String {
                     val shapes: List<Shape> = listOf(Rect(2, 3), Square(2), Circle(1))
                     return shapes.joinToString(",") { it.describe() } + "|" + shapes.sumOf { it.twice() } + "|" + shapes.filterIsInstance<Rect>().size + "|" + (shapes[1] is Rect) + (shapes[2] is Rect)
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `an object with state and a companion factory with a const`() {
+        assertEquals(
+            objectsProbe(),
+            probe(
+                """
+                object Registry {
+                    private val items = mutableListOf<String>()
+                    var created = 0
+
+                    init {
+                        items.add("seed")
+                    }
+
+                    fun add(s: String): Int {
+                        items.add(s)
+                        created++
+                        return items.size
+                    }
+
+                    fun dump(): String = items.joinToString("+")
+                }
+
+                class Ticket private constructor(val id: Int) {
+                    companion object {
+                        const val PREFIX = "T-"
+                        private var next = 1
+
+                        fun issue(): Ticket = Ticket(next++)
+                    }
+
+                    fun label(): String = PREFIX + id
+                }
+
+                fun probe(): String {
+                    Registry.add("a")
+                    val n = Registry.add("b")
+                    val t1 = Ticket.issue()
+                    val t2 = Ticket.issue()
+                    return Registry.dump() + n + Registry.created + "|" + t1.label() + t2.label() + Ticket.PREFIX
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `string templates and a char batch`() {
+        assertEquals(
+            templatesProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val name = "Ada"
+                    val n = 3
+                    val items = listOf(1, 2)
+                    val t = "hi ${'$'}name, ${'$'}{n * 2} items: ${'$'}{items.joinToString("/")} ${'$'}{if (n > 2) "many" else "few"} ${'$'}{items.size}${'$'}{'${'$'}'}"
+                    val chars = "abc".map { it + 1 }.joinToString("") + "abc".reversed() + "a-b-c".split("-").size + "x".repeat(3) + "Hello".lowercase().count { it == 'l' }
+                    val c = 'a' + 2
+                    val cmp = "" + ("apple" < "banana") + "abc".compareTo("abd") + "b".compareTo("a")
+                    val lines = "l1\nl2\nl3".lines().size
+                    val trimmed = "  pad  ".trim() + "|" + "xxhixx".trim('x') + "|" + "hello".replaceFirstChar { it.uppercase() } + "|" + "a,b,,c".split(",").filter { it.isNotEmpty() }.size
+                    return t + "|" + chars + c + "|" + cmp + "|" + lines + "|" + trimmed
                 }
                 """,
             ),

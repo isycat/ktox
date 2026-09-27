@@ -29,7 +29,19 @@ object CppObjectTranspiler : KtObjectTranspiler {
         writer.line("return inst;")
         writer.endBlock()
         writer.line()
-        transpileObjectMembers(element, context)
+        // The object's `init` blocks run once, when the singleton is first reached: in its constructor. Written as
+        // bare statements among the members, they did not compile.
+        val initBlocks = element.body?.declarations.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtAnonymousInitializer>()
+        val expr = context.expressionTranspiler as? CppExpressionTranspiler
+        if (initBlocks.isNotEmpty() && expr != null) {
+            writer.beginBlock("$name()")
+            for (init in initBlocks) {
+                (init.body as? org.jetbrains.kotlin.psi.KtBlockExpression)?.let { expr.transpileBlock(it, context) }
+            }
+            writer.endBlock()
+            writer.line()
+        }
+        element.body?.declarations?.filter { it !is org.jetbrains.kotlin.psi.KtAnonymousInitializer }?.forEach { context.transpileDefault(it) }
         writer.endBlock(";")
         writer.line()
     }

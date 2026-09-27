@@ -1,5 +1,6 @@
 package com.isycat.ktox.cpp.transpiler
 
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.KtElementTranspiler
@@ -404,12 +405,52 @@ class CppFileTranspiler(
         return t
     }
 
+    /**
+     * The prefix an extension PROPERTY on a receiver the standard library owns takes in its free face here
+     * (`String_initials`): the receiver type's simple name. Core names the prefix for a program's classes
+     * (DECLARED_RECEIVER_PREFIX); a primitive receiver's is each language's own.
+     */
+    fun stdlibExtensionPrefix(property: org.jetbrains.kotlin.psi.KtCallableDeclaration): String =
+        property.receiverTypeReference
+            ?.text
+            ?.substringBefore('<')
+            ?.trimEnd('?')
+            ?.trim()
+            ?.substringAfterLast('.')
+            ?.replace(Regex("[^A-Za-z0-9_]"), "_")
+            ?: "Any"
+
+    /**
+     * Whether [param]'s default can stand in the C++ signature: a self-contained expression. One that reads ANOTHER
+     * parameter (`b: Int = a * 2`) cannot - a C++ default argument sees no parameter - so the call sites materialize
+     * it (CppExpressionTranspiler.callWithDefaults).
+     */
+    fun defaultIsEmittable(
+        param: org.jetbrains.kotlin.psi.KtParameter,
+        params: List<org.jetbrains.kotlin.psi.KtParameter>,
+    ): Boolean {
+        val default = param.defaultValue ?: return false
+        val names = params.mapNotNull { it.name }.toSet()
+        val reads =
+            default
+                .collectDescendantsOfType<org.jetbrains.kotlin.psi.KtNameReferenceExpression>()
+                .any { ref ->
+                    ref.getReferencedName() in names &&
+                        (ref.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)?.selectorExpression !== ref
+                }
+        return !reads
+    }
+
+    /** The index from which every parameter of [params] carries a C++ default: the start of the trailing run of emittable ones. */
+    fun firstSignatureDefault(params: List<org.jetbrains.kotlin.psi.KtParameter>): Int =
+        params.indexOfLast { !defaultIsEmittable(it, params) } + 1
+
     fun buildParamList(func: KtNamedFunction): String {
         val params = func.valueParameters
         // C++ takes defaults only on a TRAILING run of parameters. A Kotlin default before a parameter
         // without one (`extra: String = "none", block: () -> Int`) was a signature MSVC rejects; every
         // call site already fills a slot like that from its default (buildArgList), so it carries none.
-        val firstTrailingDefault = params.indexOfLast { it.defaultValue == null } + 1
+        val firstTrailingDefault = firstSignatureDefault(params)
         return params.withIndex().joinToString(", ") { (index, param) ->
             val name = param.name ?: "_"
             val rawType = param.typeReference?.text ?: "auto"

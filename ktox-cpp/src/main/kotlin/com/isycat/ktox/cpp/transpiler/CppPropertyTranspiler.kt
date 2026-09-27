@@ -47,8 +47,15 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
                         } else {
                             "auto"
                         }
-                // C++17: val → `static constexpr`, var → `static inline`
-                val staticKw = if (element.isVar) "static inline" else "static constexpr"
+                // C++17: a val with a LITERAL initializer → `static constexpr`; a var, or a val holding a runtime
+                // value (a list, a map, an object) → `static inline`: those types are not literal types, and a
+                // constexpr of one did not compile.
+                val literal =
+                    element.initializer.let {
+                        it is org.jetbrains.kotlin.psi.KtConstantExpression ||
+                            (it is KtStringTemplateExpression && !it.hasInterpolation())
+                    }
+                val staticKw = if (element.isVar || !literal) "static inline" else "static constexpr"
                 writer.line("$staticKw $type $name = ${expr.asExpression(element.initializer!!, context)};")
                 writer.line()
             }
@@ -247,7 +254,8 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         fileTranspiler: CppFileTranspiler,
     ): Boolean {
         val receiverTypeRef = element.receiverTypeReference ?: return false
-        val prefix = element.declaredExtensionReceiverPrefix() ?: return false
+        // A receiver the standard library owns gets this target's own prefix (the read site composes the same).
+        val prefix = element.declaredExtensionReceiverPrefix() ?: fileTranspiler.stdlibExtensionPrefix(element)
         val body = element.getter?.bodyExpression ?: return false
         // The property's own @NativeName renames the free function's suffix — the same
         // composition core's read resolution uses, so the two cannot drift apart.

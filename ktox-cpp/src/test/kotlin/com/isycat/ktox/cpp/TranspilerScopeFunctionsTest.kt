@@ -14,7 +14,7 @@ import kotlin.test.assertContains
  *   - `apply` → `ktox::apply(receiver, [&](auto& self) { ...; })`
  *   - `run` → `ktox::run([&]() { return ...; })`
  *   - `takeIf` → `ktox::takeIf(receiver, [&](auto&& it) { return ...; })`
- *   - `repeat` → `ktox::repeat(n, [&](int32_t __i) { ...; })`
+ *   - `repeat` → `ktox::repeat(n, [&](int32_t it) { ...; })`
  */
 class TranspilerScopeFunctionsTest {
     private lateinit var transpiler: KotlinToCppTranspiler
@@ -200,7 +200,7 @@ class TranspilerScopeFunctionsTest {
             cpp,
             """
             auto test(int32_t n) {
-                ktox::repeat(n, [&](int32_t __i) {
+                ktox::repeat(n, [&](int32_t it) {
                 println("hello");
             });
             """.trimIndent(),
@@ -222,7 +222,7 @@ class TranspilerScopeFunctionsTest {
             cpp,
             """
             auto test() {
-                ktox::repeat(3, [&](int32_t __i) {
+                ktox::repeat(3, [&](int32_t it) {
                 println("tick");
             });
             """.trimIndent(),

@@ -236,15 +236,29 @@ Range<T> range_until(T start, T end) { return Range<T>(start, end, false); }
 template<typename T>
 Range<T> range_down_to(T start, T end) { return Range<T>(start, end, true, true); }
 
-// Safe optional access helpers
+// Whether T is a std::optional / a std::shared_ptr: the helpers below ask before wrapping or casting.
+template<typename T> struct IsOptional : std::false_type {};
+template<typename T> struct IsOptional<std::optional<T>> : std::true_type {};
+template<typename T> struct IsSharedPtr : std::false_type {};
+template<typename T> struct IsSharedPtr<std::shared_ptr<T>> : std::true_type {};
+
+// Safe optional access helpers. `x?.f()` / `x?.p`: nullopt when x is, else the member - itself an optional when the
+// member answers one, never an optional of an optional (a chain `a?.b?.c` nested them, and `__it->c` on the nested
+// one did not compile).
 template<typename T, typename F>
     requires (!std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>)
-auto safe_call(const std::optional<T>& opt, F func) -> std::optional<decltype(func(*opt))> {
-    if (!opt.has_value()) return std::nullopt;
-    return func(*opt);
+auto safe_call(const std::optional<T>& opt, F func) {
+    using R = std::decay_t<decltype(func(*opt))>;
+    if constexpr (IsOptional<R>::value) {
+        if (!opt.has_value()) return R{};
+        return func(*opt);
+    } else {
+        if (!opt.has_value()) return std::optional<R>{};
+        return std::optional<R>{func(*opt)};
+    }
 }
 
-// A call whose function answers nothing — a statement `x?.let { … }` — has no value to wrap, and
+// A call whose function answers nothing - a statement `x?.let { ... }` - has no value to wrap, and
 // std::optional<void> does not exist: this one runs the function when there is a value, and is void.
 template<typename T, typename F>
     requires std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>
@@ -253,9 +267,15 @@ void safe_call(const std::optional<T>& opt, F func) {
 }
 
 template<typename T, typename F>
-auto safe_get(const std::optional<T>& opt, F func) -> std::optional<decltype(func(*opt))> {
-    if (!opt.has_value()) return std::nullopt;
-    return func(*opt);
+auto safe_get(const std::optional<T>& opt, F func) {
+    using R = std::decay_t<decltype(func(*opt))>;
+    if constexpr (IsOptional<R>::value) {
+        if (!opt.has_value()) return R{};
+        return func(*opt);
+    } else {
+        if (!opt.has_value()) return std::optional<R>{};
+        return std::optional<R>{func(*opt)};
+    }
 }
 
 // Contains helper for collections
@@ -1738,6 +1758,11 @@ inline std::string to_lower(std::string s) {
     return s;
 }
 
+// A Char's uppercase()/lowercase() answer a String, as Kotlin's do: `replaceFirstChar { it.uppercase() }` did not
+// compile against the std::string overloads.
+inline std::string to_upper(char c) { return std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(c)))); }
+inline std::string to_lower(char c) { return std::string(1, static_cast<char>(std::tolower(static_cast<unsigned char>(c)))); }
+
 inline std::string trim(std::string s) {
     s.erase(s.begin(), std::find_if(s.begin(), s.end(), [](unsigned char c) { return !std::isspace(c); }));
     s.erase(std::find_if(s.rbegin(), s.rend(), [](unsigned char c) { return !std::isspace(c); }).base(), s.end());
@@ -2178,6 +2203,16 @@ auto zip(const C1& c1, const C2& c2) {
     while (it1 != c1.end() && it2 != c2.end()) {
         result.push_back({*it1++, *it2++});
     }
+    return result;
+}
+
+// zip with a transform: the transform's value for each pair of elements, as many as the shorter has.
+template<typename C1, typename C2, typename F>
+auto zip(const C1& c1, const C2& c2, F transform) -> List<std::decay_t<decltype(transform(*c1.begin(), *c2.begin()))>> {
+    List<std::decay_t<decltype(transform(*c1.begin(), *c2.begin()))>> result;
+    auto it1 = c1.begin();
+    auto it2 = c2.begin();
+    while (it1 != c1.end() && it2 != c2.end()) result.push_back(transform(*it1++, *it2++));
     return result;
 }
 
@@ -2738,19 +2773,21 @@ V getOrElse(const LinkedMap<K, V>& map, const KP& key, F defaultBlock) {
     return it != map.end() ? it->second : defaultBlock();
 }
 
+// mapValues / mapKeys: the transform takes the ENTRY (`it.value`, `it.key`), as Kotlin's does. It took the value
+// alone, so `mapValues { it.value.size }` did not compile.
 template<typename K, typename V, typename F>
 auto mapValues(const LinkedMap<K, V>& map, F transform)
-    -> LinkedMap<K, std::decay_t<decltype(transform(std::declval<V>()))>> {
-    LinkedMap<K, std::decay_t<decltype(transform(std::declval<V>()))>> result;
-    for (const auto& p : map) result[p.first] = transform(p.second);
+    -> LinkedMap<K, std::decay_t<decltype(transform(*map.begin()))>> {
+    LinkedMap<K, std::decay_t<decltype(transform(*map.begin()))>> result;
+    for (const auto& p : map) result[p.first] = transform(p);
     return result;
 }
 
 template<typename K, typename V, typename F>
 auto mapKeys(const LinkedMap<K, V>& map, F transform)
-    -> LinkedMap<std::decay_t<decltype(transform(std::declval<K>()))>, V> {
-    LinkedMap<std::decay_t<decltype(transform(std::declval<K>()))>, V> result;
-    for (const auto& p : map) result[transform(p.first)] = p.second;
+    -> LinkedMap<std::decay_t<decltype(transform(*map.begin()))>, V> {
+    LinkedMap<std::decay_t<decltype(transform(*map.begin()))>, V> result;
+    for (const auto& p : map) result[transform(p)] = p.second;
     return result;
 }
 

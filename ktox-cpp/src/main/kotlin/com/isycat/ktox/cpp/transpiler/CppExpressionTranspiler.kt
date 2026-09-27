@@ -15,6 +15,7 @@ import com.isycat.ktox.core.KtSymbolResolver
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxLoweringPass
+import com.isycat.ktox.core.declaredExtensionReceiverPrefix
 import com.isycat.ktox.core.KtoxStringSurface
 import com.isycat.ktox.core.charMember
 import com.isycat.ktox.core.tupleComponentIndex
@@ -1429,7 +1430,20 @@ class CppExpressionTranspiler(
             stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
             stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
         }
-        return "[&]($params) {\n$innerWriter}"
+        // A lambda the function ANSWERS outlives the frame it was written in: it captures by value (its own copy of
+        // each captured name, `mutable` so it may assign that copy), where a lambda passed along captures by
+        // reference. `adder(k) = { it + k }` used to reference a parameter that no longer existed.
+        return if (escapesItsFrame(e)) "[=]($params) mutable {\n$innerWriter}" else "[&]($params) {\n$innerWriter}"
+    }
+
+    /** Whether [lambda] is what a function returns: the value of a `return`, or an expression body. */
+    private fun escapesItsFrame(lambda: KtLambdaExpression): Boolean {
+        var parent: PsiElement? = lambda.parent
+        while (parent is KtParenthesizedExpression || parent is KtAnnotatedExpression || parent is KtLabeledExpression) {
+            parent = parent.parent
+        }
+        return parent is org.jetbrains.kotlin.psi.KtReturnExpression ||
+            (parent is KtNamedFunction && parent.bodyExpression === lambda)
     }
 
     /**
@@ -1708,7 +1722,12 @@ class CppExpressionTranspiler(
             innerReceiverAlias: String? = null,
             innerReceiverAliasIsPointer: Boolean = false,
         ): String {
-            if (trailingLambda == null) return ""
+            if (trailingLambda == null) {
+                // A FUNCTION REFERENCE where a lambda literal would stand (`map(::twice)`, `map(fmt::wrap)`): the
+                // reference renders as the callable. It rendered nothing, leaving `ktox::map(xs, )`.
+                val reference = regularArgs.singleOrNull()?.getArgumentExpression() as? KtCallableReferenceExpression
+                return reference?.let { asExpression(it, context) } ?: ""
+            }
             val params = trailingLambda.valueParameters
             val bindings = mutableListOf<String>()
             val cppParams =
@@ -1779,20 +1798,17 @@ class CppExpressionTranspiler(
             // the final name).
             val nativeName = funcName
             val params = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.valueParameters.orEmpty()
-            val combinedArgs =
-                if (trailingLambda == null && params.lastOrNull()?.isVararg == true) {
-                    // A trailing vararg: [buildArgList] braces its arguments into the std::initializer_list.
-                    buildArgList(call, context)
-                } else {
-                    // The trailing lambda renders as any lambda argument does (implicit return included), with the
-                    // value core decided it is.
-                    val lambda = trailingLambda?.let { asExpression(it, context) }
-                    listOfNotNull(args.takeIf { it.isNotEmpty() }, lambda).joinToString(", ")
-                }
+            if (trailingLambda == null && params.lastOrNull()?.isVararg == true) {
+                // A trailing vararg: [buildArgList] braces its arguments into the std::initializer_list.
+                return "$receiver$resolvedSep$nativeName(${buildArgList(call, context)})"
+            }
+            // The arguments slot as a plain call's do - by NAME where the call names them, an omitted interior
+            // default materialized, the trailing lambda last. They went out in source order: `s.put(d = true,
+            // a = 3)` handed `true` to `a`.
             // `this` is a raw pointer and a reference receiver is a shared_ptr — both take the
             // arrow (bare accessor reads lower to `this.<prop>` qualified form in core and
             // land here).
-            return "$receiver$resolvedSep$nativeName($combinedArgs)"
+            return callWithDefaults(call, context, { buildArgList(call, context) }) { "$receiver$resolvedSep$nativeName($it)" }
         }
         // A kotlin.math RECEIVER extension, by core's stamp (MATH_EXTENSION): the same names are anyone's members
         // elsewhere, so the name alone says nothing.
@@ -2046,7 +2062,7 @@ class CppExpressionTranspiler(
 
             "first" -> {
                 if (trailingLambda != null) {
-                    val lambda = lambdaStr("auto&& it")
+                    val lambda = lambdaStr("auto&& it", implicitReturn = true)
                     "*std::find_if($receiver.begin(), $receiver.end(), $lambda)"
                 } else {
                     "$receiver.front()"
@@ -2055,7 +2071,7 @@ class CppExpressionTranspiler(
 
             "last" -> {
                 if (trailingLambda != null) {
-                    val lambda = lambdaStr("auto&& it")
+                    val lambda = lambdaStr("auto&& it", implicitReturn = true)
                     "*std::find_if($receiver.rbegin(), $receiver.rend(), $lambda)"
                 } else {
                     "$receiver.back()"
@@ -2064,7 +2080,7 @@ class CppExpressionTranspiler(
 
             "firstOrNull" -> {
                 if (trailingLambda != null) {
-                    val lambda = lambdaStr("auto&& it")
+                    val lambda = lambdaStr("auto&& it", implicitReturn = true)
                     "([&]() -> std::optional<std::decay_t<decltype($receiver.front())>> { auto __it = std::find_if($receiver.begin(), $receiver.end(), $lambda); return __it != $receiver.end() ? std::optional{*__it} : std::nullopt; })()"
                 } else {
                     "ktox::firstOrNull($receiver)"
@@ -2190,7 +2206,8 @@ class CppExpressionTranspiler(
             }
 
             "zip" -> {
-                "ktox::zip($receiver, $args)"
+                // `zip(other) { a, b -> }` answers the transform's values, not pairs.
+                if (trailingLambda != null) "ktox::zip($receiver, $args, ${lambdaStr(implicitReturn = true)})" else "ktox::zip($receiver, $args)"
             }
 
             "take" -> {
@@ -2699,7 +2716,18 @@ class CppExpressionTranspiler(
                 // @NativeName renames never reach this fallback — CORE resolves them and pushes through
                 // transpileQualifiedFieldRead. Only cpp's own computed-property routing remains - by name, so a member
                 // the receiver's own class declares plainly (core's PLAIN_MEMBER_ACCESS) is exempt from it.
-                if (!plainMember && propName in fileTranspiler.computedPropertyNames) {
+                // An EXTENSION property on a receiver the standard library owns (`val String.initials`) is the free
+                // getter this target declares for it, `<Receiver>_<name>(receiver)` (CppPropertyTranspiler), the way
+                // lua's `string_<name>` is lua's. It rendered as a member std::string does not have.
+                val extension =
+                    fileTranspiler
+                        .visibleTopLevelExtensions()
+                        .filterIsInstance<KtProperty>()
+                        .filter { it.name == propName && it.declaredExtensionReceiverPrefix() == null }
+                        .singleOrNull()
+                if (extension != null) {
+                    "${fileTranspiler.stdlibExtensionPrefix(extension)}_${extension.declaredNativeName() ?: propName}($receiver)"
+                } else if (!plainMember && propName in fileTranspiler.computedPropertyNames) {
                     "$receiver${sep}get${propName.replaceFirstChar { it.uppercaseChar() }}()"
                 } else {
                     "$receiver${sep}$propName"
@@ -2813,7 +2841,9 @@ class CppExpressionTranspiler(
         if (e.getUserData(KtoxLoweringPass.MATH_FUNCTION) == "round" && e.valueArguments.size == 1) {
             e.valueArguments.single().getArgumentExpression()?.let { return "std::nearbyint(${asExpression(it, context)})" }
         }
-        val args = buildArgList(e, context)
+        // Built when first read: a default that reads another parameter is materialized only by the scoped rendering
+        // ([callWithDefaults]), never by a list a branch below does not use.
+        val args by lazy { buildArgList(e, context) }
 
         // An IMPLICIT `operator fun invoke`, classified by CORE: `d(3)` where `d` is an OBJECT, not a
         // function. The operator emits as a member `operator()` (CppFunctionTranspiler), but a
@@ -2881,7 +2911,10 @@ class CppExpressionTranspiler(
                     CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
                 val innerCtx = context.makeInner(innerWriter, innerExpr)
                 lambdaArg.bodyExpression?.let { innerExpr.transpileBlock(it, innerCtx) }
-                val lambdaStr = "[&](int32_t __i) {\n$innerWriter}"
+                // The index is the lambda's parameter: its declared name, or `it`. It was `__i`, which the body never
+                // spells, so `repeat(3) { sb.append(it) }` read an undeclared name.
+                val index = lambdaArg.valueParameters.firstOrNull()?.name ?: "it"
+                val lambdaStr = "[&](int32_t $index) {\n$innerWriter}"
                 return "ktox::repeat($regularArgs, $lambdaStr)"
             }
         }
@@ -3004,7 +3037,47 @@ class CppExpressionTranspiler(
         // The FINAL callee name (its @NativeName when one applies, overload-aware), already resolved by
         // CORE and passed in — never resolved here. Null strictly means the callee is not a simple name
         // (then its raw text is the callee).
-        return "$callee$typeArgsPart($args)"
+        return callWithDefaults(e, context, { args }) { "$callee$typeArgsPart($it)" }
+    }
+
+    /**
+     * Renders a call through [render] (the callee around its argument list), with its omitted defaulted slots
+     * MATERIALIZED. [args] is the list [buildArgList] built; it serves as it is unless an omitted slot's default
+     * reads another parameter (`y: Int = x + 1`), which can stand neither in the C++ signature nor at a call site,
+     * where the parameter is out of scope. Such a call becomes a lambda whose parameters ARE the provided
+     * arguments, computing each omitted default in order where the names are in scope, and calling.
+     * `top(5, label = "L")` against `top(x, y = x + 1, label = "t")` used to be refused outright.
+     */
+    private fun callWithDefaults(
+        e: KtCallExpression,
+        context: TranspilerContext,
+        args: () -> String,
+        materializeAllDefaults: Boolean = false,
+        render: (String) -> String,
+    ): String {
+        val psiParams = KtSymbolResolver.resolvePsiParameters(e, fileTranspiler) ?: return render(args())
+        if (e.lambdaArguments.isNotEmpty() || psiParams.any { it.isVarArg }) return render(args())
+        val reordered = KtArgumentReorderer.reorderArgumentsWithPlaceholders(e, fileTranspiler).toMutableList()
+        if (reordered.size > psiParams.size) return render(args())
+        while (reordered.size < psiParams.size) reordered.add(null)
+        val lastProvided = reordered.indexOfLast { it != null }
+        val firstSignatureDefault = fileTranspiler.firstSignatureDefault(psiParams)
+        val omitted =
+            psiParams.indices.filter { i ->
+                reordered[i] == null && (i < lastProvided || materializeAllDefaults || i < firstSignatureDefault)
+            }
+        val names = psiParams.mapNotNull { it.name }.toSet()
+        val scoped = omitted.any { i -> psiParams[i].defaultValue?.let { referencesBareName(it, names) } == true }
+        if (!scoped) return render(args())
+        val provided = psiParams.indices.filter { reordered[it] != null }
+        val lambdaParams = provided.joinToString(", ") { "auto&& ${psiParams[it].name}" }
+        val materialized =
+            omitted.joinToString("") { i ->
+                "auto ${psiParams[i].name} = ${psiParams[i].defaultValue?.let { asExpression(it, context) } ?: "{}"}; "
+            }
+        val slots = psiParams.indices.filter { reordered[it] != null || it in omitted }.joinToString(", ") { psiParams[it].name ?: "_" }
+        val arguments = provided.joinToString(", ") { asExpression(reordered[it]!!, context) }
+        return "([&]($lambdaParams) { ${materialized}return ${render(slots)}; })($arguments)"
     }
 
     /**
@@ -3131,9 +3204,10 @@ class CppExpressionTranspiler(
             val expr = reordered[i]
             when {
                 expr != null -> rendered.add(asExpression(expr, context))
-                // Interior omitted default (something provided later), or any omitted ctor default:
-                // must be filled since C++ cannot skip it.
-                i < lastProvided || materializeAllDefaults ->
+                // Interior omitted default (something provided later), any omitted ctor default, or a trailing one
+                // the emitted signature carries no default for (it reads another parameter): filled here, since C++
+                // cannot skip it.
+                i < lastProvided || materializeAllDefaults || (psiParams != null && i < fileTranspiler.firstSignatureDefault(psiParams)) ->
                     rendered.add(materializeDefault(psiParams, i, context))
                 // Trailing omitted default of a FUNCTION: the emitted C++ signature supplies it.
                 else -> {}
@@ -3317,7 +3391,7 @@ class CppExpressionTranspiler(
         sizedFactoryCall(e, callee, context)?.let { return it }
         // A generated C++ constructor carries no default parameter values (unlike a function), so
         // every omitted defaulted slot — trailing included — must be materialized at the call site.
-        val args = buildArgList(e, context, materializeAllDefaults = true)
+        val args by lazy { buildArgList(e, context, materializeAllDefaults = true) }
 
         // `Pair(a, b)` → `std::make_pair(a, b)`
         if (callee == "Pair") return "std::make_pair($args)"
@@ -3357,7 +3431,7 @@ class CppExpressionTranspiler(
         val typeArgsPart = constructedType.removePrefix(callee)
         // A reference-model class constructs on the heap: the value IS the reference.
         if (fileTranspiler.typeModel.isPointer(callee)) {
-            return "std::make_shared<$constructedType>($args)"
+            return callWithDefaults(e, context, { args }, materializeAllDefaults = true) { "std::make_shared<$constructedType>($it)" }
         }
         // The FINAL class name (its @NativeName when one applies), already resolved by CORE and passed in.
         return "$callee$typeArgsPart($args)"

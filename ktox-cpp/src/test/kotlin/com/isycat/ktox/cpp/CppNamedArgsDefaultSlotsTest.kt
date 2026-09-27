@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtoxUnsupportedException
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -105,8 +106,9 @@ class CppNamedArgsDefaultSlotsTest {
     }
 
     @Test
-    fun `materializing a default that references another parameter fails loudly`() {
-        // `b = a * 2` cannot be reproduced at a call site that skips b — `a` is out of scope there.
+    fun `a default that references another parameter is materialized in a scope`() {
+        // `b = a * 2` cannot stand at a call site that skips b — `a` is out of scope there — so the call becomes a
+        // lambda whose parameters are the provided arguments, computing b where `a` is in scope. It used to be refused.
         val file = File(tempDir, "Test.kt")
         file.writeText(
             """
@@ -115,8 +117,8 @@ class CppNamedArgsDefaultSlotsTest {
             fun test(): Int = mk(1, c = 3)
             """.trimIndent(),
         )
-        assertFailsWith<KtoxUnsupportedException> {
-            transpiler.transpile(file, allSourceFiles = listOf(file))
-        }
+        val cpp = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertContains(cpp, "([&](auto&& a, auto&& c) { auto b = ktox::mul32(a, 2); return mk(a, b, c); })(1, 3)")
+        assertContains(cpp, "int32_t mk(int32_t a, int32_t b, int32_t c = 9)")
     }
 }

@@ -247,7 +247,7 @@ class TranspilerMapAndStringTest {
         val cpp = transpileSource(
             """
             fun doubleValues(m: Map<String, Int>): Map<String, Int> {
-                return m.mapValues { it * 2 }
+                return m.mapValues { it.value * 2 }
             }
             """.trimIndent(),
         )
@@ -255,7 +255,7 @@ class TranspilerMapAndStringTest {
             cpp,
             """
                 return ktox::mapValues(m, [&](auto&& it) {
-                return it * 2;
+                return ktox::mul32(it.second, 2);
             });
             """.trimIndent(),
         )
