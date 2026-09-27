@@ -854,6 +854,23 @@ object KtoxAnalysis {
             descriptor.name.asString()
         }
 
+    /**
+     * The ENUM whose companion declares the callable [ref] is bound to (`Color.byHex`, `Color.DEFAULT`, a bare `MAX`
+     * inside the companion), or null.
+     */
+    fun enumCompanionMemberOwnerOf(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.enumCompanionMemberOwnerOf") {
+            val context = contextOf(ref) ?: return@count null
+            val descriptor =
+                context[BindingContext.REFERENCE_TARGET, ref] as? org.jetbrains.kotlin.descriptors.CallableMemberDescriptor
+                    ?: return@count null
+            val companion = descriptor.containingDeclaration as? ClassDescriptor ?: return@count null
+            if (!companion.isCompanionObject) return@count null
+            val owner = companion.containingDeclaration as? ClassDescriptor ?: return@count null
+            if (owner.kind != org.jetbrains.kotlin.descriptors.ClassKind.ENUM_CLASS) return@count null
+            owner.name.asString()
+        }
+
     /** The function the PROGRAM declares that [binary]'s operator is bound to, or null. */
     fun programOperatorDeclarationOf(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): org.jetbrains.kotlin.psi.KtNamedFunction? =
         KtoxTiming.count("KtoxAnalysis.programOperatorDeclarationOf") {

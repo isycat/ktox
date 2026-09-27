@@ -380,6 +380,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.integralRange")
 
         /**
+         * An ENUM's companion member - on each declaration in the companion's body, and on every reference the
+         * frontend bound to one (`Color.byHex(h)`, `Color.DEFAULT`, a bare `MAX` inside the companion): the enum's
+         * name. A C++ enum is an enumerator list with no statics, so its companion's members are free faces beside it
+         * (`Color_byHex`); lua and JS keep them on the enum's table.
+         */
+        val ENUM_COMPANION_MEMBER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumCompanionMember")
+
+        /**
          * A smart-cast reference ([SMART_CAST_TYPE]) whose DECLARED type is `Any`/`Any?`: the narrowing takes the
          * value out of the box (C++'s anyAs), where a narrowing between classes converts the reference.
          */
@@ -1489,6 +1498,8 @@ class KtoxLoweringPass(
         stampNullBoundaries(file)
         // And which references Kotlin NARROWED here, which only the frontend knows and only about its own tree.
         stampSmartCasts(file)
+        // And an enum's companion members, and every reference bound to one.
+        stampEnumCompanionMembers(file)
         // And what Kotlin INFERRED a generic call's type arguments to be, since a statically typed target's own
         // inference is not Kotlin's.
         stampResolvedTypeArguments(file)
@@ -2563,6 +2574,27 @@ class KtoxLoweringPass(
             // By SIMPLE name, as every other type a stamp carries: emission is flat, and a package qualifier is a
             // Kotlin spelling no target writes.
             call.putUserData(RESOLVED_TYPE_ARGUMENTS, arguments.joinToString(",") { it.substringAfterLast('.') })
+        }
+    }
+
+    /**
+     * Stamps an ENUM's companion members ([ENUM_COMPANION_MEMBER], the enum's name): each declaration in the
+     * companion's body, and every reference the frontend bound to one - `Color.byHex(h)`, `Color.DEFAULT`, a bare
+     * `MAX` inside the companion. A C++ enum has no statics; its companion's members are free faces beside it.
+     */
+    private fun stampEnumCompanionMembers(file: KtFile) {
+        for (enum in file.collectDescendantsOfType<KtClass> { it.isEnum() }) {
+            val name = enum.name ?: continue
+            for (companion in enum.companionObjects) {
+                for (member in companion.declarations) {
+                    if (member is KtNamedFunction || member is KtProperty) member.putUserData(ENUM_COMPANION_MEMBER, name)
+                }
+            }
+        }
+        for (reference in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (!reference.isValid) continue
+            val enumName = KtoxAnalysis.enumCompanionMemberOwnerOf(reference) ?: continue
+            reference.putUserData(ENUM_COMPANION_MEMBER, enumName)
         }
     }
 

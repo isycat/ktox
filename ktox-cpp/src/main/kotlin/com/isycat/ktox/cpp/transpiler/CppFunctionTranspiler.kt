@@ -29,6 +29,8 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         // declaration, overload suffix included. An extension core stamped no name on (an external binding, or a
         // receiver core builds no prefix for, such as a primitive) keeps the name it was given, which its calls use too.
         // Kotlin's `operator fun invoke(...)` maps to C++ `operator()` (must be a member function).
+        // An ENUM's companion member (core's ENUM_COMPANION_MEMBER) is a free function beside the enum, `Color_byHex`.
+        val enumCompanionOf = element.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER)
         val resolvedName =
             // A COMPANION's invoke is a static the class name calls by name (core spells `Money(3)` as
             // `Money.invoke(3)`); a static `operator()` is not C++.
@@ -38,7 +40,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             ) {
                 "operator()"
             } else {
-                element.getUserData(KtoxLoweringPass.EXTENSION_FREE_NAME) ?: name
+                enumCompanionOf?.let { "${it}_$name" } ?: element.getUserData(KtoxLoweringPass.EXTENSION_FREE_NAME) ?: name
             }
         val receiverTypeRef = element.receiverTypeReference
         val params =
@@ -75,7 +77,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
 
         val ownerClass = element.parent?.parent as? KtClass
         // Check if the function is declared inside a companion object (yields static C++ method).
-        val isInCompanion = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == true
+        val isInCompanion = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == true && enumCompanionOf == null
         val ownerIsAbstract =
             ownerClass?.hasModifier(KtTokens.ABSTRACT_KEYWORD) == true ||
                 ownerClass?.hasModifier(KtTokens.SEALED_KEYWORD) == true
@@ -106,7 +108,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val modifiers =
             buildList {
                 if (isInCompanion) add("static")
-                if (element.hasModifier(KtTokens.INLINE_KEYWORD)) add("inline")
+                if (element.hasModifier(KtTokens.INLINE_KEYWORD) || enumCompanionOf != null) add("inline")
                 if (needsVirtual) add("virtual")
             }.joinToString(" ")
         val noReturnAttr = if (isNoReturn) "[[noreturn]] " else ""

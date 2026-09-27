@@ -31,6 +31,20 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         val fileTranspiler = ctx.fileTranspiler
         val owner = expr.getOwnerClass()
 
+        // An ENUM's companion property (core's ENUM_COMPANION_MEMBER) is a free variable beside the enum, `Color_DEFAULT`:
+        // an enum class has no statics.
+        element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_COMPANION_MEMBER)?.let { enumName ->
+            if (element.getter?.bodyExpression != null || element.isLazyDelegate()) return@let
+            val name = element.name ?: return
+            val type =
+                element.typeReference?.text?.let { fileTranspiler.mapType(it) }
+                    ?: if (element.initializer is KtStringTemplateExpression) "std::string" else "auto"
+            val init = element.initializer?.let { " = ${expr.asExpression(it, context)}" } ?: ""
+            writer.line("inline ${if (element.isVar) "" else "const "}$type ${enumName}_$name$init;")
+            writer.line()
+            return
+        }
+
         if (owner != null) {
             // Member properties are declared as fields in CppClassTranspiler.
             // Only emit static initializers for object/companion declarations.

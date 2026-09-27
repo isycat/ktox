@@ -305,7 +305,7 @@ class CppExpressionTranspiler(
         when (e) {
             is KtConstantExpression -> transpileConstant(e, context)
             is KtStringTemplateExpression -> transpileStringTemplate(e, context)
-            is KtNameReferenceExpression -> objectAsValue(e) ?: narrowedToSmartCast(e, transpileName(e, context))
+            is KtNameReferenceExpression -> enumCompanionFace(e) ?: objectAsValue(e) ?: narrowedToSmartCast(e, transpileName(e, context))
             is KtThisExpression -> transpileThis(e, context)
             is KtSuperExpression -> transpileSuper(e, context)
             is KtDotQualifiedExpression -> transpileDot(e, context)
@@ -1681,6 +1681,10 @@ class CppExpressionTranspiler(
                     val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr, sep = if (pointer) "->" else ".")
                     return inner.replaceFirst("$receiver${if (pointer) "->" else "."}", "$receiver::instance()${if (pointer) "->" else "."}")
                 }
+                // An ENUM's companion member (core's ENUM_COMPANION_MEMBER): the free face beside the enum.
+                (selector.calleeExpression as? KtNameReferenceExpression)
+                    ?.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER)
+                    ?.let { enumName -> return "${enumName}_$funcName(${buildCallArgList(selector, context)})" }
                 // Companion class static method: Config.foo() → Config::foo()
                 if (receiver in fileTranspiler.companionClasses) {
                     val cppArgs = buildCallArgList(selector, context)
@@ -1696,6 +1700,11 @@ class CppExpressionTranspiler(
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
                 when {
+                    // An ENUM's companion property (core's ENUM_COMPANION_MEMBER): the free variable beside the enum.
+                    selector.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER) != null -> {
+                        "${selector.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER)}_$propName"
+                    }
+
                     // Enum class access: Color.RED → Color::RED
                     receiver in fileTranspiler.enumClassNames -> {
                         "$receiver::$propName"
@@ -1774,6 +1783,18 @@ class CppExpressionTranspiler(
         if (parent is KtQualifiedExpression && (parent.receiverExpression === e || parent.selectorExpression === e)) return null
         if (parent is KtCallExpression && parent.calleeExpression === e) return null
         return "$name::instance()"
+    }
+
+    /**
+     * A bare read of an ENUM's companion member from inside the companion (core's ENUM_COMPANION_MEMBER): the free
+     * variable beside the enum. A selector and a callee are routed where they are called.
+     */
+    private fun enumCompanionFace(e: KtNameReferenceExpression): String? {
+        val enumName = e.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER) ?: return null
+        val parent = e.parent
+        if (parent is org.jetbrains.kotlin.psi.KtQualifiedExpression && parent.selectorExpression === e) return null
+        if (parent is KtCallExpression && parent.calleeExpression === e) return null
+        return "${enumName}_${e.getReferencedName()}"
     }
 
     private fun narrowedToSmartCast(
@@ -3009,6 +3030,11 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
+        // A bare call of an ENUM's companion member from inside the companion (core's ENUM_COMPANION_MEMBER): the free
+        // function beside the enum.
+        (e.calleeExpression as? KtNameReferenceExpression)
+            ?.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER)
+            ?.let { enumName -> return "${enumName}_$callee(${buildArgList(e, context)})" }
         // A callee that is not a NAME - a parenthesized lambda called where it is written (core parenthesizes the bare
         // form), a call answering a function, `make()(x)` - is an expression rendered, then called. Its Kotlin TEXT
         // was written before (`{ x: Int -> x + 1 }(3)`), which did not compile.
