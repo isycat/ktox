@@ -166,6 +166,11 @@ data class ImplicitReceiverBinding(
      * the engine's callable.
      */
     val valueNativeName: String? = null,
+    /**
+     * The implicit receiver's TYPE, as the frontend has it: what a `this` the lowering spells for the call stands for
+     * (a receiver lambda's `StringBuilder`, an extension's receiver), or null where it has none to give.
+     */
+    val receiverTypeFqn: String? = null,
 ) {
     /** The class or object whose `this` the receiver is, when it is one. */
     val ownerClass: KtClassOrObject?

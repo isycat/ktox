@@ -757,6 +757,49 @@ class CppLanguageShapes7Test {
     }
 
     @Test
+    fun `abstract and interface properties - abstract val, open val with super, interface val with a default getter, overrides`() {
+        CppExecutionHarness.assertProbe(
+            """
+            abstract class Shape(val name: String) {
+                abstract val sides: Int
+                open val label: String get() = name + sides
+                abstract fun area(): Double
+                fun summary(): String = label + ":" + area()
+            }
+
+            interface Colored {
+                val color: String
+                val shade: String get() = color + "-light"
+            }
+
+            class Square(val side: Double) : Shape("square"), Colored {
+                override val sides: Int = 4
+                override val color: String = "red"
+                override fun area(): Double = side * side
+            }
+
+            class Tri(val base: Double, val height: Double) : Shape("tri"), Colored {
+                override val sides: Int get() = 3
+                override val label: String get() = "T" + super.label
+                override val color: String get() = "blue"
+                override val shade: String get() = "dark-" + super.shade
+                override fun area(): Double = base * height / 2
+            }
+
+            fun probe(): String {
+                val shapes: List<Shape> = listOf(Square(2.0), Tri(4.0, 3.0))
+                val summaries = shapes.joinToString(";") { it.summary() }
+                val colored: List<Colored> = listOf(Square(1.0), Tri(1.0, 1.0))
+                val shades = colored.joinToString(";") { it.shade }
+                val total = shapes.sumOf { it.sides }
+                return summaries + "|" + shades + "|" + total + "|" + shapes.maxByOrNull { it.area() }?.name
+            }
+            """,
+            propertiesProbe(),
+        )
+    }
+
+    @Test
     fun `equals and hashCode overrides - as set elements and map keys, structural versus identity, indexOf`() {
         CppExecutionHarness.assertProbe(
             """
@@ -889,6 +932,103 @@ class CppLanguageShapes7Test {
     }
 
     @Test
+    fun `generics - an out producer, an in consumer, a generic class with a generic member, a where clause`() {
+        CppExecutionHarness.assertProbe(
+            """
+            interface Source<out T> {
+                fun next(): T
+            }
+
+            interface Sink<in T> {
+                fun put(item: T)
+            }
+
+            class Counter(private var n: Int) : Source<Int> {
+                override fun next(): Int {
+                    n += 1
+                    return n
+                }
+            }
+
+            class Collector<T> : Sink<T> {
+                val seen = mutableListOf<String>()
+                override fun put(item: T) {
+                    seen.add(item.toString())
+                }
+            }
+
+            class Bag<T> {
+                private val items = mutableListOf<T>()
+                fun add(item: T): Bag<T> {
+                    items.add(item)
+                    return this
+                }
+                fun get(i: Int): T = items[i]
+                fun size(): Int = items.size
+                fun <R> mapAll(f: (T) -> R): List<R> = items.map(f)
+            }
+
+            fun <T> drain(source: Source<T>, sink: Sink<T>, count: Int) {
+                repeat(count) { sink.put(source.next()) }
+            }
+
+            fun <T> pairUp(a: T, b: T): List<T> where T : Comparable<T>, T : Any = if (a <= b) listOf(a, b) else listOf(b, a)
+
+            fun probe(): String {
+                val src: Source<Int> = Counter(0)
+                val collector = Collector<Int>()
+                drain(Counter(10), collector, 3)
+                val bag = Bag<String>().add("x").add("yy")
+                val lengths = bag.mapAll { it.length }
+                val strings = Collector<String>()
+                strings.put("s")
+                return "" + src.next() + "|" + collector.seen + "|" + bag.size() + bag.get(1) + lengths + "|" + pairUp(3, 1) + pairUp("b", "a") + "|" + collector.seen.size + strings.seen
+            }
+            """,
+            varianceProbe(),
+        )
+    }
+
+    @Test
+    fun `higher-order functions - member and bound references, composition, a default lambda parameter, a receiver lambda, a map of functions`() {
+        CppExecutionHarness.assertProbe(
+            """
+            import kotlin.math.abs
+
+            class Point(val x: Int, val y: Int) {
+                fun dist(): Int = abs(x) + abs(y)
+                override fun toString(): String = "P" + x + y
+            }
+
+            fun compose(f: (Int) -> Int, g: (Int) -> Int): (Int) -> Int = { g(f(it)) }
+
+            fun applyTwice(x: Int, f: (Int) -> Int = { it + 1 }): Int = f(f(x))
+
+            fun StringBuilder.tag(s: String): StringBuilder = append("<").append(s).append(">")
+
+            fun build(block: StringBuilder.() -> Unit): String = StringBuilder().apply(block).toString()
+
+            fun probe(): String {
+                val points = listOf(1 to 2, 3 to 4).map { (x, y) -> Point(x, y) }
+                val dists = points.map(Point::dist)
+                val p = Point(-1, 5)
+                val bound = p::dist
+                val inc: (Int) -> Int = Int::inc
+                val add = { a: Int, b: Int -> a + b }
+                val add5 = { x: Int -> add(x, 5) }
+                val chain = compose(add5, inc)
+                val built = build { tag("a"); tag("b") }
+                val fns = mapOf("double" to { x: Int -> x * 2 }, "neg" to { x: Int -> -x })
+                val applied = fns.entries.sortedBy { it.key }.joinToString(",") { it.key + it.value(3) }
+                val strings = listOf("aa", "b").map(String::length)
+                return "" + points + dists + "|" + bound() + inc(1) + chain(1) + "|" + applyTwice(1) + applyTwice(1) { it * 3 } + "|" + built + "|" + applied + strings + "|" + listOf(3, 1, 2).sortedWith(Comparator { a, b -> b - a })
+            }
+            """,
+            higherOrderProbe(),
+        )
+    }
+
+    @Test
     fun `kotlin math - pow, sqrt, floor, ceil, truncate, roundToInt, roundToLong, abs, sign, hypot, PI, minOf, coerce, NaN and infinity`() {
         CppExecutionHarness.assertProbe(
             """
@@ -1010,6 +1150,60 @@ class CppLanguageShapes7Test {
             }
             """,
             preconditionsProbe(),
+        )
+    }
+
+    @Test
+    fun `recursion - a recursive tree class, memoized fibonacci through getOrPut, mutual recursion, towers of hanoi, a fold`() {
+        CppExecutionHarness.assertProbe(
+            """
+            class Node(val value: Int, val children: List<Node> = emptyList()) {
+                fun sum(): Int = value + children.sumOf { it.sum() }
+                fun depth(): Int = 1 + (children.maxOfOrNull { it.depth() } ?: 0)
+                fun flatten(): List<Int> = listOf(value) + children.flatMap { it.flatten() }
+            }
+
+            val memo = mutableMapOf<Int, Long>()
+
+            fun fib(n: Int): Long = if (n < 2) n.toLong() else memo.getOrPut(n) { fib(n - 1) + fib(n - 2) }
+
+            fun isEven(n: Int): Boolean = if (n == 0) true else isOdd(n - 1)
+
+            fun isOdd(n: Int): Boolean = if (n == 0) false else isEven(n - 1)
+
+            fun hanoi(n: Int, from: String, to: String, via: String, moves: MutableList<String>) {
+                if (n == 0) return
+                hanoi(n - 1, from, via, to, moves)
+                moves.add(from + to)
+                hanoi(n - 1, via, to, from, moves)
+            }
+
+            fun probe(): String {
+                val tree = Node(1, listOf(Node(2, listOf(Node(4))), Node(3)))
+                val moves = mutableListOf<String>()
+                hanoi(3, "A", "C", "B", moves)
+                val fact = (1..10).fold(1L) { acc, i -> acc * i }
+                return "" + tree.sum() + tree.depth() + tree.flatten() + "|" + fib(40) + memo.size + "|" + isEven(10) + isOdd(7) + "|" + moves.size + moves.take(3) + "|" + fact
+            }
+            """,
+            recursionProbe(),
+        )
+    }
+
+    @Test
+    fun `parameter defaults - one reading another parameter, a list, literals skipped by a named argument`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun mk(a: Int, b: Int = a * 2): Int = a + b
+
+            fun total(a: Int, xs: List<Int> = listOf(1, 2)): Int = a + xs.sum()
+
+            fun greet(name: String, punctuation: String = "!", times: Int = 2): String = (name + punctuation).repeat(times)
+
+            fun probe(): String =
+                "" + mk(3) + mk(3, 1) + "|" + total(0) + total(1, listOf(5)) + "|" + greet("a") + greet("b", "?") + greet("c", times = 1)
+            """,
+            defaultsProbe(),
         )
     }
 

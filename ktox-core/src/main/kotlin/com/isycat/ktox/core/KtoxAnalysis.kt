@@ -485,6 +485,7 @@ object KtoxAnalysis {
                 throughValue = variableAsFunction != null,
                 valueIsLocal = valueIsLocal,
                 valueNativeName = valueNativeName,
+                receiverTypeFqn = fqnOf(implicit.type),
             )
         }
 
@@ -970,7 +971,17 @@ object KtoxAnalysis {
                 return@count fqn.substringAfterLast('.') + nullable
             }
             val context = contextOf(expression) ?: return@count null
-            val type = context.getType(expression) ?: return@count null
+            val inferred = context.getType(expression) ?: return@count null
+            // A type Kotlin cannot DENOTE (`listOf(Square(..), Tri(..))` is a list of `Shape & Colored`) is spelled as
+            // the type the expression is expected to have, where it has one that is denotable.
+            val type =
+                if (containsIntersection(inferred)) {
+                    context[BindingContext.EXPECTED_EXPRESSION_TYPE, expression]
+                        ?.takeUnless { org.jetbrains.kotlin.types.TypeUtils.noExpectedType(it) || containsIntersection(it) }
+                        ?: inferred
+                } else {
+                    inferred
+                }
             if (KotlinBuiltIns.isUnit(type) || KotlinBuiltIns.isNothing(type)) null else renderType(type)
         }
 
@@ -2831,7 +2842,22 @@ object KtoxAnalysis {
      * them normalizes a declared type to its simple name. Type ARGUMENTS are kept because the
      * collection routing tells `List<String>` from `List<Char>` by nothing else.
      */
+    /** Whether [type], or any type argument in it, is an intersection (a type Kotlin infers but cannot spell). */
+    private fun containsIntersection(type: KotlinType): Boolean =
+        type.constructor is org.jetbrains.kotlin.types.IntersectionTypeConstructor ||
+            type.arguments.any { !it.isStarProjection && containsIntersection(it.type) }
+
     private fun renderType(type: KotlinType): String {
+        // An intersection spells as one of its members every value of it converts to: the CLASS among them where there
+        // is one (`Shape & Colored` is a Shape), else the first. It rendered `Any`, which a static target takes literally.
+        (type.constructor as? org.jetbrains.kotlin.types.IntersectionTypeConstructor)?.let { intersection ->
+            val members = intersection.supertypes
+            val member =
+                members.firstOrNull {
+                    (it.constructor.declarationDescriptor as? ClassDescriptor)?.kind == org.jetbrains.kotlin.descriptors.ClassKind.CLASS
+                } ?: members.firstOrNull()
+            if (member != null) return renderType(member).removeSuffix("?") + if (type.isMarkedNullable) "?" else ""
+        }
         val name = type.constructor.declarationDescriptor?.name?.takeUnless { it.isSpecial }?.asString() ?: "Any"
         val arguments =
             if (type.arguments.isEmpty()) {

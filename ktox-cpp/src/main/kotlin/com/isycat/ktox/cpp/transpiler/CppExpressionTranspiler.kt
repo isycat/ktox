@@ -709,7 +709,8 @@ class CppExpressionTranspiler(
     ): String {
         val thisRef = receiverAlias ?: "this"
         val sep = if (thisRef == "this" || receiverAliasIsPointer) "->" else "."
-        return "[this](auto it){ return ${thisRef}${sep}$name(it); }"
+        // Any arity, forwarded: `this::reset` takes none, and a one-argument lambda could not be called without one.
+        return "[this](auto&&... args){ return ${thisRef}${sep}$name(std::forward<decltype(args)>(args)...); }"
     }
 
     override fun transpileExplicitReceiverCallableReference(
@@ -719,7 +720,8 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val sep = memberSep(e.receiverExpression, receiver)
-        return "[&](auto it){ return $receiver${sep}$name(it); }"
+        // Any arity, forwarded: `p::dist` takes none, and a one-argument lambda could not be called without one.
+        return "[&](auto&&... args){ return $receiver${sep}$name(std::forward<decltype(args)>(args)...); }"
     }
 
     /**

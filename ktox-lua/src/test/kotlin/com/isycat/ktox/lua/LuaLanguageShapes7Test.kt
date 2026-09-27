@@ -620,6 +620,44 @@ class LuaLanguageShapes7Test {
     }
 
     @Test
+    fun `StringBuilder - append, insert, deleteAt, reverse, setLength, clear, indexOf, and buildString with loops`() {
+        assertEquals(
+            builderProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val sb = StringBuilder()
+                    sb.append("hello")
+                    sb.append(' ')
+                    sb.append(42)
+                    sb.insert(0, ">")
+                    sb.append(true)
+                    val len = sb.length
+                    sb.deleteAt(0)
+                    sb.reverse()
+                    val reversed = sb.toString()
+                    sb.reverse()
+                    sb.setLength(5)
+                    val cut = sb.toString()
+                    sb.clear()
+                    sb.append("x")
+                    val built =
+                        buildString {
+                            for (i in 1..3) {
+                                append(i)
+                                if (i < 3) append(",")
+                            }
+                            appendLine()
+                            append("end")
+                        }
+                    return "" + len + "|" + reversed + "|" + cut + "|" + sb + sb.length + "|" + built.replace("\n", "/") + "|" + sb.indexOf("x") + StringBuilder("ab").append("c").insert(1, "-")
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `joinToString options and string utilities - prefix, postfix, limit, truncated, transform, trimMargin, lines, chunked, windowed, zip`() {
         assertEquals(
             joinProbe(),
@@ -826,6 +864,39 @@ class LuaLanguageShapes7Test {
     }
 
     @Test
+    fun `destructuring - componentN on a plain class, pairs in lambdas and loops, map entries, underscores, an infix returning a pair`() {
+        assertEquals(
+            destructuringProbe(),
+            probe(
+                """
+                class Span(val start: Int, val end: Int) {
+                    operator fun component1(): Int = start
+                    operator fun component2(): Int = end
+                }
+
+                infix fun Int.divmod(d: Int): Pair<Int, Int> = Pair(this / d, this % d)
+
+                fun probe(): String {
+                    val (s, e) = Span(3, 9)
+                    val pairs = listOf("a" to 1, "b" to 2)
+                    val joined = pairs.joinToString(",") { (k, v) -> k + v }
+                    val m = mapOf("x" to 10, "y" to 20)
+                    var walked = ""
+                    for ((k, v) in m) walked += k + v
+                    val (first, _, third) = Triple(1, 2, 3)
+                    val swapped = pairs.map { (k, v) -> v to k }
+                    val (q, r) = 17 divmod 5
+                    var nested = ""
+                    for ((i, p) in pairs.withIndex()) nested += "" + i + p.first
+                    val lambda = { (a, b): Pair<Int, Int> -> a * b }
+                    return "" + s + e + "|" + joined + "|" + walked + "|" + first + third + "|" + swapped + "|" + q + r + "|" + nested + "|" + lambda(3 to 4) + m.entries.joinToString("") { (k, v) -> k + (v / 10) }
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `scope-function chains - let, takeIf, takeUnless, apply, also, run, with, elvis with return, not-null assertion`() {
         assertEquals(
             scopeProbe(),
@@ -955,6 +1026,47 @@ class LuaLanguageShapes7Test {
                     val strings = Collector<String>()
                     strings.put("s")
                     return "" + src.next() + "|" + collector.seen + "|" + bag.size() + bag.get(1) + lengths + "|" + pairUp(3, 1) + pairUp("b", "a") + "|" + collector.seen.size + strings.seen
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `higher-order functions - member and bound references, composition, a default lambda parameter, a receiver lambda, a map of functions`() {
+        assertEquals(
+            higherOrderProbe(),
+            probe(
+                """
+                import kotlin.math.abs
+
+                class Point(val x: Int, val y: Int) {
+                    fun dist(): Int = abs(x) + abs(y)
+                    override fun toString(): String = "P" + x + y
+                }
+
+                fun compose(f: (Int) -> Int, g: (Int) -> Int): (Int) -> Int = { g(f(it)) }
+
+                fun applyTwice(x: Int, f: (Int) -> Int = { it + 1 }): Int = f(f(x))
+
+                fun StringBuilder.tag(s: String): StringBuilder = append("<").append(s).append(">")
+
+                fun build(block: StringBuilder.() -> Unit): String = StringBuilder().apply(block).toString()
+
+                fun probe(): String {
+                    val points = listOf(1 to 2, 3 to 4).map { (x, y) -> Point(x, y) }
+                    val dists = points.map(Point::dist)
+                    val p = Point(-1, 5)
+                    val bound = p::dist
+                    val inc: (Int) -> Int = Int::inc
+                    val add = { a: Int, b: Int -> a + b }
+                    val add5 = { x: Int -> add(x, 5) }
+                    val chain = compose(add5, inc)
+                    val built = build { tag("a"); tag("b") }
+                    val fns = mapOf("double" to { x: Int -> x * 2 }, "neg" to { x: Int -> -x })
+                    val applied = fns.entries.sortedBy { it.key }.joinToString(",") { it.key + it.value(3) }
+                    val strings = listOf("aa", "b").map(String::length)
+                    return "" + points + dists + "|" + bound() + inc(1) + chain(1) + "|" + applyTwice(1) + applyTwice(1) { it * 3 } + "|" + built + "|" + applied + strings + "|" + listOf(3, 1, 2).sortedWith(Comparator { a, b -> b - a })
                 }
                 """,
             ),

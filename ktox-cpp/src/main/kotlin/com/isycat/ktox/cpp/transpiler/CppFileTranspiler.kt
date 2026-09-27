@@ -293,7 +293,8 @@ class CppFileTranspiler(
         }
 
         val forwardDeclared = mutableSetOf<String>()
-        for (declaration in emittedDeclarations) {
+        for ((index, declaration) in emittedDeclarations.withIndex()) {
+            emitPrototypesFor(declaration, index)
             // An inner class (core's INNER_CLASS_OUTER) precedes the outer that types its `__ktox_outer`: the outer is
             // declared ahead of it, and the members that dereference the outer are defined after the outer.
             (declaration as? org.jetbrains.kotlin.psi.KtClass)?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INNER_CLASS_OUTER)?.let { outer ->
@@ -498,6 +499,10 @@ class CppFileTranspiler(
         params: List<org.jetbrains.kotlin.psi.KtParameter>,
     ): Boolean {
         val default = param.defaultValue ?: return false
+        // Only a default C++ spells as Kotlin does rides in the signature; every other is rendered where a call omits it
+        // (buildArgList), through the expression transpiler. The raw Kotlin text went into the signature before:
+        // `f: (Int) -> Int = { it + 1 }` and `xs: List<Int> = listOf(1, 2)` did not compile.
+        if (!isSignatureLiteral(default)) return false
         val names = params.mapNotNull { it.name }.toSet()
         val reads =
             default
@@ -508,6 +513,23 @@ class CppFileTranspiler(
                 }
         return !reads
     }
+
+    /** Whether [default] is spelled the same in C++ as in Kotlin: a plain number, Boolean, Char or String literal. */
+    private fun isSignatureLiteral(default: org.jetbrains.kotlin.psi.KtExpression): Boolean =
+        when (default) {
+            is org.jetbrains.kotlin.psi.KtConstantExpression ->
+                default.node.elementType != org.jetbrains.kotlin.KtNodeTypes.NULL && '_' !in default.text
+            is org.jetbrains.kotlin.psi.KtPrefixExpression ->
+                default.operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUS &&
+                    default.baseExpression is org.jetbrains.kotlin.psi.KtConstantExpression && '_' !in default.text
+            is org.jetbrains.kotlin.psi.KtStringTemplateExpression ->
+                !default.text.startsWith("\"\"\"") &&
+                    default.entries.all {
+                        it is org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry ||
+                            (it is org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry && it.text != "\\$")
+                    }
+            else -> false
+        }
 
     /** The index from which every parameter of [params] carries a C++ default: the start of the trailing run of emittable ones. */
     fun firstSignatureDefault(params: List<org.jetbrains.kotlin.psi.KtParameter>): Int =
@@ -555,6 +577,68 @@ class CppFileTranspiler(
     fun buildReturnType(func: KtNamedFunction): String {
         val typeRef = func.typeReference?.text ?: return "auto"
         return mapType(typeRef)
+    }
+
+    /**
+     * [func]'s return type SPELLED, where `auto` cannot stand: a virtual member (C++ deduces no virtual's type) and a
+     * function declared ahead of its definition. The declared type; else the one the frontend inferred (core's
+     * INFERRED_RETURN_TYPE); else, for a block body or none, Kotlin's Unit - `void`. `auto` only where nothing answers.
+     */
+    fun resolvedReturnType(func: KtNamedFunction): String {
+        val built = buildReturnType(func)
+        if (built != "auto") return built
+        func.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INFERRED_RETURN_TYPE)?.let { return mapType(it) }
+        return if (func.hasBlockBody()) "void" else "auto"
+    }
+
+    /** While true, a top-level function is written as its PROTOTYPE only ([emitPrototypesFor]). */
+    var prototypeMode: Boolean = false
+
+    private val prototypedFunctions: MutableSet<KtNamedFunction> =
+        java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+
+    /** Whether [function] was declared ahead of its definition, which then carries no default arguments. */
+    fun isPrototyped(function: KtNamedFunction): Boolean = function in prototypedFunctions
+
+    fun markPrototyped(function: KtNamedFunction) {
+        prototypedFunctions += function
+    }
+
+    /** The top-level functions a prototype can be written for, with their positions in [emittedDeclarations]. */
+    private val prototypeCandidates: List<Pair<Int, KtNamedFunction>> by lazy {
+        emittedDeclarations.withIndex().mapNotNull { (index, declaration) ->
+            (declaration as? KtNamedFunction)
+                ?.takeIf {
+                    it.receiverTypeReference == null && it.name != "main" &&
+                        it.getUserData(com.isycat.ktox.core.KtoxLoweringPass.SYNTHESIZED_DECLARATION) != true
+                }?.let { index to it }
+        }
+    }
+
+    /**
+     * Kotlin resolves a top-level function from anywhere in its file; a C++ translation unit is read in order, and a
+     * function is callable only once declared. Every top-level function [declaration] (at [index]) names that is
+     * DEFINED later - `isEven` calling `isOdd`, a class's member calling a helper below it - is declared here first.
+     */
+    private fun emitPrototypesFor(
+        declaration: org.jetbrains.kotlin.psi.KtDeclaration,
+        index: Int,
+    ) {
+        val later = prototypeCandidates.filter { (at, function) -> at > index && !isPrototyped(function) }
+        if (later.isEmpty()) return
+        val referenced =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .collectElementsOfType(declaration, org.jetbrains.kotlin.psi.KtNameReferenceExpression::class.java)
+                .mapTo(HashSet()) { it.getReferencedName() }
+        for ((_, function) in later) {
+            if (function.name !in referenced) continue
+            prototypeMode = true
+            try {
+                transpileElement(function)
+            } finally {
+                prototypeMode = false
+            }
+        }
     }
 
     fun buildTemplateParams(typeParams: List<KtTypeParameter>): String? {

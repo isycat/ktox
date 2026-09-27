@@ -108,7 +108,8 @@ class TranspilerFailOnUnsupportedTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(cpp, "[this](auto it){ return this->greet(it); }")
+        // Any arity, forwarded: a reference to a zero-argument member was a one-argument lambda nothing could call.
+        assertContains(cpp, "[this](auto&&... args){ return this->greet(std::forward<decltype(args)>(args)...); }")
         assertFalse(cpp.contains("unsupported"), "Instance method callable ref must not produce unsupported output")
     }
 

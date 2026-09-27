@@ -3172,6 +3172,9 @@ fun KtCallableDeclaration.extensionFreeReceiverPrefix(
         // extension's receivers routinely have not.
         return base
     }
+    // A RUNTIME class's receiver (a StringBuilder, a Regex): every target defines the class in its runtime, and no
+    // program table exists to install a member on - lua emitted `function StringBuilder:tag(s)` onto a nil global.
+    if (KotlinMetadata.RUNTIME_CLASS_FQNS.any { it.substringAfterLast('.') == base }) return base
     // TYPE-PARAMETER receiver whose bound carried no classpath @NativeName: keep the bound's
     // simple name as the free-call prefix (the historic #82 behavior).
     if (base != originalBase) return base

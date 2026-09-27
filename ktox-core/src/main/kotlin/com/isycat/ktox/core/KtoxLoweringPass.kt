@@ -1530,6 +1530,9 @@ class KtoxLoweringPass(
         rewriteUnboundMemberReferences(file)
         // After that rewrite, which can leave a lambda where a reference was called: `C::f.invoke(c, 3)`.
         parenthesizeLambdaCallees(file)
+        // And `x.inc()` / `x.dec()` on a number - Kotlin's `x + 1` / `x - 1`, which a `Int::inc` reference leaves too -
+        // before the arithmetic stamps read the operands.
+        lowerNamedIncDec(file)
         // An enum member the ENTRIES override is one member switching on the entry, before the members leave the enum.
         lowerEnumEntryBodies(file)
         // After the stamps it reads: which members a body's bare names reach, and each member's emitted name.
@@ -2821,7 +2824,8 @@ class KtoxLoweringPass(
      */
     private fun stampInferredReturnTypes(file: KtFile) {
         for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
-            if (!function.isValid || function.typeReference != null || function.containingClassOrObject == null) continue
+            // A top-level function too: C++ declares one ahead of its definition, and a prototype spells its type.
+            if (!function.isValid || function.typeReference != null || function.isLocal) continue
             if (function.bodyExpression == null) continue
             // A function a lowering WROTE (a secondary constructor's init member) has no descriptor to ask.
             if (function.getUserData(SYNTHESIZED_DECLARATION) == true) continue
@@ -2882,6 +2886,43 @@ class KtoxLoweringPass(
      * from the stamp. The native-enum lowering stamped only the reads IT wrote, so `map.entries.joinToString { it.key }`
      * went out as `it.key` on a pair and did not compile.
      */
+    /**
+     * Rewrites a call THROUGH a map entry's key or value (`entry.value(3)`, the value a function) to the
+     * `(entry.value)(3)` Kotlin reads it as: the entry's member read, which every target renders ([MAP_ENTRY_MEMBER]),
+     * then called. C++ called a member `value` a std::pair has not got.
+     */
+    private fun lowerEntryValueCalls(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>().reversed()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val member = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: continue
+            if (member !in MAP_ENTRY_MEMBERS) continue
+            val receiverFqn = KtoxAnalysis.typeFqnOf(qualified.receiverExpression)?.removeSuffix("?") ?: continue
+            if (receiverFqn !in MAP_ENTRY_TYPE_FQNS) continue
+            val answered = KtoxAnalysis.typeFqnOf(qualified)
+            val rewritten = factory.createExpression("(__ktox_r.$member)()") as KtCallExpression
+            val read = (rewritten.calleeExpression as org.jetbrains.kotlin.psi.KtParenthesizedExpression).expression as KtDotQualifiedExpression
+            val receiverNode = qualified.receiverExpression.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            read.receiverExpression.node.let { it.treeParent.replaceChild(it, receiverNode) }
+            val arguments = call.valueArgumentList
+            if (arguments != null) {
+                val argumentsNode = arguments.node
+                argumentsNode.treeParent.removeChild(argumentsNode)
+                rewritten.valueArgumentList!!.node.let { it.treeParent.replaceChild(it, argumentsNode) }
+            }
+            for (lambda in call.lambdaArguments) {
+                val lambdaNode = lambda.node
+                lambdaNode.treeParent.removeChild(lambdaNode)
+                rewritten.node.addChild(lambdaNode, null)
+            }
+            read.putUserData(MAP_ENTRY_MEMBER, member)
+            rewritten.putUserData(INVOKES_FUNCTION_VALUE, true)
+            answered?.let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
+        }
+    }
+
     private fun stampMapEntryMembers(file: KtFile) {
         for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
             if (!qualified.isValid) continue
@@ -2901,6 +2942,7 @@ class KtoxLoweringPass(
      * which, so core says it once for every target.
      */
     private fun stampNumericConversions(file: KtFile) {
+        lowerEntryValueCalls(file)
         stampMapEntryMembers(file)
         // A bare kotlin.math call the frontend bound ([MATH_FUNCTION]).
         for (call in file.collectDescendantsOfType<KtCallExpression>()) {
@@ -4595,11 +4637,61 @@ class KtoxLoweringPass(
                     // stdlib callable is emitted as the runtime's own helper, whose face is not the
                     // Kotlin declaration's.
                     call?.putUserData(RESOLVED_CALLEE, target.callee)
+                } else {
+                    // A standard library member's call or read is the emitters' name-based lowering, as a hand-written
+                    // `x.inc()` / `s.length` is. The synthesized tree carries no binding, so the classifications the
+                    // analyzed tree gets ([markStdlibEligible], [STANDARD_LIBRARY_CALLEE]) are stamped here; `Int::inc`
+                    // rendered `__ktox_r.inc()`, a method no number has, in every target.
+                    // Stamped from the reference's own facts: the lambda is not in the file yet, and nothing about a
+                    // detached node can be asked of the analyzer.
+                    body.putUserData(STDLIB_ELIGIBLE, true)
+                    if (call != null) {
+                        call.putUserData(STANDARD_LIBRARY_CALLEE, true)
+                        if (receiverTypeFqn.substringBefore('<') in KotlinMetadata.RUNTIME_CLASS_FQNS) {
+                            call.putUserData(RUNTIME_CLASS_MEMBER, true)
+                        } else {
+                            call.putUserData(STDLIB_ELIGIBLE, true)
+                        }
+                    }
                 }
                 ref.node.treeParent.replaceChild(ref.node, lambda.node)
             }
         }
     }
+
+    /**
+     * Rewrites `x.inc()` / `x.dec()` on a number to the `(x + 1)` / `(x - 1)` Kotlin defines them as, so every target
+     * renders the arithmetic it already renders (an Int's wraps at 32 bits). The frontend's binding names the member
+     * where the tree was analyzed; the lambda [rewriteUnboundMemberReferences] leaves for `Int::inc` carries the
+     * receiver's type on the receiver instead. A program's own `inc()` is untouched. No target lowered the call form
+     * (only the `++` it is behind), so `Int::inc` was a method no number has, in every one.
+     */
+    private fun lowerNamedIncDec(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>().reversed()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val name = callee.getReferencedName()
+            if ((name != "inc" && name != "dec") || call.valueArguments.isNotEmpty() || call.lambdaArguments.isNotEmpty()) continue
+            val receiver = qualified.receiverExpression
+            val receiverType =
+                (KtoxAnalysis.typeFqnOf(receiver) ?: receiver.getUserData(RETURN_TYPE_FQN))?.removeSuffix("?") ?: continue
+            if (receiverType !in NUMERIC_INC_DEC_TYPES) continue
+            val bound = KtoxAnalysis.resolvedCallableFqn(callee)
+            if (bound != null && bound != "$receiverType.$name") continue
+            val rewritten = factory.createExpression("(__ktox_l ${if (name == "inc") "+" else "-"} 1)")
+            val slot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_l" }.single()
+            val receiverNode = receiver.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            slot.node.treeParent.replaceChild(slot.node, receiverNode)
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, receiverType)
+            qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
+        }
+    }
+
+    /** The numbers whose `inc()` / `dec()` [lowerNamedIncDec] rewrites (a Char's steps through the alphabet, its own rule). */
+    private val NUMERIC_INC_DEC_TYPES: Set<String> =
+        setOf("kotlin.Int", "kotlin.Long", "kotlin.Short", "kotlin.Byte", "kotlin.Double", "kotlin.Float")
 
     /**
      * A lambda CALLED where it is written - `{ x: Int -> x + 1 }(3)`, `{ ... }.invoke(3)`, or the lambda
@@ -5654,6 +5746,7 @@ class KtoxLoweringPass(
         if (node is org.jetbrains.kotlin.psi.KtLambdaExpression) {
             KtoxTiming.count("lower.rewriteComponentNDestructuredLambda") {
                 rewriteComponentNDestructuredLambda(node)
+                rewritePositionalDestructuredLambda(node)
             }
         }
         if (node is org.jetbrains.kotlin.psi.KtForExpression) {
@@ -6856,6 +6949,43 @@ class KtoxLoweringPass(
         // Swap the destructuring parameter for the plain one.
         val donor = factory.createExpression("{ $paramName -> 0 }") as org.jetbrains.kotlin.psi.KtLambdaExpression
         param.replace(donor.valueParameters.single())
+    }
+
+    /**
+     * A destructured lambda parameter over a POSITIONAL record - a Pair, a Triple, a list ([destructuresPositionally])
+     * - where the lambda is a VALUE (assigned, returned, passed to a program's function) becomes `{ __ktox_d -> val
+     * (a, b) = __ktox_d; ... }`: the destructuring declaration every target renders. A standard library call's lambda
+     * argument is left alone; the emitters unpack the element a list or map helper hands it. The old rendering expanded
+     * the entries into the parameter list (`function(a, b)`), so `lambda(3 to 4)` bound the pair to `a` and nothing
+     * to `b` - an arithmetic on a table in lua, NaN in JS.
+     */
+    private fun rewritePositionalDestructuredLambda(lambda: org.jetbrains.kotlin.psi.KtLambdaExpression) {
+        val param = lambda.valueParameters.singleOrNull() ?: return
+        val destructuring = param.destructuringDeclaration ?: return
+        val typeFqn = KtoxAnalysis.destructuredParameterTypeFqn(param)
+        if (!destructuresPositionally(typeFqn)) return
+        if (isStandardLibraryCallArgument(lambda)) return
+        val body = lambda.functionLiteral.bodyExpression ?: return
+        val anchor = body.firstChild ?: return
+        val paramName = "__ktox_d"
+        val declaration = factory.createDestructuringDeclaration("val ${destructuring.text} = $paramName")
+        val inserted = body.addBefore(declaration, anchor) as? org.jetbrains.kotlin.psi.KtDestructuringDeclaration
+        body.addBefore(factory.createNewLine(), anchor)
+        if (typeFqn != null) inserted?.initializer?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, typeFqn)
+        val typeText = param.typeReference?.text?.let { ": $it" } ?: ""
+        val donor = factory.createExpression("{ $paramName$typeText -> 0 }") as org.jetbrains.kotlin.psi.KtLambdaExpression
+        param.replace(donor.valueParameters.single())
+    }
+
+    /** Whether [lambda] is an argument (trailing or in the parentheses) of a call bound to the standard library. */
+    private fun isStandardLibraryCallArgument(lambda: org.jetbrains.kotlin.psi.KtLambdaExpression): Boolean {
+        val call =
+            when (val parent = lambda.parent) {
+                is org.jetbrains.kotlin.psi.KtLambdaArgument -> parent.parent as? KtCallExpression
+                is org.jetbrains.kotlin.psi.KtValueArgument -> parent.parent?.parent as? KtCallExpression
+                else -> null
+            } ?: return false
+        return KtoxAnalysis.resolvesToStandardLibrary(call)
     }
 
     /**
@@ -8685,7 +8815,7 @@ class KtoxLoweringPass(
         // own member from inside `other.run { }` — it is the route for an un-analyzed tree, and
         // for a receiver the frontend bound to no program declaration.
         when (receiverKind) {
-            BareCallReceiver.INNERMOST_THIS -> return qualifyBareScopeMemberCall(call)
+            BareCallReceiver.INNERMOST_THIS -> return qualifyBareScopeMemberCall(call, binding?.receiverTypeFqn)
             BareCallReceiver.OUTER_THIS -> return qualifyBareOuterMemberCall(call, source, checkNotNull(binding))
             BareCallReceiver.ENCLOSING_THIS, BareCallReceiver.NONE -> Unit
             BareCallReceiver.UNSPELLED -> {
@@ -9046,9 +9176,18 @@ class KtoxLoweringPass(
         return null
     }
 
-    private fun qualifyBareScopeMemberCall(call: KtCallExpression): PsiElement {
+    /**
+     * Spells a bare [call] on `this`. The `this` carries the implicit receiver's type where the frontend gave one
+     * ([receiverTypeFqn]): no analysis ever sees the synthesized node, and every decision that asks what the receiver
+     * is - `appendLine()` inside `buildString { }` is the runtime StringBuilder's member - asks it.
+     */
+    private fun qualifyBareScopeMemberCall(
+        call: KtCallExpression,
+        receiverTypeFqn: String? = null,
+    ): PsiElement {
         val skeleton = factory.createExpression("this.__ktox_c()") as KtQualifiedExpression
         val skeletonCall = skeleton.selectorExpression as KtCallExpression
+        receiverTypeFqn?.let { skeleton.receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
         val callNode = call.node
         val holder = call.parent.node
         holder.replaceChild(callNode, skeleton.node)

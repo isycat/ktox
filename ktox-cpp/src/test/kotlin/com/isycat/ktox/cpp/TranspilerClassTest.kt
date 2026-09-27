@@ -359,8 +359,8 @@ class TranspilerClassTest {
             """
             class Drawable {
             public:
-                virtual auto draw() = 0;
-                virtual auto resize(double factor) = 0;
+                virtual void draw() = 0;
+                virtual void resize(double factor) = 0;
                 virtual ~Drawable() = default;
             };
             """.trimIndent(),

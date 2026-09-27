@@ -519,7 +519,7 @@ object CppClassTranspiler : KtClassTranspiler {
                 val fn = member.function
                 val returnType =
                     if (fn != null) {
-                        fileTranspiler.buildReturnType(fn)
+                        fileTranspiler.resolvedReturnType(fn)
                     } else {
                         (member.declaration as? KtProperty)?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                     }
@@ -799,7 +799,7 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.line("public:")
         writer.indent()
         for (decl in functions) {
-            val returnType = ctx.fileTranspiler.buildReturnType(decl)
+            val returnType = ctx.fileTranspiler.resolvedReturnType(decl)
             val params = ctx.fileTranspiler.buildParamList(decl)
             val funcName = decl.declaredNativeName() ?: decl.name ?: "unknown"
             val body = decl.bodyExpression

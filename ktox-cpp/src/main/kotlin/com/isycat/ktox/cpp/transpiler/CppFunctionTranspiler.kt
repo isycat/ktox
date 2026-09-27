@@ -22,6 +22,8 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
         val writer = context.writer as? CppWriter ?: return
+        // A prototype needs a spelled return type: a deduced one cannot be called before its definition is seen.
+        if (fileTranspiler.prototypeMode && fileTranspiler.resolvedReturnType(element) == "auto") return
         val expr = context.expressionTranspiler
 
         // The function name is resolved by core (passed via the name parameter). An extension's receiver prefix is the
@@ -47,7 +49,8 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             if (receiverTypeRef != null) {
                 fileTranspiler.buildExtensionParamList(element)
             } else {
-                fileTranspiler.buildParamList(element)
+                // A function declared ahead carries its defaults THERE; C++ takes them once.
+                fileTranspiler.buildParamList(element, withDefaults = !fileTranspiler.isPrototyped(element))
             }
         val templateLine = fileTranspiler.buildTemplateParams(element.typeParameters)
 
@@ -94,13 +97,12 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
 
         // A virtual member spells its return type: `auto` cannot be virtual, and an override's type must match the
         // base's. A member declared without one takes the type the frontend inferred (core's INFERRED_RETURN_TYPE).
+        // A function declared ahead of its definition spells it too, identically in both.
         val returnType =
-            fileTranspiler.buildReturnType(element).let { built ->
-                if (built == "auto" && needsVirtual) {
-                    element.getUserData(KtoxLoweringPass.INFERRED_RETURN_TYPE)?.let { fileTranspiler.mapType(it) } ?: built
-                } else {
-                    built
-                }
+            if (needsVirtual || fileTranspiler.prototypeMode || fileTranspiler.isPrototyped(element)) {
+                fileTranspiler.resolvedReturnType(element)
+            } else {
+                fileTranspiler.buildReturnType(element)
             }
         // Build function qualifier prefix: static, inline, virtual, etc.
         // `[[noreturn]]` is emitted as a leading attribute for functions returning Nothing.
@@ -113,6 +115,12 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             }.joinToString(" ")
         val noReturnAttr = if (isNoReturn) "[[noreturn]] " else ""
         val funcSig = if (modifiers.isNotEmpty()) "$noReturnAttr$modifiers $returnType $resolvedName($params)" else "$noReturnAttr$returnType $resolvedName($params)"
+        if (fileTranspiler.prototypeMode) {
+            writer.line("$funcSig;")
+            writer.line()
+            fileTranspiler.markPrototyped(element)
+            return
+        }
 
         // An inner class's member dereferences the outer, complete only after it (core's INNER_CLASS_OUTER;
         // CppFileTranspiler.deferDefinition): declared here, defined after the outer, `inline` as a header's definition
