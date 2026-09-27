@@ -196,23 +196,6 @@ is a scalar, not the expected array/table. The output loads cleanly, so no check
   followed by other parameters is packed into one array at every call site); only the constructor
   path is affected.
 
-### Non-literal parameter default — emitted verbatim (JS, C++)
-
-```kotlin
-fun f(a: Int, xs: List<Int> = listOf(1, 2))
-f(0)   // default fires
-```
-
-JS and C++ carry a parameter default into the emitted signature as the **raw Kotlin default text**:
-`function f(a, xs = listOf(1, 2))`. `listOf` is not a JS/C++ symbol, so the default throws
-`ReferenceError` (JS) / fails to compile (C++). In JS the emitted default is *syntactically* valid, so
-`checkJsOutput`'s V8 parse passes — the failure only appears at runtime when the default is actually used.
-
-- **Backends:** JS and C++. Lua is correct here — it transpiles the default **expression**
-  (`if xs == nil then xs = {1, 2} end`), not raw text.
-- **Workaround:** give the parameter a default that is a literal in the target language, or always
-  pass the argument explicitly.
-
 ### Named arguments on a **non-Kotlin** classpath class — collapse positionally
 
 ```kotlin
@@ -299,19 +282,21 @@ hold, and all three backends throw what Kotlin throws.
 
 ## 🟠 Invalid output (caught by the output check, not by the transpiler)
 
-### C++ parameter default that references another parameter
+### C++: a generic value used across declaration-site variance
 
 ```kotlin
-fun mk(a: Int, b: Int = a * 2): Int = a + b
+interface Source<out T> { fun next(): T }
+class Counter : Source<Int> { override fun next() = 1 }
+val src: Source<Number> = Counter()   // covariance: a Source<Int> is a Source<Number>
 ```
 
-Emits `int32_t mk(int32_t a, int32_t b = a * 2)`. A C++ default argument may not reference another
-parameter, so the signature is ill-formed and fails `checkCppOutput` / the user's compiler. This is
-emitted even when the default is used normally (`mk(3)`). (Skipping `b` at a *call* site is instead
-rejected up front — see below.)
+Kotlin's `out` / `in` let a `Source<Int>` stand where a `Source<Number>` is expected, and a `Sink<Any>`
+where a `Sink<String>` is. A C++ template is invariant: `Source<int32_t>` and `Source<double>` are
+unrelated classes, so the conversion does not compile. lua and JS carry no type arguments and run it.
 
 - **Backend:** C++.
-- **Workaround:** make the default a self-contained constant, or always pass the argument.
+- **Workaround:** declare the value with the type argument its class implements (`Source<Int>`), or
+  make the consumer generic in the element type rather than relying on variance.
 
 ### C++ classpath default typed as a class with no default constructor
 
@@ -333,12 +318,6 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   member-function call or a non-parameter `@get:NativeName` getter. `self` does not exist yet at that
   point, so `self:Foo()` would run on the class table. (A sibling *constructor parameter*, including a
   `@get:NativeName` one, is fine — it renders as the bare parameter.)
-- **C++ call site that skips a parameter whose default references another parameter** — the default
-  cannot be reproduced in the caller's scope, so the argument must be passed explicitly.
-
-- **`super.property` read in lua / JS** — those targets keep fields on the INSTANCE, so the base name
-  holds no storage to read. `super.method(...)` is supported on every target; C++ scopes members by
-  class and accepts both. Override the property's getter, or read the field directly.
 
 - **C++ object literal with an accessor-bodied property, or reading its enclosing class through a
   labelled `this`** — a behavior literal (`object : Iface { override fun … }`) over a reference-model
@@ -352,18 +331,32 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   transpile time (conservatively: a lambda declared in an init block counts). Move the escape
   into a method or factory.
 
+- **An enum member that OVERRIDES an interface's (`enum class Suit : Labelled { override fun label() … }`)**
+  — an entry is a bare wire value in every target (a string in lua and panorama, an enumerator in C++),
+  so a member function becomes a free function taking the entry, and every call bound to the enum is
+  rewritten to it. A call through the INTERFACE (`val l: Labelled = Suit.SPADES; l.label()`) cannot be:
+  nothing at that site says the value is a Suit. An operator or infix member and a member extension are
+  refused for the same reason. Keep the member a plain function of the enum, or a companion / extension
+  function taking the entry.
+
+- **`super.property` read in lua / JS, of a base property with no getter body** — those targets keep
+  fields on the INSTANCE, where an override that stores its own value shares the slot, so the base's
+  value is gone. A base property WITH a getter body is its getter's super call on every target, as is
+  `super.method(...)`; C++ scopes members by class and answers both. Give the base property a getter,
+  or read the field directly.
+
 ### C++ reference-model gaps that surface as loud compile errors (not rejections)
 
 The reference model changes emission only on a POSITIVE user-class classification; everything it
 cannot prove keeps value shapes and any mismatch fails the C++ compile. Known shapes that land
 there today, tracked as follow-ons:
 
-- **Smart-cast member use after `is`** — `if (a is Dog) a.bark()` still reads the base-typed
-  variable; the proper `dynamic_pointer_cast` temp lowering is unlocked but not implemented.
 - **A generic `inner class`** (`class Outer<T> { inner class Inner … }`) — an inner class's bodied
   members are defined after the outer they dereference; a generic one's definitions would be
   templates, which the emitter does not write out of line yet. A plain inner class is answered.
-- **A singleton `object` used as a typed value** stays the value emission (rare; loud today).
+- **A singleton `object` with no reference supertype used as a typed value** (`val x: Any = Registry`) stays
+  the value emission (rare; loud today). One extending a reference class or implementing a reference
+  interface is a reference like any instance.
 - **Container equality helpers** (`contains`, `indexOf`, `remove`, `distinct`, `minus`) compare
   reference ELEMENTS by identity until the data-class stage lands deref-aware overloads — for
   plain classes without `equals` this already matches Kotlin.
