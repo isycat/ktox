@@ -224,7 +224,11 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
             // A `contains` the PROGRAM declares (core's USER_CONTAINS) is that method on the object.
             "in" -> {
-                if (e.getUserData(KtoxLoweringPass.USER_CONTAINS) == true) {
+                if (e.getUserData(KtoxLoweringPass.COMPARABLE_RANGE_CHECK) == true) {
+                    // A range of Comparables that are not numbers: ClosedRange.contains by compareValues (ktox::inRange).
+                    val range = e.right as KtBinaryExpression
+                    "ktox::inRange(${context.expressionTranspiler.asExpression(range.left, context)}, $left, ${context.expressionTranspiler.asExpression(range.right, context)})"
+                } else if (e.getUserData(KtoxLoweringPass.USER_CONTAINS) == true) {
                     "$right${if (expr.exprIsPointer(e.right)) "->" else "."}contains($left)"
                 } else {
                     "ktox::contains($right, $left)"
@@ -232,7 +236,10 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
 
             "!in" -> {
-                if (e.getUserData(KtoxLoweringPass.USER_CONTAINS) == true) {
+                if (e.getUserData(KtoxLoweringPass.COMPARABLE_RANGE_CHECK) == true) {
+                    val range = e.right as KtBinaryExpression
+                    "!ktox::inRange(${context.expressionTranspiler.asExpression(range.left, context)}, $left, ${context.expressionTranspiler.asExpression(range.right, context)})"
+                } else if (e.getUserData(KtoxLoweringPass.USER_CONTAINS) == true) {
                     "!$right${if (expr.exprIsPointer(e.right)) "->" else "."}contains($left)"
                 } else {
                     "!ktox::contains($right, $left)"

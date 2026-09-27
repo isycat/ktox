@@ -1428,6 +1428,9 @@ class CppExpressionTranspiler(
         element: KtExpression,
         context: TranspilerContext,
     ): String {
+        // Kotlin's Comparator (core's COMPARATOR_CONVERSION): the runtime's comparator value, which carries thenBy and
+        // reversed and which sortedWith and friends call.
+        if (conversion.interfaceFqn == "kotlin.Comparator") return "ktox::makeComparator($function)"
         val declaration = conversion.declaration
         if (declaration == null || conversion.defaultMembers || declaration.typeParameters.isNotEmpty()) {
             throw KtoxUnsupportedException.forSamConversion(
@@ -2113,8 +2116,9 @@ class CppExpressionTranspiler(
             // Kotlin's comparator family: `sortedWith` answers a new list, `sortWith` orders this one, and
             // max/min take the element the comparator puts last or first.
             "sortWith", "maxWith", "minWith", "maxWithOrNull", "minWithOrNull" -> {
-                val lambda = lambdaStr("auto& a, auto& b", implicitReturn = true)
-                "ktox::$funcName($receiver, $lambda)"
+                // A comparator VALUE (`compareBy(...)`, a variable) is the argument; a trailing lambda is the comparator.
+                val comparator = if (functionArgument != null) lambdaStr("auto& a, auto& b", implicitReturn = true) else args
+                "ktox::$funcName($receiver, $comparator)"
             }
 
             "sortedWith" -> {
@@ -2257,6 +2261,11 @@ class CppExpressionTranspiler(
 
             "maxOrNull" -> {
                 "ktox::maxOrNull($receiver)"
+            }
+
+            // Kotlin's selector-less max() / min(): NoSuchElementException on an empty container, by compareValues.
+            "max", "min" -> {
+                if (args.isEmpty()) "ktox::$funcName($receiver)" else "std::$funcName($receiver, $args)"
             }
 
             "contains" -> {
@@ -3178,6 +3187,8 @@ class CppExpressionTranspiler(
         // Scalar minOf/maxOf(a, b, ...) -> std::min/std::max (3+ args take the initializer-list
         // form). Auto-imported (no import to key off), so mapped for the top-level no-lambda form;
         // the collection form (`receiver.minOf { ... }`) is a dot-qualified call handled elsewhere.
+        // maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by compareValues.
+        e.getUserData(KtoxLoweringPass.COMPARABLE_MINMAX)?.let { return "ktox::$it($args)" }
         if (callee in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&
             e.isStdlibEligibleCall() &&
             e.lambdaArguments.isEmpty()

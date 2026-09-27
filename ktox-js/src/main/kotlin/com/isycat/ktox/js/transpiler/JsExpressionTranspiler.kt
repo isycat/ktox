@@ -1501,6 +1501,8 @@ class JsExpressionTranspiler(
         element: KtExpression,
         context: TranspilerContext,
     ): String {
+        // Kotlin's Comparator (core's COMPARATOR_CONVERSION): the comparator value, which carries thenBy and reversed.
+        if (conversion.interfaceFqn == "kotlin.Comparator") return jsComparator(function)
         val interfaces = conversion.interfaces.joinToString(", ", "[", "]") { "\"$it\"" }
         val declaration = conversion.declaration
         val defaults =
@@ -3484,8 +3486,23 @@ class JsExpressionTranspiler(
                         // NoSuchElementException, as Kotlin's selector-less min/max throw on empty.
                         "throw ${ktoxExceptionValue("NoSuchElementException", "\"$funcName on an empty collection\"")};"
                     }
-                "((__a) => { if (__a.length === 0) $empty " +
-                    "return __a.reduce((__x, __y) => (__y $keep __x ? __y : __x)); })($listReceiver)"
+                // Through the three-way compare: a Comparable class orders by its compareTo, where `<` on two objects
+                // answered false (or ordered their string forms).
+                "((__a, __t) => { if (__a.length === 0) $empty " +
+                    "return __a.reduce((__x, __y) => (__t(__y, __x) $keep 0 ? __y : __x)); })($listReceiver, $JS_THREE_WAY)"
+            }
+
+            "maxWithOrNull", "minWithOrNull", "maxWith", "minWith" -> {
+                val keep = if (funcName.startsWith("min")) "<" else ">"
+                val empty =
+                    if (funcName.endsWith("OrNull")) {
+                        "return null;"
+                    } else {
+                        "throw ${ktoxExceptionValue("NoSuchElementException", "\"$funcName on an empty collection\"")};"
+                    }
+                val comparator = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else args
+                "((__a, __c) => { if (__a.length === 0) $empty " +
+                    "return __a.reduce((__x, __y) => (__c(__y, __x) $keep 0 ? __y : __x)); })($listReceiver, $comparator)"
             }
 
             "sortedByDescending" -> {
@@ -5558,6 +5575,11 @@ class JsExpressionTranspiler(
         // Scalar minOf/maxOf(a, b, …) → Math.min/Math.max (both variadic). Auto-imported (no import to
         // key off), so mapped unconditionally for the top-level no-lambda form; the collection form
         // (`receiver.minOf { … }`) is a dot-qualified call handled elsewhere.
+        // maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by the three-way compare.
+        e.getUserData(KtoxLoweringPass.COMPARABLE_MINMAX)?.let { name ->
+            val keep = if (name == "maxOf") ">" else "<"
+            return "((__t) => (...__v) => __v.reduce((__x, __y) => (__t(__y, __x) $keep 0 ? __y : __x)))($JS_THREE_WAY)($args)"
+        }
         if (calleeName != null &&
             calleeName in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&
             e.isStdlibEligibleCall() &&

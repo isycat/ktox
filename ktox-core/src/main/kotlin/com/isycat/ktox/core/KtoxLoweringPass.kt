@@ -397,6 +397,29 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumCompanionMember")
 
         /**
+         * A bare `maxOf(a, b, …)` / `minOf` (kotlin.comparisons') over values that are not numbers or Chars - a
+         * Comparable class, a String - on the call: "maxOf" / "minOf". Every target orders these through its
+         * three-way compare, where its math max took numbers.
+         */
+        val COMPARABLE_MINMAX: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.comparableMinMax")
+
+        /**
+         * `v in a..b` / `v !in a..b` where the bounds are not numbers or Chars - a Comparable class, a String - on the
+         * binary: Kotlin's ClosedRange.contains, `a <= v && v <= b` by compareTo, with `v` evaluated once. A target's
+         * range is a numeric progression.
+         */
+        val COMPARABLE_RANGE_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.comparableRangeCheck")
+
+        /**
+         * A SAM CONSTRUCTOR call (`Command { }`, `Comparator { a, b -> }`), on the call: its value is its one converted
+         * argument ([SAM_CONVERSION] on it), and [lowerSamConstructorCalls] replaces the call with that argument.
+         */
+        val SAM_CONSTRUCTOR_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.samConstructorCall")
+
+        /**
          * A smart-cast reference ([SMART_CAST_TYPE]) whose DECLARED type is `Any`/`Any?`: the narrowing takes the
          * value out of the box (C++'s anyAs), where a narrowing between classes converts the reference.
          */
@@ -1448,6 +1471,8 @@ class KtoxLoweringPass(
         lowerInnerClasses(file)
         // A VALUE class's members are free functions over the underlying value the class erases to.
         lowerValueClassMembers(file)
+        // An `object : Comparator<T> { compare }` is the comparator value `Comparator<T> { a, b -> }` is.
+        lowerComparatorObjects(file)
         // And before anything STAMPS a name: a reserved-word local or top-level declaration is respelled here, so
         // every stamp taken from a declaration or a reference below carries the spelling the emitters write.
         renameSelfCollisions(file)
@@ -1456,6 +1481,8 @@ class KtoxLoweringPass(
         // A `for` over a program's own `operator fun iterator()` is a while over hasNext/next.
         lowerProgramIteratorLoops(file)
         stampResolvedTargets(file)
+        // A SAM constructor call is its one converted argument.
+        lowerSamConstructorCalls(file)
         stampSafeResultsThatCanBeFalse(file)
         // Which same-file declarations each top-level declaration's load-time code reads: only the pristine tree has the
         // bindings that answer it.
@@ -1508,6 +1535,9 @@ class KtoxLoweringPass(
         stampSmartCasts(file)
         // And an enum's companion members, and every reference bound to one.
         stampEnumCompanionMembers(file)
+        // And the range checks and maxOf / minOf over Comparables that are not numbers.
+        stampComparableRangeChecks(file)
+        stampComparableMinMax(file)
         // And what Kotlin INFERRED a generic call's type arguments to be, since a statically typed target's own
         // inference is not Kotlin's.
         stampResolvedTypeArguments(file)
@@ -3224,6 +3254,93 @@ class KtoxLoweringPass(
         }
     }
 
+    /**
+     * `object : Comparator<T> { override fun compare(a: T, b: T): Int = … }` is the comparator VALUE
+     * `Comparator<T> { a, b -> … }` is: every target renders that one shape (a runtime comparator carrying thenBy and
+     * reversed), where an object with a `compare` method is a table lua's sortedWith cannot call and an object literal
+     * with a function member C++ refuses. The lambda takes the body by node - an expression body, or a block whose
+     * only `return` is its last statement - and carries the conversion ([SAM_CONVERSION]).
+     */
+    private fun lowerComparatorObjects(file: KtFile) {
+        for (literal in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtObjectLiteralExpression>()) {
+            if (!literal.isValid) continue
+            val declaration = literal.objectDeclaration
+            val supertype =
+                declaration.superTypeListEntries.singleOrNull()?.typeReference?.text?.substringBefore('<')?.substringAfterLast('.')?.trim()
+            if (supertype != "Comparator") continue
+            val compare = declaration.body?.declarations?.singleOrNull() as? KtNamedFunction ?: continue
+            if (compare.name != "compare" || compare.valueParameters.size != 2 || compare.typeParameters.isNotEmpty()) continue
+            val names = compare.valueParameters.mapNotNull { it.name }
+            if (names.size != 2) continue
+            val body = compare.bodyExpression ?: continue
+            val statements: List<KtExpression>
+            val result: KtExpression
+            if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
+                val last = body.statements.lastOrNull() as? org.jetbrains.kotlin.psi.KtReturnExpression ?: continue
+                if (body.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtReturnExpression>().size != 1) continue
+                result = last.returnedExpression ?: continue
+                statements = body.statements.dropLast(1)
+            } else {
+                result = body
+                statements = emptyList()
+            }
+            val lambda = factory.createExpression("{ ${names[0]}, ${names[1]} -> __ktox_result }") as org.jetbrains.kotlin.psi.KtLambdaExpression
+            val block = lambda.bodyExpression ?: continue
+            val slot = block.statements.single()
+            for (statement in statements) {
+                val node = statement.node
+                node.treeParent.removeChild(node)
+                block.node.addChild(node, slot.node)
+                block.node.addChild(factory.createNewLine().node, slot.node)
+            }
+            val resultNode = result.node
+            resultNode.treeParent.removeChild(resultNode)
+            slot.node.treeParent.replaceChild(slot.node, resultNode)
+            lambda.putUserData(SAM_CONVERSION, KtoxAnalysis.COMPARATOR_CONVERSION)
+            lambda.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Comparator")
+            literal.node.treeParent.replaceChild(literal.node, lambda.node)
+        }
+    }
+
+    /**
+     * Stamps `v in a..b` / `v !in a..b` whose bounds are not numbers or Chars ([COMPARABLE_RANGE_CHECK]): a Comparable
+     * class or a String, which Kotlin's ClosedRange holds and a target's numeric range does not.
+     */
+    private fun stampComparableRangeChecks(file: KtFile) {
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid) continue
+            val op = binary.operationToken
+            if (op != org.jetbrains.kotlin.lexer.KtTokens.IN_KEYWORD && op != org.jetbrains.kotlin.lexer.KtTokens.NOT_IN) continue
+            val range = binary.right as? KtBinaryExpression ?: continue
+            if (range.operationToken != org.jetbrains.kotlin.lexer.KtTokens.RANGE) continue
+            val low = range.left ?: continue
+            val elementType = KtoxAnalysis.typeFqnOf(low)?.removeSuffix("?")?.substringBefore('<') ?: continue
+            if (elementType in KotlinMetadata.NUMERIC_TYPE_FQNS || elementType == "kotlin.Char") continue
+            binary.putUserData(COMPARABLE_RANGE_CHECK, true)
+        }
+    }
+
+    /**
+     * Stamps a bare `maxOf(a, b, …)` / `minOf` the frontend bound to kotlin.comparisons' whose values are not numbers
+     * or Chars ([COMPARABLE_MINMAX]): a Comparable class or a String, ordered by compareTo where a target's math max
+     * takes numbers.
+     */
+    private fun stampComparableMinMax(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            if ((call.parent as? KtQualifiedExpression)?.selectorExpression == call) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val name = callee.getReferencedName()
+            if (name != "maxOf" && name != "minOf") continue
+            if (call.lambdaArguments.isNotEmpty()) continue
+            if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.comparisons.$name") continue
+            val first = call.valueArguments.firstOrNull()?.getArgumentExpression() ?: continue
+            val type = KtoxAnalysis.typeFqnOf(first)?.removeSuffix("?")?.substringBefore('<') ?: continue
+            if (type in KotlinMetadata.NUMERIC_TYPE_FQNS || type == "kotlin.Char") continue
+            call.putUserData(COMPARABLE_MINMAX, name)
+        }
+    }
+
     /** Stamps every class (not an interface) with the interface defaults it owes ([OWED_INTERFACE_DEFAULTS]). */
     private fun stampOwedInterfaceDefaults(file: KtFile) {
         val resolveClass = { simple: String ->
@@ -4075,9 +4192,29 @@ class KtoxLoweringPass(
         call.getUserData(IMPLICIT_RECEIVER_BINDING)?.let { skeletonCall.putUserData(IMPLICIT_RECEIVER_BINDING, it) }
     }
 
-    private fun stampSamArguments(arguments: SamArguments) {
+    private fun stampSamArguments(
+        call: KtElement,
+        arguments: SamArguments,
+    ) {
         arguments.conversions.forEach { (expression, conversion) -> expression.putUserData(SAM_CONVERSION, conversion) }
         arguments.handoffs.forEach { (expression, handoff) -> expression.putUserData(SAM_HANDOFF, handoff) }
+        if (arguments.constructorCall && call is KtCallExpression) call.putUserData(SAM_CONSTRUCTOR_CALL, true)
+    }
+
+    /**
+     * A SAM constructor call ([SAM_CONSTRUCTOR_CALL]) is its one converted argument: the call node gives way to the
+     * argument, which keeps its conversion ([SAM_CONVERSION]) and renders as the interface's object (or the runtime's
+     * comparator value). Every target had rendered a class construction around the converted value
+     * (`Comparator:new(...)`, `new Comparator(...)`, an undeclared C++ type).
+     */
+    private fun lowerSamConstructorCalls(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid || call.getUserData(SAM_CONSTRUCTOR_CALL) != true) continue
+            val argument = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: continue
+            val node = argument.node
+            node.treeParent.removeChild(node)
+            call.node.treeParent.replaceChild(call.node, node)
+        }
     }
 
     /**
@@ -4096,7 +4233,7 @@ class KtoxLoweringPass(
                 if (KtoxAnalysis.resolvesToStandardLibrary(call)) call.putUserData(STANDARD_LIBRARY_CALLEE, true)
                 if (KtoxAnalysis.invokesFunctionValue(call)) call.putUserData(INVOKES_FUNCTION_VALUE, true)
                 if (KtoxAnalysis.invokesReceiverFunctionValue(call)) call.putUserData(RECEIVER_FUNCTION_VALUE_CALL, true)
-                KtoxAnalysis.samArgumentsOf(call)?.let(::stampSamArguments)
+                KtoxAnalysis.samArgumentsOf(call)?.let { stampSamArguments(call, it) }
                 if (KtoxAnalysis.callsNative(call)) {
                     val qualified = call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression
                     (qualified?.takeIf { it.selectorExpression === call } ?: call).putUserData(NATIVE_CALL_VALUE, true)
@@ -4127,7 +4264,7 @@ class KtoxLoweringPass(
             // bound — member, extension, or stdlib operator — not by its spelling.
             file.collectDescendantsOfType<KtBinaryExpression>().forEach { binary ->
                 if (binary.operationReference.operationSignTokenType == null) {
-                    KtoxAnalysis.samArgumentsOf(binary)?.let(::stampSamArguments)
+                    KtoxAnalysis.samArgumentsOf(binary)?.let { stampSamArguments(binary, it) }
                     KtoxAnalysis.resolvedInfixCallee(binary)?.let { binary.putUserData(RESOLVED_CALLEE, it) }
                     if (KtoxAnalysis.infixResolvesToStandardLibrary(binary)) binary.putUserData(STANDARD_LIBRARY_CALLEE, true)
                 }

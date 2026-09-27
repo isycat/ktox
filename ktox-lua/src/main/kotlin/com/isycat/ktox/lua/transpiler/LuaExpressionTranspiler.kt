@@ -3273,6 +3273,9 @@ class LuaExpressionTranspiler(
         element: KtExpression,
         context: TranspilerContext,
     ): String {
+        // Kotlin's Comparator (core's COMPARATOR_CONVERSION): the runtime's comparator value, which carries thenBy and
+        // reversed and which sortedWith and friends call.
+        if (conversion.interfaceFqn == "kotlin.Comparator") return "ktox_comparator($function)"
         val interfaces = conversion.interfaces.joinToString(", ", "{", "}") { "\"$it\"" }
         val sam = "ktox_sam($function, \"${conversion.method}\", ${conversion.varargIndex}, $interfaces)"
         val declaration = conversion.declaration
@@ -4483,6 +4486,8 @@ class LuaExpressionTranspiler(
         // Scalar minOf/maxOf(a, b, …) → ktox_math.min/max (variadic). Auto-imported (no import to key
         // off, unlike kotlin.math), so mapped unconditionally for the top-level no-lambda form; the
         // collection form (`receiver.minOf { … }`) is a dot-qualified call handled elsewhere.
+        // maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by compareTo.
+        e.getUserData(KtoxLoweringPass.COMPARABLE_MINMAX)?.let { return "ktox_$it($args)" }
         if (calleeRef != null &&
             resolvedCallee in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&
             e.isStdlibEligibleCall() &&

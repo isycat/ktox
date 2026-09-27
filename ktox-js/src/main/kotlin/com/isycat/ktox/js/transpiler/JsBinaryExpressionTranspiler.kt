@@ -290,6 +290,15 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // `in` / `!in`: membership. A Set uses `.has()` (JS Sets have no `.includes` — it would return
         // undefined, making `!in` always true); a List/Array uses `.includes()`. `e.right` is the collection.
         if (op == "in" || op == "!in") {
+            // A range of Comparables that are not numbers (core's COMPARABLE_RANGE_CHECK): ClosedRange.contains by the
+            // three-way compare, the value evaluated once (ktox_inRange, ktox_lib.js).
+            if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.COMPARABLE_RANGE_CHECK) == true) {
+                val range = e.right as org.jetbrains.kotlin.psi.KtBinaryExpression
+                val low = context.expressionTranspiler.asExpression(range.left, context)
+                val high = context.expressionTranspiler.asExpression(range.right, context)
+                val test = "ktox_inRange($low, $left, $high)"
+                return if (op == "!in") "!$test" else test
+            }
             // A `contains` the PROGRAM declares (core's USER_CONTAINS) is that method: `p in grid` was `includes`.
             if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.USER_CONTAINS) == true) {
                 val test = "$right.contains($left)"

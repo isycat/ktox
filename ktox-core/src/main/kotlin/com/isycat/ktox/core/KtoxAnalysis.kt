@@ -1060,6 +1060,17 @@ object KtoxAnalysis {
             vararg.name.asString() to supplied.arguments
         }
 
+    /** kotlin.Comparator, and the Java interface it aliases on the JVM. */
+    val COMPARATOR_FQNS: Set<String> = setOf("kotlin.Comparator", "java.util.Comparator")
+
+    /**
+     * The conversion of a function value to Kotlin's Comparator: the runtime's comparator VALUE (which carries thenBy
+     * and reversed), `compare` its one method. Not a `fun interface` of the program's - kotlin.Comparator is Java's on
+     * the JVM - so [samArgumentsOf] answers this record for it.
+     */
+    val COMPARATOR_CONVERSION: SamConversion =
+        SamConversion("kotlin.Comparator", "Comparator", "compare", 2, -1, listOf("Comparator"), null, false)
+
     /**
      * The SAM conversions and native handoffs among the arguments of [call] — a call, a constructor call or a SAM
      * constructor (`Command { … }`) — or of a named infix [call] (a binary expression), as the frontend bound them.
@@ -1080,13 +1091,24 @@ object KtoxAnalysis {
             val conversions = LinkedHashMap<KtExpression, SamConversion>()
             val handoffs = LinkedHashMap<KtExpression, SamHandoff>()
             if (descriptor is org.jetbrains.kotlin.resolve.sam.SamConstructorDescriptor) {
-                val funInterface = descriptor.returnType?.let { funInterfaceOf(it) }
+                val returnType = descriptor.returnType
+                val funInterface = returnType?.let { funInterfaceOf(it) }
                 val argument =
                     (call as? KtCallExpression)?.valueArguments?.singleOrNull()?.getArgumentExpression()
                 if (funInterface != null && argument != null) {
                     conversions[argument] = samConversionOf(funInterface, call.project, argument)
                 }
-                return@count SamArguments(conversions, handoffs)
+                return@count SamArguments(conversions, handoffs, constructorCall = conversions.isNotEmpty())
+            }
+            // `Comparator { a, b -> }`: kotlin.Comparator is a typealias of Java's on the JVM, and its SAM constructor
+            // resolves to a plain synthetic function named Comparator answering java.util.Comparator - not a
+            // SamConstructorDescriptor. The one argument converts to the runtime's comparator value.
+            if (descriptor.name.asString() == "Comparator" &&
+                descriptor.returnType?.let { fqnOf(it) }?.removeSuffix("?") in COMPARATOR_FQNS
+            ) {
+                val argument = (call as? KtCallExpression)?.valueArguments?.singleOrNull()?.getArgumentExpression()
+                if (argument != null) conversions[argument] = COMPARATOR_CONVERSION
+                return@count SamArguments(conversions, handoffs, constructorCall = conversions.isNotEmpty())
             }
             val native =
                 descriptor is CallableMemberDescriptor &&

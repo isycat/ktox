@@ -703,6 +703,34 @@ class JsLanguageShapes6Test {
     }
 
     @Test
+    fun `comparable data classes - sorted, max, comparisons, a range of them, coerceIn and maxOf`() {
+        assertEquals(
+            comparableProbe(),
+            probe(
+                """
+                data class Version(val major: Int, val minor: Int) : Comparable<Version> {
+                    override fun compareTo(other: Version): Int = compareValuesBy(this, other, { it.major }, { it.minor })
+                    override fun toString(): String = "" + major + "." + minor
+                }
+
+                fun probe(): String {
+                    val vs = listOf(Version(1, 2), Version(0, 9), Version(1, 0))
+                    val sorted = vs.sorted()
+                    val desc = vs.sortedDescending()
+                    val mx = vs.max()
+                    val mn = vs.minOrNull()
+                    val cmp = Version(1, 0) < Version(1, 2)
+                    val between = Version(1, 1) in Version(1, 0)..Version(1, 2)
+                    val clamped = 15.coerceIn(1, 10)
+                    val biggest = maxOf(Version(2, 0), Version(1, 9))
+                    return "" + sorted + "|" + desc + "|" + mx + mn + "|" + cmp + between + "|" + clamped + biggest + "|" + vs.sortedWith(compareBy({ it.minor }, { it.major }))
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `maps keyed by data classes - counting, getOrPut, mapValues, filterKeys, sorted entries, plus and minus, destructured walk`() {
         assertEquals(
             mapsProbe(),
@@ -836,6 +864,34 @@ class JsLanguageShapes6Test {
                             e.message
                         }
                     return "" + a + b + "|" + log + "|" + wrap() + "|" + order() + "|" + c
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `comparators - an object, a lambda, compareBy chains, reversed, maxWith and minWith, naturalOrder and reverseOrder`() {
+        assertEquals(
+            comparatorsProbe(),
+            probe(
+                """
+                data class Emp(val name: String, val age: Int, val dept: String)
+
+                fun probe(): String {
+                    val es = listOf(Emp("bo", 30, "y"), Emp("al", 25, "x"), Emp("cy", 30, "x"))
+                    val byAge = object : Comparator<Emp> {
+                        override fun compare(a: Emp, b: Emp): Int = a.age - b.age
+                    }
+                    val lam = Comparator<Emp> { a, b -> a.name.compareTo(b.name) }
+                    val chain = compareBy<Emp> { it.dept }.thenByDescending { it.age }.thenBy { it.name }
+                    val s1 = es.sortedWith(byAge).map { it.name }
+                    val s2 = es.sortedWith(lam.reversed()).map { it.name }
+                    val s3 = es.sortedWith(chain).map { it.name }
+                    val oldest = es.maxWithOrNull(byAge)?.name
+                    val youngest = es.minWithOrNull(compareBy { it.age })?.name
+                    val sortedNames = es.map { it.name }.sortedWith(naturalOrder<String>().reversed())
+                    return "" + s1 + s2 + "|" + s3 + "|" + oldest + youngest + "|" + sortedNames + "|" + listOf(3, 1, 2).sortedWith(reverseOrder())
                 }
                 """,
             ),

@@ -2952,6 +2952,11 @@ local function _comparator(cmp)
     return setmetatable({__cmp = cmp}, KtoxComparator)
 end
 
+-- `Comparator { a, b -> }`, and an `object : Comparator<T> { compare }` core lowers to it: the comparator value.
+function ktox_comparator(cmp)
+    return _comparator(cmp)
+end
+
 function KtoxComparator:thenBy(selector)
     local first = self.__cmp
     return _comparator(function(a, b)
@@ -3011,6 +3016,30 @@ end
 
 function ktox_reverseOrder()
     return _comparator(function(a, b) return -ktox_compare(a, b) end)
+end
+
+-- maxOf / minOf over Comparables (a class with compareTo, a String): kotlin.comparisons', not kotlin.math's.
+function ktox_maxOf(...)
+    local best = select(1, ...)
+    for i = 2, select("#", ...) do
+        local v = select(i, ...)
+        if ktox_compare(v, best) > 0 then best = v end
+    end
+    return best
+end
+
+function ktox_minOf(...)
+    local best = select(1, ...)
+    for i = 2, select("#", ...) do
+        local v = select(i, ...)
+        if ktox_compare(v, best) < 0 then best = v end
+    end
+    return best
+end
+
+-- `v in lo..hi` over Comparables that are not numbers: ClosedRange.contains, by compareTo.
+function ktox_inRange(lo, v, hi)
+    return ktox_compare(lo, v) <= 0 and ktox_compare(v, hi) <= 0
 end
 
 -- compareValues(a, b): the scalar three-way compare, with Kotlin's null-FIRST ordering.

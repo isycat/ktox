@@ -2990,16 +2990,29 @@ auto lastOrNull(const C& container) -> std::optional<std::decay_t<decltype(*cont
     return *last;
 }
 
+// Declared ahead of its first use, for a call over a container of numbers (no namespace to find it by).
+template<typename T>
+int32_t compareValues(const T& a, const T& b);
+
+// By compareValues (a declared compareTo through the reference): std::min_element on shared_ptrs ordered by address.
 template<typename C>
 auto minOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
-    return *std::min_element(container.begin(), container.end());
+    auto best = *container.begin();
+    for (const auto& item : container) {
+        if (compareValues(item, best) < 0) best = item;
+    }
+    return best;
 }
 
 template<typename C>
 auto maxOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
-    return *std::max_element(container.begin(), container.end());
+    auto best = *container.begin();
+    for (const auto& item : container) {
+        if (compareValues(item, best) > 0) best = item;
+    }
+    return best;
 }
 
 // sumOf: sum of projected values
@@ -4308,7 +4321,52 @@ auto compareByDescending(Fs... selectors) {
     auto ascending = compareBy(selectors...);
     return makeComparator([=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); });
 }
+// compareValuesBy(a, b, selectors...): the first selector whose values differ decides, Kotlin's way.
+template<typename A, typename B, typename... S>
+int32_t compareValuesBy(const A& a, const B& b, S... selectors) {
+    int32_t result = 0;
+    ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
+    return result;
+}
+
+// maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by compareValues, two or more.
+template<typename T>
+T maxOf(const T& a, const T& b) { return compareValues(a, b) >= 0 ? a : b; }
+template<typename T, typename... R>
+T maxOf(const T& a, const T& b, const R&... rest) { return maxOf(maxOf(a, b), rest...); }
+template<typename T>
+T minOf(const T& a, const T& b) { return compareValues(a, b) <= 0 ? a : b; }
+template<typename T, typename... R>
+T minOf(const T& a, const T& b, const R&... rest) { return minOf(minOf(a, b), rest...); }
+
+// Kotlin's selector-less max() / min() of a container: NoSuchElementException on an empty one, by compareValues.
+template<typename C>
+auto max(const C& container) -> std::decay_t<decltype(*container.begin())> {
+    if (container.begin() == container.end()) throw NoSuchElementException("Collection is empty.");
+    auto best = *container.begin();
+    for (const auto& item : container) {
+        if (compareValues(item, best) > 0) best = item;
+    }
+    return best;
+}
+template<typename C>
+auto min(const C& container) -> std::decay_t<decltype(*container.begin())> {
+    if (container.begin() == container.end()) throw NoSuchElementException("Collection is empty.");
+    auto best = *container.begin();
+    for (const auto& item : container) {
+        if (compareValues(item, best) < 0) best = item;
+    }
+    return best;
+}
+
+// `v in lo..hi` over Comparables that are not numbers (core's COMPARABLE_RANGE_CHECK): ClosedRange.contains.
+template<typename T>
+bool inRange(const T& lo, const T& v, const T& hi) { return compareValues(lo, v) <= 0 && compareValues(v, hi) <= 0; }
+
+// Templates, so that Kotlin's explicit argument (`naturalOrder<String>()`) is a legal spelling; the type plays no part.
+template<typename T = void>
 inline auto naturalOrder() { return makeComparator([](const auto& a, const auto& b) -> int32_t { return compareValues(a, b); }); }
+template<typename T = void>
 inline auto reverseOrder() { return makeComparator([](const auto& a, const auto& b) -> int32_t { return compareValues(b, a); }); }
 
 

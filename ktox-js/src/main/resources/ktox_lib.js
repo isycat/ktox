@@ -1091,6 +1091,18 @@ function ktox_format(fmt) {
     return out;
 }
 
+// Kotlin's three-way compare of two values: a declared compareTo through the object, else `<` / `>` - exactly -1, 0
+// or 1. What sorted / max / min and the comparator factories order by (the emitter inlines the same for its own).
+function ktox_compare(a, b) {
+    if (a != null && typeof a.compareTo === "function") return a.compareTo(b);
+    return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// `v in lo..hi` over Comparables that are not numbers (a class with compareTo, a String): ClosedRange.contains.
+function ktox_inRange(lo, v, hi) {
+    return ktox_compare(lo, v) <= 0 && ktox_compare(v, hi) <= 0;
+}
+
 // StringBuilder: Kotlin's, with its members under their Kotlin names; `length` reads the text's. `buildString { }`
 // lowers to one (core).
 class ktox_StringBuilder {
@@ -1169,6 +1181,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_hashCode = ktox_hashCode;
     globalThis.ktox_cast = ktox_cast;
     globalThis.ktox_Iterator = ktox_Iterator;
+    globalThis.ktox_compare = ktox_compare;
+    globalThis.ktox_inRange = ktox_inRange;
     globalThis.ktox_iterator = ktox_iterator;
     globalThis.ktox_setIterator = ktox_setIterator;
     globalThis.ktox_mapIterator = ktox_mapIterator;

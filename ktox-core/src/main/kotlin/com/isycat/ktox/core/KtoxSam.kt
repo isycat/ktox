@@ -101,4 +101,6 @@ fun KtExpressionTranspiler.withValueStamps(
 data class SamArguments(
     val conversions: Map<KtExpression, SamConversion>,
     val handoffs: Map<KtExpression, SamHandoff>,
+    /** Whether the call IS a SAM constructor (`Command { }`, `Comparator { a, b -> }`): its value is its one converted argument. */
+    val constructorCall: Boolean = false,
 )

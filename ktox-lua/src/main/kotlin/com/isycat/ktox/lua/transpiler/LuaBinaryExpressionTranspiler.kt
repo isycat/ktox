@@ -592,6 +592,15 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.IN_KEYWORD, KtTokens.NOT_IN -> {
+                    // A range of Comparables that are not numbers (core's COMPARABLE_RANGE_CHECK): ClosedRange.contains
+                    // by compareTo, the value evaluated once.
+                    if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.COMPARABLE_RANGE_CHECK) == true) {
+                        val range = e.right as KtBinaryExpression
+                        val low = context.expressionTranspiler.asExpression(range.left, context)
+                        val high = context.expressionTranspiler.asExpression(range.right, context)
+                        val test = "ktox_inRange($low, $left, $high)"
+                        return if (e.operationToken == KtTokens.NOT_IN) "not $test" else test
+                    }
                     val methodName =
                         KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: KotlinInfix.CONTAINS
                     val overload = resolveCompoundAssignOverload(methodName, right, left, e.right, context, e)
