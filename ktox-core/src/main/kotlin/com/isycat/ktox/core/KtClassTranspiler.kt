@@ -395,23 +395,21 @@ fun KtClass.checkNotInner() {
 }
 
 /**
- * Rejects a SECONDARY constructor, which no target emits.
+ * Rejects a SECONDARY constructor the lowering left in place (KtoxLoweringPass.lowerSecondaryConstructors turns the
+ * ones beside an explicit primary constructor of a top-level class into factories).
  *
  * Every backend renders exactly one construction entry point — `X:new(...)` in lua, `constructor` in
  * JS — and the call site names the class, not which constructor it resolved to. A secondary one was
  * therefore emitted nowhere: `class P(val a: Int, val b: Int) { constructor(a: Int) : this(a, 99) }`
  * built with `P(5)` gave a `b` of undefined in JS and nil in lua, both silently.
- *
- * Loud until construction carries the resolved constructor. A default argument is the shape that
- * already works, and is what Kotlin recommends anyway.
  */
 fun KtClass.checkNoSecondaryConstructors() {
     secondaryConstructors.firstOrNull()?.let { constructor ->
         throw KtoxUnsupportedException(
-            "class '${name}' declares a SECONDARY constructor (${containingKtFile.name}) — a call site names " +
-                "the CLASS, not the constructor it resolved to, and only the primary one is emitted, so " +
-                "building through this one leaves every parameter it fills unset. Give the primary " +
-                "constructor default arguments instead.",
+            "class '${name}' declares a SECONDARY constructor (${containingKtFile.name}) beside no explicit " +
+                "primary one, or nested in another declaration — only a top-level class with a primary " +
+                "constructor has its secondary constructors lowered to factories. Give the class a primary " +
+                "constructor (with default arguments where a secondary one filled them) and delegate to it.",
         )
     }
 }

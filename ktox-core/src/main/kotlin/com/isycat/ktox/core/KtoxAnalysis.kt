@@ -1938,6 +1938,69 @@ object KtoxAnalysis {
      * class's synthesized `toString` points its source at the CLASS, whose `@NativeName` names
      * the class, not the member.
      */
+    /**
+     * The FACTORY a lowered SECONDARY constructor answers to (KtoxLoweringPass.lowerSecondaryConstructors), named from
+     * the descriptor on both sides - the declaration's and each call site's - so a call in another file, lowered
+     * before or after the class's own, spells the same name: the class, `__ktox_new`, then each parameter's type
+     * (`Pt__ktox_new_Int`; a vararg is marked `V`, a nullable type `N`).
+     */
+    private fun secondaryConstructorFactoryName(constructor: org.jetbrains.kotlin.descriptors.ClassConstructorDescriptor): String {
+        val renderer = org.jetbrains.kotlin.renderer.DescriptorRenderer.SHORT_NAMES_IN_TYPES
+        val types =
+            constructor.valueParameters.joinToString("") { parameter ->
+                val vararg = parameter.varargElementType
+                val spelled =
+                    renderer
+                        .renderType(vararg ?: parameter.type)
+                        .replace("?", "N")
+                        .replace(Regex("[^A-Za-z0-9]+"), "_")
+                        .trim('_')
+                "_" + (if (vararg != null) "V" else "") + spelled
+            }
+        return "${constructor.constructedClass.name.asString()}__ktox_new$types"
+    }
+
+    /**
+     * Whether [constructor] is a SECONDARY one the lowering turns into a factory: its class is a top-level SOURCE
+     * class with an explicit primary constructor.
+     */
+    private fun lowersToFactory(constructor: org.jetbrains.kotlin.descriptors.ClassConstructorDescriptor): Boolean {
+        if (constructor.isPrimary) return false
+        val cls = sourceOf(constructor.constructedClass) as? org.jetbrains.kotlin.psi.KtClass ?: return false
+        return cls.parent is org.jetbrains.kotlin.psi.KtFile && cls.hasExplicitPrimaryConstructor()
+    }
+
+    /**
+     * The factory name of the secondary constructor [call] - a construction, or a `this(...)` delegation - resolves
+     * to; null when it resolves to a primary constructor, to one no lowering touches, or outside the analyzed tree.
+     */
+    fun resolvedSecondaryConstructorFactory(call: org.jetbrains.kotlin.psi.KtCallElement): String? =
+        KtoxTiming.count("KtoxAnalysis.resolvedSecondaryConstructorFactory") {
+            val context = providers[call.project]?.get()?.invoke(call) ?: return@count null
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val constructor =
+                (descriptor as? org.jetbrains.kotlin.descriptors.impl.TypeAliasConstructorDescriptor)
+                    ?.underlyingConstructorDescriptor
+                    ?: descriptor as? org.jetbrains.kotlin.descriptors.ClassConstructorDescriptor
+                    ?: return@count null
+            if (!lowersToFactory(constructor)) return@count null
+            secondaryConstructorFactoryName(constructor)
+        }
+
+    /**
+     * The factory name [constructor] lowers to - the name [resolvedSecondaryConstructorFactory] answers for a call
+     * that reaches it - or null when the frontend has no descriptor for it.
+     */
+    fun secondaryConstructorFactory(constructor: org.jetbrains.kotlin.psi.KtSecondaryConstructor): String? =
+        KtoxTiming.count("KtoxAnalysis.secondaryConstructorFactory") {
+            val context = providers[constructor.project]?.get()?.invoke(constructor) ?: return@count null
+            val descriptor =
+                context[BindingContext.CONSTRUCTOR, constructor] as? org.jetbrains.kotlin.descriptors.ClassConstructorDescriptor
+                    ?: return@count null
+            if (!lowersToFactory(descriptor)) return@count null
+            secondaryConstructorFactoryName(descriptor)
+        }
+
     private fun sourceOf(descriptor: org.jetbrains.kotlin.descriptors.DeclarationDescriptor): org.jetbrains.kotlin.psi.KtAnnotated? {
         val declaration = org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor.original)
         return when (descriptor) {

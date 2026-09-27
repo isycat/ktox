@@ -1269,6 +1269,9 @@ class KtoxLoweringPass(
         // Before anything stamps: every rewrite below sees the imported spelling, and the nodes this
         // moves keep the frontend's bindings.
         flattenPackageQualifiers(file)
+        // And before anything resolves a callee by name: a SECONDARY constructor is a factory function from here on,
+        // and every call that reached the constructor reaches the factory.
+        lowerSecondaryConstructors(file)
         // And before anything STAMPS a name: a reserved-word local or top-level declaration is respelled here, so
         // every stamp taken from a declaration or a reference below carries the spelling the emitters write.
         renameSelfCollisions(file)
@@ -2402,6 +2405,106 @@ class KtoxLoweringPass(
             if (member != "name" && member != "ordinal") continue
             val enumName = KtoxAnalysis.enumTypeName(qualified.receiverExpression) ?: continue
             qualified.putUserData(ENUM_IDENTITY_READ, enumName)
+        }
+    }
+
+    /**
+     * A SECONDARY constructor is a FACTORY. For
+     *
+     *     class Pt(val x: Int, val y: Int) { constructor(v: Int) : this(v, v) { body } }
+     *
+     * `Pt(3)` is `Pt__ktox_new_Int(3)`: a top-level function that builds through the constructor the delegation names
+     * (the primary, or another secondary's factory), runs the body as the MEMBER `__ktox_init_Int` (with the class's
+     * own access to its members) and answers the instance. Every target renders one construction entry point, so a
+     * secondary constructor was refused outright.
+     *
+     * The factory is named from the frontend's descriptor on both sides ([KtoxAnalysis.secondaryConstructorFactory],
+     * [KtoxAnalysis.resolvedSecondaryConstructorFactory]), so a call in another file spells the same name whichever
+     * file lowers first. The delegation's arguments and the body move by node, bindings with them. The class keeps its
+     * primary constructor and loses the secondary ones. A class without an explicit primary constructor, or nested in
+     * another declaration, stays refused ([checkNoSecondaryConstructors]).
+     */
+    private fun lowerSecondaryConstructors(file: KtFile) {
+        // Call sites and delegations FIRST, across the whole file: which constructor each resolves to is the
+        // frontend's answer about the pristine tree, and the rewrite below removes the declarations it points at.
+        val delegationTargets = mutableMapOf<org.jetbrains.kotlin.psi.KtSecondaryConstructor, String>()
+        for (cls in file.collectDescendantsOfType<KtClass>()) {
+            for (ctor in cls.secondaryConstructors) {
+                val delegation = ctor.getDelegationCall()
+                if (delegation.isImplicit || !delegation.isCallToThis) continue
+                KtoxAnalysis.resolvedSecondaryConstructorFactory(delegation)?.let { delegationTargets[ctor] = it }
+            }
+        }
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val factoryName = KtoxAnalysis.resolvedSecondaryConstructorFactory(call) ?: continue
+            callee.node.treeParent.replaceChild(callee.node, factory.createExpression(factoryName).node)
+        }
+        for (cls in file.collectDescendantsOfType<KtClass>()) {
+            if (!cls.isValid || cls.secondaryConstructors.isEmpty()) continue
+            if (cls.parent !is KtFile || !cls.hasExplicitPrimaryConstructor()) continue
+            val name = cls.name ?: continue
+            val classBody = cls.body ?: continue
+            val typeParams = cls.typeParameterList?.text?.let { "$it " }.orEmpty()
+            val typeArgs = cls.typeParameters.takeIf { it.isNotEmpty() }?.joinToString(", ", "<", ">") { it.name ?: "T" }.orEmpty()
+            val lowered = mutableListOf<org.jetbrains.kotlin.psi.KtSecondaryConstructor>()
+            // Every factory goes before the SAME anchor, so they keep the order they are taken in - and a factory
+            // another delegates to comes first, since a C++ function is not callable before its declaration.
+            val anchor = cls.nextSibling
+            val factoryNames = cls.secondaryConstructors.associateWith { KtoxAnalysis.secondaryConstructorFactory(it) }
+            val ordered = mutableListOf<org.jetbrains.kotlin.psi.KtSecondaryConstructor>()
+            val pending = cls.secondaryConstructors.toMutableList()
+            while (pending.isNotEmpty()) {
+                val next =
+                    pending.firstOrNull { ctor -> pending.none { other -> other !== ctor && delegationTargets[ctor] == factoryNames[other] } }
+                        ?: pending.first()
+                pending.remove(next)
+                ordered.add(next)
+            }
+            for (ctor in ordered) {
+                val factoryName = factoryNames[ctor] ?: continue
+                val delegation = ctor.getDelegationCall()
+                if (!delegation.isImplicit && !delegation.isCallToThis) continue
+                val target = delegationTargets[ctor] ?: (name + typeArgs)
+                val paramList = ctor.valueParameters.joinToString(", ") { it.text }
+                val paramNames = ctor.valueParameters.joinToString(", ") { it.name ?: "_" }
+                val initName = "__ktox_init" + factoryName.substringAfter("__ktox_new")
+                val body = ctor.bodyExpression as? KtBlockExpression
+                val placeholders =
+                    delegation.valueArguments.mapIndexed { index, argument ->
+                        (argument.getArgumentName()?.asName?.asString()?.let { "$it = " } ?: "") + "__ktox_a$index"
+                    }
+                val function =
+                    factory.createFunction(
+                        "fun $typeParams$factoryName($paramList): $name$typeArgs {\n" +
+                            "    val __self = $target(${placeholders.joinToString(", ")})\n" +
+                            (if (body != null) "    __self.$initName($paramNames)\n" else "") +
+                            "    return __self\n}",
+                    )
+                val builtCall =
+                    ((function.bodyExpression as KtBlockExpression).statements.first() as KtProperty).initializer as KtCallExpression
+                val slots = builtCall.valueArguments.map { it.getArgumentExpression()!! }
+                delegation.valueArguments.forEachIndexed { index, argument ->
+                    val expression = argument.getArgumentExpression() ?: return@forEachIndexed
+                    expression.node.treeParent.removeChild(expression.node)
+                    slots[index].node.treeParent.replaceChild(slots[index].node, expression.node)
+                }
+                if (body != null) {
+                    val member = factory.createFunction("fun $initName($paramList) {\n}")
+                    val memberBody = member.bodyBlockExpression!!
+                    body.node.treeParent.removeChild(body.node)
+                    memberBody.node.treeParent.replaceChild(memberBody.node, body.node)
+                    insertMoved(classBody, member, classBody.rBrace)
+                    classBody.addBefore(factory.createNewLine(2), member)
+                    registerSynthesized(cls.fqName?.asString(), member)
+                }
+                insertMoved(file, function, anchor)
+                file.addBefore(factory.createNewLine(2), function)
+                registerSynthesized(null, function)
+                lowered.add(ctor)
+            }
+            for (ctor in lowered) ctor.delete()
         }
     }
 

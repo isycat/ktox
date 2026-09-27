@@ -97,13 +97,18 @@ class LuaUnlowerableShapeTest {
     }
 
     @Test
-    fun `a secondary constructor is rejected`() {
+    fun `a secondary constructor beside no explicit primary constructor is rejected`() {
+        // Beside an explicit primary constructor a secondary one lowers to a factory (KtoxLoweringPass); without one
+        // there is no constructor for it to build through, and the class is refused as before.
         val failure =
             assertFailsWith<KtoxUnsupportedException> {
                 transpile(
                     """
-                    class Pair(val a: Int, val b: Int) {
-                        constructor(a: Int) : this(a, 99)
+                    class Pair {
+                        var a: Int = 0
+                        constructor(a: Int) {
+                            this.a = a
+                        }
                     }
                     """,
                 )
