@@ -128,7 +128,11 @@ object JsWhenTranspiler : KtWhenTranspiler {
                             val neg = if (cond.isNegated) "!" else ""
                             val isCheck =
                                 (context.expressionTranspiler as? JsExpressionTranspiler)
-                                    ?.jsIsCheck(subject ?: "it", cond.typeReference?.text ?: "Object")
+                                    ?.let { tr ->
+                                        cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.REIFIED_TYPE_CHECK)
+                                            ?.let { "ktox_isOfType(${subject ?: "it"}, $it)" }
+                                            ?: tr.jsIsCheck(subject ?: "it", cond.typeReference?.text ?: "Object")
+                                    }
                             if (subject != null && isCheck != null) "$neg$isCheck" else null
                         }
 

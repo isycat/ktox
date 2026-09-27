@@ -1715,8 +1715,10 @@ class JsExpressionTranspiler(
         // KTOX-ISSUES #10) — a primitive kind renders a typeof guard, a source class an
         // instanceof guard, an interface a membership test (see [jsInterfaceMembership]).
         // Erased targets (and every plain `as`) keep the type-only cast.
+        // Against a reified T (core's REIFIED_TYPE_CHECK): the function's hidden descriptor parameter.
+        e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { return "((__v) => ktox_isOfType(__v, $it) ? __v : null)($left)" }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_PRIMITIVE)?.let { kind ->
-            return "((__v) => typeof __v === \"$kind\" ? __v : null)($left)"
+            return "((__v) => ktox_isKind(__v, \"$kind\") ? __v : null)($left)"
         }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_CLASS)?.let { cls ->
             return "((__v) => __v instanceof $cls ? __v : null)($left)"
@@ -1749,6 +1751,8 @@ class JsExpressionTranspiler(
     ): String {
         val expr = asExpression(e.leftHandSide, context)
         val neg = if (e.isNegated) "!" else ""
+        // Against a reified T (core's REIFIED_TYPE_CHECK): the function's hidden descriptor parameter.
+        e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { return "${neg}ktox_isOfType($expr, $it)" }
         return "$neg${jsIsCheck(expr, e.typeReference?.text ?: "Object")}"
     }
 
@@ -1765,9 +1769,17 @@ class JsExpressionTranspiler(
         if (type in INTEGRAL_IS_TYPES) return "Number.isInteger($operand)"
         val typeofName = KOTLIN_TYPE_TO_JS_TYPEOF[type] ?: valueClassUnderlyingJsTypeof(type)
         if (typeofName != null) return "(typeof $operand === \"$typeofName\")"
+        // A Pair and a Triple extend Array here: a list is an array that is neither, and they are their own classes.
         if (type == "List" || type == "MutableList" || type == "Array") {
-            return "Array.isArray($operand)"
+            return "ktox_isListValue($operand)"
         }
+        if (type == "Collection" || type == "MutableCollection" || type == "Iterable") {
+            return "(ktox_isListValue($operand) || $operand instanceof Set)"
+        }
+        if (type == "Pair") return "($operand instanceof ktox_Pair)"
+        if (type == "Triple") return "($operand instanceof ktox_Triple)"
+        if (type == "MutableMap" || type == "HashMap" || type == "LinkedHashMap") return "($operand instanceof Map)"
+        if (type == "MutableSet" || type == "HashSet" || type == "LinkedHashSet") return "($operand instanceof Set)"
         // An interface is not a JS value, so `instanceof` it is a ReferenceError on the name that
         // was never declared — an ordinary `x is Marker` took the whole script down (#176).
         if (isSourceInterface(type)) return "((__v) => ${jsInterfaceMembership("__v", type)})($operand)"
@@ -3150,7 +3162,8 @@ class JsExpressionTranspiler(
             // same answer `is` renders. Refused before, as a name with no lowering.
             "filterIsInstance" -> {
                 val check =
-                    call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_KIND)?.let { "typeof __v === \"$it\"" }
+                    call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_REIFIED)?.let { "ktox_isOfType(__v, $it)" }
+                        ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_KIND)?.let { "ktox_isKind(__v, \"$it\")" }
                         ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)?.let { jsIsCheck("__v", it) }
                         ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, "filterIsInstance")
                 "$listReceiver.filter((__v) => $check)"
@@ -3158,6 +3171,21 @@ class JsExpressionTranspiler(
 
             "mapNotNull" -> {
                 "$listReceiver.map(${funcExpr("it")}).filter((it) => it != null)"
+            }
+
+            "mapIndexedNotNull" -> {
+                "$listReceiver.map(${indexedFuncExpr(implicitReturn = true)}).filter((it) => it != null)"
+            }
+
+            // A null collection as an empty one of its kind.
+            "orEmpty" -> {
+                val empty = if (receiverIsMap) "new Map()" else if (receiverExpr?.getUserData(KtoxLoweringPass.SET_TYPED_VALUE) == true) "new Set()" else "[]"
+                "((__v) => __v == null ? $empty : __v)($receiver)"
+            }
+
+            // A list's (or map's, or set's) ifEmpty: the default's answer when there is nothing in it.
+            "ifEmpty" -> {
+                "((__a) => (__a.length ?? __a.size) === 0 ? (${funcExpr(null)})() : __a)($receiver)"
             }
 
             "any" -> {
@@ -3706,7 +3734,8 @@ class JsExpressionTranspiler(
             // Array.from() accepts any iterable (KtoxSequence implements Symbol.iterator)
             // and also works on plain Arrays, making it the correct universal implementation.
             "asIterable", "toList", "toMutableList" -> {
-                "Array.from($receiver)"
+                // A map's toList is its entries as Pairs, which print `(k, v)`; its raw [k, v] arrays printed `[k, v]`.
+                if (receiverIsMap && funcName == "toList") "Array.from($receiver, (__e) => new ktox_Pair(__e[0], __e[1]))" else "Array.from($receiver)"
             }
 
             "toSet", "toMutableSet" -> {
@@ -4906,6 +4935,11 @@ class JsExpressionTranspiler(
                 "((__s) => $test ? (${funcExpr(null)})() : __s)($receiver)"
             }
 
+            // A null String as the empty one.
+            "orEmpty" -> {
+                "((__s) => __s == null ? \"\" : __s)($receiver)"
+            }
+
             // Kotlin's replaceFirstChar hands the lambda the first CHARACTER and answers the receiver
             // unchanged when it is empty. LIVE IN POCKET2: AbilityKVUtil emitted
             // `ktox_replaceFirstChar(name, …)` into the shipped addon tree against a helper
@@ -5402,6 +5436,14 @@ class JsExpressionTranspiler(
                 .trim()
         return simple in KotlinMetadata.MAP_TYPE_NAMES || simple in KotlinMetadata.MAP_CONSTRUCTORS
     }
+
+    /** A reified type argument's runtime descriptor (core's REIFIED_ARGUMENTS), as JS passes it. */
+    private fun jsReifiedDescriptor(descriptor: com.isycat.ktox.core.ReifiedDescriptor): String =
+        when (descriptor.kind) {
+            "class", "param" -> descriptor.name ?: "undefined"
+            "interface" -> "\"#${descriptor.name}\""
+            else -> "\"${descriptor.kind}\""
+        }
 
     override fun transpileFunctionCall(
         e: KtCallExpression,
@@ -6056,7 +6098,9 @@ class JsExpressionTranspiler(
                     add(withValueStamps(trailingLambda, transpileLambda(trailingLambda, context), context))
                 }
             }
-        return allArgExprs.joinToString(", ")
+        // A reified type argument's runtime descriptor leads (core's REIFIED_ARGUMENTS).
+        val reified = call.getUserData(KtoxLoweringPass.REIFIED_ARGUMENTS).orEmpty().map { jsReifiedDescriptor(it) }
+        return (reified + allArgExprs).joinToString(", ")
     }
 
     /** Emits a `functionName(args)` call. */

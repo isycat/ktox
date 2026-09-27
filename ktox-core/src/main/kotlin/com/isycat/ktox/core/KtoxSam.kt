@@ -38,6 +38,8 @@ data class SamConversion(
      * interface can have them — core refuses a conversion to a classpath one that does.
      */
     val defaultMembers: Boolean,
+    /** The interface's type arguments at the conversion (`Check<Int>`'s `Int`), rendered; empty for a plain one. */
+    val typeArguments: List<String> = emptyList(),
 )
 
 /**

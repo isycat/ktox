@@ -1475,14 +1475,16 @@ class CppExpressionTranspiler(
         // reversed and which sortedWith and friends call.
         if (conversion.interfaceFqn == "kotlin.Comparator") return "ktox::makeComparator($function)"
         val declaration = conversion.declaration
-        if (declaration == null || conversion.defaultMembers || declaration.typeParameters.isNotEmpty()) {
+        val generic = declaration != null && declaration.typeParameters.isNotEmpty()
+        if (declaration == null || conversion.defaultMembers || (generic && conversion.typeArguments.size != declaration!!.typeParameters.size)) {
             throw KtoxUnsupportedException.forSamConversion(
                 element,
-                "C++ builds a ${conversion.interfaceFqn} object only for a source fun interface with no type " +
-                    "parameters and no default members",
+                "C++ builds a ${conversion.interfaceFqn} object only for a source fun interface with no default members",
             )
         }
-        return "ktox_sam_${conversion.interfaceName}_of($function)"
+        // A GENERIC interface's adapter is a template over its type parameters, named at the conversion (`Check<Int>`).
+        val typeArgs = if (generic) "<${conversion.typeArguments.joinToString(", ") { fileTranspiler.mapType(it) }}>" else ""
+        return "ktox_sam_${conversion.interfaceName}_of$typeArgs($function)"
     }
 
     override fun transpileLambda(
@@ -1530,8 +1532,21 @@ class CppExpressionTranspiler(
         // A lambda the function ANSWERS outlives the frame it was written in: it captures by value (its own copy of
         // each captured name, `mutable` so it may assign that copy), where a lambda passed along captures by
         // reference. `adder(k) = { it + k }` used to reference a parameter that no longer existed.
-        return if (escapesItsFrame(e)) "[=]($params) mutable {\n$innerWriter}" else "[&]($params) {\n$innerWriter}"
+        // A lambda a labelled return leaves with a VALUE (core's NON_LOCAL_EXIT_TARGET on its wrap) answers that value's
+        // type from both the jump and its own last expression: spelled, since the two deduce apart (`return@run "found"`
+        // a std::string, `"none"` a const char*).
+        val arrow = labelledReturnType(body)?.let { " -> $it" } ?: ""
+        return if (escapesItsFrame(e)) "[=]($params) mutable$arrow {\n$innerWriter}" else "[&]($params)$arrow {\n$innerWriter}"
     }
+
+    /** The C++ type a labelled `return@label value` out of [body] carries, or null when none leaves it with a value. */
+    private fun labelledReturnType(body: KtBlockExpression?): String? =
+        body?.statements.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtTryExpression>().firstNotNullOfOrNull { tryExpression ->
+            tryExpression.catchClauses.singleOrNull()?.getUserData(KtoxLoweringPass.NON_LOCAL_EXIT_TARGET)
+                ?.takeIf { com.isycat.ktox.core.JumpKind.RETURN in it.kinds }
+                ?.valueTypeText
+                ?.let { fileTranspiler.mapType(it) }
+        }
 
     /** Whether [lambda] is what a function returns: the value of a `return`, or an expression body. */
     private fun escapesItsFrame(lambda: KtLambdaExpression): Boolean {
@@ -1715,7 +1730,10 @@ class CppExpressionTranspiler(
                 if (funcName in fileTranspiler.extensionFunctions) {
                     val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
                     val args = buildCallArgList(selector, context)
-                    return if (args.isEmpty()) "$cppName($receiver)" else "$cppName($receiver, $args)"
+                    // With its type arguments: a REIFIED parameter (`mixed.only<String>()`) appears in no argument, and C++
+                    // cannot deduce it.
+                    val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
+                    return if (args.isEmpty()) "$cppName$typeArgs($receiver)" else "$cppName$typeArgs($receiver, $args)"
                 }
                 // An enum's synthetic statics are the free functions emitted beside it: Color.values() → Color_values()
                 if (receiver in fileTranspiler.enumClassNames && (funcName == "values" || funcName == "valueOf")) {
@@ -1968,7 +1986,8 @@ class CppExpressionTranspiler(
             } else {
                 lambdaBody?.let { innerExpr.transpileBlock(it, innerCtx) }
             }
-            return "[&]($cppParams) {\n$innerWriter}"
+            val arrow = labelledReturnType(lambdaBody)?.let { " -> $it" } ?: ""
+            return "[&]($cppParams)$arrow {\n$innerWriter}"
         }
 
         val args =
@@ -2134,6 +2153,21 @@ class CppExpressionTranspiler(
             "mapNotNull" -> {
                 val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::mapNotNull($receiver, $lambda)"
+            }
+
+            "mapIndexedNotNull" -> {
+                val lambda = lambdaStr("int32_t index, auto&& it", implicitReturn = true)
+                "ktox::mapIndexedNotNull($receiver, $lambda)"
+            }
+
+            // A null collection or String as an empty one; nothing in it as the default's answer.
+            "orEmpty" -> {
+                "ktox::orEmpty($receiver)"
+            }
+
+            "ifEmpty", "ifBlank" -> {
+                val lambda = lambdaStr(implicitReturn = true)
+                "ktox::$funcName($receiver, $lambda)"
             }
 
             "any" -> {
@@ -3219,7 +3253,8 @@ class CppExpressionTranspiler(
                 val stmts = lambdaArg.bodyExpression?.statements ?: emptyList()
                 stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
                 stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
-                return "ktox::run([&]() {\n$innerWriter})"
+                val arrow = labelledReturnType(lambdaArg.bodyExpression)?.let { " -> $it" } ?: ""
+                return "ktox::run([&]()$arrow {\n$innerWriter})"
             }
         }
 
@@ -3358,6 +3393,8 @@ class CppExpressionTranspiler(
                 else -> "${literalCppType(e) ?: literalCppTypeByShape("ktox::LinkedSet", elements)}{$args}"
             }
         }
+        // Kotlin's sequenceOf: the runtime's sequence over the values.
+        if (callee == "sequenceOf" && stdlibFactory && e.valueArguments.isNotEmpty()) return "ktox::sequenceOf(${buildArgList(e, context)})"
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && stdlibFactory) {
             val typeArgs = buildTypeArgString(e)
             // `listOf(0, *arr, 10)`: a spread's elements cannot be braced; the runtime builds the list, typed by the

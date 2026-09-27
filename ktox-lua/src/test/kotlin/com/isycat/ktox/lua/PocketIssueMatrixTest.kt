@@ -2509,7 +2509,7 @@ class PocketIssueMatrixTest {
             """,
         )
         assertContains(lua, "type(", message = "#143: value-class as? must typeof-check:\n$lua")
-        assertContains(lua, "\"number\"", message = "#143: underlying kind is number:\n$lua")
+        assertContains(lua, "\"int\"", message = "#143: an Int underlying value is the whole-number kind:\n$lua")
         assertFalse(
             lua.contains("ktox_as_instance"),
             "#143: ktox_as_instance on an elided value class is always-nil:\n$lua",

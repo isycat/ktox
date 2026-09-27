@@ -169,10 +169,14 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
                 val default = param.defaultValue?.let { " = ${expr.asExpression(it, context)}" } ?: ""
                 "$name$default"
             }
+        // A reified type parameter's runtime descriptor leads (core's REIFIED_PARAMETERS): JS erases type arguments.
+        val all =
+            (func.getUserData(com.isycat.ktox.core.KtoxLoweringPass.REIFIED_PARAMETERS).orEmpty() + listOf(params).filter { it.isNotEmpty() })
+                .joinToString(", ")
         return if (isExtension) {
-            if (params.isEmpty()) "self" else "self, $params"
+            if (all.isEmpty()) "self" else "self, $all"
         } else {
-            params
+            all
         }
     }
 }

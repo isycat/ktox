@@ -399,7 +399,23 @@ class LuaExpressionTranspiler(
     private val staticObjectName: String?
         get() = (ownerClass as? KtObjectDeclaration)?.takeUnless { it.isCompanion() }?.name
 
+    /** A reified type argument's runtime descriptor (core's REIFIED_ARGUMENTS), as lua passes it. */
+    private fun luaReifiedDescriptor(descriptor: com.isycat.ktox.core.ReifiedDescriptor): String =
+        when (descriptor.kind) {
+            "class", "interface", "param" -> descriptor.name ?: "nil"
+            else -> "\"${descriptor.kind}\""
+        }
+
     fun transpileArgs(
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val reified = e.getUserData(KtoxLoweringPass.REIFIED_ARGUMENTS)?.joinToString(", ") { luaReifiedDescriptor(it) }
+        val plain = transpilePlainArgs(e, context)
+        return if (reified.isNullOrEmpty()) plain else if (plain.isEmpty()) reified else "$reified, $plain"
+    }
+
+    private fun transpilePlainArgs(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
@@ -733,7 +749,8 @@ class LuaExpressionTranspiler(
         // and a primitive travels as its KIND because a String or an Int is not a table at all.
         if (helperName in KotlinMetadata.INSTANCE_FILTERS) {
             val classifier =
-                call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_KIND)?.let { "\"$it\"" }
+                call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_REIFIED)
+                    ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_KIND)?.let { "\"$it\"" }
                     ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)
             if (classifier != null) {
                 val existing = transpileArgs(call, context)
@@ -1368,6 +1385,9 @@ class LuaExpressionTranspiler(
          */
         /** The integral types, whose `is` asks for a whole number. */
         val INTEGRAL_IS_TYPES: Set<String> = setOf("Int", "Long", "Short", "Byte")
+
+        /** The map types an `is` check tells apart by the ordered map's sidecar ([luaIsCheck]). */
+        val LUA_MAP_TYPES: Set<String> = setOf("Map", "MutableMap", "HashMap", "LinkedHashMap")
 
         val KOTLIN_TYPE_TO_LUA_TYPE: Map<String, String> =
             mapOf(
@@ -2055,6 +2075,8 @@ class LuaExpressionTranspiler(
         // `m.iterator()` (core's MAP_TYPED_VALUE on the receiver): the map's own iterator, whose `remove` reaches the
         // map - over an entry snapshot it would remove from the snapshot.
         if (name == "iterator" && receiverExpr.getUserData(KtoxLoweringPass.MAP_TYPED_VALUE) == true) return HelperRoute("mapIterator", receiver)
+        // A map's toList: its entries as Pairs, which print `(k, v)` - entry records printed `[k, v]`.
+        if (name == "toList" && receiverExpr.getUserData(KtoxLoweringPass.MAP_TYPED_VALUE) == true) return HelperRoute("mapToPairs", receiver)
         return HelperRoute(name, effectiveReceiver)
     }
 
@@ -3280,6 +3302,7 @@ class LuaExpressionTranspiler(
     ): String {
         val left = transpileExpression(e.left, context)
         // CORE classified the cast; erased targets keep the pass-through (KTOX-ISSUES #10).
+        e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { return "ktox_as_reified($left, $it)" }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_PRIMITIVE)?.let { kind ->
             return "ktox_as_type($left, \"$kind\")"
         }
@@ -5515,7 +5538,10 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val operand = transpileExpression(e.leftHandSide, context)
-        val check = luaIsCheck(operand, e.typeReference?.text ?: "?")
+        // Against a reified T (core's REIFIED_TYPE_CHECK): the function's hidden descriptor parameter.
+        val check =
+            e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { "ktox_isinstance_of($operand, $it)" }
+                ?: luaIsCheck(operand, e.typeReference?.text ?: "?")
         return if (e.isNegated) "not ($check)" else check
     }
 
@@ -5534,10 +5560,13 @@ class LuaExpressionTranspiler(
             // Double still passes - one number type; documented.)
             typeName in INTEGRAL_IS_TYPES -> integralCheck(operand)
             luaType != null -> "type($operand) == \"$luaType\""
-            typeName in KotlinMetadata.STDLIB_DISPATCH_TYPES ->
-                // Lists/maps/sets/arrays are all plain tables at runtime — the most a
-                // faithful lua check can say.
-                "type($operand) == \"table\""
+            // The standard library's containers by their runtime shapes: an ordered map carries its key sidecar, a
+            // Pair and a Triple their own metatables, and an array is a list (or a set - one array shape here,
+            // documented). `type(x) == "table"` answered true for every one of them and for any class instance.
+            typeName in LUA_MAP_TYPES -> "ktox_isMapValue($operand)"
+            typeName == "Pair" -> "ktox_isPairValue($operand)"
+            typeName == "Triple" -> "ktox_isTripleValue($operand)"
+            typeName in KotlinMetadata.STDLIB_DISPATCH_TYPES -> "ktox_isListValue($operand)"
             // A VALUE CLASS erases to its underlying value, so `is` discriminates by the
             // UNDERLYING runtime type — the sealed-union pattern (`Item("item") | Number(n)`
             // serializing as "item" | number with exhaustive when). ktox_isinstance would

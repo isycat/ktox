@@ -283,8 +283,25 @@ RuntimeException = Exception
 -- Kotlin `as?` safe-cast guards (KTOX-ISSUES #10). ktox_as_type checks the lua primitive
 -- type; ktox_as_instance checks class identity via ktox_isinstance. Both yield nil on
 -- mismatch, matching Kotlin's safe-cast semantics.
+-- A value's runtime KIND test: a lua type name, "int" (a whole number - an Int, a Long; a Double is a number too),
+-- or a container kind ("list", "map", "set" - a set is an array here, documented -, "pair", "triple").
+function ktox_isKind(v, kind)
+    if kind == "int" then return type(v) == "number" and v == math.floor(v) end
+    if kind == "list" or kind == "set" then return ktox_isListValue(v) end
+    if kind == "map" then return ktox_isMapValue(v) end
+    if kind == "pair" then return ktox_isPairValue(v) end
+    if kind == "triple" then return ktox_isTripleValue(v) end
+    return type(v) == kind
+end
+
 function ktox_as_type(v, t)
-    if type(v) == t then return v end
+    if ktox_isKind(v, t) then return v end
+    return nil
+end
+
+-- `v as? T` against a reified T: the value when it is one (ktox_isinstance_of's descriptor), else nil.
+function ktox_as_reified(v, cls)
+    if v ~= nil and ktox_isinstance_of(v, cls) then return v end
     return nil
 end
 
@@ -300,7 +317,7 @@ function ktox_cast(v, t, nullable)
         if nullable then return nil end
         ktox_throw("NullPointerException", "null cannot be cast to non-null type " .. t)
     end
-    if type(v) == t then return v end
+    if ktox_isKind(v, t) then return v end
     ktox_throw("ClassCastException", type(v) .. " cannot be cast to " .. t)
 end
 
@@ -2502,7 +2519,9 @@ function ktox_filterNot(t, fn)
 end
 
 -- The whole set a string `cls` may name — lua's own type() answers.
-local _KTOX_RUNTIME_KINDS = { string = true, number = true, boolean = true }
+local _KTOX_RUNTIME_KINDS = {
+    string = true, number = true, boolean = true, int = true, list = true, map = true, set = true, pair = true, triple = true,
+}
 
 -- The per-element `is T` test filterIsInstance needs, where `cls` is either a CLASS RECORD (a class or
 -- interface table — ktox_isinstance's contract) or a runtime KIND, for a T whose values are not tables
@@ -2531,7 +2550,7 @@ function ktox_isinstance_of(v, cls)
                 "arrive as its TABLE, not its name"
         )
     end
-    return type(v) == cls
+    return ktox_isKind(v, cls)
 end
 
 -- filterIsInstance: returns the elements `is cls` accepts (see ktox_isinstance_of).
@@ -3564,6 +3583,25 @@ end
 -- ONE table of {key, value} records, never varargs: lua caps a CALL at ~250 arguments
 -- (register-bound, luaj stricter still), and a generated config map blew straight past it.
 -- A table constructor SETLIST-batches without any such ceiling.
+-- The runtime kind of a value typed Any, for `is Map` / `is Pair` / `is List`: an ordered map carries its key sidecar,
+-- a Pair and a Triple their own metatables, a class instance its class, and a plain array is a list (or a set - one
+-- array shape here, documented).
+function ktox_isMapValue(v)
+    if type(v) ~= "table" then return false end
+    local mt = getmetatable(v)
+    return type(mt) == "table" and rawget(mt, "__ktox_keys") ~= nil
+end
+function ktox_isPairValue(v)
+    return type(v) == "table" and getmetatable(v) == ktox_Pair
+end
+function ktox_isTripleValue(v)
+    return type(v) == "table" and getmetatable(v) == ktox_Triple
+end
+function ktox_isListValue(v)
+    if type(v) ~= "table" or getmetatable(v) ~= nil then return false end
+    return #v > 0 or next(v) == nil
+end
+
 function ktox_mapOf(entries)
     local m = setmetatable({}, {
         __newindex = ktox_mapAppendKey,
@@ -3853,6 +3891,13 @@ end
 -- entries: returns an array of entry records — matching the transpiler's emission of Kotlin
 -- `Map.Entry.key` / `.value` property reads on the elements. The record carries [1]/[2] as well,
 -- so a `(k, v)` destructured lambda over `map.entries` resolves against the SAME object.
+-- Map.toList(): the map's entries as Pairs, in its order.
+function ktox_mapToPairs(m)
+    local r, n = {}, 0
+    for k, v in ktox_mpairs(m) do n = n + 1; r[n] = ktox_pairOf(unbox(k), unbox(v)) end
+    return r
+end
+
 function ktox_entries(m)
     local r, n = {}, 0
     for k, v in ktox_mpairs(m) do n = n + 1; r[n] = ktox_entryRecord(k, v) end

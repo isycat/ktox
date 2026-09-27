@@ -647,9 +647,11 @@ class LuaFileTranspiler(
 
     /** Build a comma-separated parameter list. In Lua `:` syntax `self` is implicit. */
     internal fun buildParamList(func: KtNamedFunction): String =
-        func.valueParameters.joinToString(", ") { param ->
-            if (isRestParameter(func, param)) "..." else param.name ?: "_"
-        }
+        // A reified type parameter's runtime descriptor leads (core's REIFIED_PARAMETERS): lua erases type arguments.
+        (
+            func.getUserData(com.isycat.ktox.core.KtoxLoweringPass.REIFIED_PARAMETERS).orEmpty() +
+                func.valueParameters.map { param -> if (isRestParameter(func, param)) "..." else param.name ?: "_" }
+        ).joinToString(", ")
 
     /**
      * Whether [param] takes lua's `...` — a vararg that is the LAST parameter. A vararg followed
@@ -666,10 +668,7 @@ class LuaFileTranspiler(
      * prepending `self` to represent the extension receiver.
      */
     internal fun buildExtensionParamList(func: KtNamedFunction): String {
-        val valueParams =
-            func.valueParameters.joinToString(", ") { param ->
-                if (isRestParameter(func, param)) "..." else param.name ?: "_"
-            }
+        val valueParams = buildParamList(func)
         return if (valueParams.isEmpty()) "self" else "self, $valueParams"
     }
 

@@ -859,13 +859,18 @@ object CppClassTranspiler : KtClassTranspiler {
         // the function. Only for the shape CppExpressionTranspiler.samConversion renders — no type parameters and no
         // default members (interface members here are all pure virtual).
         val method = functions.singleOrNull()
-        if (iface.hasModifier(KtTokens.FUN_KEYWORD) && iface.typeParameters.isEmpty() && method != null && method.bodyExpression == null) {
-            val returnType = ctx.fileTranspiler.buildReturnType(method)
+        if (iface.hasModifier(KtTokens.FUN_KEYWORD) && method != null && method.bodyExpression == null) {
+            val returnType = ctx.fileTranspiler.resolvedReturnType(method)
             val params = ctx.fileTranspiler.buildParamList(method)
             val methodName = method.declaredNativeName() ?: method.name ?: "unknown"
             val args = method.valueParameters.joinToString(", ") { it.name ?: "_" }
-            writer.line("template <typename F>")
-            writer.beginBlock("class ktox_sam_$name : public $name, public ktox::KtObject")
+            // A GENERIC interface's adapter is a template over its type parameters too (`ktox_sam_Check<T, F>`).
+            val typeParams = iface.typeParameters.mapNotNull { it.name }
+            val templateHead = (typeParams.map { "typename $it" } + "typename F").joinToString(", ")
+            val base = if (typeParams.isEmpty()) name else "$name<${typeParams.joinToString(", ")}>"
+            val adapter = if (typeParams.isEmpty()) "ktox_sam_$name<F>" else "ktox_sam_$name<${typeParams.joinToString(", ")}, F>"
+            writer.line("template <$templateHead>")
+            writer.beginBlock("class ktox_sam_$name : public $base, public ktox::KtObject")
             writer.dedent()
             writer.line("public:")
             writer.indent()
@@ -874,8 +879,8 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.line("$returnType $methodName($params) override { return fn($args); }")
             writer.endBlock(";")
             writer.line()
-            writer.line("template <typename F>")
-            writer.line("std::shared_ptr<$name> ktox_sam_${name}_of(F fn) { return std::make_shared<ktox_sam_$name<F>>(std::move(fn)); }")
+            writer.line("template <$templateHead>")
+            writer.line("std::shared_ptr<$base> ktox_sam_${name}_of(F fn) { return std::make_shared<$adapter>(std::move(fn)); }")
             writer.line()
         }
     }

@@ -1101,24 +1101,31 @@ object KtoxAnalysis {
             val descriptor = resolved.resultingDescriptor
             val conversions = LinkedHashMap<KtExpression, SamConversion>()
             val handoffs = LinkedHashMap<KtExpression, SamHandoff>()
-            if (descriptor is org.jetbrains.kotlin.resolve.sam.SamConstructorDescriptor) {
-                val returnType = descriptor.returnType
-                val funInterface = returnType?.let { funInterfaceOf(it) }
-                val argument =
-                    (call as? KtCallExpression)?.valueArguments?.singleOrNull()?.getArgumentExpression()
-                if (funInterface != null && argument != null) {
-                    conversions[argument] = samConversionOf(funInterface, call.project, argument)
-                }
-                return@count SamArguments(conversions, handoffs, constructorCall = conversions.isNotEmpty())
-            }
             // `Comparator { a, b -> }`: kotlin.Comparator is a typealias of Java's on the JVM, and its SAM constructor
             // resolves to a plain synthetic function named Comparator answering java.util.Comparator - not a
-            // SamConstructorDescriptor. The one argument converts to the runtime's comparator value.
+            // SamConstructorDescriptor. The one argument converts to the runtime's comparator value. First: written
+            // with its type argument (`Comparator<Emp> { .. }`) it is a substituted copy whose ORIGINAL is one, and the
+            // generic fun interface rule below took it for a program interface.
             if (descriptor.name.asString() == "Comparator" &&
                 descriptor.returnType?.let { fqnOf(it) }?.removeSuffix("?") in COMPARATOR_FQNS
             ) {
                 val argument = (call as? KtCallExpression)?.valueArguments?.singleOrNull()?.getArgumentExpression()
                 if (argument != null) conversions[argument] = COMPARATOR_CONVERSION
+                return@count SamArguments(conversions, handoffs, constructorCall = conversions.isNotEmpty())
+            }
+            // A GENERIC fun interface's constructor (`Check<Int> { .. }`) resolves to a SUBSTITUTED copy, which is no
+            // SamConstructorDescriptor: its original is. It left the lambda bare, and `isEven.test(it)` called a method a
+            // function has not got.
+            if (descriptor is org.jetbrains.kotlin.resolve.sam.SamConstructorDescriptor ||
+                descriptor.original is org.jetbrains.kotlin.resolve.sam.SamConstructorDescriptor
+            ) {
+                val returnType = descriptor.returnType
+                val funInterface = returnType?.let { funInterfaceOf(it) }
+                val argument =
+                    (call as? KtCallExpression)?.valueArguments?.singleOrNull()?.getArgumentExpression()
+                if (funInterface != null && argument != null) {
+                    conversions[argument] = samConversionOf(funInterface, call.project, argument, returnType)
+                }
                 return@count SamArguments(conversions, handoffs, constructorCall = conversions.isNotEmpty())
             }
             val native =
@@ -1132,7 +1139,7 @@ object KtoxAnalysis {
                     if (valueArgument.getSpreadElement() != null) continue
                     val expression = valueArgument.getArgumentExpression() ?: continue
                     if (isFunctionValue(expression, context)) {
-                        conversions[expression] = samConversionOf(funInterface, call.project, expression)
+                        conversions[expression] = samConversionOf(funInterface, call.project, expression, parameter.varargElementType ?: parameter.type)
                     }
                     if (native) handoffs[expression] = SamHandoff(samMethodNameOf(funInterface, call.project))
                 }
@@ -1193,6 +1200,7 @@ object KtoxAnalysis {
         funInterface: ClassDescriptor,
         project: Project,
         at: KtExpression,
+        type: KotlinType? = null,
     ): SamConversion {
         val method = samMethodOf(funInterface)
         val varargIndex = method.valueParameters.indexOfFirst { it.varargElementType != null }
@@ -1238,6 +1246,7 @@ object KtoxAnalysis {
             varargIndex = varargIndex,
             interfaces = interfaces.toList(),
             declaration = declaration,
+            typeArguments = type?.arguments.orEmpty().map { if (it.isStarProjection) "Any?" else renderType(it.type) },
             defaultMembers = defaultMembers,
         )
     }
@@ -2519,6 +2528,23 @@ object KtoxAnalysis {
             fqnOf(next.returnType ?: return@count null)
         }
 
+    /** Each REIFIED type parameter of [call]'s callee, in declaration order, with the type the call gives it. */
+    fun reifiedTypeArgumentsOf(call: KtCallExpression): List<ReifiedTypeArgument>? =
+        KtoxTiming.count("KtoxAnalysis.reifiedTypeArgumentsOf") {
+            val context = contextOf(call) ?: return@count null
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            val reified = resolved.candidateDescriptor.typeParameters.filter { it.isReified }
+            if (reified.isEmpty()) return@count null
+            reified.map { parameter ->
+                val classifier = resolved.typeArguments[parameter]?.constructor?.declarationDescriptor
+                ReifiedTypeArgument(
+                    parameter.name.asString(),
+                    classifier?.name?.takeUnless { it.isSpecial }?.asString(),
+                    classifier is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor,
+                )
+            }
+        }
+
     /**
      * The FQN of the single REIFIED type argument [call] was resolved with — `filterIsInstance<T>()`'s
      * `T` — or null when analysis cannot answer.
@@ -2834,6 +2860,11 @@ object KtoxAnalysis {
         )
     }
 
+    /** Whether [type], or any type argument in it, is an intersection (a type Kotlin infers but cannot spell). */
+    private fun containsIntersection(type: KotlinType): Boolean =
+        type.constructor is org.jetbrains.kotlin.types.IntersectionTypeConstructor ||
+            type.arguments.any { !it.isStarProjection && containsIntersection(it.type) }
+
     /**
      * A type as the SIMPLE-named source text a forwarder declares it with — `List<Move>?`, `T`.
      *
@@ -2842,21 +2873,19 @@ object KtoxAnalysis {
      * them normalizes a declared type to its simple name. Type ARGUMENTS are kept because the
      * collection routing tells `List<String>` from `List<Char>` by nothing else.
      */
-    /** Whether [type], or any type argument in it, is an intersection (a type Kotlin infers but cannot spell). */
-    private fun containsIntersection(type: KotlinType): Boolean =
-        type.constructor is org.jetbrains.kotlin.types.IntersectionTypeConstructor ||
-            type.arguments.any { !it.isStarProjection && containsIntersection(it.type) }
-
     private fun renderType(type: KotlinType): String {
         // An intersection spells as one of its members every value of it converts to: the CLASS among them where there
-        // is one (`Shape & Colored` is a Shape), else the first. It rendered `Any`, which a static target takes literally.
+        // is one (`Shape & Colored` is a Shape), else an interface that is no platform's own (`Named & Colored`). One of
+        // the platform's interfaces alone (`Comparable<*> & Serializable`, what `listOf(1, "a")` infers) is an Any: a
+        // static target has no runtime type by those names, and an Any is what the values are.
         (type.constructor as? org.jetbrains.kotlin.types.IntersectionTypeConstructor)?.let { intersection ->
             val members = intersection.supertypes
             val member =
                 members.firstOrNull {
                     (it.constructor.declarationDescriptor as? ClassDescriptor)?.kind == org.jetbrains.kotlin.descriptors.ClassKind.CLASS
-                } ?: members.firstOrNull()
-            if (member != null) return renderType(member).removeSuffix("?") + if (type.isMarkedNullable) "?" else ""
+                } ?: members.firstOrNull { !isPlatformType(it) }
+            val nullable = if (type.isMarkedNullable || members.all { it.isMarkedNullable }) "?" else ""
+            return (member?.let { renderType(it).removeSuffix("?") } ?: "Any") + nullable
         }
         val name = type.constructor.declarationDescriptor?.name?.takeUnless { it.isSpecial }?.asString() ?: "Any"
         val arguments =
@@ -2868,6 +2897,12 @@ object KtoxAnalysis {
                 }
             }
         return name + arguments + if (type.isMarkedNullable) "?" else ""
+    }
+
+    /** Whether [type]'s classifier is the platform's own (`kotlin.Comparable`, `java.io.Serializable`). */
+    private fun isPlatformType(type: KotlinType): Boolean {
+        val fqn = type.constructor.declarationDescriptor?.fqNameSafe?.asString() ?: return true
+        return fqn.startsWith("kotlin.") || fqn.startsWith("java.")
     }
 
     private fun fqnOf(type: KotlinType): String? {

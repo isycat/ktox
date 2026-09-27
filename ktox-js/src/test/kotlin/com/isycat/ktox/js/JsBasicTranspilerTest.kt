@@ -908,7 +908,8 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "typeof __v === \"number\"")
+        // An Int underlying value is the whole-number kind: `2.5 as? AccPercent` is null.
+        assertContains(js, "ktox_isKind(__v, \"int\")")
         assertFalse(js.contains("instanceof AccPercent"), "#143: no instanceof on an elided value class:\n$js")
     }
 

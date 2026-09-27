@@ -67,7 +67,7 @@ class InvalidOutputShapesTest {
     }
 
     @Test
-    fun `star-projected container is-check lowers to a table type check - issue 23`() {
+    fun `star-projected container is-check lowers to the runtime's shape tests - issue 23`() {
         val lua =
             transpileSource(
                 """
@@ -76,7 +76,10 @@ class InvalidOutputShapesTest {
                 }
                 """,
             )
-        assertContains(lua, "type(x) == \"table\"")
+        // A list and a map are told apart by their shapes (`type(x) == "table"` answered true for both, and for any
+        // class instance).
+        assertContains(lua, "ktox_isListValue(x)")
+        assertContains(lua, "ktox_isMapValue(x)")
         assertFalse(lua.contains("<"), "no generic arguments in lua output:\n$lua")
     }
 

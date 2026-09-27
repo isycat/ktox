@@ -101,8 +101,33 @@ function ktox_cast(v, kind, nullable) {
         if (nullable) return null;
         throw ktox_exception("NullPointerException", "null cannot be cast to non-null type " + kind, _KTOX_RUNTIME_SUPERTYPES);
     }
-    if (typeof v === kind) return v;
+    if (ktox_isKind(v, kind)) return v;
     throw ktox_exception("ClassCastException", typeof v + " cannot be cast to " + kind, _KTOX_RUNTIME_SUPERTYPES);
+}
+
+// A value's runtime KIND test: a typeof name, "int" (a whole number - an Int, a Long; a Double is a number too), or a
+// container kind ("list", "map", "set", "pair", "triple").
+function ktox_isKind(v, kind) {
+    switch (kind) {
+        case "int": return Number.isInteger(v);
+        case "list": return ktox_isListValue(v);
+        case "map": return v instanceof Map;
+        case "set": return v instanceof Set;
+        case "pair": return v instanceof ktox_Pair;
+        case "triple": return v instanceof ktox_Triple;
+        default: return typeof v === kind;
+    }
+}
+
+// `v is T` against a reified T's runtime descriptor: a kind, a class (its constructor), or an interface ("#Name",
+// which an implementor records by name).
+function ktox_isOfType(v, d) {
+    if (typeof d === "function") return v instanceof d;
+    if (typeof d === "string" && d.charAt(0) === "#") {
+        const name = d.substring(1);
+        return v != null && ((v.__ktox_interfaces || (v.constructor || {}).__ktox_interfaces || []).indexOf(name) >= 0);
+    }
+    return ktox_isKind(v, d);
 }
 
 // Kotlin's Result: what `runCatching { }` answers - the value, or the exception the block threw. A runtime class:
@@ -396,6 +421,11 @@ class ktox_Triple extends Array {
     hashCode() { return (Math.imul((Math.imul(ktox_hashCode(this[0]), 31) + ktox_hashCode(this[1])) | 0, 31) + ktox_hashCode(this[2])) | 0; }
     toString() { return "(" + ktox_toString(this[0]) + ", " + ktox_toString(this[1]) + ", " + ktox_toString(this[2]) + ")"; }
 }
+// A list, for `is List` on a value typed Any: an array that is no Pair or Triple (both extend Array here).
+function ktox_isListValue(v) {
+    return Array.isArray(v) && !(v instanceof ktox_Pair) && !(v instanceof ktox_Triple);
+}
+
 ktox_Triple.__ktox_eq = function (a, b) {
     if (a === b) return true;
     if (a == null || b == null || !Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
@@ -1406,6 +1436,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_divisionByZero = ktox_divisionByZero;
     globalThis.ktox_idiv = ktox_idiv;
     globalThis.ktox_irem = ktox_irem;
+    globalThis.ktox_isKind = ktox_isKind;
+    globalThis.ktox_isOfType = ktox_isOfType;
     globalThis.ktox_long_words = ktox_long_words;
     globalThis.ktox_long_join = ktox_long_join;
     globalThis.ktox_long_and = ktox_long_and;
@@ -1414,6 +1446,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_long_shl = ktox_long_shl;
     globalThis.ktox_long_shr = ktox_long_shr;
     globalThis.ktox_long_ushr = ktox_long_ushr;
+    globalThis.ktox_isListValue = ktox_isListValue;
     globalThis.ktox_ldiv = ktox_ldiv;
     globalThis.ktox_roundToInt32 = ktox_roundToInt32;
     globalThis.ktox_roundToInt64 = ktox_roundToInt64;

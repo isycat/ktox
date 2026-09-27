@@ -228,7 +228,10 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 // regardless of the subject's actual type (#132).
                 val check =
                     (expressionTranspiler as LuaExpressionTranspiler)
-                        .luaIsCheck(target, cond.typeReference?.text ?: "?")
+                        .let { tr ->
+                            cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { "ktox_isinstance_of($target, $it)" }
+                                ?: tr.luaIsCheck(target, cond.typeReference?.text ?: "?")
+                        }
                 if (cond.isNegated) "not ($check)" else check
             }
 

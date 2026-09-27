@@ -839,6 +839,28 @@ class KtoxLoweringPass(
         val EXTENSION_PROPERTY_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<KtProperty> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.extensionPropertyRead")
 
+        /** A program's `inline fun <reified T>`, on the declaration: its reified type parameters' names, in order. */
+        val REIFIED_PARAMETERS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.reifiedParameters")
+
+        /**
+         * A call of such a function, on the call: the runtime descriptor of each reified type argument, in the
+         * callee's order - what a target that erases type arguments passes as leading hidden arguments.
+         */
+        val REIFIED_ARGUMENTS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<ReifiedDescriptor>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.reifiedArguments")
+
+        /**
+         * An `is T`, a when-branch `is T` or an `as? T` against a REIFIED type parameter of the enclosing function, on
+         * the expression (or condition): the parameter's name - its descriptor is that function's hidden parameter.
+         */
+        val REIFIED_TYPE_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.reifiedTypeCheck")
+
+        /** `filterIsInstance<T>()` against a reified T of the enclosing function, on the call: T's name. */
+        val INSTANCE_FILTER_REIFIED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.instanceFilter.reified")
+
         /**
          * On a plain `override` property of an object literal, true when the interface property it answers is
          * read through its accessor ([isAbstractMember]): the literal carries that accessor beside the field, as a
@@ -1535,6 +1557,8 @@ class KtoxLoweringPass(
         lowerStringCompanionFormat(file)
         // A `for` over a program's own `operator fun iterator()` is a while over hasNext/next.
         lowerProgramIteratorLoops(file)
+        // A `tailrec` function is the loop Kotlin compiles it to.
+        lowerTailrecFunctions(file)
         stampResolvedTargets(file)
         // A SAM constructor call is its one converted argument.
         lowerSamConstructorCalls(file)
@@ -1547,6 +1571,8 @@ class KtoxLoweringPass(
         stampReturnTargets(file)
         // A data object's generated toString.
         stampDataObjects(file)
+        // Reified type parameters, their arguments and the checks against them.
+        stampReifiedTypes(file)
         stampMemberEmissions(file)
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
         // the synthesized lambda's arity and receiver type, and it can only be asked about the
@@ -3550,6 +3576,73 @@ class KtoxLoweringPass(
         }
     }
 
+    /**
+     * Stamps a program's reified type parameters ([REIFIED_PARAMETERS]), the descriptors each call of such a function
+     * gives them ([REIFIED_ARGUMENTS]), and every check against one inside it ([REIFIED_TYPE_CHECK]).
+     */
+    private fun stampReifiedTypes(file: KtFile) {
+        for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
+            val reified =
+                function.typeParameters.filter { it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.REIFIED_KEYWORD) }.mapNotNull { it.name }
+            if (reified.isNotEmpty()) function.putUserData(REIFIED_PARAMETERS, reified)
+        }
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val target = KtoxAnalysis.declarationOfReference(callee) as? KtNamedFunction ?: continue
+            if (target.typeParameters.none { it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.REIFIED_KEYWORD) }) continue
+            val arguments = KtoxAnalysis.reifiedTypeArgumentsOf(call) ?: continue
+            call.putUserData(REIFIED_ARGUMENTS, arguments.map { reifiedDescriptorOf(it, call) })
+        }
+        for (check in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIsExpression>()) {
+            reifiedParameterAt(check, check.typeReference?.text)?.let { check.putUserData(REIFIED_TYPE_CHECK, it) }
+        }
+        for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionIsPattern>()) {
+            reifiedParameterAt(condition, condition.typeReference?.text)?.let { condition.putUserData(REIFIED_TYPE_CHECK, it) }
+        }
+        for (cast in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS>()) {
+            if (cast.operationReference.text != "as?") continue
+            reifiedParameterAt(cast, cast.right?.text)?.let { cast.putUserData(REIFIED_TYPE_CHECK, it) }
+        }
+    }
+
+    /** The reified type parameter of [element]'s enclosing function named [typeText] (`T`, `T?`), or null. */
+    private fun reifiedParameterAt(
+        element: PsiElement,
+        typeText: String?,
+    ): String? {
+        val name = typeText?.trim()?.removeSuffix("?")?.trim()?.substringAfterLast('.') ?: return null
+        var function = org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(element, KtNamedFunction::class.java)
+        // The nearest function declaring a type parameter of that name owns it (a local function's own T shadows).
+        while (function != null) {
+            val parameter = function.typeParameters.firstOrNull { it.name == name }
+            if (parameter != null) return name.takeIf { parameter.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.REIFIED_KEYWORD) }
+            function = org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(function, KtNamedFunction::class.java)
+        }
+        return null
+    }
+
+    /** The runtime descriptor of one reified type argument ([ReifiedDescriptor]). */
+    private fun reifiedDescriptorOf(
+        argument: ReifiedTypeArgument,
+        call: KtCallExpression,
+    ): ReifiedDescriptor {
+        val simple = argument.simpleName ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, call.calleeExpression?.text ?: "call")
+        if (argument.typeParameter) return ReifiedDescriptor("param", simple)
+        primitiveRuntimeKind(simple)?.let { return ReifiedDescriptor(it) }
+        REIFIED_CONTAINER_KINDS[simple]?.let { return ReifiedDescriptor(it) }
+        if (simple == "Char") return ReifiedDescriptor("string")
+        val cls = resolution.resolveSymbols(simple).filterIsInstance<KtClass>().firstOrNull()
+        return ReifiedDescriptor(if (cls?.isInterface() == true) "interface" else "class", cls?.nativeName() ?: simple)
+    }
+
+    private val REIFIED_CONTAINER_KINDS: Map<String, String> =
+        mapOf(
+            "List" to "list", "MutableList" to "list", "ArrayList" to "list", "Collection" to "list", "Iterable" to "list",
+            "Map" to "map", "MutableMap" to "map", "HashMap" to "map", "LinkedHashMap" to "map",
+            "Set" to "set", "MutableSet" to "set", "HashSet" to "set", "LinkedHashSet" to "set",
+            "Pair" to "pair", "Triple" to "triple",
+        )
+
     /** Stamps every `data object` declaring no toString with the name its generated one prints ([DATA_OBJECT_NAME]). */
     private fun stampDataObjects(file: KtFile) {
         for (obj in file.collectDescendantsOfType<KtObjectDeclaration>()) {
@@ -3639,6 +3732,217 @@ class KtoxLoweringPass(
             }
             val value = KotlinMetadata.NUMERIC_TYPE_CONSTANTS[typeName]?.get(constantName) ?: continue
             qualified.putUserData(NUMERIC_CONSTANT, NumericTypeConstant(typeName, constantName, value))
+        }
+    }
+
+    /**
+     * Rewrites every `tailrec` function into the loop Kotlin compiles it to. V8 has no tail calls, so `sumTo(100000)`
+     * overflowed the stack in panorama; C++ has none guaranteed either. The body becomes
+     * `var p = p` copies and `__ktox_tailrec@ while (true) { ... }`, where each tail call to itself evaluates its
+     * arguments into temporaries, assigns them to the copies and continues, and every other tail value returns. Every
+     * original node is MOVED into the new body (its analysis kept); the parameters' reads are renamed to the copies and
+     * carry their types. A function whose tail call omits an argument (its default would be evaluated afresh), passes
+     * a vararg, a type argument or a trailing lambda, or whose tail positions go through a `when` with a subject, is
+     * left as it is.
+     */
+    private fun lowerTailrecFunctions(file: KtFile) {
+        for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
+            if (!function.isValid || !function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.TAILREC_KEYWORD)) continue
+            try {
+                lowerTailrecFunction(function)
+            } catch (e: TailrecNotLowered) {
+                // Left as the recursion it is.
+            }
+        }
+    }
+
+    private class TailrecNotLowered : RuntimeException()
+
+    private fun lowerTailrecFunction(function: KtNamedFunction) {
+        val body = function.bodyExpression ?: return
+        val params = function.valueParameters
+        if (params.isEmpty() || params.any { it.name == null || it.isVarArg || it.typeReference == null }) return
+        val expressionBody = function.bodyBlockExpression == null
+        val returnTypeText =
+            function.typeReference?.text ?: KtoxAnalysis.functionReturnTypeText(function) ?: return
+        val unit = returnTypeText == "Unit" || (function.typeReference == null && !expressionBody)
+
+        fun selfCall(e: KtExpression?): KtCallExpression? {
+            val call =
+                when (e) {
+                    is KtCallExpression -> e.takeIf { (it.parent as? KtQualifiedExpression)?.selectorExpression !== it }
+                    is KtDotQualifiedExpression ->
+                        e.takeIf { it.receiverExpression is org.jetbrains.kotlin.psi.KtThisExpression }?.selectorExpression as? KtCallExpression
+                    else -> null
+                } ?: return null
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: return null
+            if (KtoxAnalysis.declarationOfReference(callee) !== function) return null
+            return call
+        }
+
+        fun containsTail(e: KtExpression?): Boolean =
+            when (e) {
+                null -> false
+                is org.jetbrains.kotlin.psi.KtParenthesizedExpression -> containsTail(e.expression)
+                is org.jetbrains.kotlin.psi.KtIfExpression -> e.`else` != null && (containsTail(e.then) || containsTail(e.`else`))
+                is org.jetbrains.kotlin.psi.KtWhenExpression ->
+                    e.subjectExpression == null && e.elseExpression != null && e.entries.any { containsTail(it.expression) }
+                is KtBlockExpression -> containsTail(e.statements.lastOrNull())
+                is org.jetbrains.kotlin.psi.KtReturnExpression -> containsTail(e.returnedExpression)
+                else -> selfCall(e) != null
+            }
+
+        // The parameters' reads, renamed to their loop copies (typed: the copies are synthesized names).
+        val copies = params.associateWith { "__ktox_tr_" + it.name }
+        for (ref in body.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            val param = KtoxAnalysis.declarationOfReference(ref) as? org.jetbrains.kotlin.psi.KtParameter ?: continue
+            val copy = copies[param] ?: continue
+            val type = KtoxAnalysis.typeFqnOf(ref)
+            val renamed = factory.createSimpleName(copy)
+            type?.let { renamed.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            ref.node.treeParent.replaceChild(ref.node, renamed.node)
+        }
+
+        val slots = mutableListOf<PsiElement>()
+        fun slot(element: PsiElement): String {
+            slots.add(element)
+            return "__ktox_trs" + (slots.size - 1)
+        }
+        var temps = 0
+
+        fun tailCallText(call: KtCallExpression): String {
+            if (call.lambdaArguments.isNotEmpty() || call.typeArguments.isNotEmpty()) throw TailrecNotLowered()
+            val arguments = call.valueArguments
+            if (arguments.size != params.size) throw TailrecNotLowered()
+            val byParam = LinkedHashMap<org.jetbrains.kotlin.psi.KtParameter, KtExpression>()
+            arguments.forEachIndexed { i, argument ->
+                if (argument.getSpreadElement() != null) throw TailrecNotLowered()
+                val expression = argument.getArgumentExpression() ?: throw TailrecNotLowered()
+                val param =
+                    argument.getArgumentName()?.asName?.asString()?.let { name -> params.firstOrNull { it.name == name } }
+                        ?: params[i]
+                byParam[param] = expression
+            }
+            if (byParam.size != params.size) throw TailrecNotLowered()
+            val lines = mutableListOf<String>()
+            val names = mutableListOf<Pair<String, String>>()
+            for (param in params) {
+                val temp = "__ktox_trt" + temps++
+                lines.add("val $temp: ${param.typeReference!!.text} = ${slot(byParam.getValue(param))}")
+                names.add(copies.getValue(param) to temp)
+            }
+            names.forEach { (copy, temp) -> lines.add("$copy = $temp") }
+            lines.add("continue@__ktox_tailrec")
+            return lines.joinToString("\n")
+        }
+
+        fun statements(e: KtExpression?): String =
+            when {
+                e == null -> "return"
+                e is org.jetbrains.kotlin.psi.KtParenthesizedExpression -> statements(e.expression)
+                selfCall(e) != null -> tailCallText(selfCall(e)!!)
+                e is org.jetbrains.kotlin.psi.KtReturnExpression -> statements(e.returnedExpression)
+                e is org.jetbrains.kotlin.psi.KtIfExpression && containsTail(e) ->
+                    "if (" + slot(e.condition!!) + ") {" + "\n" + statements(e.then) + "\n" + "} else {" + "\n" + statements(e.`else`) + "\n" + "}"
+                e is org.jetbrains.kotlin.psi.KtWhenExpression && containsTail(e) ->
+                    "when {" + "\n" +
+                        e.entries.joinToString("\n") { entry ->
+                            val conditions =
+                                if (entry.isElse) {
+                                    "else"
+                                } else {
+                                    entry.conditions.joinToString(", ") { condition ->
+                                        val expression =
+                                            (condition as? org.jetbrains.kotlin.psi.KtWhenConditionWithExpression)?.expression
+                                                ?: throw TailrecNotLowered()
+                                        slot(expression)
+                                    }
+                                }
+                            conditions + " -> {" + "\n" + statements(entry.expression) + "\n" + "}"
+                        } + "\n" + "}"
+                e is KtBlockExpression && containsTail(e) ->
+                    (e.statements.dropLast(1).map { slot(it) } + statements(e.statements.last())).joinToString("\n")
+                unit -> slot(e) + "\n" + "return"
+                else -> "return " + slot(e)
+            }
+
+        val loopBody: String
+        if (expressionBody) {
+            if (!containsTail(body)) return
+            loopBody = statements(body)
+        } else {
+            // A block body: every `return` carrying a tail call (outside a lambda or local function) is replaced where it
+            // stands; the block is the loop's body, closed with a `return` for a Unit function.
+            val block = body as KtBlockExpression
+            val tailReturns =
+                block.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtReturnExpression>().filter { ret ->
+                    containsTail(ret.returnedExpression) &&
+                        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(
+                            ret,
+                            org.jetbrains.kotlin.psi.KtFunction::class.java,
+                        ) === function
+                }
+            if (tailReturns.isEmpty()) return
+            // Validate every tail call first, so nothing moves unless the whole function lowers.
+            for (ret in tailReturns) statements(ret.returnedExpression)
+            slots.clear()
+            temps = 0
+            for (ret in tailReturns) {
+                val text = statements(ret.returnedExpression)
+                val holder = factory.createExpression("if (true) {" + "\n" + text + "\n" + "} else {}") as org.jetbrains.kotlin.psi.KtIfExpression
+                val replacement = holder.then as KtBlockExpression
+                fillSlots(replacement, slots)
+                slots.clear()
+                val parentBlock = ret.parent as? KtBlockExpression
+                if (parentBlock != null) {
+                    for (statement in replacement.statements) {
+                        val node = statement.node
+                        node.treeParent.removeChild(node)
+                        parentBlock.node.addChild(node, ret.node)
+                        parentBlock.node.addChild(factory.createNewLine().node, ret.node)
+                    }
+                    parentBlock.node.removeChild(ret.node)
+                } else {
+                    ret.node.treeParent.replaceChild(ret.node, replacement.node)
+                }
+            }
+            loopBody = "__ktox_trbody" + (if (unit) "\n" + "return" else "")
+        }
+        val declarations = params.joinToString("\n") { "var ${copies.getValue(it)}: ${it.typeReference!!.text} = ${it.name}" }
+        val newBody = factory.createBlock(declarations + "\n" + "__ktox_tailrec@ while (true) {" + "\n" + loopBody + "\n" + "}")
+        fillSlots(newBody, slots)
+        // A block body's statements go into the loop's own block, where the marker stands.
+        if (!expressionBody) {
+            val marker =
+                newBody.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_trbody" }.single()
+            val loopBlock = marker.parent as KtBlockExpression
+            for (statement in (body as KtBlockExpression).statements) {
+                val node = statement.node
+                node.treeParent.removeChild(node)
+                loopBlock.node.addChild(node, marker.node)
+                loopBlock.node.addChild(factory.createNewLine().node, marker.node)
+            }
+            loopBlock.node.removeChild(marker.node)
+        }
+        if (expressionBody) {
+            function.equalsToken?.delete()
+            if (function.typeReference == null) function.setTypeReference(factory.createType(returnTypeText))
+        }
+        val bodyNode = function.bodyExpression!!.node
+        bodyNode.treeParent.replaceChild(bodyNode, newBody.node)
+    }
+
+    /** Replaces each `__ktox_trsN` placeholder in [host] with the element [slots] holds at N, moved. */
+    private fun fillSlots(
+        host: PsiElement,
+        slots: List<PsiElement>,
+    ) {
+        for (placeholder in host.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName().startsWith("__ktox_trs") }) {
+            val index = placeholder.getReferencedName().removePrefix("__ktox_trs").toIntOrNull() ?: continue
+            val element = slots.getOrNull(index) ?: continue
+            val node = element.node
+            node.treeParent?.removeChild(node)
+            placeholder.node.treeParent.replaceChild(placeholder.node, node)
         }
     }
 
@@ -9767,6 +10071,11 @@ class KtoxLoweringPass(
         call: KtCallExpression,
         source: String,
     ) {
+        // A REIFIED type parameter of the enclosing function: its descriptor is that function's hidden parameter.
+        reifiedParameterAt(call, call.typeArguments.singleOrNull()?.typeReference?.text ?: KtoxAnalysis.reifiedTypeArgumentFqn(call))?.let {
+            call.putUserData(INSTANCE_FILTER_REIFIED, it)
+            return
+        }
         // The frontend's answer first: a reified argument is not always written down —
         // `filterIsInstanceTo(mutableListOf<Move>())` infers it from the destination.
         val resolved =
@@ -9898,7 +10207,9 @@ class KtoxLoweringPass(
     /** The typeof/type() runtime kind for a Kotlin primitive-ish type name, or null. */
     private fun primitiveRuntimeKind(simple: String?): String? =
         when (simple) {
-            "Float", "Double", "Int", "Long", "Short", "Byte", "Number" -> "number"
+            // A whole-number type is its own kind: a Double is a number too, and `2.5 as? Int` is null.
+            "Int", "Long", "Short", "Byte" -> "int"
+            "Float", "Double", "Number" -> "number"
             "String", "CharSequence" -> "string"
             "Boolean" -> "boolean"
             else -> null

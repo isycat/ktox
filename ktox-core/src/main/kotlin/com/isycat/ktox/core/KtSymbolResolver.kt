@@ -136,6 +136,25 @@ data class ResolvedCallee(
  * ([KtoxLoweringPass.IMPLICIT_RECEIVER_BINDING]) so the lowering spells the receiver Kotlin
  * chose, instead of asking by name which enclosing declaration happens to declare the callee.
  */
+/**
+ * The runtime DESCRIPTOR of a reified type argument, for a target that erases type arguments: a runtime [kind]
+ * (`string`, `int`, `number`, `boolean`, `list`, `map`, `set`, `pair`, `triple`), a `class` or `interface` by its
+ * emitted [name], or `param` - the caller's own reified parameter [name], passed on.
+ */
+data class ReifiedDescriptor(
+    val kind: String,
+    val name: String? = null,
+)
+
+/** A reified type parameter of a call's callee and what the call gives it (see [KtoxAnalysis.reifiedTypeArgumentsOf]). */
+data class ReifiedTypeArgument(
+    val parameter: String,
+    /** The argument's classifier's simple name, or null when analysis names none. */
+    val simpleName: String?,
+    /** Whether the argument is itself a type PARAMETER (the enclosing function's, passed on). */
+    val typeParameter: Boolean,
+)
+
 data class ImplicitReceiverBinding(
     /**
      * The declaration whose `this` the implicit receiver is: the class or object the call is written

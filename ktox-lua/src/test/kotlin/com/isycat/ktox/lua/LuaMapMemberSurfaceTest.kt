@@ -146,7 +146,6 @@ class LuaMapMemberSurfaceTest {
                 "ro.forEach { e -> println(e.value) }" to "ktox_forEach",
                 "val r = ro.map { it.key }" to "ktox_map",
                 "val r = ro.mapNotNull { it.key }" to "ktox_mapNotNull",
-                "val r = ro.toList()" to "ktox_toList",
                 "val r = ro.maxByOrNull { it.value }" to "ktox_maxByOrNull",
                 "val r = ro.minByOrNull { it.value }" to "ktox_minByOrNull",
                 "val r = ro.count { it.value > 0 }" to "ktox_count",
@@ -161,6 +160,9 @@ class LuaMapMemberSurfaceTest {
                 "`$body` must hand $helper the ENTRY ARRAY, not the map:\n$lua",
             )
         }
+        // `toList()` answers the entries as Pairs (`List<Pair<K, V>>`), not as the entry records.
+        val toList = transpile("val r = ro.toList()")
+        assertTrue("ktox_mapToPairs(ro)" in toList, "`ro.toList()` must answer the map's Pairs:\n$toList")
     }
 
     @Test
