@@ -3001,10 +3001,25 @@ class CppExpressionTranspiler(
             }
         }
 
-        // `repeat(n) { ... }` → `ktox::repeat(n, [&](int32_t __i) { ... })`
-        if (callee == "repeat" && e.isStdlibEligibleCall()) {
+        // `repeat(n) { ... }` → `ktox::repeat(n, [&](int32_t __i) { ... })`; `runCatching { ... }` rides the same gate →
+        // `ktox::runCatching([&]() { return ...; })`, the runtime's Result over the block.
+        if ((callee == "repeat" || callee == "runCatching" || callee == "generateSequence") && e.isStdlibEligibleCall()) {
             val regularArgs = buildCallArgList(e, context)
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            // `generateSequence(seed) { next }`: the runtime's lazy generator (ktox::generateSequence).
+            if (lambdaArg != null && callee == "generateSequence") {
+                return "ktox::generateSequence($regularArgs, ${asExpression(lambdaArg, context)})"
+            }
+            if (lambdaArg != null && callee == "runCatching") {
+                val innerWriter = writer.createInnerWriter()
+                val innerExpr =
+                    CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
+                val innerCtx = context.makeInner(innerWriter, innerExpr)
+                val stmts = lambdaArg.bodyExpression?.statements ?: emptyList()
+                stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+                stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+                return "ktox::runCatching([&]() {\n$innerWriter})"
+            }
             if (lambdaArg != null) {
                 val innerWriter = writer.createInnerWriter()
                 val innerExpr =

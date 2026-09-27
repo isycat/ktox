@@ -27,6 +27,7 @@
 #include <concepts>
 #include <typeinfo>
 #include <any>
+#include <exception>
 #include <type_traits>
 #include <utility>
 #include <iterator>
@@ -2292,6 +2293,116 @@ public:
     T next() const { return impl->next(); }
     void remove() const { impl->remove(); }
 };
+
+// Kotlin's Result: what runCatching answers - the value, or the exception the block threw, kept as an exception_ptr
+// so getOrThrow rethrows the very type and onFailure / exceptionOrNull / fold see it as the Throwable it is.
+template<typename T>
+class Result {
+public:
+    std::optional<T> value;
+    std::exception_ptr failure;
+    bool isSuccess = false;
+    bool isFailure = false;
+
+    static Result success(T v) {
+        Result r;
+        r.value = std::move(v);
+        r.isSuccess = true;
+        return r;
+    }
+    static Result failed(std::exception_ptr e) {
+        Result r;
+        r.failure = e;
+        r.isFailure = true;
+        return r;
+    }
+    // The failure as a Throwable: the exception rethrown and caught as the base it derives from.
+    template<typename F>
+    auto withFailure(F f) const {
+        try {
+            std::rethrow_exception(failure);
+        } catch (const Throwable& t) {
+            return f(t);
+        } catch (const std::exception& e) {
+            return f(Throwable(e.what()));
+        }
+    }
+    std::optional<T> getOrNull() const { return value; }
+    T getOrThrow() const {
+        if (failure) std::rethrow_exception(failure);
+        return *value;
+    }
+    T getOrDefault(T d) const { return failure ? d : *value; }
+    template<typename F>
+    T getOrElse(F f) const { return failure ? withFailure([&](const Throwable& t) -> T { return f(t); }) : *value; }
+    std::optional<Throwable> exceptionOrNull() const {
+        if (!failure) return std::nullopt;
+        return withFailure([](const Throwable& t) -> std::optional<Throwable> { return Throwable(t); });
+    }
+    template<typename F>
+    auto map(F f) const -> Result<std::decay_t<decltype(f(*value))>> {
+        using R = std::decay_t<decltype(f(*value))>;
+        if (failure) return Result<R>::failed(failure);
+        return Result<R>::success(f(*value));
+    }
+    template<typename F>
+    auto mapCatching(F f) const -> Result<std::decay_t<decltype(f(*value))>> {
+        using R = std::decay_t<decltype(f(*value))>;
+        if (failure) return Result<R>::failed(failure);
+        try {
+            return Result<R>::success(f(*value));
+        } catch (...) {
+            return Result<R>::failed(std::current_exception());
+        }
+    }
+    template<typename F>
+    const Result& onSuccess(F f) const {
+        if (!failure) f(*value);
+        return *this;
+    }
+    template<typename F>
+    const Result& onFailure(F f) const {
+        if (failure) withFailure([&](const Throwable& t) { f(t); return 0; });
+        return *this;
+    }
+    template<typename S, typename F>
+    auto fold(S onSuccess, F onFailure) const -> std::decay_t<decltype(onSuccess(*value))> {
+        using R = std::decay_t<decltype(onSuccess(*value))>;
+        if (failure) return withFailure([&](const Throwable& t) -> R { return onFailure(t); });
+        return onSuccess(*value);
+    }
+    template<typename F>
+    Result recover(F f) const {
+        if (!failure) return *this;
+        return withFailure([&](const Throwable& t) { return Result::success(f(t)); });
+    }
+    std::string toString() const {
+        if (failure) return "Failure(" + withFailure([](const Throwable& t) { return t.message().value_or("null"); }) + ")";
+        return "Success(" + ktox::toString(*value) + ")";
+    }
+};
+
+// `runCatching { }`: the block's value as a Result, or the exception it threw. A block answering Unit answers a
+// Result over a placeholder.
+struct Unit {};
+template<typename F>
+auto runCatching(F f) {
+    using R = std::decay_t<decltype(f())>;
+    if constexpr (std::is_void_v<R>) {
+        try {
+            f();
+            return Result<Unit>::success(Unit{});
+        } catch (...) {
+            return Result<Unit>::failed(std::current_exception());
+        }
+    } else {
+        try {
+            return Result<R>::success(f());
+        } catch (...) {
+            return Result<R>::failed(std::current_exception());
+        }
+    }
+}
 
 // Over a snapshot: what a range or any other one-pass source answers, with nothing to remove from.
 template<typename T>

@@ -5551,8 +5551,9 @@ class JsExpressionTranspiler(
         // Kotlin `repeat(n) { … }` — no such JS global exists, so the generic bare-call emission
         // was a runtime ReferenceError; an inline IIFE loop keeps it self-contained (the arg list
         // already renders `n, (it) => { … }` correctly - only the callee was wrong).
-        if (calleeName == "repeat" && e.isStdlibEligibleCall() && e.lambdaArguments.isNotEmpty()) {
-            return "((__n, __fn) => { for (let __i = 0; __i < __n; __i++) __fn(__i); })($args)"
+        // `runCatching { ... }` rides the same gate: the runtime's Result over the block (ktox_Result, ktox_lib.js).
+        if ((calleeName == "repeat" || calleeName == "runCatching") && e.isStdlibEligibleCall() && e.lambdaArguments.isNotEmpty()) {
+            return if (calleeName == "repeat") "((__n, __fn) => { for (let __i = 0; __i < __n; __i++) __fn(__i); })($args)" else "ktox_runCatching($args)"
         }
         // Scalar minOf/maxOf(a, b, …) → Math.min/Math.max (both variadic). Auto-imported (no import to
         // key off), so mapped unconditionally for the top-level no-lambda form; the collection form

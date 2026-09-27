@@ -1251,6 +1251,7 @@ class KtoxLoweringPass(
          */
         private val STDLIB_BARE_NAMES: Set<String> =
             SCOPE_FUNCTIONS +
+                KotlinMetadata.RESULT_FUNCTIONS +
                 KotlinMetadata.SCALAR_MINMAX_FUNCTIONS.keys +
                 KotlinMetadata.KOTLIN_MATH_FUNCTIONS +
                 KotlinMetadata.LIST_CONSTRUCTORS +

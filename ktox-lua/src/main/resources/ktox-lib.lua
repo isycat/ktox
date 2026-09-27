@@ -130,6 +130,74 @@ function ktox_throw(typeName, message)
     error(ktox_exception(typeName, message, _KTOX_RUNTIME_SUPERTYPES), 2)
 end
 
+-- Kotlin's Result: what `runCatching { }` answers - the value, or the exception the block raised. A runtime class:
+-- its members are its own (core's RUNTIME_CLASS_MEMBER), and the failure it holds is the typed exception table
+-- ktox_throw raises; a raw lua error becomes a RuntimeException carrying its text.
+local KtoxResult = {}
+KtoxResult.__index = KtoxResult
+
+local function ktox_result_success(v)
+    return setmetatable({value = v, isSuccess = true, isFailure = false}, KtoxResult)
+end
+
+local function ktox_result_failure(e)
+    return setmetatable({failure = e, isSuccess = false, isFailure = true}, KtoxResult)
+end
+
+function KtoxResult:getOrNull() return self.value end
+function KtoxResult:exceptionOrNull() return self.failure end
+function KtoxResult:getOrThrow()
+    if self.isFailure then error(self.failure, 0) end
+    return self.value
+end
+function KtoxResult:getOrDefault(d)
+    if self.isFailure then return d end
+    return self.value
+end
+function KtoxResult:getOrElse(fn)
+    if self.isFailure then return fn(self.failure) end
+    return self.value
+end
+function KtoxResult:map(fn)
+    if self.isFailure then return self end
+    return ktox_result_success(fn(self.value))
+end
+function KtoxResult:mapCatching(fn)
+    if self.isFailure then return self end
+    local value = self.value
+    return ktox_runCatching(function() return fn(value) end)
+end
+function KtoxResult:onSuccess(fn)
+    if self.isSuccess then fn(self.value) end
+    return self
+end
+function KtoxResult:onFailure(fn)
+    if self.isFailure then fn(self.failure) end
+    return self
+end
+function KtoxResult:fold(onSuccess, onFailure)
+    if self.isFailure then return onFailure(self.failure) end
+    return onSuccess(self.value)
+end
+function KtoxResult:recover(fn)
+    if self.isFailure then return ktox_result_success(fn(self.failure)) end
+    return self
+end
+function KtoxResult:toString()
+    if self.isFailure then return "Failure(" .. ktox_tostring(self.failure) .. ")" end
+    return "Success(" .. ktox_tostring(self.value) .. ")"
+end
+KtoxResult.__tostring = function(r) return r:toString() end
+
+function ktox_runCatching(fn)
+    local ok, r = pcall(fn)
+    if ok then return ktox_result_success(r) end
+    if type(r) ~= "table" or r.__ktox_exception == nil then
+        r = ktox_exception("RuntimeException", tostring(r), _KTOX_RUNTIME_SUPERTYPES)
+    end
+    return ktox_result_failure(r)
+end
+
 -- A lateinit property's read: its value, or Kotlin's UninitializedPropertyAccessException (with Kotlin's message) for
 -- a read before the property's first assignment - the field is nil until then.
 function ktox_lateinit(value, name)

@@ -4489,10 +4489,11 @@ class LuaExpressionTranspiler(
         // Kotlin `repeat(n) { … }` — `repeat` is a Lua KEYWORD, so the generic bare-call
         // emission was a load-time syntax error; route through the runtime helper (the arg
         // list already renders `n, function(…) … end` correctly - only the callee was wrong).
-        if (calleeRef != null && resolvedCallee == "repeat" && e.isStdlibEligibleCall() &&
+        // `runCatching { ... }` rides the same gate: the runtime's Result over the block (KtoxResult, ktox-lib.lua).
+        if (calleeRef != null && (resolvedCallee == "repeat" || resolvedCallee == "runCatching") && e.isStdlibEligibleCall() &&
             e.lambdaArguments.isNotEmpty()
         ) {
-            return "ktox_repeat_n($args)"
+            return if (resolvedCallee == "repeat") "ktox_repeat_n($args)" else "ktox_runCatching($args)"
         }
 
         // Kotlin stdlib function call (e.g. sqrt(x) from import kotlin.math.*).

@@ -105,6 +105,39 @@ function ktox_cast(v, kind, nullable) {
     throw ktox_exception("ClassCastException", typeof v + " cannot be cast to " + kind, _KTOX_RUNTIME_SUPERTYPES);
 }
 
+// Kotlin's Result: what `runCatching { }` answers - the value, or the exception the block threw. A runtime class:
+// its members are its own (core's RUNTIME_CLASS_MEMBER).
+class ktox_Result {
+    constructor(value, failure, isSuccess) {
+        this.value = value;
+        this.failure = failure;
+        this.isSuccess = isSuccess;
+        this.isFailure = !isSuccess;
+    }
+    static success(v) { return new ktox_Result(v, null, true); }
+    static failure(e) { return new ktox_Result(null, e, false); }
+    getOrNull() { return this.isSuccess ? this.value : null; }
+    exceptionOrNull() { return this.isFailure ? this.failure : null; }
+    getOrThrow() { if (this.isFailure) throw this.failure; return this.value; }
+    getOrDefault(d) { return this.isFailure ? d : this.value; }
+    getOrElse(fn) { return this.isFailure ? fn(this.failure) : this.value; }
+    map(fn) { return this.isFailure ? this : ktox_Result.success(fn(this.value)); }
+    mapCatching(fn) { return this.isFailure ? this : ktox_runCatching(() => fn(this.value)); }
+    onSuccess(fn) { if (this.isSuccess) fn(this.value); return this; }
+    onFailure(fn) { if (this.isFailure) fn(this.failure); return this; }
+    fold(onSuccess, onFailure) { return this.isFailure ? onFailure(this.failure) : onSuccess(this.value); }
+    recover(fn) { return this.isFailure ? ktox_Result.success(fn(this.failure)) : this; }
+    toString() { return this.isFailure ? "Failure(" + ktox_toString(this.failure) + ")" : "Success(" + ktox_toString(this.value) + ")"; }
+}
+
+function ktox_runCatching(fn) {
+    try {
+        return ktox_Result.success(fn());
+    } catch (e) {
+        return ktox_Result.failure(e);
+    }
+}
+
 // A lateinit property's read: its value, or Kotlin's UninitializedPropertyAccessException (with Kotlin's message) for
 // a read before the property's first assignment - the field is undefined until then.
 function ktox_lateinit(value, name) {
@@ -1069,6 +1102,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_setIterator = ktox_setIterator;
     globalThis.ktox_mapIterator = ktox_mapIterator;
     globalThis.ktox_lateinit = ktox_lateinit;
+    globalThis.ktox_Result = ktox_Result;
+    globalThis.ktox_runCatching = ktox_runCatching;
     globalThis.ktox_split = ktox_split;
     globalThis.ktox_format = ktox_format;
     globalThis.ktox_format_pad = ktox_format_pad;

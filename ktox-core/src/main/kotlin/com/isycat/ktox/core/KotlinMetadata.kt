@@ -811,8 +811,18 @@ object KotlinMetadata {
      */
     val ITERATOR_FQNS: Set<String> = setOf("kotlin.collections.Iterator", "kotlin.collections.MutableIterator")
 
+    /**
+     * The type of a Kotlin Result value: what `runCatching { }` answers. A runtime class in every target: its members
+     * (getOrNull, getOrThrow, getOrDefault, getOrElse, exceptionOrNull, isSuccess, isFailure, map, mapCatching,
+     * onSuccess, onFailure, fold, recover) are the runtime object's own.
+     */
+    val RESULT_FQNS: Set<String> = setOf("kotlin.Result")
+
+    /** The bare stdlib functions that answer a Result, which every runtime defines under the ktox_ / ktox:: spelling. */
+    val RESULT_FUNCTIONS: Set<String> = setOf("runCatching")
+
     /** The types whose values every runtime defines as a class of its own, whose members are that class's. */
-    val RUNTIME_CLASS_FQNS: Set<String> = STRING_BUILDER_FQNS + ITERATOR_FQNS
+    val RUNTIME_CLASS_FQNS: Set<String> = STRING_BUILDER_FQNS + ITERATOR_FQNS + RESULT_FQNS
 
     /** The types a Kotlin MAP value has, as the frontend names them (the JVM classes the aliases resolve to too). */
     val MAP_TYPE_FQNS: Set<String> =

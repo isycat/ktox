@@ -387,10 +387,13 @@ class CppFileTranspiler(
             }
             val typeArgs = rawArgs.joinToString(", ") { mapType(it) }
             KOTLIN_COLLECTION_TO_CPP[baseName]?.let { return "$it<$typeArgs>" }
+            // Kotlin's Result<T>, unless the program declares its own Result.
+            if (baseName == "Result" && typeModel.kindOf(baseName) == null) return "ktox::Result<$typeArgs>"
             val generic = "$baseName<$typeArgs>"
             return if (wrapPointer && typeModel.isPointer(baseName)) "std::shared_ptr<$generic>" else generic
         }
-        KOTLIN_TYPE_TO_CPP[t]?.let { return it }
+        // A program's own class of a runtime type's name (its own `Result`) keeps its name.
+        KOTLIN_TYPE_TO_CPP[t]?.takeUnless { typeModel.kindOf(t) != null }?.let { return it }
         if (typeModel.isPointer(t)) {
             return if (wrapPointer) "std::shared_ptr<$t>" else t
         }
@@ -591,6 +594,7 @@ class CppFileTranspiler(
                         "Char" to "char",
                         "String" to "std::string",
                         "StringBuilder" to "ktox::StringBuilder",
+                        "Result" to "ktox::Result",
                         "Unit" to "void",
                         "Any" to "ktox::Any",
                         "Nothing" to "void",
