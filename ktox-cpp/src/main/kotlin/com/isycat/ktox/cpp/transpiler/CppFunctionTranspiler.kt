@@ -1,5 +1,6 @@
 package com.isycat.ktox.cpp.transpiler
 
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.TranspilerContext
@@ -29,8 +30,11 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         // receiver core builds no prefix for, such as a primitive) keeps the name it was given, which its calls use too.
         // Kotlin's `operator fun invoke(...)` maps to C++ `operator()` (must be a member function).
         val resolvedName =
+            // A COMPANION's invoke is a static the class name calls by name (core spells `Money(3)` as
+            // `Money.invoke(3)`); a static `operator()` is not C++.
             if (name == "invoke" &&
-                element.hasModifier(KtTokens.OPERATOR_KEYWORD)
+                element.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
+                (element.containingClassOrObject as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() != true
             ) {
                 "operator()"
             } else {

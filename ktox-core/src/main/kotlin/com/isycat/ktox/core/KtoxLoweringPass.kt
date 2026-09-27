@@ -3490,7 +3490,11 @@ class KtoxLoweringPass(
     private fun rewriteImplicitInvokeOnProperty(call: KtCallExpression) {
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
         if ((call.parent as? KtQualifiedExpression)?.selectorExpression === call) return
+        // The value's type travels: the rewritten node is fresh, and a `"" + Money(3)` needs to know its operand is
+        // an object (lua concatenated a table).
+        val type = KtoxAnalysis.typeFqnOf(call)
         val skeleton = factory.createExpression("__ktox_v.invoke()") as KtQualifiedExpression
+        type?.let { skeleton.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
         val skeletonCall = skeleton.selectorExpression as KtCallExpression
         val holder = call.parent.node
         val calleeNode = calleeRef.node
@@ -3547,7 +3551,12 @@ class KtoxLoweringPass(
                 // two apart, where a by-name test for a source declaration handed every classpath
                 // handle to the method form (`self:briefing(...)`, the module as `invoke`'s first
                 // argument).
-                if (KtoxAnalysis.operatorInvokeIsMemberCall(call)) {
+                // `Money(3)` the frontend bound to the COMPANION's `operator fun invoke` (a private constructor, or none
+                // that fits) is `Money.invoke(3)`: a static of the class in every target. Rendered as a construction, it
+                // built a Money of 3 cents in JS and C++, silently.
+                if (KtoxAnalysis.companionInvokeThroughClass(call)) {
+                    rewriteImplicitInvokeOnProperty(call)
+                } else if (KtoxAnalysis.operatorInvokeIsMemberCall(call)) {
                     call.putUserData(OPERATOR_INVOKE_CALL, true)
                     if (KtoxAnalysis.implicitInvokeOnProperty(call)) rewriteImplicitInvokeOnProperty(call)
                 }

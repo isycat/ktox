@@ -1715,6 +1715,21 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether [call] spells a class name and the frontend bound it to the class's COMPANION `operator fun invoke`
+     * (`Money(3)` beside a private constructor): the class name is the companion there, not a construction.
+     */
+    fun companionInvokeThroughClass(call: KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.companionInvokeThroughClass") {
+            val callee = call.calleeExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression ?: return@count false
+            val context = contextOf(call) ?: return@count false
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor as? FunctionDescriptor ?: return@count false
+            if (descriptor.name != org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE || !descriptor.isOperator) return@count false
+            val owner = descriptor.containingDeclaration as? ClassDescriptor ?: return@count false
+            if (!owner.isCompanionObject) return@count false
+            context[BindingContext.REFERENCE_TARGET, callee] is ClassDescriptor
+        }
+
+    /**
      * Whether the frontend bound the property reference [ref] to a MEMBER — a property of a class,
      * with no extension receiver — rather than to an extension property. Null when it bound [ref] to
      * no property at all: a lowering-synthesized node, or analysis unavailable.
