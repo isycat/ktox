@@ -27,6 +27,7 @@
 #include <concepts>
 #include <typeinfo>
 #include <any>
+#include <exception>
 #include <type_traits>
 #include <utility>
 #include <iterator>
@@ -118,6 +119,7 @@ class IndexOutOfBoundsException : public RuntimeException { public: using Runtim
 class ArrayIndexOutOfBoundsException : public IndexOutOfBoundsException { public: using IndexOutOfBoundsException::IndexOutOfBoundsException; };
 class StringIndexOutOfBoundsException : public IndexOutOfBoundsException { public: using IndexOutOfBoundsException::IndexOutOfBoundsException; };
 class NullPointerException : public RuntimeException { public: using RuntimeException::RuntimeException; };
+class UninitializedPropertyAccessException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 class ArithmeticException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 class ClassCastException : public RuntimeException { public: using RuntimeException::RuntimeException; };
 class ConcurrentModificationException : public RuntimeException { public: using RuntimeException::RuntimeException; };
@@ -159,6 +161,8 @@ struct Range {
     T end_val;
     bool inclusive;
     bool descending;
+    // How far each move goes - Kotlin's `step`; 1 for a plain range.
+    T step = 1;
 
     Range(T s, T e, bool inc = true, bool desc = false)
         : start(s), end_val(e), inclusive(inc), descending(desc) {}
@@ -171,12 +175,19 @@ struct Range {
     // How many values the range yields — Kotlin's count() over it, and what the container helpers reserve by. A
     // range whose end is past its start in the direction it walks yields none, as Kotlin's does.
     std::size_t size() const {
-        if (descending) {
-            const T last = inclusive ? end_val : static_cast<T>(end_val + 1);
-            return last > start ? 0 : static_cast<std::size_t>(start - last) + 1;
-        }
-        const T last = inclusive ? end_val : static_cast<T>(end_val - 1);
-        return last < start ? 0 : static_cast<std::size_t>(last - start) + 1;
+        const T bound = inclusive ? end_val : static_cast<T>(descending ? end_val + 1 : end_val - 1);
+        if (descending ? bound > start : bound < start) return 0;
+        const T span = descending ? static_cast<T>(start - bound) : static_cast<T>(bound - start);
+        return static_cast<std::size_t>(span / step) + 1;
+    }
+
+    // The last value the walk reaches - Kotlin's IntProgression.last - of a non-empty range: the bound, or the
+    // step-th value before it.
+    T last() const {
+        const T bound = inclusive ? end_val : static_cast<T>(descending ? end_val + 1 : end_val - 1);
+        const T span = descending ? static_cast<T>(start - bound) : static_cast<T>(bound - start);
+        const T reach = static_cast<T>((span / step) * step);
+        return descending ? static_cast<T>(start - reach) : static_cast<T>(start + reach);
     }
 
     bool empty() const { return size() == 0; }
@@ -194,6 +205,7 @@ struct Range {
         T end_val;
         bool inclusive;
         bool descending;
+        T step;
         // Done once the current value has REACHED the end, not only when it differs from it: a range whose end is
         // before its start (`3..1`) began past its own end, and stepping away from it never made the two equal, so
         // every walk over such a range ran forever. Kotlin answers an empty sequence for it.
@@ -203,11 +215,7 @@ struct Range {
         bool operator==(const Iterator& other) const { return !(*this != other); }
         T operator*() const { return current; }
         Iterator& operator++() {
-            if (descending) {
-                --current;
-            } else {
-                ++current;
-            }
+            current = descending ? static_cast<T>(current - step) : static_cast<T>(current + step);
             return *this;
         }
 
@@ -217,13 +225,12 @@ struct Range {
             return before;
         }
     };
-    Iterator begin() const { return {start, end_val, inclusive, descending}; }
+    Iterator begin() const { return {start, end_val, inclusive, descending, step}; }
+    // One step past the last value the walk reaches, so a stepped walk lands on it exactly; an empty range ends
+    // where it begins.
     Iterator end() const {
-        const T sentinel =
-            descending
-                ? (inclusive ? static_cast<T>(end_val - 1) : end_val)
-                : (inclusive ? static_cast<T>(end_val + 1) : end_val);
-        return {sentinel, end_val, inclusive, descending};
+        const T sentinel = empty() ? start : (descending ? static_cast<T>(last() - step) : static_cast<T>(last() + step));
+        return {sentinel, end_val, inclusive, descending, step};
     }
 };
 
@@ -232,6 +239,14 @@ Range<T> range(T start, T end) { return Range<T>(start, end, true); }
 
 template<typename T>
 Range<T> range_until(T start, T end) { return Range<T>(start, end, false); }
+
+// Kotlin's `range step n`: the range, walking n at a time. Kotlin refuses a step that is not positive.
+template<typename T, typename S>
+Range<T> range_step(Range<T> r, S step) {
+    if (step <= 0) throw IllegalArgumentException("Step must be positive, was: " + std::to_string(step) + ".");
+    r.step = static_cast<T>(step);
+    return r;
+}
 
 // Kotlin's `start downTo end`: every value from start down to end, both ends included, and none when end is above
 // start. The emitter has always emitted this call; the runtime defined no such function, so a descending range used
@@ -513,6 +528,22 @@ inline std::optional<int32_t> toIntOrNull(const std::string& text, int32_t radix
     return static_cast<int32_t>(answer);
 }
 
+// Kotlin's toDoubleOrNull: the whole text as a double, or nullopt.
+inline std::optional<double> toDoubleOrNull(const std::string& text) {
+    if (text.empty()) return std::nullopt;
+    char* end = nullptr;
+    const double value = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || *end != '\0') return std::nullopt;
+    return value;
+}
+
+// Kotlin's commonPrefixWith: the longest prefix both strings share.
+inline std::string commonPrefixWith(const std::string& a, const std::string& b) {
+    size_t n = 0;
+    while (n < a.size() && n < b.size() && a[n] == b[n]) ++n;
+    return a.substr(0, n);
+}
+
 inline std::optional<int64_t> toLongOrNull(const std::string& text, int32_t radix = 10) {
     checkRadix(radix);
     int64_t answer = 0;
@@ -562,6 +593,32 @@ template<typename T>
 const T& unwrap(const std::optional<T>& value) { return *value; }
 template<typename T>
 T unwrap(T&& value) { return std::forward<T>(value); }
+
+// lateinit: a lateinit property's value out of its optional slot, or Kotlin's UninitializedPropertyAccessException (with
+// Kotlin's message) for a read before the property's first assignment. A reference held outside a slot is checked
+// against null; a plain value outside one has nothing to be unset, and is answered as it is.
+template<typename T>
+T& lateinit(std::optional<T>& slot, const char* name) {
+    if (!slot.has_value()) throw UninitializedPropertyAccessException(std::string("lateinit property ") + name + " has not been initialized");
+    return *slot;
+}
+template<typename T>
+const T& lateinit(const std::optional<T>& slot, const char* name) {
+    if (!slot.has_value()) throw UninitializedPropertyAccessException(std::string("lateinit property ") + name + " has not been initialized");
+    return *slot;
+}
+template<typename T>
+std::shared_ptr<T>& lateinit(std::shared_ptr<T>& value, const char* name) {
+    if (!value) throw UninitializedPropertyAccessException(std::string("lateinit property ") + name + " has not been initialized");
+    return value;
+}
+template<typename T>
+const std::shared_ptr<T>& lateinit(const std::shared_ptr<T>& value, const char* name) {
+    if (!value) throw UninitializedPropertyAccessException(std::string("lateinit property ") + name + " has not been initialized");
+    return value;
+}
+template<typename T>
+T& lateinit(T& value, const char*) { return value; }
 
 // deref: the object behind a reference, or a value as it is - what a destructuring reads its components off.
 template<typename T> T& deref(T& value) { return value; }
@@ -856,6 +913,33 @@ public:
         return items_->insert(position, elements.begin(), elements.end());
     }
 
+    // IN PLACE, as Kotlin's MutableList has them: the list every name holding it sees changes.
+    void sort() const { std::stable_sort(items_->begin(), items_->end()); }
+    void sortDescending() const { std::stable_sort(items_->begin(), items_->end(), [](const T& a, const T& b) { return b < a; }); }
+    template<typename F>
+    void sortBy(F key) const { std::stable_sort(items_->begin(), items_->end(), [&](const T& a, const T& b) { return key(a) < key(b); }); }
+    template<typename F>
+    void sortByDescending(F key) const { std::stable_sort(items_->begin(), items_->end(), [&](const T& a, const T& b) { return key(b) < key(a); }); }
+    template<typename Cmp>
+    void sortWith(Cmp compare) const { std::stable_sort(items_->begin(), items_->end(), [&](const T& a, const T& b) { return compare(a, b) < 0; }); }
+    void reverse() const { std::reverse(items_->begin(), items_->end()); }
+    template<typename F>
+    bool removeAll(F predicate) const {
+        const auto before = items_->size();
+        items_->erase(std::remove_if(items_->begin(), items_->end(), predicate), items_->end());
+        return items_->size() != before;
+    }
+    // retainAll by a predicate, or by a COLLECTION (Kotlin's retainAll(elements): keep what it contains).
+    template<typename A>
+    bool retainAll(const A& keep) const {
+        const auto before = items_->size();
+        if constexpr (std::is_invocable_v<A, T>) {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return !keep(v); }), items_->end());
+        } else {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return !ktox::contains(keep, v); }), items_->end());
+        }
+        return items_->size() != before;
+    }
     iterator erase(iterator position) const { return items_->erase(position); }
     iterator erase(iterator first, iterator last) const { return items_->erase(first, last); }
 
@@ -951,6 +1035,28 @@ public:
             }
         }
         return false;
+    }
+
+    // removeAll / retainAll by a predicate, or by a COLLECTION, as Kotlin's MutableSet has them.
+    template<typename A>
+    bool removeAll(const A& drop) const {
+        const auto before = items_->size();
+        if constexpr (std::is_invocable_v<A, T>) {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return drop(v); }), items_->end());
+        } else {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return ktox::contains(drop, v); }), items_->end());
+        }
+        return items_->size() != before;
+    }
+    template<typename A>
+    bool retainAll(const A& keep) const {
+        const auto before = items_->size();
+        if constexpr (std::is_invocable_v<A, T>) {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return !keep(v); }), items_->end());
+        } else {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return !ktox::contains(keep, v); }), items_->end());
+        }
+        return items_->size() != before;
     }
 
     bool contains(const T& element) const {
@@ -1930,6 +2036,19 @@ inline List<std::string> split(const std::string& s, const std::string& delimite
     return result;
 }
 
+// split with Kotlin's LIMIT: at most `limit` pieces, the last one holding the rest of the string.
+inline List<std::string> split(const std::string& s, const std::string& delimiter, int32_t limit) {
+    if (limit <= 0) return split(s, delimiter);
+    List<std::string> result;
+    size_t start = 0, pos = 0;
+    while (static_cast<int32_t>(result.size()) < limit - 1 && (pos = s.find(delimiter, start)) != std::string::npos) {
+        result.push_back(s.substr(start, pos - start));
+        start = pos + delimiter.size();
+    }
+    result.push_back(s.substr(start));
+    return result;
+}
+
 // split on SEVERAL delimiters: at each position the earliest occurrence of any of them cuts, as Kotlin's does.
 inline List<std::string> splitAny(const std::string& s, const std::vector<std::string>& delimiters) {
     List<std::string> result;
@@ -2252,6 +2371,116 @@ public:
     T next() const { return impl->next(); }
     void remove() const { impl->remove(); }
 };
+
+// Kotlin's Result: what runCatching answers - the value, or the exception the block threw, kept as an exception_ptr
+// so getOrThrow rethrows the very type and onFailure / exceptionOrNull / fold see it as the Throwable it is.
+template<typename T>
+class Result {
+public:
+    std::optional<T> value;
+    std::exception_ptr failure;
+    bool isSuccess = false;
+    bool isFailure = false;
+
+    static Result success(T v) {
+        Result r;
+        r.value = std::move(v);
+        r.isSuccess = true;
+        return r;
+    }
+    static Result failed(std::exception_ptr e) {
+        Result r;
+        r.failure = e;
+        r.isFailure = true;
+        return r;
+    }
+    // The failure as a Throwable: the exception rethrown and caught as the base it derives from.
+    template<typename F>
+    auto withFailure(F f) const {
+        try {
+            std::rethrow_exception(failure);
+        } catch (const Throwable& t) {
+            return f(t);
+        } catch (const std::exception& e) {
+            return f(Throwable(e.what()));
+        }
+    }
+    std::optional<T> getOrNull() const { return value; }
+    T getOrThrow() const {
+        if (failure) std::rethrow_exception(failure);
+        return *value;
+    }
+    T getOrDefault(T d) const { return failure ? d : *value; }
+    template<typename F>
+    T getOrElse(F f) const { return failure ? withFailure([&](const Throwable& t) -> T { return f(t); }) : *value; }
+    std::optional<Throwable> exceptionOrNull() const {
+        if (!failure) return std::nullopt;
+        return withFailure([](const Throwable& t) -> std::optional<Throwable> { return Throwable(t); });
+    }
+    template<typename F>
+    auto map(F f) const -> Result<std::decay_t<decltype(f(*value))>> {
+        using R = std::decay_t<decltype(f(*value))>;
+        if (failure) return Result<R>::failed(failure);
+        return Result<R>::success(f(*value));
+    }
+    template<typename F>
+    auto mapCatching(F f) const -> Result<std::decay_t<decltype(f(*value))>> {
+        using R = std::decay_t<decltype(f(*value))>;
+        if (failure) return Result<R>::failed(failure);
+        try {
+            return Result<R>::success(f(*value));
+        } catch (...) {
+            return Result<R>::failed(std::current_exception());
+        }
+    }
+    template<typename F>
+    const Result& onSuccess(F f) const {
+        if (!failure) f(*value);
+        return *this;
+    }
+    template<typename F>
+    const Result& onFailure(F f) const {
+        if (failure) withFailure([&](const Throwable& t) { f(t); return 0; });
+        return *this;
+    }
+    template<typename S, typename F>
+    auto fold(S onSuccess, F onFailure) const -> std::decay_t<decltype(onSuccess(*value))> {
+        using R = std::decay_t<decltype(onSuccess(*value))>;
+        if (failure) return withFailure([&](const Throwable& t) -> R { return onFailure(t); });
+        return onSuccess(*value);
+    }
+    template<typename F>
+    Result recover(F f) const {
+        if (!failure) return *this;
+        return withFailure([&](const Throwable& t) { return Result::success(f(t)); });
+    }
+    std::string toString() const {
+        if (failure) return "Failure(" + withFailure([](const Throwable& t) { return t.message().value_or("null"); }) + ")";
+        return "Success(" + ktox::toString(*value) + ")";
+    }
+};
+
+// `runCatching { }`: the block's value as a Result, or the exception it threw. A block answering Unit answers a
+// Result over a placeholder.
+struct Unit {};
+template<typename F>
+auto runCatching(F f) {
+    using R = std::decay_t<decltype(f())>;
+    if constexpr (std::is_void_v<R>) {
+        try {
+            f();
+            return Result<Unit>::success(Unit{});
+        } catch (...) {
+            return Result<Unit>::failed(std::current_exception());
+        }
+    } else {
+        try {
+            return Result<R>::success(f());
+        } catch (...) {
+            return Result<R>::failed(std::current_exception());
+        }
+    }
+}
 
 // Over a snapshot: what a range or any other one-pass source answers, with nothing to remove from.
 template<typename T>
@@ -2826,6 +3055,65 @@ auto groupBy(const C& container, F keySelector) {
 }
 
 // associateBy: create map from key selector
+// associateBy with a VALUE transform: `associateBy({ it.id }, { it.name })`.
+template<typename C, typename F, typename G>
+auto associateBy(const C& container, F keySelector, G valueTransform) {
+    using K = std::decay_t<decltype(keySelector(*container.begin()))>;
+    using V = std::decay_t<decltype(valueTransform(*container.begin()))>;
+    LinkedMap<K, V> result;
+    for (const auto& item : container) result[keySelector(item)] = valueTransform(item);
+    return result;
+}
+
+// distinctBy: the first element for each distinct key, in order.
+template<typename C, typename F>
+ListResult<C> distinctBy(const C& container, F key) {
+    using K = std::decay_t<decltype(key(*container.begin()))>;
+    ListResult<C> result;
+    LinkedSet<K> seen;
+    for (const auto& item : container) {
+        if (seen.add(key(item))) result.push_back(item);
+    }
+    return result;
+}
+
+// zipWithNext: each element paired with the one after it, or the transform of the two.
+template<typename C>
+auto zipWithNext(const C& container) {
+    using T = typename C::value_type;
+    List<std::pair<T, T>> result;
+    auto it = container.begin();
+    if (it == container.end()) return result;
+    auto next = it;
+    ++next;
+    for (; next != container.end(); ++it, ++next) result.push_back({*it, *next});
+    return result;
+}
+template<typename C, typename F>
+auto zipWithNext(const C& container, F transform) {
+    using R = std::decay_t<decltype(transform(*container.begin(), *container.begin()))>;
+    List<R> result;
+    auto it = container.begin();
+    if (it == container.end()) return result;
+    auto next = it;
+    ++next;
+    for (; next != container.end(); ++it, ++next) result.push_back(transform(*it, *next));
+    return result;
+}
+
+// unzip: the Pair of the firsts and the seconds.
+template<typename C>
+auto unzip(const C& container) {
+    using P = typename C::value_type;
+    List<typename P::first_type> firsts;
+    List<typename P::second_type> seconds;
+    for (const auto& p : container) {
+        firsts.push_back(p.first);
+        seconds.push_back(p.second);
+    }
+    return std::make_pair(firsts, seconds);
+}
+
 template<typename C, typename F>
 auto associateBy(const C& container, F keySelector) {
     using K = std::decay_t<decltype(keySelector(*container.begin()))>;
@@ -3387,6 +3675,25 @@ public:
         });
     }
 
+    // Kotlin's generateSequence(seed, next): the seed, then next(previous) until it answers null.
+    template<typename F>
+    static KtoxSequence<T> generate(T seed, F next) {
+        return KtoxSequence<T>([seed, next]() {
+            auto current = std::make_shared<std::optional<T>>(seed);
+            auto started = std::make_shared<bool>(false);
+            return [current, started, next]() -> GenResult {
+                if (!*started) {
+                    *started = true;
+                    return *current;
+                }
+                if (!current->has_value()) return std::nullopt;
+                std::optional<T> following = next(**current);
+                *current = following;
+                return *current;
+            };
+        });
+    }
+
     // -----------------------------------------------------------------------
     // Intermediate operations
     // -----------------------------------------------------------------------
@@ -3441,6 +3748,14 @@ public:
                 return std::optional<R>{};
             };
         });
+    }
+
+    // Kotlin's first(): the first value, or NoSuchElementException on an empty sequence.
+    T front() const {
+        auto gen = _factory();
+        auto value = gen();
+        if (!value.has_value()) throw NoSuchElementException("Sequence is empty.");
+        return *value;
     }
 
     KtoxSequence<T> take(int32_t n) const {
@@ -3718,6 +4033,18 @@ bool any(const KtoxSequence<T>& seq, Pred pred) { return seq.any(pred); }
 
 template<typename T, typename Pred>
 bool all(const KtoxSequence<T>& seq, Pred pred) { return seq.all(pred); }
+
+// `generateSequence(seed) { next }`: the runtime's lazy sequence over the generator.
+template<typename T, typename F>
+KtoxSequence<std::decay_t<T>> generateSequence(T seed, F next) {
+    return KtoxSequence<std::decay_t<T>>::generate(seed, next);
+}
+
+// A sequence's own lazy takeWhile / dropWhile; the list helpers materialized nothing they could read.
+template<typename T, typename Pred>
+KtoxSequence<T> take_while(const KtoxSequence<T>& seq, Pred pred) { return seq.takeWhile(pred); }
+template<typename T, typename Pred>
+KtoxSequence<T> drop_while(const KtoxSequence<T>& seq, Pred pred) { return seq.dropWhile(pred); }
 
 template<typename T, typename Pred>
 bool none(const KtoxSequence<T>& seq, Pred pred) { return seq.none(pred); }
