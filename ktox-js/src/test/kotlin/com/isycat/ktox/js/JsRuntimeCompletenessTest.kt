@@ -61,16 +61,32 @@ class JsRuntimeCompletenessTest {
 
     @Test
     fun `the runtime publishes every helper it declares as a global`() {
-        // The emitted call site is a BARE name in every module system, and a top-level `function` is
-        // module-scoped under ESM and CommonJS. A helper declared but not published is defined and
-        // still unreachable — the same ReferenceError, one step further in.
+        // The emitted call site is a BARE name in every module system, and a top-level `function` or
+        // `class` is module-scoped under ESM and CommonJS. A helper declared but not published is
+        // defined and still unreachable — the same ReferenceError, one step further in.
         val declared =
-            Regex("""^function\s+(ktox_[A-Za-z0-9_]*)\s*\(""", RegexOption.MULTILINE)
+            Regex("""^(?:function|class)\s+(ktox_[A-Za-z0-9_]*)\b""", RegexOption.MULTILINE)
                 .findAll(KtoxJsRuntime.lib)
                 .map { it.groupValues[1] }
                 .toSet()
         assertTrue(declared.isNotEmpty(), "ktox_lib.js declares no helpers — the scan is broken")
         val unpublished = declared.filterNot { KtoxJsRuntime.lib.contains("globalThis.$it = $it;") }
         assertEquals(emptyList(), unpublished, "declared in ktox_lib.js but never published on globalThis")
+    }
+
+    @Test
+    fun `the runtime publishes after its last declaration`() {
+        // A class is in its temporal dead zone until its declaration runs, where a function is hoisted: a
+        // publishing block that precedes a class throws at load, and every module that imports the runtime
+        // with it.
+        val publish = KtoxJsRuntime.lib.indexOf("if (typeof globalThis !== \"undefined\") {")
+        assertTrue(publish >= 0, "ktox_lib.js has no publishing block")
+        val lastDeclaration =
+            Regex("""^(?:function|class|const|let|var)\s+ktox_""", RegexOption.MULTILINE)
+                .findAll(KtoxJsRuntime.lib)
+                .last()
+                .range
+                .first
+        assertTrue(publish > lastDeclaration, "the publishing block precedes a declaration of ktox_lib.js")
     }
 }

@@ -1091,6 +1091,77 @@ function ktox_format(fmt) {
     return out;
 }
 
+// StringBuilder: Kotlin's, with its members under their Kotlin names; `length` reads the text's. `buildString { }`
+// lowers to one (core).
+class ktox_StringBuilder {
+    constructor(initial) { this._text = (initial === undefined || typeof initial === "number") ? "" : ktox_toString(initial); }
+    get length() { return this._text.length; }
+    append(value) { this._text += ktox_toString(value); return this; }
+    appendLine(value) { if (value !== undefined) this.append(value); this._text += "\n"; return this; }
+    toString() { return this._text; }
+    isEmpty() { return this._text.length === 0; }
+    isNotEmpty() { return this._text.length > 0; }
+    clear() { this._text = ""; return this; }
+    insert(index, value) { this._text = this._text.slice(0, index) + ktox_toString(value) + this._text.slice(index); return this; }
+    reverse() { this._text = Array.from(this._text).reverse().join(""); return this; }
+    deleteAt(index) { this._text = this._text.slice(0, index) + this._text.slice(index + 1); return this; }
+    get(index) { return this._text[index]; }
+}
+
+// hashCode: Kotlin's (Java's) hash of a value. An Int is itself; a Boolean 1231/1237; a Char (a one-character
+// string here) its code, which is also the String polynomial of it; a String Java's 31-polynomial over its UTF-16
+// units; a Long the xor of its two halves; a Double the xor of the halves of its IEEE bits; a List the 31-polynomial
+// from 1; a Set the sum of its members; a Map the sum of key xor value; a Pair/Triple/data class Kotlin's generated
+// one; null 0. A whole-number Double is an Int here: one number type (documented). A plain object hashes by an
+// identity id.
+const ktox_identity_ids = new WeakMap();
+let ktox_next_identity = 0;
+function ktox_hashCode(v) {
+    if (v === null || v === undefined) return 0;
+    if (typeof v === "boolean") return v ? 1231 : 1237;
+    if (typeof v === "number") {
+        if (Number.isInteger(v)) {
+            if (v >= -2147483648 && v <= 2147483647) return v | 0;
+            const hi = Math.floor(v / 4294967296);
+            const lo = v - hi * 4294967296;
+            return (lo ^ hi) | 0;
+        }
+        if (v !== v) return 2146959360;
+        const view = new DataView(new ArrayBuffer(8));
+        view.setFloat64(0, v);
+        return (view.getInt32(0) ^ view.getInt32(4)) | 0;
+    }
+    if (typeof v === "string") {
+        let h = 0;
+        for (let i = 0; i < v.length; i++) h = (Math.imul(h, 31) + v.charCodeAt(i)) | 0;
+        return h;
+    }
+    if (typeof v.hashCode === "function") return v.hashCode() | 0;
+    if (Array.isArray(v)) {
+        let h = 1;
+        for (const e of v) h = (Math.imul(h, 31) + ktox_hashCode(e)) | 0;
+        return h;
+    }
+    if (v instanceof Set) {
+        let h = 0;
+        for (const e of v) h = (h + ktox_hashCode(e)) | 0;
+        return h;
+    }
+    if (v instanceof Map) {
+        let h = 0;
+        for (const [k, value] of v) h = (h + (ktox_hashCode(k) ^ ktox_hashCode(value))) | 0;
+        return h;
+    }
+    if (typeof v === "object") {
+        let id = ktox_identity_ids.get(v);
+        if (id === undefined) { id = ++ktox_next_identity; ktox_identity_ids.set(v, id); }
+        return id;
+    }
+    return 0;
+}
+
+// The publishing block stands LAST: a class is in its temporal dead zone until its declaration runs, where a
+// function is hoisted, so a block before `class ktox_StringBuilder` threw at load.
 if (typeof globalThis !== "undefined") {
     globalThis.ktox_sam = ktox_sam;
     globalThis.ktox_samFn = ktox_samFn;
@@ -1169,73 +1240,5 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_tostring_float = ktox_tostring_float;
     globalThis.ktox_toString = ktox_toString;
     globalThis.ktox_tupleToString = ktox_tupleToString;
-}
-
-// StringBuilder: Kotlin's, with its members under their Kotlin names; `length` reads the text's. `buildString { }`
-// lowers to one (core).
-class ktox_StringBuilder {
-    constructor(initial) { this._text = (initial === undefined || typeof initial === "number") ? "" : ktox_toString(initial); }
-    get length() { return this._text.length; }
-    append(value) { this._text += ktox_toString(value); return this; }
-    appendLine(value) { if (value !== undefined) this.append(value); this._text += "\n"; return this; }
-    toString() { return this._text; }
-    isEmpty() { return this._text.length === 0; }
-    isNotEmpty() { return this._text.length > 0; }
-    clear() { this._text = ""; return this; }
-    insert(index, value) { this._text = this._text.slice(0, index) + ktox_toString(value) + this._text.slice(index); return this; }
-    reverse() { this._text = Array.from(this._text).reverse().join(""); return this; }
-    deleteAt(index) { this._text = this._text.slice(0, index) + this._text.slice(index + 1); return this; }
-    get(index) { return this._text[index]; }
-}
-
-// hashCode: Kotlin's (Java's) hash of a value. An Int is itself; a Boolean 1231/1237; a Char (a one-character
-// string here) its code, which is also the String polynomial of it; a String Java's 31-polynomial over its UTF-16
-// units; a Long the xor of its two halves; a Double the xor of the halves of its IEEE bits; a List the 31-polynomial
-// from 1; a Set the sum of its members; a Map the sum of key xor value; a Pair/Triple/data class Kotlin's generated
-// one; null 0. A whole-number Double is an Int here: one number type (documented). A plain object hashes by an
-// identity id.
-const ktox_identity_ids = new WeakMap();
-let ktox_next_identity = 0;
-function ktox_hashCode(v) {
-    if (v === null || v === undefined) return 0;
-    if (typeof v === "boolean") return v ? 1231 : 1237;
-    if (typeof v === "number") {
-        if (Number.isInteger(v)) {
-            if (v >= -2147483648 && v <= 2147483647) return v | 0;
-            const hi = Math.floor(v / 4294967296);
-            const lo = v - hi * 4294967296;
-            return (lo ^ hi) | 0;
-        }
-        if (v !== v) return 2146959360;
-        const view = new DataView(new ArrayBuffer(8));
-        view.setFloat64(0, v);
-        return (view.getInt32(0) ^ view.getInt32(4)) | 0;
-    }
-    if (typeof v === "string") {
-        let h = 0;
-        for (let i = 0; i < v.length; i++) h = (Math.imul(h, 31) + v.charCodeAt(i)) | 0;
-        return h;
-    }
-    if (typeof v.hashCode === "function") return v.hashCode() | 0;
-    if (Array.isArray(v)) {
-        let h = 1;
-        for (const e of v) h = (Math.imul(h, 31) + ktox_hashCode(e)) | 0;
-        return h;
-    }
-    if (v instanceof Set) {
-        let h = 0;
-        for (const e of v) h = (h + ktox_hashCode(e)) | 0;
-        return h;
-    }
-    if (v instanceof Map) {
-        let h = 0;
-        for (const [k, value] of v) h = (h + (ktox_hashCode(k) ^ ktox_hashCode(value))) | 0;
-        return h;
-    }
-    if (typeof v === "object") {
-        let id = ktox_identity_ids.get(v);
-        if (id === undefined) { id = ++ktox_next_identity; ktox_identity_ids.set(v, id); }
-        return id;
-    }
-    return 0;
+    globalThis.ktox_StringBuilder = ktox_StringBuilder;
 }

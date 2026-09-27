@@ -119,4 +119,21 @@ class JsPlainTargetRuntimeTest {
             "2",
         )
     }
+
+    @Test
+    fun `a StringBuilder runs on the plain target`() {
+        // The runtime's StringBuilder is a class; an emitted `new ktox_StringBuilder()` under ESM reaches it
+        // only through globalThis, as it reaches every function.
+        assertProbe(
+            """
+            fun probe(): String {
+                val sb = StringBuilder()
+                sb.append("a")
+                sb.append(1)
+                return sb.toString()
+            }
+            """,
+            "a1",
+        )
+    }
 }
