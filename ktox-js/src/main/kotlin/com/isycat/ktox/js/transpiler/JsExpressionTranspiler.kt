@@ -3345,6 +3345,31 @@ class JsExpressionTranspiler(
             // The comparison goes through [JS_THREE_WAY], which prefers a user `compareTo`: with a
             // plain `<`/`>` a `Comparable` data class compared false BOTH ways, so the comparator
             // answered 0 for every pair and the "sorted" list came back in source order.
+            // IN PLACE: Kotlin's `sort()` orders by the element's own order - the verbatim Array sort compared as
+            // strings ([1, 10, 2]) - and `sortDescending()` the reverse, which a JS array does not have.
+            "sort" -> {
+                "$receiver.sort($JS_THREE_WAY)"
+            }
+
+            "sortDescending" -> {
+                "$receiver.sort((__a, __b) => -($JS_THREE_WAY)(__a, __b))"
+            }
+
+            "sortBy" -> {
+                val key = funcExpr("it")
+                "((__a, __k, __t) => { __a.sort((a, b) => __t(__k(a), __k(b))); })($receiver, $key, $JS_THREE_WAY)"
+            }
+
+            "sortByDescending" -> {
+                val key = funcExpr("it")
+                "((__a, __k, __t) => { __a.sort((a, b) => -__t(__k(a), __k(b))); })($receiver, $key, $JS_THREE_WAY)"
+            }
+
+            // `unzip()`: the Pair of the firsts and the seconds, which a JS array does not have.
+            "unzip" -> {
+                "new ktox_Pair($listReceiver.map((__p) => __p.first), $listReceiver.map((__p) => __p.second))"
+            }
+
             "sorted", "sortedArray" -> {
                 if (receiverIsSequence) {
                     plainDotCall()
