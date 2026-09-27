@@ -2863,6 +2863,39 @@ auto single(const C& container, F predicate) -> std::decay_t<decltype(*container
     return *found;
 }
 
+// first / last / firstOrNull / lastOrNull with a predicate: the receiver taken ONCE. An inlined `std::find_if` over a
+// receiver spelled three times built three temporaries of a call receiver and compared the iterators of two of them.
+template<typename C, typename F>
+auto firstOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    for (const auto& item : container) {
+        if (predicate(item)) return item;
+    }
+    return std::nullopt;
+}
+
+template<typename C, typename F>
+auto lastOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    std::optional<std::decay_t<decltype(*container.begin())>> found;
+    for (const auto& item : container) {
+        if (predicate(item)) found = item;
+    }
+    return found;
+}
+
+template<typename C, typename F>
+auto first(const C& container, F predicate) -> std::decay_t<decltype(*container.begin())> {
+    auto found = firstOrNull(container, predicate);
+    if (!found.has_value()) throw NoSuchElementException("Collection contains no element matching the predicate.");
+    return *found;
+}
+
+template<typename C, typename F>
+auto last(const C& container, F predicate) -> std::decay_t<decltype(*container.begin())> {
+    auto found = lastOrNull(container, predicate);
+    if (!found.has_value()) throw NoSuchElementException("Collection contains no element matching the predicate.");
+    return *found;
+}
+
 template<typename C>
 auto singleOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
     if (container.size() != 1) return std::nullopt;
@@ -4278,6 +4311,16 @@ inline auto reverseOrder() { return makeComparator([](const auto& a, const auto&
 // `as?` answers nullopt on a mismatch (anyAsOrNull). It was an empty polymorphic struct no value converted to, so
 // `val o: Any = "hi"` did not compile and `other is Money` on an `Any?` was a dynamic_cast of the box.
 // ---------------------------------------------------------------------------
+class Any;
+template <typename T> std::optional<Any> toAnyOrNull(const T& value);
+template <typename T> std::optional<Any> toAnyOrNull(const std::optional<T>& value);
+template <typename T> struct IsKtoxList : std::false_type {};
+template <typename E> struct IsKtoxList<List<E>> : std::true_type {};
+template <typename T> struct IsKtoxSet : std::false_type {};
+template <typename E> struct IsKtoxSet<LinkedSet<E>> : std::true_type {};
+template <typename T> struct IsKtoxMap : std::false_type {};
+template <typename K, typename V> struct IsKtoxMap<LinkedMap<K, V>> : std::true_type {};
+
 class Any {
 public:
     std::any value;
@@ -4285,6 +4328,11 @@ public:
     std::string (*str)(const std::any&) = nullptr;
     bool (*same)(const std::any&, const std::any&) = nullptr;
     int32_t (*hash)(const std::any&) = nullptr;
+    // The value as a STAR-PROJECTED container (`x is List<*>`, `x as Map<*, *>`, `(x as List<*>).size`): every element
+    // boxed. Set where the value is one - a static type argument would name what the box cannot.
+    List<std::optional<Any>> (*asList)(const std::any&) = nullptr;
+    LinkedSet<std::optional<Any>> (*asSet)(const std::any&) = nullptr;
+    LinkedMap<std::optional<Any>, std::optional<Any>> (*asMap)(const std::any&) = nullptr;
 
     Any() = default;
     Any(const char* text) : Any(std::string(text)) {}
@@ -4319,14 +4367,50 @@ public:
                     return 0;
                 }
             };
+            if constexpr (IsKtoxList<V>::value) {
+                asList = [](const std::any& a) -> List<std::optional<Any>> {
+                    std::vector<std::optional<Any>> boxed;
+                    for (auto&& element : std::any_cast<const V&>(a)) boxed.push_back(toAnyOrNull(element));
+                    return List<std::optional<Any>>(std::move(boxed));
+                };
+            }
+            if constexpr (IsKtoxSet<V>::value) {
+                asSet = [](const std::any& a) -> LinkedSet<std::optional<Any>> {
+                    LinkedSet<std::optional<Any>> boxed;
+                    for (auto&& element : std::any_cast<const V&>(a)) boxed.add(toAnyOrNull(element));
+                    return boxed;
+                };
+            }
+            if constexpr (IsKtoxMap<V>::value) {
+                asMap = [](const std::any& a) -> LinkedMap<std::optional<Any>, std::optional<Any>> {
+                    LinkedMap<std::optional<Any>, std::optional<Any>> boxed;
+                    for (auto&& entry : std::any_cast<const V&>(a)) boxed[toAnyOrNull(entry.first)] = toAnyOrNull(entry.second);
+                    return boxed;
+                };
+            }
         }
     }
 };
 
+/** Whether [T] is a star-projected container's C++ face: the elements boxed. */
+template <typename T>
+inline constexpr bool IsStarProjectedList = std::is_same_v<T, List<std::optional<Any>>>;
+template <typename T>
+inline constexpr bool IsStarProjectedSet = std::is_same_v<T, LinkedSet<std::optional<Any>>>;
+template <typename T>
+inline constexpr bool IsStarProjectedMap = std::is_same_v<T, LinkedMap<std::optional<Any>, std::optional<Any>>>;
+
 // `x is T` on an Any: a class by dynamic cast of the reference, a value by its exact type.
 template <typename T>
 bool isA(const Any& any) {
-    if constexpr (std::is_base_of_v<KtObject, T>) {
+    // A star-projected container (`is List<*>`): whether the box holds one, whatever its element type.
+    if constexpr (IsStarProjectedList<T>) {
+        return any.asList != nullptr;
+    } else if constexpr (IsStarProjectedSet<T>) {
+        return any.asSet != nullptr;
+    } else if constexpr (IsStarProjectedMap<T>) {
+        return any.asMap != nullptr;
+    } else if constexpr (std::is_base_of_v<KtObject, T>) {
         return any.object != nullptr && std::dynamic_pointer_cast<T>(any.object) != nullptr;
     } else {
         // A class held by reference without the root (a data class) sits in the box as its shared_ptr.
@@ -4340,7 +4424,17 @@ bool isA(const std::optional<Any>& any) { return any.has_value() && isA<T>(*any)
 // `x as T` / a smart cast on an Any: the value out of the box, or Kotlin's ClassCastException.
 template <typename T>
 auto anyAs(const Any& any) {
-    if constexpr (std::is_base_of_v<KtObject, T>) {
+    // A star-projected container (`as List<*>`, a smart cast from `is List<*>`): the elements, boxed.
+    if constexpr (IsStarProjectedList<T>) {
+        if (!any.asList) throw ClassCastException("the value is not a List");
+        return any.asList(any.value);
+    } else if constexpr (IsStarProjectedSet<T>) {
+        if (!any.asSet) throw ClassCastException("the value is not a Set");
+        return any.asSet(any.value);
+    } else if constexpr (IsStarProjectedMap<T>) {
+        if (!any.asMap) throw ClassCastException("the value is not a Map");
+        return any.asMap(any.value);
+    } else if constexpr (std::is_base_of_v<KtObject, T>) {
         auto cast = any.object ? std::dynamic_pointer_cast<T>(any.object) : nullptr;
         if (!cast) throw ClassCastException("the value is not of the requested type");
         return cast;
