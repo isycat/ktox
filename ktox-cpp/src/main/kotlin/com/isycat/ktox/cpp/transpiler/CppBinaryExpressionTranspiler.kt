@@ -246,31 +246,34 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
             }
 
+            // Parenthesized: Kotlin's named infix binds tighter than `==`, C++'s `&` looser - `x and 1 == 1` is
+            // `(x & 1) == 1` in Kotlin and was `x & (1 == 1)` here.
             "and" -> {
-                "$left & $right"
+                "($left & $right)"
             }
 
             "or" -> {
-                "$left | $right"
+                "($left | $right)"
             }
 
             "xor" -> {
-                "$left ^ $right"
+                "($left ^ $right)"
             }
 
             // Kotlin's Int shifts use the count's low five bits and shift 32 bits: `1 shl 31` is Int.MIN_VALUE,
             // `-1 ushr 28` is 15. C++'s `<<` on a signed int overflows into undefined behaviour, a count of 32 or
-            // more is undefined, and a 64-bit unsigned shift of -1 answered a number no Int holds.
+            // more is undefined, and a 64-bit unsigned shift of -1 answered a number no Int holds. A LONG's (core's
+            // LONG_BITWISE) shifts its 64 bits by the count's low six.
             "shl" -> {
-                "ktox::shl32($left, $right)"
+                if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.LONG_BITWISE) != null) "ktox::shl64($left, $right)" else "ktox::shl32($left, $right)"
             }
 
             "shr" -> {
-                "ktox::shr32($left, $right)"
+                if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.LONG_BITWISE) != null) "ktox::shr64($left, $right)" else "ktox::shr32($left, $right)"
             }
 
             "ushr" -> {
-                "ktox::ushr32($left, $right)"
+                if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.LONG_BITWISE) != null) "ktox::ushr64($left, $right)" else "ktox::ushr32($left, $right)"
             }
 
             "?:" -> {

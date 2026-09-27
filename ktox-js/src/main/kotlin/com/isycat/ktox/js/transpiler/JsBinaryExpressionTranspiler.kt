@@ -258,6 +258,8 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         if (e.operationReference.operationSignTokenType == null) {
             expr.userInfixCall(e, left, right)?.let { return it }
         }
+        // A Long's bitwise operation (core's LONG_BITWISE): on its two 32-bit words, in the runtime.
+        e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.LONG_BITWISE)?.let { return "ktox_long_$it($left, $right)" }
         when (op) {
             "and" -> return if (integerOperand(e, expr)) "($left & $right)" else "($left && $right)"
             "or" -> return if (integerOperand(e, expr)) "($left | $right)" else "($left || $right)"

@@ -1220,6 +1220,8 @@ class LuaExpressionTranspiler(
                     val text = receiverExpr.text
                     when {
                         text == "true" || text == "false" -> "Boolean"
+                        // (A hex INTEGER may end in F: `0xFF` is an Int.)
+                        text.startsWith("0x", ignoreCase = true) -> if (text.endsWith("L")) "Long" else "Int"
                         text.endsWith("f") || text.endsWith("F") -> "Float"
                         text.contains('.') -> "Double"
                         text.endsWith("L") -> "Long"
@@ -3480,8 +3482,9 @@ class LuaExpressionTranspiler(
                 text.dropLast(1)
             }
 
-            // Float/double suffix (1.0f, 1.0F) — strip the f; Lua uses plain numbers.
-            text.endsWith("f") || text.endsWith("F") -> {
+            // Float/double suffix (1.0f, 1.0F) — strip the f; Lua uses plain numbers. A FLOAT literal's only: a hex
+            // integer ends in F as often as not, and `0xFF` lost its last digit (`0xF`), silently.
+            elementType == KtNodeTypes.FLOAT_CONSTANT && (text.endsWith("f") || text.endsWith("F")) -> {
                 text.dropLast(1)
             }
 

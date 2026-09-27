@@ -595,6 +595,16 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.longDivision")
 
         /**
+         * A **Long**'s bitwise operation - `and`, `or`, `xor`, `shl`, `shr` or `ushr` - on the infix binary, naming it.
+         * lua's and JS's bit operators are 32-bit: `1L shl 40` answered 256 there and `x and mask` dropped the high
+         * word, silently, while C++ shifted with the Int's 32-bit helper. Only the static type says the operands are
+         * a Long's, so core says it; each target computes on the 64 bits a Long is (in lua and JS, for every value a
+         * number holds exactly - documented).
+         */
+        val LONG_BITWISE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.longBitwise")
+
+        /**
          * A `sum()` or `sumOf { }` the frontend bound to Kotlin's collections whose answer is an Int, on the call: the
          * sum WRAPS at 32 bits as every Int addition does (`listOf(Int.MAX_VALUE, 1).sum()` is Int.MIN_VALUE), where a
          * double-only target's runtime answered 2147483648, silently, and C++ overflowed an int32_t (undefined).
@@ -1543,6 +1553,8 @@ class KtoxLoweringPass(
         lowerNumberPredicates(file)
         // kotlin.math's PI and E: the doubles they are.
         lowerMathConstants(file)
+        // `Char(code)`: the conversion every target renders.
+        lowerCharFromCode(file)
         // And what says an ordering compares ENUM values, which order by ordinal in every target.
         lowerEnumComparisons(file)
         // `buildString { }` is `StringBuilder().apply { }.toString()`, which every target renders piecewise.
@@ -2401,6 +2413,14 @@ class KtoxLoweringPass(
                 binary.putUserData(INT_ARITHMETIC, kind)
                 continue
             }
+            // A Long's named bitwise infix (`a and b`, `v shl 40`): the operation, by its name.
+            val infixName = binary.operationReference.getReferencedName()
+            if (binary.operationToken == org.jetbrains.kotlin.lexer.KtTokens.IDENTIFIER && infixName in LONG_BITWISE_OPERATIONS &&
+                KtoxAnalysis.typeFqnOf(binary)?.removeSuffix("?") == "kotlin.Long"
+            ) {
+                binary.putUserData(LONG_BITWISE, infixName)
+                continue
+            }
             val longKind = LONG_DIVISIONS[binary.operationToken] ?: continue
             val judged = if (binary.operationToken in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS) binary.left else binary
             if (judged != null && KtoxAnalysis.typeFqnOf(judged)?.removeSuffix("?") == "kotlin.Long") {
@@ -2427,6 +2447,8 @@ class KtoxLoweringPass(
             unary.putUserData(INT_ARITHMETIC, kind)
         }
     }
+
+    private val LONG_BITWISE_OPERATIONS: Set<String> = setOf("and", "or", "xor", "shl", "shr", "ushr")
 
     /** Stamps [COMPARATOR_VALUE] receivers and [FUNCTION_TYPED_ARGUMENT] arguments - questions about the frontend's types. */
     private fun stampValueKinds(file: KtFile) {
@@ -3607,6 +3629,49 @@ class KtoxLoweringPass(
     private val MATH_CONSTANT_LITERALS: Map<String, String> = mapOf("PI" to "3.141592653589793", "E" to "2.718281828459045")
 
     /**
+     * Rewrites `Char(code)` on an Int to the `(code).toChar()` Kotlin means by it, which every target renders (a
+     * one-character string from the code in lua and JS, a char in C++). It was taken for a CLASS construction by its
+     * capital letter: `Char:new(72)`, `new Char(72)`, `Char(72)` - nothing declares any of them.
+     */
+    private fun lowerCharFromCode(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>().reversed()) {
+            if (!call.isValid) continue
+            if ((call.parent as? KtQualifiedExpression)?.selectorExpression === call) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "Char" || call.valueArguments.size != 1) continue
+            if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.Char") continue
+            val argument = call.valueArguments.single().getArgumentExpression() ?: continue
+            if (KtoxAnalysis.typeFqnOf(argument)?.removeSuffix("?") != "kotlin.Int") continue
+            val rewritten = factory.createExpression("(__ktox_x).toChar()") as KtDotQualifiedExpression
+            val parenthesized = rewritten.receiverExpression as org.jetbrains.kotlin.psi.KtParenthesizedExpression
+            val slot = parenthesized.expression!!
+            val argumentNode = argument.node
+            argumentNode.treeParent.removeChild(argumentNode)
+            slot.node.treeParent.replaceChild(slot.node, argumentNode)
+            parenthesized.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Int")
+            val conversion = rewritten.selectorExpression as KtCallExpression
+            conversion.putUserData(STANDARD_LIBRARY_CALLEE, true)
+            conversion.putUserData(STDLIB_ELIGIBLE, true)
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Char")
+            call.node.treeParent.replaceChild(call.node, rewritten.node)
+        }
+    }
+
+    /** Int's bit functions and the core rules that are them ([lowerNumberPredicates]). */
+    private val INT_BIT_RULES: Map<String, SharedRule> =
+        mapOf(
+            "countOneBits" to COUNT_ONE_BITS,
+            "countLeadingZeroBits" to COUNT_LEADING_ZERO_BITS,
+            "countTrailingZeroBits" to COUNT_TRAILING_ZERO_BITS,
+            "takeHighestOneBit" to TAKE_HIGHEST_ONE_BIT,
+            "takeLowestOneBit" to TAKE_LOWEST_ONE_BIT,
+            "rotateLeft" to ROTATE_LEFT,
+            "rotateRight" to ROTATE_RIGHT,
+        )
+
+    private val INT_BIT_RULES_WITH_COUNT: Set<String> = setOf("rotateLeft", "rotateRight")
+
+    /**
      * Rewrites `x.isNaN()` / `x.isInfinite()` / `x.isFinite()` on a Double or Float to core's rules ([IS_NAN],
      * [IS_INFINITE], [IS_FINITE]), written once as Kotlin. No target lowered them: the names were declared as number
      * members and classified nowhere, so each was refused in lua and JS as an unlowered standard library call.
@@ -3623,19 +3688,30 @@ class KtoxLoweringPass(
                     "isNaN" -> IS_NAN
                     "isInfinite" -> IS_INFINITE
                     "isFinite" -> IS_FINITE
-                    else -> continue
+                    else -> INT_BIT_RULES[name] ?: continue
                 }
-            if (call.valueArguments.isNotEmpty()) continue
+            val answers = if (name in INT_BIT_RULES) "kotlin.Int" else "kotlin.Boolean"
+            // Int's bit functions are rules for an Int receiver; a Long's stay the refusal they were.
+            if (name in INT_BIT_RULES && KtoxAnalysis.typeFqnOf(qualified.receiverExpression)?.removeSuffix("?") != "kotlin.Int") continue
+            val argument = call.valueArguments.singleOrNull()?.getArgumentExpression()
+            if (call.valueArguments.size != (if (name in INT_BIT_RULES_WITH_COUNT) 1 else 0)) continue
             if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.$name") continue
             val function = rules.require(rule)
             val safe = qualified is KtSafeQualifiedExpression
-            val text = if (safe) "__ktox_recv?.let { __ktox_v -> $function(__ktox_v) }" else "$function(__ktox_recv)"
+            val extra = if (argument != null) ", __ktox_arg" else ""
+            val text = if (safe) "__ktox_recv?.let { __ktox_v -> $function(__ktox_v$extra) }" else "$function(__ktox_recv$extra)"
             val rewritten = factory.createExpression(text)
             val slot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_recv" }.single()
             val receiverNode = qualified.receiverExpression.node
             receiverNode.treeParent.removeChild(receiverNode)
             slot.node.treeParent.replaceChild(slot.node, receiverNode)
-            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, if (safe) "kotlin.Boolean?" else "kotlin.Boolean")
+            if (argument != null) {
+                val argumentSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_arg" }.single()
+                val argumentNode = argument.node
+                argumentNode.treeParent.removeChild(argumentNode)
+                argumentSlot.node.treeParent.replaceChild(argumentSlot.node, argumentNode)
+            }
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, if (safe) "$answers?" else answers)
             qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
         }
     }

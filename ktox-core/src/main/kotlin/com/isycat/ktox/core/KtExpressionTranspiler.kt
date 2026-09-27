@@ -56,6 +56,9 @@ import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 private val INTEGER_TYPE_NAMES = setOf("Int", "Long", "Short", "Byte", "int", "long", "short", "byte")
 
 /** Arithmetic operators that preserve integer-ness (Int op Int → Int), for `producesInteger`. */
+/** Int's and Long's named bit infixes: on an integer receiver, each answers an integer. */
+private val INTEGER_BIT_INFIXES: Set<String> = setOf("shl", "shr", "ushr", "and", "or", "xor")
+
 private val INTEGER_ARITHMETIC_OPS =
     setOf(KtTokens.PLUS, KtTokens.MINUS, KtTokens.MUL, KtTokens.DIV, KtTokens.PERC)
 
@@ -708,9 +711,18 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtConstantExpression -> e.node.elementType == KtNodeTypes.INTEGER_CONSTANT
             is KtPrefixExpression -> e.operationToken == KtTokens.MINUS && producesInteger(e.baseExpression)
             is KtBinaryExpression ->
-                e.operationToken in INTEGER_ARITHMETIC_OPS &&
-                    producesInteger(e.left) &&
-                    producesInteger(e.right)
+                (
+                    e.operationToken in INTEGER_ARITHMETIC_OPS &&
+                        producesInteger(e.left) &&
+                        producesInteger(e.right)
+                ) ||
+                    // A named bit infix on an integer is one (`v shl n`, `a or b`): a shared rule's body is never
+                    // analyzed, and `(v shl n) or (v ushr (32 - n))` was read as a Boolean `or`.
+                    (
+                        e.operationToken == KtTokens.IDENTIFIER &&
+                            e.operationReference.getReferencedName() in INTEGER_BIT_INFIXES &&
+                            producesInteger(e.left)
+                    )
             is KtNameReferenceExpression -> {
                 val name = e.getReferencedName()
                 isIntegerTypeName(e.resolveLocalVariableType(name)) ||

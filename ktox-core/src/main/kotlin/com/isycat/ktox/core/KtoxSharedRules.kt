@@ -170,3 +170,79 @@ internal val IS_NAN = SharedRule("__ktox_isNaN", "fun __ktox_isNaN(v: Double): B
 internal val IS_INFINITE = SharedRule("__ktox_isInfinite", "fun __ktox_isInfinite(v: Double): Boolean = v == v && v - v != v - v")
 
 internal val IS_FINITE = SharedRule("__ktox_isFinite", "fun __ktox_isFinite(v: Double): Boolean = v - v == v - v")
+
+/**
+ * Int's bit counts and single-bit extractions, Kotlin's, by walking the 32 bits with `ushr` and `and` - no arithmetic
+ * that could overflow, since a rule's body is not analyzed and so is not wrapped.
+ */
+internal val COUNT_ONE_BITS =
+    SharedRule(
+        "__ktox_countOneBits",
+        """
+        fun __ktox_countOneBits(v: Int): Int {
+            var n: Int = 0
+            var k: Int = 0
+            while (k < 32) {
+                if ((v ushr k) and 1 == 1) n += 1
+                k += 1
+            }
+            return n
+        }
+        """.trimIndent(),
+    )
+
+internal val COUNT_LEADING_ZERO_BITS =
+    SharedRule(
+        "__ktox_countLeadingZeroBits",
+        """
+        fun __ktox_countLeadingZeroBits(v: Int): Int {
+            var n: Int = 0
+            var k: Int = 31
+            while (k >= 0 && (v ushr k) and 1 == 0) {
+                n += 1
+                k -= 1
+            }
+            return n
+        }
+        """.trimIndent(),
+    )
+
+internal val COUNT_TRAILING_ZERO_BITS =
+    SharedRule(
+        "__ktox_countTrailingZeroBits",
+        """
+        fun __ktox_countTrailingZeroBits(v: Int): Int {
+            var n: Int = 0
+            while (n < 32 && (v ushr n) and 1 == 0) n += 1
+            return n
+        }
+        """.trimIndent(),
+    )
+
+internal val TAKE_HIGHEST_ONE_BIT =
+    SharedRule(
+        "__ktox_takeHighestOneBit",
+        """
+        fun __ktox_takeHighestOneBit(v: Int): Int {
+            var k: Int = 31
+            while (k >= 0 && (v ushr k) and 1 == 0) k -= 1
+            return if (k < 0) 0 else 1 shl k
+        }
+        """.trimIndent(),
+    )
+
+internal val TAKE_LOWEST_ONE_BIT =
+    SharedRule(
+        "__ktox_takeLowestOneBit",
+        """
+        fun __ktox_takeLowestOneBit(v: Int): Int {
+            var k: Int = 0
+            while (k < 32 && (v ushr k) and 1 == 0) k += 1
+            return if (k == 32) 0 else 1 shl k
+        }
+        """.trimIndent(),
+    )
+
+internal val ROTATE_LEFT = SharedRule("__ktox_rotateLeft", "fun __ktox_rotateLeft(v: Int, n: Int): Int = (v shl n) or (v ushr (32 - n))")
+
+internal val ROTATE_RIGHT = SharedRule("__ktox_rotateRight", "fun __ktox_rotateRight(v: Int, n: Int): Int = (v ushr n) or (v shl (32 - n))")

@@ -744,6 +744,46 @@ function ktox_idiv(a, b) {
     if (b === 0) throw ktox_divisionByZero();
     return (Math.trunc(a / b) | 0);
 }
+// A Long's bitwise operations (core's LONG_BITWISE). A Long is 64 bits and JS's bit operators 32: the value is split
+// into its signed high and unsigned low words, each combined with them, and joined back - exact for every Long a JS
+// number holds exactly (|v| < 2^53, documented). Shifts use the count's low six bits, as Kotlin's do.
+const KTOX_W = 4294967296;
+function ktox_long_words(v) {
+    const lo = ((v % KTOX_W) + KTOX_W) % KTOX_W;
+    return [(v - lo) / KTOX_W, lo];
+}
+function ktox_long_join(hi, lo) {
+    return (hi | 0) * KTOX_W + (lo >>> 0);
+}
+function ktox_long_and(a, b) {
+    const [ah, al] = ktox_long_words(a); const [bh, bl] = ktox_long_words(b);
+    return ktox_long_join(ah & bh, al & bl);
+}
+function ktox_long_or(a, b) {
+    const [ah, al] = ktox_long_words(a); const [bh, bl] = ktox_long_words(b);
+    return ktox_long_join(ah | bh, al | bl);
+}
+function ktox_long_xor(a, b) {
+    const [ah, al] = ktox_long_words(a); const [bh, bl] = ktox_long_words(b);
+    return ktox_long_join(ah ^ bh, al ^ bl);
+}
+function ktox_long_shl(v, n) {
+    let r = v * Math.pow(2, ((n % 64) + 64) % 64);
+    if (r >= 9223372036854775808 || r < -9223372036854775808) r = ((r + 9223372036854775808) % 18446744073709551616 + 18446744073709551616) % 18446744073709551616 - 9223372036854775808;
+    return r;
+}
+function ktox_long_shr(v, n) {
+    return Math.floor(v / Math.pow(2, ((n % 64) + 64) % 64));
+}
+function ktox_long_ushr(v, n) {
+    n = ((n % 64) + 64) % 64;
+    if (n === 0) return v;
+    const [hi, lo] = ktox_long_words(v);
+    const uhi = hi >>> 0;
+    if (n >= 32) return Math.floor(uhi / Math.pow(2, n - 32));
+    return Math.floor(uhi / Math.pow(2, n)) * KTOX_W + (uhi % Math.pow(2, n)) * Math.pow(2, 32 - n) + Math.floor(lo / Math.pow(2, n));
+}
+
 function ktox_irem(a, b) {
     if (b === 0) throw ktox_divisionByZero();
     return a % b;
@@ -1366,6 +1406,14 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_divisionByZero = ktox_divisionByZero;
     globalThis.ktox_idiv = ktox_idiv;
     globalThis.ktox_irem = ktox_irem;
+    globalThis.ktox_long_words = ktox_long_words;
+    globalThis.ktox_long_join = ktox_long_join;
+    globalThis.ktox_long_and = ktox_long_and;
+    globalThis.ktox_long_or = ktox_long_or;
+    globalThis.ktox_long_xor = ktox_long_xor;
+    globalThis.ktox_long_shl = ktox_long_shl;
+    globalThis.ktox_long_shr = ktox_long_shr;
+    globalThis.ktox_long_ushr = ktox_long_ushr;
     globalThis.ktox_ldiv = ktox_ldiv;
     globalThis.ktox_roundToInt32 = ktox_roundToInt32;
     globalThis.ktox_roundToInt64 = ktox_roundToInt64;

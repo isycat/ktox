@@ -622,6 +622,8 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     // Lua `or` that silently answered the left operand (#241). Stdlib callees leave no
                     // stamp and take the operator arms below.
                     userInfixCall(e, left, right, luaTranspiler)?.let { return it }
+                    // A Long's bitwise operation (core's LONG_BITWISE): on its two 32-bit words, in the runtime.
+                    e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.LONG_BITWISE)?.let { return "ktox_long_$it($left, $right)" }
                     return when (val opText = e.operationReference.text) {
                         KotlinInfix.RANGE_UNTIL -> {
                             resolveCompoundAssignOverload(

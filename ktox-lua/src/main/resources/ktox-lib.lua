@@ -1616,6 +1616,49 @@ function ktox_wrap32(x)
     return x
 end
 
+-- A Long's bitwise operations (core's LONG_BITWISE). A Long is 64 bits and lua's bit library 32: the value is split
+-- into its signed high and unsigned low words, each combined with the library, and joined back - exact for every
+-- Long a lua number holds exactly (|v| < 2^53, documented). Shifts use the count's low six bits, as Kotlin's do.
+local _KTOX_W = 4294967296
+local function _ktox_long_words(v)
+    local lo = v % _KTOX_W
+    return (v - lo) / _KTOX_W, lo
+end
+local function _ktox_long_join(hi, lo)
+    return bit.tobit(hi) * _KTOX_W + (lo % _KTOX_W)
+end
+function ktox_long_and(a, b)
+    local ah, al = _ktox_long_words(a)
+    local bh, bl = _ktox_long_words(b)
+    return _ktox_long_join(bit.band(ah, bh), bit.band(al, bl))
+end
+function ktox_long_or(a, b)
+    local ah, al = _ktox_long_words(a)
+    local bh, bl = _ktox_long_words(b)
+    return _ktox_long_join(bit.bor(ah, bh), bit.bor(al, bl))
+end
+function ktox_long_xor(a, b)
+    local ah, al = _ktox_long_words(a)
+    local bh, bl = _ktox_long_words(b)
+    return _ktox_long_join(bit.bxor(ah, bh), bit.bxor(al, bl))
+end
+function ktox_long_shl(v, n)
+    local r = v * 2 ^ (n % 64)
+    if r >= 9223372036854775808 or r < -9223372036854775808 then r = (r + 9223372036854775808) % 18446744073709551616 - 9223372036854775808 end
+    return r
+end
+function ktox_long_shr(v, n)
+    return math.floor(v / 2 ^ (n % 64))
+end
+function ktox_long_ushr(v, n)
+    n = n % 64
+    if n == 0 then return v end
+    local hi, lo = _ktox_long_words(v)
+    local uhi = hi % _KTOX_W
+    if n >= 32 then return math.floor(uhi / 2 ^ (n - 32)) end
+    return math.floor(uhi / 2 ^ n) * _KTOX_W + (uhi % 2 ^ n) * 2 ^ (32 - n) + math.floor(lo / 2 ^ n)
+end
+
 -- An Int PRODUCT can reach 2^62, past what a double holds exactly, so it cannot be wrapped after the fact: the
 -- rounding has already happened. Multiplying in 16-bit halves keeps every partial product below 2^32, exact, and
 -- the low 32 bits of the true product fall out of them - which is what Kotlin keeps.

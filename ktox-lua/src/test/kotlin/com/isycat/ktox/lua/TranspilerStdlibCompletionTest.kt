@@ -163,57 +163,42 @@ class TranspilerStdlibCompletionTest {
     }
 
     @Test
-    fun `integer countOneBits as receiver method routes to ktox_math`() {
+    fun `integer countOneBits as receiver method is core's shared rule`() {
         val lua = transpileSource(
             """
             import kotlin.math.*
             fun test(n: Int): Int = n.countOneBits()
             """.trimIndent()
         )
-        assertContains(
-            lua,
-            """
-            function test(n)
-                return ktox_math.countOneBits(n)
-            end
-            """.trimIndent(),
-        )
+        // Core's shared rule, one definition for every target: the lua math module no longer answers it.
+        assertContains(lua, "__ktox_countOneBits(n)")
+        assertFalse(lua.contains("ktox_math.countOneBits"), lua)
     }
 
     @Test
-    fun `integer rotateLeft as receiver method routes to ktox_math`() {
+    fun `integer rotateLeft as receiver method is core's shared rule`() {
         val lua = transpileSource(
             """
             import kotlin.math.*
             fun test(n: Int): Int = n.rotateLeft(4)
             """.trimIndent()
         )
-        assertContains(
-            lua,
-            """
-            function test(n)
-                return ktox_math.rotateLeft(n, 4)
-            end
-            """.trimIndent(),
-        )
+        // Core's shared rule, one definition for every target: the lua math module no longer answers it.
+        assertContains(lua, "__ktox_rotateLeft(n, 4)")
+        assertFalse(lua.contains("ktox_math.rotateLeft"), lua)
     }
 
     @Test
-    fun `integer takeHighestOneBit as receiver method routes to ktox_math`() {
+    fun `integer takeHighestOneBit as receiver method is core's shared rule`() {
         val lua = transpileSource(
             """
             import kotlin.math.*
             fun test(n: Int): Int = n.takeHighestOneBit()
             """.trimIndent()
         )
-        assertContains(
-            lua,
-            """
-            function test(n)
-                return ktox_math.takeHighestOneBit(n)
-            end
-            """.trimIndent(),
-        )
+        // Core's shared rule, one definition for every target: the lua math module no longer answers it.
+        assertContains(lua, "__ktox_takeHighestOneBit(n)")
+        assertFalse(lua.contains("ktox_math.takeHighestOneBit"), lua)
     }
 
     // -------------------------------------------------------------------------
@@ -296,75 +281,55 @@ class TranspilerStdlibCompletionTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `integer countLeadingZeroBits as receiver method routes to ktox_math`() {
+    fun `integer countLeadingZeroBits as receiver method is core's shared rule`() {
         val lua = transpileSource(
             """
             import kotlin.math.*
             fun test(n: Int): Int = n.countLeadingZeroBits()
             """.trimIndent()
         )
-        assertContains(
-            lua,
-            """
-            function test(n)
-                return ktox_math.countLeadingZeroBits(n)
-            end
-            """.trimIndent(),
-        )
+        // Core's shared rule, one definition for every target: the lua math module no longer answers it.
+        assertContains(lua, "__ktox_countLeadingZeroBits(n)")
+        assertFalse(lua.contains("ktox_math.countLeadingZeroBits"), lua)
     }
 
     @Test
-    fun `integer countTrailingZeroBits as receiver method routes to ktox_math`() {
+    fun `integer countTrailingZeroBits as receiver method is core's shared rule`() {
         val lua = transpileSource(
             """
             import kotlin.math.*
             fun test(n: Int): Int = n.countTrailingZeroBits()
             """.trimIndent()
         )
-        assertContains(
-            lua,
-            """
-            function test(n)
-                return ktox_math.countTrailingZeroBits(n)
-            end
-            """.trimIndent(),
-        )
+        // Core's shared rule, one definition for every target: the lua math module no longer answers it.
+        assertContains(lua, "__ktox_countTrailingZeroBits(n)")
+        assertFalse(lua.contains("ktox_math.countTrailingZeroBits"), lua)
     }
 
     @Test
-    fun `integer takeLowestOneBit as receiver method routes to ktox_math`() {
+    fun `integer takeLowestOneBit as receiver method is core's shared rule`() {
         val lua = transpileSource(
             """
             import kotlin.math.*
             fun test(n: Int): Int = n.takeLowestOneBit()
             """.trimIndent()
         )
-        assertContains(
-            lua,
-            """
-            function test(n)
-                return ktox_math.takeLowestOneBit(n)
-            end
-            """.trimIndent(),
-        )
+        // Core's shared rule, one definition for every target: the lua math module no longer answers it.
+        assertContains(lua, "__ktox_takeLowestOneBit(n)")
+        assertFalse(lua.contains("ktox_math.takeLowestOneBit"), lua)
     }
 
     @Test
-    fun `integer rotateRight as receiver method routes to ktox_math`() {
+    fun `integer rotateRight as receiver method is core's shared rule`() {
         val lua = transpileSource(
             """
             import kotlin.math.*
             fun test(n: Int): Int = n.rotateRight(4)
             """.trimIndent()
         )
-        assertContains(
-            lua,
-            """
-            function test(n)
-                return ktox_math.rotateRight(n, 4)
-            end
-            """.trimIndent(),
-        )
+        // Core's shared rule, one definition for every target: the lua math module no longer answers it.
+        assertContains(lua, "__ktox_rotateRight(n, 4)")
+        assertFalse(lua.contains("ktox_math.rotateRight"), lua)
     }
 
     // -------------------------------------------------------------------------
@@ -412,21 +377,16 @@ class TranspilerStdlibCompletionTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `countOneBits via specific import routes to ktox_math`() {
+    fun `countOneBits via specific import is core's shared rule`() {
         val lua = transpileSource(
             """
             import kotlin.math.countOneBits
             fun test(n: Int): Int = n.countOneBits()
             """.trimIndent()
         )
-        assertContains(
-            lua,
-            """
-            function test(n)
-                return ktox_math.countOneBits(n)
-            end
-            """.trimIndent(),
-        )
+        // Core's shared rule, one definition for every target: the lua math module no longer answers it.
+        assertContains(lua, "__ktox_countOneBits(n)")
+        assertFalse(lua.contains("ktox_math.countOneBits"), lua)
     }
 
     // -------------------------------------------------------------------------

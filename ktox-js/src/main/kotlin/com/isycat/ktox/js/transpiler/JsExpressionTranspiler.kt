@@ -430,6 +430,8 @@ class JsExpressionTranspiler(
                     val text = receiverExpr.text
                     when {
                         text == "true" || text == "false" -> "Boolean"
+                        // (A hex INTEGER may end in F: `0xFF` is an Int.)
+                        text.startsWith("0x", ignoreCase = true) -> if (text.endsWith("L")) "Long" else "Int"
                         text.endsWith("f") || text.endsWith("F") -> "Float"
                         text.contains('.') -> "Double"
                         text.endsWith("L") -> "Long"

@@ -479,6 +479,10 @@ inline int32_t neg32(int32_t a) { return wrap32(-static_cast<int64_t>(a)); }
 inline int32_t shl32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) << (n & 31)); }
 inline int32_t shr32(int32_t a, int32_t n) { return static_cast<int32_t>(a >> (n & 31)); }
 inline int32_t ushr32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) >> (n & 31)); }
+// A Long's: its 64 bits, by the count's low six.
+inline int64_t shl64(int64_t a, int32_t n) { return static_cast<int64_t>(static_cast<uint64_t>(a) << (n & 63)); }
+inline int64_t shr64(int64_t a, int32_t n) { return a >> (n & 63); }
+inline int64_t ushr64(int64_t a, int32_t n) { return static_cast<int64_t>(static_cast<uint64_t>(a) >> (n & 63)); }
 // Kotlin's Double.toInt()/toLong(): truncation toward zero, SATURATED at the bounds, NaN to 0 - a static_cast out
 // of range is undefined behaviour.
 inline int32_t toInt32(double v) {
