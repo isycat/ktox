@@ -322,6 +322,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.smartCastDropsNull")
 
         /**
+         * The interface DEFAULT members a class must MATERIALIZE ([unprovidedInterfaceDefaults]) - on the class.
+         * Which members a class owes is a resolution question (which interfaces it implements, which of their
+         * defaults it or an ancestor provides), answered here once; a target that renders them reads the list.
+         */
+        val OWED_INTERFACE_DEFAULTS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<InterfaceDefaultMember>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.owedInterfaceDefaults")
+
+        /**
          * A NUMBER converted to another number — `1.9.toInt()`, `wide.toFloat()` — on the CALL, naming the type it
          * answers.
          *
@@ -1339,6 +1347,9 @@ class KtoxLoweringPass(
         // property, the `by` delegate among them.
         stampConstructorParameterInitializers(file)
         file.putUserData(LOWERED, true)
+        // LAST, after every rewrite: which interface DEFAULTS each class still owes - a delegating class's synthesized
+        // forwarders and every other lowered member count as provided.
+        stampOwedInterfaceDefaults(file)
     }
 
     /**
@@ -2346,6 +2357,19 @@ class KtoxLoweringPass(
             if (member != "name" && member != "ordinal") continue
             val enumName = KtoxAnalysis.enumTypeName(qualified.receiverExpression) ?: continue
             qualified.putUserData(ENUM_IDENTITY_READ, enumName)
+        }
+    }
+
+    /** Stamps every class (not an interface) with the interface defaults it owes ([OWED_INTERFACE_DEFAULTS]). */
+    private fun stampOwedInterfaceDefaults(file: KtFile) {
+        val resolveClass = { simple: String ->
+            resolution.resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
+        }
+        for (cls in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtClassOrObject>()) {
+            if (!cls.isValid) continue
+            if ((cls as? org.jetbrains.kotlin.psi.KtClass)?.isInterface() == true) continue
+            val owed = cls.unprovidedInterfaceDefaults(resolveClass)
+            if (owed.isNotEmpty()) cls.putUserData(OWED_INTERFACE_DEFAULTS, owed)
         }
     }
 

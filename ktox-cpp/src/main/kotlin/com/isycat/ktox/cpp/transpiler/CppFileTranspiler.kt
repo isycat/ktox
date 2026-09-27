@@ -160,7 +160,7 @@ class CppFileTranspiler(
     private fun makeExpression(ownerClass: KtClassOrObject?): CppExpressionTranspiler =
         CppExpressionTranspiler(writer, ownerClass, this)
 
-    override fun createTargetContext(ownerClass: KtClassOrObject?): TranspilerContext =
+    public override fun createTargetContext(ownerClass: KtClassOrObject?): TranspilerContext =
         CppTranspilerContext(writer, makeExpression(ownerClass), this)
 
     override val transpilerDefaults: Map<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>> by lazy {

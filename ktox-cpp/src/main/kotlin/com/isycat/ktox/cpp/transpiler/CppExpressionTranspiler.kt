@@ -2787,7 +2787,11 @@ class CppExpressionTranspiler(
         // `operator()` directly. lua rides the emitted `__call` metamethod and js renders `.invoke(...)`.
         // Before the stdlib branches below: a local's call is the local's, whatever stdlib name it shares.
         if (e.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
-            return if (exprIsPointer(e.calleeExpression)) "(*$callee)($args)" else "$callee($args)"
+            // The class the invoke is a member of decides the reference model where the callee's own spelling
+            // (`const auto v = ...`) names no type: `v()` on a reference did not compile.
+            val invokedClass = e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.receiverFqn?.substringBefore('<')?.substringAfterLast('.')
+            val reference = exprIsPointer(e.calleeExpression) || (invokedClass != null && fileTranspiler.typeModel.isPointer(invokedClass))
+            return if (reference) "(*$callee)($args)" else "$callee($args)"
         }
 
         // Standalone `run { ... }` → `ktox::run([&]() { return ...; })`

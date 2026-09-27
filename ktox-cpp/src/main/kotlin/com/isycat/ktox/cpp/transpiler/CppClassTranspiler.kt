@@ -74,6 +74,8 @@ object CppClassTranspiler : KtClassTranspiler {
                         ?.substringBefore("<")
                         ?.trim()
                 }
+                // `Comparable<T>` is no C++ class: a declared compareTo is what the free ordering operators read.
+                .filterNot { it == "Comparable" }
 
         // Map the super-class name through the type mapper so that Kotlin exception types
         // (e.g. RuntimeException → std::runtime_error) resolve to their C++ equivalents.
@@ -112,6 +114,15 @@ object CppClassTranspiler : KtClassTranspiler {
             val pName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
             val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
             writer.line("$pType $pName;")
+        }
+        // A constructor property that OVERRIDES an interface's answers the interface's virtual accessors too (an
+        // interface-typed reference reads `getName()`; a class-typed one reads the field).
+        for (param in plainFieldParams.filter { it.hasModifier(KtTokens.OVERRIDE_KEYWORD) }) {
+            val pName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
+            val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+            val capName = pName.replaceFirstChar { it.uppercaseChar() }
+            writer.line("$pType get$capName() const { return $pName; }")
+            if (param.isMutable) writer.line("void set$capName($pType value) { $pName = value; }")
         }
 
         // Member properties declared in the body
@@ -348,7 +359,8 @@ object CppClassTranspiler : KtClassTranspiler {
                                 writer.endBlock()
                             }
                             writer.line()
-                        } else if (decl.declaredNativeName("get") != null && hasBackingField) {
+                        } else if ((decl.declaredNativeName("get") != null || decl.hasModifier(KtTokens.OVERRIDE_KEYWORD)) && hasBackingField) {
+                            // Annotated, or overriding an interface's property: the accessor the interface declares.
                             writer.beginBlock("$pType $getterName() const")
                             writer.line("return $fieldName;")
                             writer.endBlock()
@@ -386,7 +398,7 @@ object CppClassTranspiler : KtClassTranspiler {
                                 writer.endBlock()
                             }
                             writer.line()
-                        } else if (decl.isVar && decl.declaredNativeName("set") != null && hasBackingField) {
+                        } else if (decl.isVar && (decl.declaredNativeName("set") != null || decl.hasModifier(KtTokens.OVERRIDE_KEYWORD)) && hasBackingField) {
                             writer.beginBlock("void $setterName($pType value)")
                             writer.line("$fieldName = value;")
                             writer.endBlock()
@@ -396,6 +408,41 @@ object CppClassTranspiler : KtClassTranspiler {
                 }
             }
             fileTranspiler.plainStoredProperties = outerPlainStored
+        }
+
+        // Interface DEFAULT members the class does not provide (core's OWED_INTERFACE_DEFAULTS), materialized here
+        // as lua and JS do: a C++ class with a pure virtual left undefined is abstract, so `Loud : Greeter` (greet()
+        // left to the default) could not be constructed at all. The body renders with THIS class as its owner - its
+        // members are what the default reads (the field an override property is, the accessor a bodied one is).
+        val defaults = cls.getUserData(KtoxLoweringPass.OWED_INTERFACE_DEFAULTS).orEmpty()
+        if (defaults.isNotEmpty()) {
+            val memberCtx = fileTranspiler.createTargetContext(cls)
+            val memberExpr = memberCtx.expressionTranspiler as CppExpressionTranspiler
+            for (member in defaults) {
+                val fn = member.function
+                val returnType =
+                    if (fn != null) {
+                        fileTranspiler.buildReturnType(fn)
+                    } else {
+                        (member.declaration as? KtProperty)?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    }
+                val header =
+                    if (fn != null) {
+                        "virtual $returnType ${member.emittedName}(${fileTranspiler.buildParamList(fn)})"
+                    } else {
+                        "virtual $returnType ${member.emittedName}() const"
+                    }
+                writer.beginBlock(header)
+                when (val body = member.body) {
+                    is org.jetbrains.kotlin.psi.KtBlockExpression -> memberExpr.transpileBlock(body, memberCtx)
+                    else -> {
+                        val rendered = memberExpr.asExpression(body, memberCtx)
+                        writer.line(if (returnType == "void") "$rendered;" else "return $rendered;")
+                    }
+                }
+                writer.endBlock()
+                writer.line()
+            }
         }
 
         // Virtual destructor for open/abstract/sealed classes
@@ -609,6 +656,16 @@ object CppClassTranspiler : KtClassTranspiler {
             val params = ctx.fileTranspiler.buildParamList(decl)
             val funcName = decl.declaredNativeName() ?: decl.name ?: "unknown"
             writer.line("virtual $returnType $funcName($params) = 0;")
+        }
+        // The interface's PROPERTIES are virtual accessors - what an interface-typed reference reads (`getName()`),
+        // what an implementing class's override field answers, and what a delegating class forwards. Without them,
+        // `Wrapped : Greeter by inner` forwarded to a getName() nothing declared.
+        for (prop in properties) {
+            val propType = prop.typeReference?.text?.let { ctx.fileTranspiler.mapType(it) } ?: "auto"
+            val propName = prop.declaredNativeName() ?: prop.name ?: continue
+            val capName = propName.replaceFirstChar { it.uppercaseChar() }
+            writer.line("virtual $propType get$capName() const = 0;")
+            if (prop.isVar) writer.line("virtual void set$capName($propType value) = 0;")
         }
         writer.line("virtual ~$name() = default;")
         writer.endBlock(";")
