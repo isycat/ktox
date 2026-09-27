@@ -345,17 +345,9 @@ there today, tracked as follow-ons:
 
 - **Smart-cast member use after `is`** — `if (a is Dog) a.bark()` still reads the base-typed
   variable; the proper `dynamic_pointer_cast` temp lowering is unlocked but not implemented.
-- **An `inner class`** — the nested class it lowers to (its outer instance a constructor parameter)
-  is emitted before its owner, whose members its bodies read; C++ needs the two defined out of line
-  for that, which the emitter does not do yet. lua and panorama answer it.
-- **`is List<*>` (or `Map<*, *>`, `Set<*>`) on an `Any`** — `ktox::Any` holds the value's exact type,
-  and a star-projected container names no exact type to ask for; the check emits an ill-formed
-  template argument. `is Int`, `is String`, `is Boolean` and a class check on an `Any` are answered.
-  lua and panorama answer it (a table / an Array).
-- **An enum's companion members** (`enum class Color { …; companion object { fun byHex(h: String) … } }`)
-  — the enum emits its entries and sidecars only; a companion function called as `Color.byHex(…)`
-  names a member the enum does not have. lua and panorama answer it. Declare the function at the
-  top level, or beside the enum, until it lands.
+- **A generic `inner class`** (`class Outer<T> { inner class Inner … }`) — an inner class's bodied
+  members are defined after the outer they dereference; a generic one's definitions would be
+  templates, which the emitter does not write out of line yet. A plain inner class is answered.
 - **A singleton `object` used as a typed value** stays the value emission (rare; loud today).
 - **Container equality helpers** (`contains`, `indexOf`, `remove`, `distinct`, `minus`) compare
   reference ELEMENTS by identity until the data-class stage lands deref-aware overloads — for
