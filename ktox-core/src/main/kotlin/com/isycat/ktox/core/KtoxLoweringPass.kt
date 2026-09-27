@@ -2590,8 +2590,8 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Stamps `this::x.isInitialized` / `obj::x.isInitialized` on a lateinit property ([LATEINIT_CHECK]), the property
-     * ([LATEINIT_CHECKED]) and every reference to it ([LATEINIT_CHECKED_REF]).
+     * Stamps every lateinit property ([LATEINIT_PROPERTY]), `this::x.isInitialized` / `obj::x.isInitialized` on one
+     * ([LATEINIT_CHECK]) and every read of one ([LATEINIT_READ]), which the targets check before they answer it.
      */
     private fun stampLateinitChecks(file: KtFile) {
         for (property in file.collectDescendantsOfType<KtProperty>()) {
