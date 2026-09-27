@@ -270,6 +270,19 @@ object KtoxAnalysis {
         return multiple.map.values.distinct().singleOrNull()
     }
 
+    /**
+     * The primary-constructor property names of the DATA CLASS [expr]'s type is, in declaration order, or null when
+     * the type is not a source data class. Its `copy` takes exactly these, each defaulting to the receiver's own value
+     * ([KtoxLoweringPass.DATA_CLASS_COPY]).
+     */
+    fun dataClassPropertyNames(expr: KtExpression): List<String>? =
+        KtoxTiming.count("KtoxAnalysis.dataClassPropertyNames") {
+            val descriptor = typeOf(expr)?.constructor?.declarationDescriptor as? ClassDescriptor ?: return@count null
+            if (!descriptor.isData) return@count null
+            val source = sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtClass ?: return@count null
+            source.primaryConstructorParameters.mapNotNull { it.name }
+        }
+
     fun smartCastFqnOf(expr: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.smartCastFqnOf") {
             val context = contextOf(expr) ?: return@count null

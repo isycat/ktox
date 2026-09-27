@@ -313,6 +313,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.smartCastType")
 
         /**
+         * A DATA CLASS's `copy` call, with the class's property names in declaration order - on the call. A
+         * statically typed target with no named arguments fills each slot from the argument that names it
+         * (C++'s copy takes every property as an optional); the frontend is what says the receiver is a data
+         * class and which properties it has.
+         */
+        val DATA_CLASS_COPY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.dataClassCopy")
+
+        /**
          * Whether the smart cast on this reference DROPS ITS NULL ([SMART_CAST_TYPE] names what it narrows to):
          * declared nullable, read where the non-null value is wanted — `if (x == null) "-" else x`, `return x`
          * after a null check. A dynamic target reads the same value either way; C++ holds a nullable in an optional
@@ -1304,6 +1313,8 @@ class KtoxLoweringPass(
         // Which qualified accesses reach a PLAIN property of the receiver's own class - after the lifts above, whose
         // temps carry the receiver's type.
         stampPlainMemberAccesses(file)
+        // Which `copy` calls are a data class's, and in what order its properties come.
+        stampDataClassCopies(file)
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
         stampEnumIdentityReads(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
@@ -2340,6 +2351,17 @@ class KtoxLoweringPass(
             if (receiverFqn !in KotlinMetadata.NUMERIC_TYPE_FQNS) continue
             call.putUserData(NUMERIC_CONVERSION, answers)
             call.putUserData(NUMERIC_CONVERSION_FROM, receiverFqn.substringAfterLast('.'))
+        }
+    }
+
+    /** Stamps every data class `copy` call with the class's property order ([DATA_CLASS_COPY]). */
+    private fun stampDataClassCopies(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            if ((call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() != KotlinInfix.COPY) continue
+            val names = KtoxAnalysis.dataClassPropertyNames(qualified.receiverExpression) ?: continue
+            call.putUserData(DATA_CLASS_COPY, names)
         }
     }
 
@@ -5522,7 +5544,8 @@ class KtoxLoweringPass(
         for (decl in file.collectDescendantsOfType<KtDestructuringDeclaration>()) {
             val block = decl.parent as? KtBlockExpression ?: continue
             val init = decl.initializer ?: continue
-            if (destructuresPositionally(KtoxAnalysis.typeFqnOf(init))) continue
+            val initFqn = KtoxAnalysis.typeFqnOf(init)
+            if (destructuresPositionally(initFqn)) continue
             val entries = decl.entries
             if (entries.isEmpty()) continue
             val tempName = "__ktox_d${++statementDestructuringTemps}"
@@ -5533,7 +5556,7 @@ class KtoxLoweringPass(
             // ...and the holder goes into the block by node too (see [insertMoved]).
             insertMoved(block, holder, decl)
             block.addBefore(factory.createNewLine(), decl)
-            insertComponentLocals(entries, tempName, block, decl)
+            insertComponentLocals(entries, tempName, block, decl, initFqn)
             decl.delete()
         }
     }
@@ -5551,6 +5574,8 @@ class KtoxLoweringPass(
         receiverName: String,
         block: KtBlockExpression,
         anchor: PsiElement,
+        /** The destructured value's type, carried onto each synthesized receiver read (no frontend saw those). */
+        receiverFqn: String? = null,
     ) {
         entries.forEachIndexed { i, entry ->
             val name = entry.name ?: return@forEachIndexed
@@ -5558,8 +5583,11 @@ class KtoxLoweringPass(
             val local = factory.createProperty("val $name = $receiverName.component${i + 1}()")
             val inserted = block.addBefore(local, anchor) as? KtProperty
             block.addBefore(factory.createNewLine(), anchor)
-            ((inserted?.initializer as? KtQualifiedExpression)?.selectorExpression as? KtCallExpression)
-                ?.putUserData(DECLARED_MEMBER_CALL, true)
+            val qualified = inserted?.initializer as? KtQualifiedExpression
+            (qualified?.selectorExpression as? KtCallExpression)?.putUserData(DECLARED_MEMBER_CALL, true)
+            // A statically typed target reads the receiver's model (a reference, `->`) off its type; the synthesized
+            // read has none unless it is told - C++ called `__ktox_d1.component1()` on a shared_ptr.
+            if (receiverFqn != null) qualified?.receiverExpression?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, receiverFqn)
         }
     }
 

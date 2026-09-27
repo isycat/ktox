@@ -301,8 +301,19 @@ object CppClassTranspiler : KtClassTranspiler {
                     ?.any { it.name == "toString" } == true
             if (!declaresToString) writer.line("std::string toString() const { return $toStringParts; }")
             // copy() answers a FRESH reference over a field-wise copy — mutating the copy must
-            // not touch the original, exactly Kotlin's copy().
-            writer.line("std::shared_ptr<$name> copy() const { return std::make_shared<$name>(*this); }")
+            // not touch the original, exactly Kotlin's copy(). Every property is an optional parameter, in
+            // declaration order: a call names the ones it changes and the rest keep the original's values
+            // (see CppExpressionTranspiler's copy call rendering).
+            val copyParams =
+                ctorParams.joinToString(", ") { p ->
+                    val pType = p.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    "std::optional<$pType> ${p.name!!} = std::nullopt"
+                }
+            writer.beginBlock("std::shared_ptr<$name> copy($copyParams) const")
+            writer.line("auto __copy = std::make_shared<$name>(*this);")
+            ctorParams.forEach { p -> writer.line("if (${p.name!!}) __copy->${p.name!!} = *${p.name!!};") }
+            writer.line("return __copy;")
+            writer.endBlock()
             ctorParams.forEachIndexed { i, p ->
                 writer.line("auto component${i + 1}() const { return ${p.name!!}; }")
             }

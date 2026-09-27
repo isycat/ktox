@@ -147,7 +147,12 @@ class TranspilerClassTest {
 
                 bool operator==(const Point& other) const { return ktox::eq(x, other.x) && ktox::eq(y, other.y); }
                 std::string toString() const { return "Point(x=" + ktox::toString(x) + ", y=" + ktox::toString(y) + ")"; }
-                std::shared_ptr<Point> copy() const { return std::make_shared<Point>(*this); }
+                std::shared_ptr<Point> copy(std::optional<int32_t> x = std::nullopt, std::optional<int32_t> y = std::nullopt) const {
+                    auto __copy = std::make_shared<Point>(*this);
+                    if (x) __copy->x = *x;
+                    if (y) __copy->y = *y;
+                    return __copy;
+                }
                 auto component1() const { return x; }
                 auto component2() const { return y; }
             """.trimIndent(),

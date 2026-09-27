@@ -1819,6 +1819,22 @@ class CppExpressionTranspiler(
         if (funcName == "equals" && call.valueArguments.size == 2 && call.getUserData(KtoxStringSurface.CHAR_SEQUENCE_RECEIVER) == true) {
             return "ktox::equals($receiver, $args)"
         }
+        // A DATA CLASS's copy: the emitted copy takes every property as an optional, in declaration order, and a
+        // call names the ones it changes - C++ has no named arguments, so each slot is filled from the argument
+        // that names it (or the next positional one) and std::nullopt otherwise; trailing nullopts are the
+        // defaults. `a.copy(qty = 3)` used to render `a->copy(3)` against a copy() taking nothing.
+        call.getUserData(KtoxLoweringPass.DATA_CLASS_COPY)?.let { properties ->
+            val byName = call.valueArguments.filter { it.getArgumentName() != null }.associateBy { it.getArgumentName()!!.asName.asString() }
+            val positional = call.valueArguments.filter { it.getArgumentName() == null }
+            var next = 0
+            val slots =
+                properties.map { property ->
+                    val argument = byName[property] ?: positional.getOrNull(next)?.also { next++ }
+                    argument?.getArgumentExpression()?.let { asExpression(it, context) } ?: "std::nullopt"
+                }
+            return "$receiver${resolvedSep}copy(${slots.dropLastWhile { it == "std::nullopt" }.joinToString(", ")})"
+        }
+
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
         // Numeric coercions route to the std algorithms: x.coerceAtMost(hi) -> std::min(x, hi),
