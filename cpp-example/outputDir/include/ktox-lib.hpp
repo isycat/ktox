@@ -536,6 +536,11 @@ template<typename T>
 const T& unwrap(const std::optional<T>& value) { return *value; }
 template<typename T>
 T unwrap(T&& value) { return std::forward<T>(value); }
+
+// deref: the object behind a reference, or a value as it is - what a destructuring reads its components off.
+template<typename T> T& deref(T& value) { return value; }
+template<typename T> const T& deref(const T& value) { return value; }
+template<typename T> T& deref(const std::shared_ptr<T>& pointer) { return *pointer; }
 inline std::string toString(const Null&) { return "null"; }
 
 // Kotlin stringification where the generic ostream form answers wrong: a Boolean is the word
@@ -2342,6 +2347,71 @@ auto withIndex(const C& container) {
     return out;
 }
 
+// hashCode: Kotlin's (Java's) hash of a value. An Int is itself; a Long the xor of its halves; a Boolean 1231/1237;
+// a Char its code; a Double/Float the xor of the halves of its IEEE bits (a NaN canonical); a String Java's
+// 31-polynomial over its units (bytes here); a List the 31-polynomial from 1; a Set the sum of its members; a Map
+// the sum of key xor value; a Pair/Triple Kotlin's generated one; a reference its own hashCode (a data class's) or
+// an identity hash; an optional its value's or 0; an enum its ordinal.
+inline int32_t hashCode(int32_t value) { return value; }
+inline int32_t hashCode(int64_t value) {
+    const auto bits = static_cast<uint64_t>(value);
+    return static_cast<int32_t>(static_cast<uint32_t>(bits ^ (bits >> 32)));
+}
+inline int32_t hashCode(bool value) { return value ? 1231 : 1237; }
+inline int32_t hashCode(char value) { return static_cast<unsigned char>(value); }
+inline int32_t hashCode(double value) {
+    const uint64_t bits = value != value ? 0x7ff8000000000000ULL : std::bit_cast<uint64_t>(value);
+    return static_cast<int32_t>(static_cast<uint32_t>(bits ^ (bits >> 32)));
+}
+inline int32_t hashCode(float value) { return value != value ? 0x7fc00000 : static_cast<int32_t>(std::bit_cast<uint32_t>(value)); }
+inline int32_t hashCode(const std::string& value) {
+    uint32_t h = 0;
+    for (const unsigned char c : value) h = h * 31u + c;
+    return static_cast<int32_t>(h);
+}
+inline int32_t hashCode(const char* value) { return hashCode(std::string(value)); }
+template<typename E>
+    requires std::is_enum_v<E>
+int32_t hashCode(E value) { return static_cast<int32_t>(value); }
+template<typename T>
+int32_t hashCode(const std::optional<T>& value) { return value ? hashCode(*value) : 0; }
+template<typename T>
+int32_t hashCode(const std::shared_ptr<T>& reference) {
+    if (!reference) return 0;
+    if constexpr (requires { { reference->hashCode() } -> std::convertible_to<int32_t>; }) {
+        return reference->hashCode();
+    } else {
+        return static_cast<int32_t>(std::hash<const void*>{}(reference.get()) & 0x7fffffffu);
+    }
+}
+template<typename T>
+int32_t hashCode(const List<T>& list) {
+    uint32_t h = 1;
+    for (const auto& element : list) h = h * 31u + static_cast<uint32_t>(hashCode(element));
+    return static_cast<int32_t>(h);
+}
+template<typename T>
+int32_t hashCode(const LinkedSet<T>& set) {
+    uint32_t h = 0;
+    for (const auto& element : set) h += static_cast<uint32_t>(hashCode(element));
+    return static_cast<int32_t>(h);
+}
+template<typename K, typename V>
+int32_t hashCode(const LinkedMap<K, V>& map) {
+    uint32_t h = 0;
+    for (const auto& entry : map) h += static_cast<uint32_t>(hashCode(entry.first)) ^ static_cast<uint32_t>(hashCode(entry.second));
+    return static_cast<int32_t>(h);
+}
+template<typename A, typename B>
+int32_t hashCode(const std::pair<A, B>& pair) {
+    return static_cast<int32_t>(static_cast<uint32_t>(hashCode(pair.first)) * 31u + static_cast<uint32_t>(hashCode(pair.second)));
+}
+template<typename A, typename B, typename C>
+int32_t hashCode(const Triple<A, B, C>& triple) {
+    const uint32_t h = static_cast<uint32_t>(hashCode(triple.first)) * 31u + static_cast<uint32_t>(hashCode(triple.second));
+    return static_cast<int32_t>(h * 31u + static_cast<uint32_t>(hashCode(triple.third)));
+}
+
 // single / singleOrNull: the only element, or the only one the predicate takes. Kotlin's two failures are DIFFERENT
 // exceptions - none is a NoSuchElementException, more than one an IllegalArgumentException - and the OrNull face
 // answers nothing for either.
@@ -3186,5 +3256,121 @@ private:
 };
 
 inline std::string toString(const StringBuilder& builder) { return builder.toString(); }
+
+// substringBefore / substringAfter and their -Last faces: Kotlin's, the missing-delimiter value defaulting to the
+// string itself. A Char delimiter is a one-character string.
+inline std::string substringBefore(const std::string& s, const std::string& delimiter, const std::string& missing) {
+    const auto i = s.find(delimiter);
+    return i == std::string::npos ? missing : s.substr(0, i);
+}
+inline std::string substringBefore(const std::string& s, const std::string& delimiter) { return substringBefore(s, delimiter, s); }
+inline std::string substringBefore(const std::string& s, char delimiter) { return substringBefore(s, std::string(1, delimiter), s); }
+inline std::string substringAfter(const std::string& s, const std::string& delimiter, const std::string& missing) {
+    const auto i = s.find(delimiter);
+    return i == std::string::npos ? missing : s.substr(i + delimiter.size());
+}
+inline std::string substringAfter(const std::string& s, const std::string& delimiter) { return substringAfter(s, delimiter, s); }
+inline std::string substringAfter(const std::string& s, char delimiter) { return substringAfter(s, std::string(1, delimiter), s); }
+inline std::string substringBeforeLast(const std::string& s, const std::string& delimiter, const std::string& missing) {
+    const auto i = s.rfind(delimiter);
+    return i == std::string::npos ? missing : s.substr(0, i);
+}
+inline std::string substringBeforeLast(const std::string& s, const std::string& delimiter) { return substringBeforeLast(s, delimiter, s); }
+inline std::string substringBeforeLast(const std::string& s, char delimiter) { return substringBeforeLast(s, std::string(1, delimiter), s); }
+inline std::string substringAfterLast(const std::string& s, const std::string& delimiter, const std::string& missing) {
+    const auto i = s.rfind(delimiter);
+    return i == std::string::npos ? missing : s.substr(i + delimiter.size());
+}
+inline std::string substringAfterLast(const std::string& s, const std::string& delimiter) { return substringAfterLast(s, delimiter, s); }
+inline std::string substringAfterLast(const std::string& s, char delimiter) { return substringAfterLast(s, std::string(1, delimiter), s); }
+
+// The fold family beyond fold/reduce: runningFold (scan), foldIndexed, foldRight, reduceRight, reduceIndexed,
+// runningReduce - each Kotlin's, the empty-receiver reductions throwing as Kotlin's do.
+template<typename C, typename R, typename F>
+auto runningFold(const C& container, R initial, F operation) {
+    List<R> out;
+    R acc = initial;
+    out.push_back(acc);
+    for (const auto& item : container) {
+        acc = operation(acc, item);
+        out.push_back(acc);
+    }
+    return out;
+}
+template<typename C, typename R, typename F>
+auto scan(const C& container, R initial, F operation) { return runningFold(container, initial, operation); }
+template<typename C, typename R, typename F>
+R foldIndexed(const C& container, R initial, F operation) {
+    int32_t index = 0;
+    R acc = initial;
+    for (const auto& item : container) acc = operation(index++, acc, item);
+    return acc;
+}
+template<typename C, typename R, typename F>
+R foldRight(const C& container, R initial, F operation) {
+    std::vector<std::decay_t<decltype(*container.begin())>> items(container.begin(), container.end());
+    R acc = initial;
+    for (auto it = items.rbegin(); it != items.rend(); ++it) acc = operation(*it, acc);
+    return acc;
+}
+template<typename C, typename F>
+auto reduceRight(const C& container, F operation) {
+    std::vector<std::decay_t<decltype(*container.begin())>> items(container.begin(), container.end());
+    if (items.empty()) throw UnsupportedOperationException("Empty list can't be reduced.");
+    auto acc = items.back();
+    for (auto i = items.size() - 1; i-- > 0;) acc = operation(items[i], acc);
+    return acc;
+}
+template<typename C, typename F>
+auto reduceIndexed(const C& container, F operation) {
+    auto it = container.begin();
+    if (it == container.end()) throw UnsupportedOperationException("Empty collection can't be reduced.");
+    auto acc = *it;
+    int32_t index = 1;
+    for (++it; it != container.end(); ++it) acc = operation(index++, acc, *it);
+    return acc;
+}
+template<typename C, typename F>
+auto runningReduce(const C& container, F operation) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    List<T> out;
+    auto it = container.begin();
+    if (it == container.end()) return out;
+    T acc = *it;
+    out.push_back(acc);
+    for (++it; it != container.end(); ++it) {
+        acc = operation(acc, *it);
+        out.push_back(acc);
+    }
+    return out;
+}
+
+// compareValues and the comparator factories: a three-way comparison Kotlin's way (a declared compareTo through the
+// reference, else operator<), and compareBy/compareByDescending over one or more selectors in order, naturalOrder
+// and reverseOrder - each a comparator sortedWith takes.
+template<typename T>
+int32_t compareValues(const T& a, const T& b) {
+    if constexpr (requires { { a->compareTo(b) } -> std::convertible_to<int32_t>; }) {
+        return a->compareTo(b);
+    } else {
+        return a < b ? -1 : (b < a ? 1 : 0);
+    }
+}
+template<typename... Fs>
+auto compareBy(Fs... selectors) {
+    return [=](const auto& a, const auto& b) -> int32_t {
+        int32_t result = 0;
+        ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
+        return result;
+    };
+}
+template<typename... Fs>
+auto compareByDescending(Fs... selectors) {
+    auto ascending = compareBy(selectors...);
+    return [=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); };
+}
+inline auto naturalOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(a, b); }; }
+inline auto reverseOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(b, a); }; }
+
 
 } // namespace ktox
