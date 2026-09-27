@@ -479,6 +479,10 @@ inline int32_t neg32(int32_t a) { return wrap32(-static_cast<int64_t>(a)); }
 inline int32_t shl32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) << (n & 31)); }
 inline int32_t shr32(int32_t a, int32_t n) { return static_cast<int32_t>(a >> (n & 31)); }
 inline int32_t ushr32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) >> (n & 31)); }
+// A Long's: its 64 bits, by the count's low six.
+inline int64_t shl64(int64_t a, int32_t n) { return static_cast<int64_t>(static_cast<uint64_t>(a) << (n & 63)); }
+inline int64_t shr64(int64_t a, int32_t n) { return a >> (n & 63); }
+inline int64_t ushr64(int64_t a, int32_t n) { return static_cast<int64_t>(static_cast<uint64_t>(a) >> (n & 63)); }
 // Kotlin's Double.toInt()/toLong(): truncation toward zero, SATURATED at the bounds, NaN to 0 - a static_cast out
 // of range is undefined behaviour.
 inline int32_t toInt32(double v) {
@@ -2414,6 +2418,9 @@ public:
 
 // Kotlin's Result: what runCatching answers - the value, or the exception the block threw, kept as an exception_ptr
 // so getOrThrow rethrows the very type and onFailure / exceptionOrNull / fold see it as the Throwable it is.
+// Kotlin's Unit (defined below), named by Result's getOrElse.
+struct Unit;
+
 template<typename T>
 class Result {
 public:
@@ -2452,7 +2459,17 @@ public:
     }
     T getOrDefault(T d) const { return failure ? d : *value; }
     template<typename F>
-    T getOrElse(F f) const { return failure ? withFailure([&](const Throwable& t) -> T { return f(t); }) : *value; }
+    auto getOrElse(F f) const {
+        using R = std::decay_t<decltype(f(std::declval<const Throwable&>()))>;
+        if constexpr (std::is_same_v<T, Unit> && !std::is_same_v<R, Unit>) {
+            // A block that never answers (`runCatching { error("..") }`, a Result of Nothing): only the failure's value
+            // exists, and it is the onFailure block's.
+            if (!failure) throw IllegalStateException("a Result of a block that never returns has no value");
+            return withFailure([&](const Throwable& t) -> R { return f(t); });
+        } else {
+            return failure ? withFailure([&](const Throwable& t) -> T { return f(t); }) : *value;
+        }
+    }
     std::optional<Throwable> exceptionOrNull() const {
         if (!failure) return std::nullopt;
         return withFailure([](const Throwable& t) -> std::optional<Throwable> { return Throwable(t); });
@@ -3353,6 +3370,36 @@ inline std::string trimIndent(const std::string& s) {
     return reindentLines(s, [&](const std::string& line) { return line.size() > indent ? line.substr(indent) : std::string(); });
 }
 
+// mapIndexedNotNull: the block's non-null answers, given each index and element.
+template<typename C, typename F>
+auto mapIndexedNotNull(const C& container, F block) {
+    using OptT = std::decay_t<decltype(block(0, *container.begin()))>;
+    List<typename OptT::value_type> result;
+    int32_t index = 0;
+    for (const auto& item : container) {
+        auto v = block(index++, item);
+        if (v.has_value()) result.emplace_back(std::move(*v));
+    }
+    return result;
+}
+
+// orEmpty: a null collection or String as an empty one (a present one as itself).
+template<typename C>
+C orEmpty(const std::optional<C>& value) { return value.has_value() ? *value : C{}; }
+template<typename C>
+C orEmpty(const C& value) { return value; }
+
+// ifEmpty / ifBlank: the default's answer when there is nothing in the receiver (or, for ifBlank, only whitespace).
+template<typename C, typename F>
+C ifEmpty(const C& value, F fallback) { return value.empty() ? C(fallback()) : value; }
+template<typename F>
+std::string ifBlank(const std::string& value, F fallback) {
+    for (char c : value) {
+        if (!std::isspace(static_cast<unsigned char>(c))) return value;
+    }
+    return std::string(fallback());
+}
+
 // A String's zip, with a String (a literal argument is a String here too): pairs of characters, or their transform.
 template<typename F>
 auto zip(const std::string& a, const std::string& b, F transform) -> List<std::decay_t<decltype(transform(a[0], b[0]))>> {
@@ -3959,6 +4006,24 @@ public:
         return *value;
     }
 
+    // chunked(size): lazily, lists of `size` values (the last shorter), as Kotlin's.
+    KtoxSequence<List<T>> chunked(int32_t size) const {
+        auto factory = _factory;
+        return KtoxSequence<List<T>>([factory, size]() {
+            auto gen = factory();
+            return [gen, size]() mutable -> std::optional<List<T>> {
+                List<T> chunk;
+                for (int32_t i = 0; i < size; ++i) {
+                    auto v = gen();
+                    if (!v.has_value()) break;
+                    chunk.push_back(*v);
+                }
+                if (chunk.empty()) return std::nullopt;
+                return chunk;
+            };
+        });
+    }
+
     KtoxSequence<T> take(int32_t n) const {
         auto factory = _factory;
         return KtoxSequence<T>([factory, n]() {
@@ -4184,6 +4249,23 @@ private:
 
 // asSequence: wrap a list as a lazy KtoxSequence
 template<typename T>
+KtoxSequence<T> asSequence(const List<T>& v);
+
+// A range's sequence: its values, lazily as the list's are.
+template<typename T>
+KtoxSequence<T> asSequence(const Range<T>& r) {
+    List<T> values;
+    for (auto v : r) values.push_back(v);
+    return asSequence(values);
+}
+
+// sequenceOf(a, b, c): the values, as a sequence.
+template<typename T, typename... Rest>
+KtoxSequence<T> sequenceOf(const T& first, const Rest&... rest) {
+    return asSequence(List<T>{first, static_cast<T>(rest)...});
+}
+
+template<typename T>
 KtoxSequence<T> asSequence(const List<T>& v) {
     return KtoxSequence<T>::of(v);
 }
@@ -4258,6 +4340,31 @@ std::optional<T> find(const KtoxSequence<T>& seq, Pred pred) { return seq.find(p
 
 template<typename T>
 List<T> toList(const KtoxSequence<T>& seq) { return seq.toList(); }
+template<typename T>
+T first(const KtoxSequence<T>& seq) { return seq.first(); }
+template<typename T, typename Pred>
+T first(const KtoxSequence<T>& seq, Pred pred) { return seq.first(pred); }
+template<typename T>
+std::optional<T> firstOrNull(const KtoxSequence<T>& seq) { return seq.firstOrNull(); }
+template<typename T, typename Pred>
+std::optional<T> firstOrNull(const KtoxSequence<T>& seq, Pred pred) { return seq.firstOrNull(pred); }
+template<typename T>
+int32_t count(const KtoxSequence<T>& seq) { return seq.count(); }
+// A sequence's sum: an Int's wraps at 32 bits, as a list's does.
+template<typename T>
+T sum(const KtoxSequence<T>& seq) {
+    if constexpr (std::is_same_v<T, int32_t>) {
+        int64_t total = 0;
+        seq.forEach([&](const T& v) { total = wrap32(total + v); });
+        return static_cast<int32_t>(total);
+    } else {
+        T total{};
+        seq.forEach([&](const T& v) { total += v; });
+        return total;
+    }
+}
+template<typename T>
+KtoxSequence<List<T>> chunked(const KtoxSequence<T>& seq, int32_t size) { return seq.chunked(size); }
 
 // Kotlin's toList and toMutableList on a collection: a NEW list holding its elements. Answering the receiver itself
 // would share it, so a change to the copy would change the original.
@@ -4764,6 +4871,12 @@ template <typename E> struct IsKtoxSet<LinkedSet<E>> : std::true_type {};
 template <typename T> struct IsKtoxMap : std::false_type {};
 template <typename K, typename V> struct IsKtoxMap<LinkedMap<K, V>> : std::true_type {};
 
+/** Whether [T] is a std::pair - a Kotlin Pair. */
+template <typename T>
+struct IsStdPair : std::false_type {};
+template <typename A, typename B>
+struct IsStdPair<std::pair<A, B>> : std::true_type {};
+
 class Any {
 public:
     std::any value;
@@ -4776,6 +4889,7 @@ public:
     List<std::optional<Any>> (*asList)(const std::any&) = nullptr;
     LinkedSet<std::optional<Any>> (*asSet)(const std::any&) = nullptr;
     LinkedMap<std::optional<Any>, std::optional<Any>> (*asMap)(const std::any&) = nullptr;
+    std::pair<std::optional<Any>, std::optional<Any>> (*asPair)(const std::any&) = nullptr;
 
     Any() = default;
     Any(const char* text) : Any(std::string(text)) {}
@@ -4824,6 +4938,12 @@ public:
                     return boxed;
                 };
             }
+            if constexpr (IsStdPair<V>::value) {
+                asPair = [](const std::any& a) -> std::pair<std::optional<Any>, std::optional<Any>> {
+                    const auto& p = std::any_cast<const V&>(a);
+                    return std::make_pair(toAnyOrNull(p.first), toAnyOrNull(p.second));
+                };
+            }
             if constexpr (IsKtoxMap<V>::value) {
                 asMap = [](const std::any& a) -> LinkedMap<std::optional<Any>, std::optional<Any>> {
                     LinkedMap<std::optional<Any>, std::optional<Any>> boxed;
@@ -4842,20 +4962,31 @@ template <typename T>
 inline constexpr bool IsStarProjectedSet = std::is_same_v<T, LinkedSet<std::optional<Any>>>;
 template <typename T>
 inline constexpr bool IsStarProjectedMap = std::is_same_v<T, LinkedMap<std::optional<Any>, std::optional<Any>>>;
+template <typename T>
+inline constexpr bool IsStarProjectedPair = std::is_same_v<T, std::pair<std::optional<Any>, std::optional<Any>>>;
 
 // `x is T` on an Any: a class by dynamic cast of the reference, a value by its exact type.
 template <typename T>
 bool isA(const Any& any) {
+    // A T already held by reference (a reified or generic T instantiated with a class, `shared_ptr<Named>`): the class.
+    if constexpr (IsSharedPtr<T>::value) {
+        return isA<typename T::element_type>(any);
     // A star-projected container (`is List<*>`): whether the box holds one, whatever its element type.
-    if constexpr (IsStarProjectedList<T>) {
+    } else if constexpr (IsStarProjectedList<T>) {
         return any.asList != nullptr;
     } else if constexpr (IsStarProjectedSet<T>) {
         return any.asSet != nullptr;
     } else if constexpr (IsStarProjectedMap<T>) {
         return any.asMap != nullptr;
+    } else if constexpr (IsStarProjectedPair<T>) {
+        return any.asPair != nullptr;
     } else if constexpr (std::is_base_of_v<KtObject, T>) {
         return any.object != nullptr && std::dynamic_pointer_cast<T>(any.object) != nullptr;
     } else {
+        // An INTERFACE derives no root, but every implementor does: a reference answers by a cross-cast.
+        if constexpr (std::is_class_v<T> && !std::is_same_v<T, std::string>) {
+            if (any.object != nullptr) return std::dynamic_pointer_cast<T>(any.object) != nullptr;
+        }
         // A class held by reference without the root (a data class) sits in the box as its shared_ptr.
         return any.value.has_value() && (any.value.type() == typeid(T) || any.value.type() == typeid(std::shared_ptr<T>));
     }
@@ -4867,8 +4998,11 @@ bool isA(const std::optional<Any>& any) { return any.has_value() && isA<T>(*any)
 // `x as T` / a smart cast on an Any: the value out of the box, or Kotlin's ClassCastException.
 template <typename T>
 auto anyAs(const Any& any) {
+    // A T already held by reference: the class, whose value is that reference.
+    if constexpr (IsSharedPtr<T>::value) {
+        return anyAs<typename T::element_type>(any);
     // A star-projected container (`as List<*>`, a smart cast from `is List<*>`): the elements, boxed.
-    if constexpr (IsStarProjectedList<T>) {
+    } else if constexpr (IsStarProjectedList<T>) {
         if (!any.asList) throw ClassCastException("the value is not a List");
         return any.asList(any.value);
     } else if constexpr (IsStarProjectedSet<T>) {
@@ -4877,16 +5011,27 @@ auto anyAs(const Any& any) {
     } else if constexpr (IsStarProjectedMap<T>) {
         if (!any.asMap) throw ClassCastException("the value is not a Map");
         return any.asMap(any.value);
+    } else if constexpr (IsStarProjectedPair<T>) {
+        if (!any.asPair) throw ClassCastException("the value is not a Pair");
+        return any.asPair(any.value);
     } else if constexpr (std::is_base_of_v<KtObject, T>) {
         auto cast = any.object ? std::dynamic_pointer_cast<T>(any.object) : nullptr;
         if (!cast) throw ClassCastException("the value is not of the requested type");
         return cast;
     } else if constexpr (std::is_class_v<T> && !std::is_same_v<T, std::string>) {
+        // An INTERFACE derives no root, but every implementor does: a reference answers by a cross-cast.
+        if (any.object) {
+            if (auto cast = std::dynamic_pointer_cast<T>(any.object)) return cast;
+        }
         // A class held by reference without the root (a data class): the box holds its shared_ptr, and the value the
         // program works with IS that reference.
         if (any.value.has_value() && any.value.type() == typeid(std::shared_ptr<T>)) return std::any_cast<std::shared_ptr<T>>(any.value);
-        if (!any.value.has_value() || any.value.type() != typeid(T)) throw ClassCastException("the value is not of the requested type");
-        return std::make_shared<T>(std::any_cast<T>(any.value));
+        if constexpr (std::is_abstract_v<T>) {
+            throw ClassCastException("the value is not of the requested type");
+        } else {
+            if (!any.value.has_value() || any.value.type() != typeid(T)) throw ClassCastException("the value is not of the requested type");
+            return std::make_shared<T>(std::any_cast<T>(any.value));
+        }
     } else {
         if (!any.value.has_value() || any.value.type() != typeid(T)) throw ClassCastException("the value is not of the requested type");
         return std::any_cast<T>(any.value);
@@ -4897,6 +5042,25 @@ template <typename T>
 auto anyAs(const std::optional<Any>& any) {
     if (!any.has_value()) throw NullPointerException("null cannot be cast to non-null type");
     return anyAs<T>(*any);
+}
+
+// filterIsInstance over BOXED values (a List<Any>, a List<Any?>): the elements each box proves are a T, unboxed. The
+// generic face compared the element TYPE, which is the box for every one, and answered none.
+template<typename T>
+auto filterIsInstance(const List<Any>& container) {
+    List<std::decay_t<decltype(anyAs<T>(std::declval<const Any&>()))>> result;
+    for (const auto& element : container) {
+        if (isA<T>(element)) result.push_back(anyAs<T>(element));
+    }
+    return result;
+}
+template<typename T>
+auto filterIsInstance(const List<std::optional<Any>>& container) {
+    List<std::decay_t<decltype(anyAs<T>(std::declval<const Any&>()))>> result;
+    for (const auto& element : container) {
+        if (element.has_value() && isA<T>(*element)) result.push_back(anyAs<T>(*element));
+    }
+    return result;
 }
 
 // `x as? T` on an Any: nullopt on a mismatch.
