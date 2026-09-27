@@ -179,6 +179,44 @@ class JsLanguageShapes2Test {
     private fun tailrecProbe(): String = "" + gcd(48, 18) + "|" + gcd(7, 13) + "|" + gcd(100, 75)
 
     @Test
+    fun `a lambda destructures its parameter`() {
+        assertEquals(
+            destructuringLambdaProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val pairs = listOf(1 to "a", 2 to "b")
+                    return pairs.joinToString(",") { (n, s) -> "" + n + s } + "|" + mapOf("x" to 1).map { (k, v) -> k + v }.joinToString(",")
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `a local function and a closure mutate a captured var`() {
+        assertEquals(
+            closureProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    var count = 0
+                    fun bump(by: Int): Int {
+                        count += by
+                        return count
+                    }
+                    val add = { n: Int -> count += n }
+                    bump(2)
+                    add(3)
+                    listOf(1, 2).forEach { count += it }
+                    return "" + count + "|" + bump(0)
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `let with an elvis run answers either branch`() {
         assertEquals(
             letRunProbe(),

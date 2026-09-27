@@ -536,6 +536,11 @@ template<typename T>
 const T& unwrap(const std::optional<T>& value) { return *value; }
 template<typename T>
 T unwrap(T&& value) { return std::forward<T>(value); }
+
+// deref: the object behind a reference, or a value as it is - what a destructuring reads its components off.
+template<typename T> T& deref(T& value) { return value; }
+template<typename T> const T& deref(const T& value) { return value; }
+template<typename T> T& deref(const std::shared_ptr<T>& pointer) { return *pointer; }
 inline std::string toString(const Null&) { return "null"; }
 
 // Kotlin stringification where the generic ostream form answers wrong: a Boolean is the word

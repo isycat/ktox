@@ -207,6 +207,11 @@ class CppExpressionTranspiler(
 
         // Statement-only constructs: write directly to the writer (Unit-returning methods).
         when (element) {
+            is KtNamedFunction -> {
+                transpileLocalFunction(element, context)
+                return
+            }
+
             is KtProperty -> {
                 transpileLocalProperty(element, context)
                 return
@@ -1397,12 +1402,15 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val explicitParams = e.valueParameters
+        val bindings = mutableListOf<String>()
         val params =
             if (explicitParams.isNotEmpty()) {
                 explicitParams
                     .mapIndexed { i, param ->
-                        val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                        "$pType ${cppParamName(param.name, i)}"
+                        destructuredParam(param, i, bindings) ?: run {
+                            val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                            "$pType ${cppParamName(param.name, i)}"
+                        }
                     }.joinToString(", ")
             } else if (takesImplicitIt(e)) {
                 // Implicit `it` single-parameter lambda. A forwarding reference: it binds the
@@ -1414,6 +1422,7 @@ class CppExpressionTranspiler(
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
+        bindings.forEach { innerWriter.line(it) }
         val body = e.bodyExpression
         if (body != null) {
             val stmts = body.statements
@@ -1421,6 +1430,48 @@ class CppExpressionTranspiler(
             stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
         }
         return "[&]($params) {\n$innerWriter}"
+    }
+
+    /**
+     * A LOCAL function, bound to its name: through a std::function of its declared signature, so its body can call
+     * itself, or as `auto` where its return type is inferred (an expression body; Kotlin lets such a function recurse
+     * only with a declared type). It used to render as a bare, unbound lambda statement, and every call of it was an
+     * undeclared name.
+     */
+    private fun transpileLocalFunction(
+        function: KtNamedFunction,
+        context: TranspilerContext,
+    ) {
+        val name = function.name ?: return
+        val paramTypes = function.valueParameters.map { it.typeReference?.text?.let { t -> fileTranspiler.mapType(t) } ?: "auto" }
+        val returnType =
+            function.typeReference?.text?.let { fileTranspiler.mapType(it) }
+                ?: if (function.hasBlockBody()) "void" else null
+        val lambda = transpileAnonymousFunction(function, context)
+        if (returnType != null && "auto" !in paramTypes) {
+            writer.line("std::function<$returnType(${paramTypes.joinToString(", ")})> $name;")
+            writer.line("$name = $lambda;")
+        } else {
+            writer.line("auto $name = $lambda;")
+        }
+    }
+
+    /**
+     * A lambda parameter that DESTRUCTURES (`{ (n, s) -> ... }`): the parameter itself is a slot, and the names bind
+     * off it at the top of the body - through ktox::deref, since a data-class element is a reference. The names used
+     * to be undeclared inside the body.
+     */
+    private fun destructuredParam(
+        param: org.jetbrains.kotlin.psi.KtParameter,
+        index: Int,
+        bindings: MutableList<String>,
+    ): String? {
+        val destructured = param.destructuringDeclaration ?: return null
+        val slot = "__ktox_d$index"
+        var underscore = 0
+        val names = destructured.entries.joinToString(", ") { entry -> entry.name?.takeUnless { it == "_" } ?: "__ktox_u${++underscore}" }
+        bindings += "auto&& [$names] = ktox::deref($slot);"
+        return "auto&& $slot"
     }
 
     override fun transpileAnonymousFunction(
@@ -1659,13 +1710,16 @@ class CppExpressionTranspiler(
         ): String {
             if (trailingLambda == null) return ""
             val params = trailingLambda.valueParameters
+            val bindings = mutableListOf<String>()
             val cppParams =
                 when {
                     params.isNotEmpty() -> {
                         params
                             .mapIndexed { i, p ->
-                                val t = p.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                                "$t ${cppParamName(p.name, i)}"
+                                destructuredParam(p, i, bindings) ?: run {
+                                    val t = p.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                                    "$t ${cppParamName(p.name, i)}"
+                                }
                             }.joinToString(", ")
                     }
 
@@ -1695,6 +1749,7 @@ class CppExpressionTranspiler(
                     if (innerReceiverAlias != null) innerReceiverAliasIsPointer else receiverAliasIsPointer,
                 )
             val innerCtx = context.makeInner(innerWriter, innerExpr)
+            bindings.forEach { innerWriter.line(it) }
             if (implicitReturn) {
                 val stmts = lambdaBody?.statements ?: emptyList()
                 stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
