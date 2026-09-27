@@ -121,6 +121,21 @@ units: every ASCII string agrees, a non-ASCII one does not.
 
 ---
 
+### Regex: three engines, one syntax's common part
+
+Kotlin's `Regex` is a runtime object in every target: lua runs a backtracking engine of ktox-lib's own
+(lua's patterns are not regex), panorama wraps `RegExp`, C++ wraps `std::regex` (ECMAScript). All three
+read the everyday syntax - escapes, `.`, classes with `\d \w \s` inside, `\b`, `^` and `$`,
+capturing, non-capturing and named groups, backreferences, alternation, greedy and lazy quantifiers -
+and the options IGNORE_CASE, MULTILINE and LITERAL. The edges:
+
+- **lua** has no lookahead / lookbehind, possessive quantifiers, Unicode classes (`\p{L}`) or
+  atomic groups; `\w` and `\d` are ASCII.
+- **C++** (`std::regex`) has no named groups (`(?<name>…)`, `${name}` in a replacement) and no
+  DOT_MATCHES_ALL; a `Throwable` cause is kept as a copy of the base, so `e.cause` answers its
+  message and string form but not its subtype.
+- Any other `RegexOption` (COMMENTS, UNIX_LINES, CANON_EQ) is refused at transpile time.
+
 ### 🔴 A C++ closure that outlives its frame holds its own copies
 
 A lambda a C++ function *answers* — the value of a `return`, or an expression body — captures by value
