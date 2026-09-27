@@ -454,6 +454,71 @@ class JsLanguageShapes4Test {
     }
 
     @Test
+    fun `a class with its own get, set, contains and iterator operators`() {
+        assertEquals(
+            operatorsProbe(),
+            probe(
+                """
+                class Grid(val w: Int, val h: Int) {
+                    private val cells = IntArray(w * h)
+
+                    operator fun get(x: Int, y: Int): Int = cells[y * w + x]
+
+                    operator fun set(x: Int, y: Int, v: Int) {
+                        cells[y * w + x] = v
+                    }
+
+                    operator fun contains(p: Pair<Int, Int>): Boolean = p.first in 0 until w && p.second in 0 until h
+
+                    operator fun iterator(): Iterator<Int> = cells.toList().iterator()
+                }
+
+                fun probe(): String {
+                    val g = Grid(3, 2)
+                    g[1, 0] = 5
+                    g[2, 1] = 7
+                    var sum = 0
+                    for (v in g) sum += v
+                    return "" + g[1, 0] + g[0, 0] + "|" + ((1 to 1) in g) + ((3 to 0) in g) + ((0 to 2) !in g) + "|" + sum
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `explicit iterators over a list, a set and a map, and removal through a mutable iterator`() {
+        assertEquals(
+            iteratorsProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val xs = mutableListOf(1, 2, 3, 4, 5, 6)
+                    val iter = xs.iterator()
+                    var seen = ""
+                    while (iter.hasNext()) {
+                        val v = iter.next()
+                        if (v % 2 == 0) iter.remove() else seen += v
+                    }
+                    val letters = setOf("a", "b", "c")
+                    val si = letters.iterator()
+                    var joined = ""
+                    while (si.hasNext()) joined += si.next()
+                    val m = mapOf("x" to 1, "y" to 2)
+                    val mi = m.iterator()
+                    var entries = ""
+                    while (mi.hasNext()) {
+                        val e = mi.next()
+                        entries += e.key + "=" + e.value + ";"
+                    }
+                    return seen + "|" + xs.joinToString(",") + "|" + joined + "|" + entries
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `a generic interface with a default, implemented and passed generically`() {
         assertEquals(
             genericInterfaceProbe(),

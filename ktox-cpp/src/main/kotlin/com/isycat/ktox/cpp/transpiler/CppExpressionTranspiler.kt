@@ -1947,6 +1947,11 @@ class CppExpressionTranspiler(
                 "ktox::filterNotNull($receiver)"
             }
 
+            // `list.iterator()`: the runtime's Iterator value (hasNext / next).
+            "iterator" -> {
+                "ktox::iterator($receiver)"
+            }
+
             // `filterIsInstance<T>()`: T is a reified TYPE argument (core names the class when the argument is
             // inferred). It rendered as a member the list does not have.
             "filterIsInstance" -> {

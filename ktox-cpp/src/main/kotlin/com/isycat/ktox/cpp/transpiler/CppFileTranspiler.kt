@@ -609,6 +609,8 @@ class CppFileTranspiler(
             mapOf(
                 // A Kotlin list is a reference: ktox::List shares one list between every name that holds it (ktox-lib.hpp).
                 "List" to "ktox::List",
+                "Iterator" to "ktox::Iterator",
+                "MutableIterator" to "ktox::Iterator",
                 "MutableList" to "ktox::List",
                 "ArrayList" to "ktox::List",
                 // Kotlin's Set keeps one of each element, in insertion order: ktox::LinkedSet (ktox-lib.hpp).

@@ -2033,6 +2033,9 @@ class LuaExpressionTranspiler(
                 mapReceiverIteratesEntries(receiverExpr, name, hasCallback) -> "ktox_entries($receiver)"
                 else -> receiver
             }
+        // `m.iterator()` (core's MAP_TYPED_VALUE on the receiver): the map's own iterator, whose `remove` reaches the
+        // map - over an entry snapshot it would remove from the snapshot.
+        if (name == "iterator" && receiverExpr.getUserData(KtoxLoweringPass.MAP_TYPED_VALUE) == true) return HelperRoute("mapIterator", receiver)
         return HelperRoute(name, effectiveReceiver)
     }
 

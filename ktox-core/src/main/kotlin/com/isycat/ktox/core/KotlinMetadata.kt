@@ -210,6 +210,7 @@ object KotlinMetadata {
      */
     val ITERABLE_FUNCTIONS: Set<String> =
         setOf(
+            "iterator",
             "forEach",
             "forEachIndexed",
             "map",
@@ -801,6 +802,25 @@ object KotlinMetadata {
      * member, never a name-based stdlib lowering ([KtoxLoweringPass.RUNTIME_CLASS_MEMBER]).
      */
     val STRING_BUILDER_FQNS: Set<String> = setOf("kotlin.text.StringBuilder", "java.lang.StringBuilder")
+
+    /**
+     * The types of an Iterator value as the frontend names them: what `list.iterator()` answers and a program's
+     * `operator fun iterator()` declares. Its members (`hasNext`, `next`, a MutableIterator's `remove`) are the
+     * runtime's iterator object's own ([KtoxLoweringPass.RUNTIME_CLASS_MEMBER]): `it.remove()` lowered by name
+     * removed an element from a list, and the iterator has none.
+     */
+    val ITERATOR_FQNS: Set<String> = setOf("kotlin.collections.Iterator", "kotlin.collections.MutableIterator")
+
+    /** The types whose values every runtime defines as a class of its own, whose members are that class's. */
+    val RUNTIME_CLASS_FQNS: Set<String> = STRING_BUILDER_FQNS + ITERATOR_FQNS
+
+    /** The types a Kotlin MAP value has, as the frontend names them (the JVM classes the aliases resolve to too). */
+    val MAP_TYPE_FQNS: Set<String> =
+        setOf(
+            "kotlin.collections.Map", "kotlin.collections.MutableMap", "kotlin.collections.HashMap",
+            "kotlin.collections.LinkedHashMap", "java.util.Map", "java.util.HashMap", "java.util.LinkedHashMap",
+            "java.util.SortedMap", "java.util.TreeMap",
+        )
 
     /** The types a Kotlin SET value has, as the frontend names them (the JVM classes the aliases resolve to too). */
     val SET_TYPE_FQNS: Set<String> =

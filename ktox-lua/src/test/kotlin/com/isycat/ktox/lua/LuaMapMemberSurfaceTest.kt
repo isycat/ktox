@@ -120,15 +120,21 @@ class LuaMapMemberSurfaceTest {
     }
 
     @Test
-    fun `withDefault and iterator are rejected by name, not half-lowered`() {
+    fun `withDefault is rejected by name, not half-lowered`() {
         // `withDefault` needs a defaulting wrapper with an __index metamethod, which lua has no
-        // representation for here; `iterator()` needs a materialized entry array. A build failure
-        // for a rare idiom is strictly better than a nil method in a shipped Dota build.
-        for (body in listOf("val r = ro.withDefault { 0 }", "val r = ro.iterator()")) {
-            val thrown =
-                runCatching { transpile(body) }.exceptionOrNull() as? KtoxUnsupportedException
-            assertTrue(thrown != null, "`$body` must fail the build rather than emit a nil method")
-        }
+        // representation for here. A build failure for a rare idiom is strictly better than a nil
+        // method in a shipped Dota build.
+        val body = "val r = ro.withDefault { 0 }"
+        val thrown = runCatching { transpile(body) }.exceptionOrNull() as? KtoxUnsupportedException
+        assertTrue(thrown != null, "`$body` must fail the build rather than emit a nil method")
+    }
+
+    @Test
+    fun `iterator on a map is the map's own iterator`() {
+        // `m.iterator()` walks the ENTRIES, and its `remove` reaches the map: the runtime's map iterator, not the
+        // list iterator over an entry snapshot (which `remove` would only shorten).
+        val lua = transpile("val r = ro.iterator()")
+        assertTrue("ktox_mapIterator(ro)" in lua, "`ro.iterator()` must be the map's own iterator:\n$lua")
     }
 
     @Test

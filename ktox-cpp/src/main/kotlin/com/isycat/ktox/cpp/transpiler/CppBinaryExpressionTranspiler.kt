@@ -210,12 +210,21 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 "std::make_pair($left, $right)"
             }
 
+            // A `contains` the PROGRAM declares (core's USER_CONTAINS) is that method on the object.
             "in" -> {
-                "ktox::contains($right, $left)"
+                if (e.getUserData(KtoxLoweringPass.USER_CONTAINS) == true) {
+                    "$right${if (expr.exprIsPointer(e.right)) "->" else "."}contains($left)"
+                } else {
+                    "ktox::contains($right, $left)"
+                }
             }
 
             "!in" -> {
-                "!ktox::contains($right, $left)"
+                if (e.getUserData(KtoxLoweringPass.USER_CONTAINS) == true) {
+                    "!$right${if (expr.exprIsPointer(e.right)) "->" else "."}contains($left)"
+                } else {
+                    "!ktox::contains($right, $left)"
+                }
             }
 
             "and" -> {

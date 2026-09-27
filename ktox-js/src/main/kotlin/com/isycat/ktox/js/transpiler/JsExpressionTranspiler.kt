@@ -3063,6 +3063,17 @@ class JsExpressionTranspiler(
                 "ktox_subList($receiver, $args)"
             }
 
+            // `list.iterator()`: the runtime's iterator object (hasNext / next / remove), which a `for` over a
+            // program's own iterator is lowered to walk. A Set's and a Map's iterators (core's SET_TYPED_VALUE /
+            // MAP_TYPED_VALUE on the receiver) hold the collection, so `remove` reaches it and not the snapshot they walk.
+            "iterator" -> {
+                when {
+                    receiverExpr?.getUserData(KtoxLoweringPass.MAP_TYPED_VALUE) == true -> "ktox_mapIterator($receiver)"
+                    receiverExpr?.getUserData(KtoxLoweringPass.SET_TYPED_VALUE) == true -> "ktox_setIterator($receiver)"
+                    else -> "ktox_iterator($receiver)"
+                }
+            }
+
             "filterNotNull" -> {
                 "$listReceiver.filter((it) => it != null)"
             }

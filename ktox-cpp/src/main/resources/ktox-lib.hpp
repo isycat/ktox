@@ -2194,6 +2194,88 @@ List<T> flatten(const List<List<T>>& container) {
     return result;
 }
 
+// Kotlin's Iterator: `list.iterator()`, and what a program's `operator fun iterator()` answers with. A value holding
+// its implementation, so `it.hasNext()` / `it.next()` / `it.remove()` read as members whatever built it; a `for` over
+// a program's own iterator is lowered to the first two calls.
+template<typename T>
+class Iterator {
+public:
+    struct Impl {
+        virtual bool hasNext() = 0;
+        virtual T next() = 0;
+        // A MutableIterator's: takes the element `next` last answered out of the collection. An iterator over
+        // anything but a program's own collection has nothing to remove from.
+        virtual void remove() { throw UnsupportedOperationException("remove() on a read-only iterator"); }
+        virtual ~Impl() = default;
+    };
+    std::shared_ptr<Impl> impl;
+    bool hasNext() const { return impl->hasNext(); }
+    T next() const { return impl->next(); }
+    void remove() const { impl->remove(); }
+};
+
+// Over a snapshot: what a range or any other one-pass source answers, with nothing to remove from.
+template<typename T>
+struct ListIteratorImpl : Iterator<T>::Impl {
+    List<T> items;
+    size_t index = 0;
+    explicit ListIteratorImpl(List<T> values) : items(std::move(values)) {}
+    bool hasNext() override { return index < items.size(); }
+    T next() override {
+        if (index >= items.size()) throw NoSuchElementException("the iterator has no next element");
+        return items[index++];
+    }
+};
+
+// Over a program's own List, LinkedSet or LinkedMap: a copy of the value SHARES its storage, so `remove` reaches the
+// collection the program holds, as Kotlin's MutableIterator does.
+template<typename T>
+inline void eraseAt(const List<T>& items, size_t index) { items.erase(items.begin() + index); }
+template<typename T>
+inline void eraseAt(const LinkedSet<T>& items, size_t index) { items.remove(*(items.begin() + index)); }
+template<typename K, typename V>
+inline void eraseAt(const LinkedMap<K, V>& items, size_t index) { items.erase((items.begin() + index)->first); }
+
+template<typename C>
+struct CollectionIteratorImpl : Iterator<std::decay_t<decltype(*std::declval<C>().begin())>>::Impl {
+    using T = std::decay_t<decltype(*std::declval<C>().begin())>;
+    C items;
+    size_t index = 0;
+    bool removable = false;
+    explicit CollectionIteratorImpl(C values) : items(std::move(values)) {}
+    bool hasNext() override { return index < items.size(); }
+    T next() override {
+        if (index >= items.size()) throw NoSuchElementException("the iterator has no next element");
+        removable = true;
+        return *(items.begin() + index++);
+    }
+    void remove() override {
+        if (!removable) throw IllegalStateException("remove() needs a next() before it");
+        removable = false;
+        --index;
+        eraseAt(items, index);
+    }
+};
+
+template<typename T>
+Iterator<T> iterator(const List<T>& list) {
+    return Iterator<T>{std::make_shared<CollectionIteratorImpl<List<T>>>(list)};
+}
+template<typename T>
+Iterator<T> iterator(const LinkedSet<T>& set) {
+    return Iterator<T>{std::make_shared<CollectionIteratorImpl<LinkedSet<T>>>(set)};
+}
+template<typename K, typename V>
+Iterator<std::pair<K, V>> iterator(const LinkedMap<K, V>& map) {
+    return Iterator<std::pair<K, V>>{std::make_shared<CollectionIteratorImpl<LinkedMap<K, V>>>(map)};
+}
+template<typename C>
+auto iterator(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    return Iterator<T>{std::make_shared<ListIteratorImpl<T>>(List<T>(container.begin(), container.end()))};
+}
+
+
 // zip: combine two collections into a list of pairs
 template<typename C1, typename C2>
 auto zip(const C1& c1, const C2& c2) {

@@ -632,6 +632,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.safeCast.interface")
 
         /**
+         * An `in` / `!in` the frontend bound to a `contains` the PROGRAM declares (a class's `operator fun contains`,
+         * or an extension): the call, not a collection membership. `p in grid` was JS's `includes` and C++'s
+         * ktox::contains on the object.
+         */
+        val USER_CONTAINS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.userContains")
+
+        /**
          * The primitive KIND ("number" / "string" / "boolean") of a plain `as` cast's target - the answer
          * [SAFE_CAST_PRIMITIVE] gives an `as?`. A plain cast THROWS on a mismatch (ClassCastException;
          * NullPointerException for a null into a non-null type) where the safe one answers null: `x as Int` on a
@@ -1015,6 +1023,13 @@ class KtoxLoweringPass(
         val SET_TYPED_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.setTypedValue")
 
+        /**
+         * The receiver of a stdlib member call is a MAP - on the receiver expression. What `m.iterator()` walks (the
+         * entries) and what its `remove` reaches (the map) are the type's, which the frontend names.
+         */
+        val MAP_TYPED_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.mapTypedValue")
+
         val STDLIB_ELIGIBLE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.stdlibEligible")
 
@@ -1115,7 +1130,7 @@ class KtoxLoweringPass(
                 KotlinMetadata.CHAR_FUNCTIONS +
                 KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS +
                 setOf(
-                    "to", "toString", "get", "set", "size", "length", "put",
+                    "to", "toString", "get", "set", "size", "length", "put", "iterator",
                     "keys", "values", "entries", "contains", "zip", "matches",
                     "absoluteValue", "coerceIn", "coerceAtMost", "coerceAtLeast",
                     "println", "print",
@@ -1309,6 +1324,8 @@ class KtoxLoweringPass(
         renameSelfCollisions(file)
         // `String.format(f, a)` is `f.format(a)`: one spelling for the member every target renders.
         lowerStringCompanionFormat(file)
+        // A `for` over a program's own `operator fun iterator()` is a while over hasNext/next.
+        lowerProgramIteratorLoops(file)
         stampResolvedTargets(file)
         stampSafeResultsThatCanBeFalse(file)
         // Which same-file declarations each top-level declaration's load-time code reads: only the pristine tree has the
@@ -1373,6 +1390,8 @@ class KtoxLoweringPass(
         // Which qualified accesses reach a PLAIN property of the receiver's own class - after the lifts above, whose
         // temps carry the receiver's type.
         stampPlainMemberAccesses(file)
+        // Which `in` memberships the frontend bound to a program's own `contains`.
+        stampUserContains(file)
         // Which `copy` calls are a data class's, and in what order its properties come.
         stampDataClassCopies(file)
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
@@ -2208,6 +2227,15 @@ class KtoxLoweringPass(
         }
     }
 
+    /** Stamps every `in` / `!in` the frontend bound to a program's own `contains` ([USER_CONTAINS]). */
+    private fun stampUserContains(file: KtFile) {
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid) continue
+            val text = binary.operationReference.text
+            if ((text == "in" || text == "!in") && KtoxAnalysis.containsIsProgramDeclaration(binary)) binary.putUserData(USER_CONTAINS, true)
+        }
+    }
+
     /** Whether [this] is a `++` or a `--`. */
     private fun org.jetbrains.kotlin.psi.KtUnaryExpression.isStep(): Boolean =
         operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS ||
@@ -2859,9 +2887,12 @@ class KtoxLoweringPass(
         }
     }
 
-    /** Whether [expr] is a value of a class every runtime defines itself (a StringBuilder, [KotlinMetadata.STRING_BUILDER_FQNS]). */
+    /**
+     * Whether [expr] is a value of a class every runtime defines itself (a StringBuilder, an Iterator:
+     * [KotlinMetadata.RUNTIME_CLASS_FQNS]).
+     */
     private fun isRuntimeClassValue(expr: KtExpression): Boolean =
-        KtoxAnalysis.typeFqnOf(expr)?.removeSuffix("?") in KotlinMetadata.STRING_BUILDER_FQNS
+        KtoxAnalysis.typeFqnOf(expr)?.removeSuffix("?")?.substringBefore('<') in KotlinMetadata.RUNTIME_CLASS_FQNS
 
     /** Whether [expr] is a value of an enum the HOST declares (see [isHostDeclaredEnum]), never of a source enum. */
     private fun isHostDeclaredEnumValue(expr: KtExpression): Boolean =
@@ -5728,6 +5759,56 @@ class KtoxLoweringPass(
     private var outOfOrderArgumentTemps = 0
 
     /**
+     * A `for` over a value whose `iterator()` is the PROGRAM's own (`operator fun iterator()` on a class, or an
+     * extension) is a while over that iterator:
+     *
+     *     val __ktox_it0 = grid.iterator()
+     *     while (__ktox_it0.hasNext()) { val v = __ktox_it0.next(); ... }
+     *
+     * Every target walks its own arrays and tables in a `for`, and a program class is neither. The range moves by
+     * node, the body's statements too.
+     */
+    private fun lowerProgramIteratorLoops(file: KtFile) {
+        for (loop in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtForExpression>()) {
+            if (!loop.isValid) continue
+            if (!KtoxAnalysis.loopIteratesProgramIterator(loop)) continue
+            val range = loop.loopRange ?: continue
+            val parameter = loop.loopParameter ?: continue
+            // A loop that is a branch's or another loop's unbraced body gets a block of its own to hold the iterator.
+            val holder = loop.parent as? KtBlockExpression ?: braced(loop)
+            val name = "__ktox_it${iteratorTemps++}"
+            val declaration = factory.createProperty("val $name = __ktox_range.iterator()")
+            val rangePlaceholder = ((declaration.initializer as KtDotQualifiedExpression).receiverExpression)
+            range.node.treeParent.removeChild(range.node)
+            rangePlaceholder.node.treeParent.replaceChild(rangePlaceholder.node, range.node)
+            val binding =
+                parameter.destructuringDeclaration?.let { "val ${it.text} = $name.next()" }
+                    ?: "val ${parameter.name}${parameter.typeReference?.text?.let { ": $it" }.orEmpty()} = $name.next()"
+            val whileExpression = factory.createExpression("while ($name.hasNext()) {\n    $binding\n}") as org.jetbrains.kotlin.psi.KtWhileExpression
+            val whileBody = whileExpression.body as KtBlockExpression
+            val body = loop.body
+            val statements =
+                when (body) {
+                    null -> emptyList()
+                    is KtBlockExpression -> body.statements.toList()
+                    else -> listOf(body)
+                }
+            for (statement in statements) {
+                val node = statement.node
+                node.treeParent.removeChild(node)
+                whileBody.node.addChild(node, whileBody.rBrace!!.node)
+                whileBody.node.addChild(factory.createNewLine().node, whileBody.rBrace!!.node)
+            }
+            insertMoved(holder, declaration, loop)
+            holder.addBefore(factory.createNewLine(), loop)
+            loop.node.treeParent.replaceChild(loop.node, whileExpression.node)
+        }
+    }
+
+    /** Numbers the iterator temps [lowerProgramIteratorLoops] writes within one file. */
+    private var iteratorTemps = 0
+
+    /**
      * A compound assignment or a `++`/`--` whose TARGET has an effect in it evaluates that effect once.
      *
      * Kotlin reads `f().x += 1` as: evaluate `f()` once, read `x` off it, add, store back through the same receiver.
@@ -6414,7 +6495,10 @@ class KtoxLoweringPass(
     /**
      * Classifies a stdlib-NAMED selector call that resolution could not attribute to any user or
      * native symbol: the language modules may apply their name-based stdlib call lowerings
-     * (`list.add(x)` → `ktox_add(list, x)`, `s.split(…)` → helper, scope functions, …).
+     * (`list.add(x)` → `ktox_add(list, x)`, `s.split(…)` → helper, scope functions, …). A member call on a
+     * RUNTIME CLASS's value (an Iterator's `hasNext`, a StringBuilder's `append`) is that class's own member
+     * ([RUNTIME_CLASS_MEMBER]) whatever its name: `it.hasNext()` carries no stdlib name and was refused as an
+     * unlowered stdlib call.
      */
     private fun classifyStdlibSelectorCall(
         call: KtCallExpression,
@@ -6422,6 +6506,10 @@ class KtoxLoweringPass(
         receiverExpr: KtExpression?,
         owner: KtClassOrObject?,
     ) {
+        if (receiverExpr != null && isRuntimeClassValue(receiverExpr) && !boundToProgramDeclaration(call)) {
+            call.putUserData(RUNTIME_CLASS_MEMBER, true)
+            return
+        }
         if (source !in STDLIB_CALL_NAMES) return
         // A call the frontend bound to a program declaration is that declaration's, whatever
         // stdlib name it carries; the classification by name serves a call it did not bind, or
@@ -6503,7 +6591,9 @@ class KtoxLoweringPass(
             call.putUserData(RUNTIME_CLASS_MEMBER, true)
             return
         }
-        if (receiverExpr != null && KtoxAnalysis.typeFqnOf(receiverExpr)?.removeSuffix("?")?.substringBefore('<') in KotlinMetadata.SET_TYPE_FQNS) {
+        val receiverTypeFqn = receiverExpr?.let { KtoxAnalysis.typeFqnOf(it)?.removeSuffix("?")?.substringBefore('<') }
+        if (receiverTypeFqn in KotlinMetadata.MAP_TYPE_FQNS) receiverExpr?.putUserData(MAP_TYPED_VALUE, true)
+        if (receiverExpr != null && receiverTypeFqn in KotlinMetadata.SET_TYPE_FQNS) {
             receiverExpr.putUserData(SET_TYPED_VALUE, true)
         }
         call.putUserData(STDLIB_ELIGIBLE, true)

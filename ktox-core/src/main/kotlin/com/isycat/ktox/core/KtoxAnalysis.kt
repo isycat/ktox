@@ -671,6 +671,23 @@ object KtoxAnalysis {
                 org.jetbrains.kotlin.name.StandardClassIds.BASE_SEQUENCES_PACKAGE
         }
 
+    /** Whether [loop] walks a value whose `iterator()` the PROGRAM declares (a class's operator, or an extension). */
+    fun loopIteratesProgramIterator(loop: org.jetbrains.kotlin.psi.KtForExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.loopIteratesProgramIterator") {
+            val range = loop.loopRange ?: return@count false
+            val context = contextOf(range) ?: return@count false
+            val descriptor = context[BindingContext.LOOP_RANGE_ITERATOR_RESOLVED_CALL, range]?.resultingDescriptor ?: return@count false
+            sourceOf(descriptor) is org.jetbrains.kotlin.psi.KtNamedFunction
+        }
+
+    /** Whether the `in` / `!in` [binary] resolves to a `contains` the PROGRAM declares (a class's operator, or an extension). */
+    fun containsIsProgramDeclaration(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.containsIsProgramDeclaration") {
+            val context = contextOf(binary) ?: return@count false
+            val descriptor = binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count false
+            sourceOf(descriptor) is org.jetbrains.kotlin.psi.KtNamedFunction
+        }
+
     /**
      * Whether [call] CONSTRUCTS a class the runtime owns ([isRuntimeOwned]) — a stdlib class, or the
      * JDK's behind a Kotlin alias (`HashMap()`, whose constructor the frontend reaches through the

@@ -2409,6 +2409,41 @@ function ktox_filterIsInstance(t, cls)
     return r
 end
 
+-- `list.iterator()`: Kotlin's Iterator over a list - hasNext and next, which the lowering of a `for` over a
+-- program's own iterator spells out, and which a program's `operator fun iterator()` answers with. A set is the
+-- same array. `remove` (a MutableIterator's) takes the element `next` last answered out of the array the program
+-- holds; a map's iterator (ktox_mapIterator) walks a snapshot of its entries and removes by key from the map.
+local KtoxIterator = {}
+KtoxIterator.__index = KtoxIterator
+
+function KtoxIterator:hasNext()
+    return self.__i < #self.__t
+end
+
+function KtoxIterator:next()
+    if self.__i >= #self.__t then ktox_throw("NoSuchElementException", "the iterator has no next element") end
+    self.__i = self.__i + 1
+    self.__last = self.__i
+    return unbox(self.__t[self.__i])
+end
+
+function KtoxIterator:remove()
+    local last = self.__last
+    if last == nil then ktox_throw("IllegalStateException", "remove() needs a next() before it") end
+    self.__last = nil
+    local removed = table.remove(self.__t, last)
+    self.__i = last - 1
+    if self.__map ~= nil then ktox_removeKey(self.__map, removed.key) end
+end
+
+function ktox_iterator(t)
+    return setmetatable({__t = t, __i = 0}, KtoxIterator)
+end
+
+function ktox_mapIterator(m)
+    return setmetatable({__t = ktox_entries(m), __i = 0, __map = m}, KtoxIterator)
+end
+
 -- filterTo: appends elements matching fn to dst and returns dst.
 function ktox_filterTo(t, dst, fn)
     local n = #dst

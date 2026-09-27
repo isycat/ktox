@@ -148,12 +148,14 @@ class OperatorOverloadTest {
         
         val expected = """
             function test(c)
-                for x in c:iterator() do
+                local __ktox_it0 = c:iterator()
+                while __ktox_it0:hasNext() do
+                    local x = __ktox_it0:next()
                 end
             end
         """.trimIndent().normalizeLua()
 
-        assertTrue(lua.contains(expected), "Missing expected custom iterator for-loop:\n$lua")
+        assertTrue(lua.contains(expected), "Missing expected iterator walk (core lowers a for over a program iterator to hasNext/next):\n$lua")
     }
     
     @Test

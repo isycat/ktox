@@ -97,6 +97,49 @@ function ktox_cast(v, kind, nullable) {
     throw ktox_exception("ClassCastException", typeof v + " cannot be cast to " + kind, _KTOX_RUNTIME_SUPERTYPES);
 }
 
+// `list.iterator()`: Kotlin's Iterator over an array - hasNext and next, which the lowering of a `for` over a
+// program's own iterator spells out, and which a program's `operator fun iterator()` answers with. `remove` (a
+// MutableIterator's) takes the element `next` last answered out of the array the program holds; a Set's or a Map's
+// iterator walks a snapshot and removes from the collection itself.
+class ktox_Iterator {
+    constructor(a, onRemove) {
+        this.a = a;
+        this.i = 0;
+        this.last = -1;
+        this.onRemove = onRemove;
+    }
+    hasNext() {
+        return this.i < this.a.length;
+    }
+    next() {
+        if (this.i >= this.a.length) throw ktox_exception("NoSuchElementException", "the iterator has no next element", _KTOX_RUNTIME_SUPERTYPES);
+        this.last = this.i;
+        return this.a[this.i++];
+    }
+    remove() {
+        if (this.last < 0) throw ktox_exception("IllegalStateException", "remove() needs a next() before it", _KTOX_RUNTIME_SUPERTYPES);
+        const removed = this.a.splice(this.last, 1)[0];
+        this.i = this.last;
+        this.last = -1;
+        if (this.onRemove) this.onRemove(removed);
+    }
+}
+
+function ktox_iterator(a) {
+    return new ktox_Iterator(a);
+}
+
+function ktox_setIterator(s) {
+    return new ktox_Iterator(Array.from(s), function (v) { s.delete(v); });
+}
+
+function ktox_mapIterator(m) {
+    return new ktox_Iterator(
+        Array.from(m.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; }),
+        function (e) { m.delete(e.key); },
+    );
+}
+
 // Kotlin removeFirst/removeLast -- LOUD on an empty list; the OrNull variants answer null.
 function ktox_removeFirst(t) {
     if (t.length === 0) throw ktox_exception("NoSuchElementException", "List is empty.", _KTOX_RUNTIME_SUPERTYPES);
@@ -1002,6 +1045,10 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_findAnyOf = ktox_findAnyOf;
     globalThis.ktox_hashCode = ktox_hashCode;
     globalThis.ktox_cast = ktox_cast;
+    globalThis.ktox_Iterator = ktox_Iterator;
+    globalThis.ktox_iterator = ktox_iterator;
+    globalThis.ktox_setIterator = ktox_setIterator;
+    globalThis.ktox_mapIterator = ktox_mapIterator;
     globalThis.ktox_split = ktox_split;
     globalThis.ktox_format = ktox_format;
     globalThis.ktox_format_pad = ktox_format_pad;

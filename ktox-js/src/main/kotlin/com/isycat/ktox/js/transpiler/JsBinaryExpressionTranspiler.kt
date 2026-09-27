@@ -290,6 +290,11 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // `in` / `!in`: membership. A Set uses `.has()` (JS Sets have no `.includes` — it would return
         // undefined, making `!in` always true); a List/Array uses `.includes()`. `e.right` is the collection.
         if (op == "in" || op == "!in") {
+            // A `contains` the PROGRAM declares (core's USER_CONTAINS) is that method: `p in grid` was `includes`.
+            if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.USER_CONTAINS) == true) {
+                val test = "$right.contains($left)"
+                return if (op == "!in") "!$test" else test
+            }
             // A MAP case first: Kotlin's `Map.contains` IS `containsKey` (the operator function is
             // defined on the key), so `"b" in m` must be `.has` — exactly what the explicit
             // `m.containsKey("b")` already emitted. Without it the two spellings of ONE Kotlin call
