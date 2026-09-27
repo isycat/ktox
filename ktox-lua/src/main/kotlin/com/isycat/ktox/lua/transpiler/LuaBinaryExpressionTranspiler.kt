@@ -640,10 +640,14 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             "ktox_rangeDownTo($left, $right)"
                         }
 
-                        // No `step` arm: a stepped range only exists as a `for` loop's range, which
-                        // core decomposes into the counted loop, and it is REFUSED anywhere else
-                        // (#238). This arm used to render `ktox_rangeUntil(0, n), 2` — a
-                        // multiple-value expression that keeps the range and drops the step.
+                        // A stepped range as a VALUE (core's STEPPED_RANGE_VALUE): every step-th value of the
+                        // range's array. A `for` over one is the counted loop core decomposes and never reaches
+                        // here; this arm used to render `ktox_rangeUntil(0, n), 2`, a multiple-value expression
+                        // that dropped the step, and the shape was then refused.
+                        KotlinInfix.STEP -> {
+                            "ktox_rangeStep($left, $right)"
+                        }
+
                         KotlinInfix.TO -> {
                             // The runtime's own Pair: `==`, membership and the printed form are Kotlin's.
                             "ktox_pairOf($left, $right)"

@@ -1027,6 +1027,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.numericRangeLoop")
 
         /**
+         * A stepped range (`a..b step n`, `a downTo b step n`) used as a VALUE - on the `step` binary. A `for` over
+         * one is the counted loop core decomposes; anywhere else the value is every step-th value of the range, which
+         * each target's runtime builds from the range it steps. It used to be refused.
+         */
+        val STEPPED_RANGE_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.steppedRangeValue")
+
+        /**
          * Stamped on a LOOP that a `break@label` / `continue@label` leaves from inside a loop nested in
          * it. Every target's plain `break`/`continue` leaves the innermost loop, so such a jump needs a
          * name for its loop — a JS statement label, a lua or C++ `goto` label — and the Kotlin label
@@ -1439,6 +1447,8 @@ class KtoxLoweringPass(
         // And the NAMED forms of the numeric operators (`a.rem(b)`, `a.and(b)`, `a.inv()`, `a.mod(b)`), which only
         // Kotlin spells as calls.
         lowerNamedNumericOperators(file)
+        // `(a until b).step(n)` is `a until b step n`: one spelling for the targets to render.
+        lowerNamedStep(file)
         // Alongside it, and for the same reason: what `Int.MAX_VALUE` and `Double.NaN` ARE is core's to say.
         stampNumericTypeConstants(file)
         // And which values print as FLOATING ones, which only the static type says.
@@ -3185,6 +3195,24 @@ class KtoxLoweringPass(
      * renders what it already renders for a person's code. Only a call the frontend bound to Kotlin's own numeric
      * member (never a program's `fun rem`) - the emitters refused every one of these loudly before.
      */
+    /**
+     * Rewrites the NAMED spelling of Kotlin's `step` - `(0 until n).step(2)`, bound to `kotlin.ranges.step` - to the
+     * infix binary `(0 until n) step 2`, which is the one spelling the targets render (a stepped range as a value, or
+     * the counted loop). The named form used to be a nil method in lua and a missing member in JS.
+     */
+    private fun lowerNamedStep(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != KotlinInfix.STEP) continue
+            if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.ranges.step") continue
+            val argument = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: continue
+            val answered = KtoxAnalysis.typeFqnOf(qualified) ?: "kotlin.ranges.IntProgression"
+            replaceWithMovedOperands(qualified, "(__ktox_l step __ktox_r)", qualified.receiverExpression, argument, answered)
+        }
+    }
+
     private fun lowerNamedNumericOperators(file: KtFile) {
         val rules = KtoxSharedRules(file, factory)
         for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
@@ -7101,13 +7129,9 @@ class KtoxLoweringPass(
         if (parent is org.jetbrains.kotlin.psi.KtContainerNode) parent = parent.parent
         val loop = parent as? org.jetbrains.kotlin.psi.KtForExpression
         if (loop != null && loop.loopRange === candidate && loop.getUserData(NUMERIC_RANGE_LOOP) != null) return
-        throw KtoxUnsupportedException(
-            "A stepped range is only supported as the range of a `for` loop " +
-                "(${bin.containingKtFile.name} line ${bin.kotlinLine()}: `${bin.text.take(80)}`). No " +
-                "target has a stepped-range VALUE: the emitted lua kept the range and dropped the " +
-                "`step` silently, and the emitted JS did not parse. Iterate it directly: " +
-                "`for (i in ${bin.text.take(40)})`.",
-        )
+        // A stepped range as a VALUE: every step-th value of the range it steps, which each target's runtime
+        // answers (ktox_rangeStep / ktox::range_step). It used to be refused here.
+        bin.putUserData(STEPPED_RANGE_VALUE, true)
     }
 
     /**

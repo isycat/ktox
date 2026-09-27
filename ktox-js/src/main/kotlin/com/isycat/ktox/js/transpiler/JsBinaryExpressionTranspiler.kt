@@ -377,6 +377,9 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             "..<", "rangeUntil" -> return "ktox_rangeUntil($left, $right)"
             "until" -> return "ktox_rangeUntil($left, $right)"
             "downTo" -> return "ktox_rangeDownTo($left, $right)"
+            // A stepped range as a VALUE (core's STEPPED_RANGE_VALUE): every step-th value of the range's array. A
+            // `for` over one is the counted loop core decomposes; the keyword used to survive verbatim, a SyntaxError.
+            "step" -> return "ktox_rangeStep($left, $right)"
         }
 
         // Infix `to`: a Pair is a two-element array in this backend (`.first`/`.second` read

@@ -806,6 +806,14 @@ function ktox_rangeUntil(start, stop)
     return t
 end
 
+-- `range step n` as a VALUE: every n-th value of the range's array (a `for` over one is the counted loop).
+function ktox_rangeStep(t, step)
+    if step <= 0 then ktox_throw("IllegalArgumentException", "Step must be positive, was: " .. tostring(step) .. ".") end
+    local r, n = {}, 0
+    for i = 1, #t, step do n = n + 1; r[n] = t[i] end
+    return r
+end
+
 -- ktox_rangeDownTo: builds an array of integers [start, stop] in descending order.
 -- Equivalent to Kotlin's `start downTo stop`.
 function ktox_rangeDownTo(start, stop)

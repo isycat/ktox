@@ -212,6 +212,12 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 "ktox::range_until($left, $right)"
             }
 
+            // A stepped range as a VALUE (core's STEPPED_RANGE_VALUE): the range carrying its step. A `for` over one
+            // is the counted loop core decomposes.
+            "step" -> {
+                "ktox::range_step($left, $right)"
+            }
+
             "to" -> {
                 "std::make_pair($left, $right)"
             }

@@ -1777,17 +1777,18 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 238 - a stepped range VALUE is rejected in both spellings`() {
-        // Outside a loop there is no stepped range in either runtime — JS has no `step` on an array
-        // and the infix spelling is not even parseable. Refused, rather than emitted broken.
+    fun `issue 238 - a stepped range VALUE is every step-th value of the range, in both spellings`() {
+        // Outside a loop, the infix spelling used to survive verbatim (not even parseable) and the call form named a
+        // member an array does not have; the value form was then refused. It is the runtime's ktox_rangeStep over
+        // the range's array now (core's STEPPED_RANGE_VALUE), and the named spelling is the infix one (core rewrites it).
         for (source in listOf(
             "fun r(n: Int) = 0 until n step 2",
             "fun r(n: Int) = (0 until n).step(2)",
         )) {
-            val failure = assertFailsWith<KtoxUnsupportedException>("#238: `$source` must be refused") {
-                transpileSource(source)
-            }
-            assertContains(failure.message ?: "", "step", false, "#238: the message names the construct")
+            val js = transpileSource(source)
+            // The named spelling keeps the parentheses it was written with around the range.
+            assertContains(js, "ktox_rangeStep(", false, "#238: `$source` steps the range's values:\n$js")
+            assertContains(js, "ktox_rangeUntil(0, n)", false, "#238: `$source` steps the range's values:\n$js")
         }
     }
 

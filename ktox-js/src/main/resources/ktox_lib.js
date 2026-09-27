@@ -30,6 +30,14 @@ function ktox_rangeUntil(from, to) {
     return r;
 }
 
+// `range step n` as a VALUE: every n-th value of the range's array (a `for` over one is the counted loop).
+function ktox_rangeStep(a, step) {
+    if (step <= 0) throw ktox_exception("IllegalArgumentException", "Step must be positive, was: " + step + ".", { IllegalArgumentException: true, RuntimeException: true, Exception: true, Throwable: true });
+    var r = [];
+    for (var i = 0; i < a.length; i += step) r.push(a[i]);
+    return r;
+}
+
 function ktox_rangeDownTo(from, to) {
     var r = [];
     for (var i = from; i >= to; i--) r.push(i);
@@ -1101,6 +1109,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_round = ktox_round;
     globalThis.ktox_rangeUntil = ktox_rangeUntil;
     globalThis.ktox_rangeDownTo = ktox_rangeDownTo;
+    globalThis.ktox_rangeStep = ktox_rangeStep;
     globalThis.ktox_removeFirst = ktox_removeFirst;
     globalThis.ktox_removeFirstOrNull = ktox_removeFirstOrNull;
     globalThis.ktox_removeLast = ktox_removeLast;

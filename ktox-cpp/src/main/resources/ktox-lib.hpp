@@ -160,6 +160,8 @@ struct Range {
     T end_val;
     bool inclusive;
     bool descending;
+    // How far each move goes - Kotlin's `step`; 1 for a plain range.
+    T step = 1;
 
     Range(T s, T e, bool inc = true, bool desc = false)
         : start(s), end_val(e), inclusive(inc), descending(desc) {}
@@ -172,12 +174,19 @@ struct Range {
     // How many values the range yields — Kotlin's count() over it, and what the container helpers reserve by. A
     // range whose end is past its start in the direction it walks yields none, as Kotlin's does.
     std::size_t size() const {
-        if (descending) {
-            const T last = inclusive ? end_val : static_cast<T>(end_val + 1);
-            return last > start ? 0 : static_cast<std::size_t>(start - last) + 1;
-        }
-        const T last = inclusive ? end_val : static_cast<T>(end_val - 1);
-        return last < start ? 0 : static_cast<std::size_t>(last - start) + 1;
+        const T bound = inclusive ? end_val : static_cast<T>(descending ? end_val + 1 : end_val - 1);
+        if (descending ? bound > start : bound < start) return 0;
+        const T span = descending ? static_cast<T>(start - bound) : static_cast<T>(bound - start);
+        return static_cast<std::size_t>(span / step) + 1;
+    }
+
+    // The last value the walk reaches - Kotlin's IntProgression.last - of a non-empty range: the bound, or the
+    // step-th value before it.
+    T last() const {
+        const T bound = inclusive ? end_val : static_cast<T>(descending ? end_val + 1 : end_val - 1);
+        const T span = descending ? static_cast<T>(start - bound) : static_cast<T>(bound - start);
+        const T reach = static_cast<T>((span / step) * step);
+        return descending ? static_cast<T>(start - reach) : static_cast<T>(start + reach);
     }
 
     bool empty() const { return size() == 0; }
@@ -195,6 +204,7 @@ struct Range {
         T end_val;
         bool inclusive;
         bool descending;
+        T step;
         // Done once the current value has REACHED the end, not only when it differs from it: a range whose end is
         // before its start (`3..1`) began past its own end, and stepping away from it never made the two equal, so
         // every walk over such a range ran forever. Kotlin answers an empty sequence for it.
@@ -204,11 +214,7 @@ struct Range {
         bool operator==(const Iterator& other) const { return !(*this != other); }
         T operator*() const { return current; }
         Iterator& operator++() {
-            if (descending) {
-                --current;
-            } else {
-                ++current;
-            }
+            current = descending ? static_cast<T>(current - step) : static_cast<T>(current + step);
             return *this;
         }
 
@@ -218,13 +224,12 @@ struct Range {
             return before;
         }
     };
-    Iterator begin() const { return {start, end_val, inclusive, descending}; }
+    Iterator begin() const { return {start, end_val, inclusive, descending, step}; }
+    // One step past the last value the walk reaches, so a stepped walk lands on it exactly; an empty range ends
+    // where it begins.
     Iterator end() const {
-        const T sentinel =
-            descending
-                ? (inclusive ? static_cast<T>(end_val - 1) : end_val)
-                : (inclusive ? static_cast<T>(end_val + 1) : end_val);
-        return {sentinel, end_val, inclusive, descending};
+        const T sentinel = empty() ? start : (descending ? static_cast<T>(last() - step) : static_cast<T>(last() + step));
+        return {sentinel, end_val, inclusive, descending, step};
     }
 };
 
@@ -233,6 +238,14 @@ Range<T> range(T start, T end) { return Range<T>(start, end, true); }
 
 template<typename T>
 Range<T> range_until(T start, T end) { return Range<T>(start, end, false); }
+
+// Kotlin's `range step n`: the range, walking n at a time. Kotlin refuses a step that is not positive.
+template<typename T, typename S>
+Range<T> range_step(Range<T> r, S step) {
+    if (step <= 0) throw IllegalArgumentException("Step must be positive, was: " + std::to_string(step) + ".");
+    r.step = static_cast<T>(step);
+    return r;
+}
 
 // Kotlin's `start downTo end`: every value from start down to end, both ends included, and none when end is above
 // start. The emitter has always emitted this call; the runtime defined no such function, so a descending range used
