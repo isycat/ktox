@@ -16,6 +16,7 @@
 #include <tuple>
 #include <initializer_list>
 #include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -1748,6 +1749,44 @@ std::string joinToString(
     return oss.str();
 }
 
+// joinToString with Kotlin's LIMIT: at most `limit` elements (a negative limit is none), then `truncated`.
+template<typename C, typename F>
+std::string joinToString(
+    const C& container,
+    const std::string& separator,
+    const std::string& prefix,
+    const std::string& postfix,
+    int32_t limit,
+    const std::string& truncated,
+    F transform
+) {
+    std::ostringstream oss;
+    oss << prefix;
+    int32_t count = 0;
+    for (const auto& item : container) {
+        if (++count > 1) oss << separator;
+        if (limit >= 0 && count > limit) {
+            oss << truncated;
+            break;
+        }
+        oss << transform(item);
+    }
+    oss << postfix;
+    return oss.str();
+}
+
+template<typename C>
+std::string joinToString(
+    const C& container,
+    const std::string& separator,
+    const std::string& prefix,
+    const std::string& postfix,
+    int32_t limit,
+    const std::string& truncated
+) {
+    return joinToString(container, separator, prefix, postfix, limit, truncated, [](const auto& item) { return toString(item); });
+}
+
 
 // String utilities
 inline std::string to_upper(std::string s) {
@@ -2194,6 +2233,88 @@ List<T> flatten(const List<List<T>>& container) {
     return result;
 }
 
+// Kotlin's Iterator: `list.iterator()`, and what a program's `operator fun iterator()` answers with. A value holding
+// its implementation, so `it.hasNext()` / `it.next()` / `it.remove()` read as members whatever built it; a `for` over
+// a program's own iterator is lowered to the first two calls.
+template<typename T>
+class Iterator {
+public:
+    struct Impl {
+        virtual bool hasNext() = 0;
+        virtual T next() = 0;
+        // A MutableIterator's: takes the element `next` last answered out of the collection. An iterator over
+        // anything but a program's own collection has nothing to remove from.
+        virtual void remove() { throw UnsupportedOperationException("remove() on a read-only iterator"); }
+        virtual ~Impl() = default;
+    };
+    std::shared_ptr<Impl> impl;
+    bool hasNext() const { return impl->hasNext(); }
+    T next() const { return impl->next(); }
+    void remove() const { impl->remove(); }
+};
+
+// Over a snapshot: what a range or any other one-pass source answers, with nothing to remove from.
+template<typename T>
+struct ListIteratorImpl : Iterator<T>::Impl {
+    List<T> items;
+    size_t index = 0;
+    explicit ListIteratorImpl(List<T> values) : items(std::move(values)) {}
+    bool hasNext() override { return index < items.size(); }
+    T next() override {
+        if (index >= items.size()) throw NoSuchElementException("the iterator has no next element");
+        return items[index++];
+    }
+};
+
+// Over a program's own List, LinkedSet or LinkedMap: a copy of the value SHARES its storage, so `remove` reaches the
+// collection the program holds, as Kotlin's MutableIterator does.
+template<typename T>
+inline void eraseAt(const List<T>& items, size_t index) { items.erase(items.begin() + index); }
+template<typename T>
+inline void eraseAt(const LinkedSet<T>& items, size_t index) { items.remove(*(items.begin() + index)); }
+template<typename K, typename V>
+inline void eraseAt(const LinkedMap<K, V>& items, size_t index) { items.erase((items.begin() + index)->first); }
+
+template<typename C>
+struct CollectionIteratorImpl : Iterator<std::decay_t<decltype(*std::declval<C>().begin())>>::Impl {
+    using T = std::decay_t<decltype(*std::declval<C>().begin())>;
+    C items;
+    size_t index = 0;
+    bool removable = false;
+    explicit CollectionIteratorImpl(C values) : items(std::move(values)) {}
+    bool hasNext() override { return index < items.size(); }
+    T next() override {
+        if (index >= items.size()) throw NoSuchElementException("the iterator has no next element");
+        removable = true;
+        return *(items.begin() + index++);
+    }
+    void remove() override {
+        if (!removable) throw IllegalStateException("remove() needs a next() before it");
+        removable = false;
+        --index;
+        eraseAt(items, index);
+    }
+};
+
+template<typename T>
+Iterator<T> iterator(const List<T>& list) {
+    return Iterator<T>{std::make_shared<CollectionIteratorImpl<List<T>>>(list)};
+}
+template<typename T>
+Iterator<T> iterator(const LinkedSet<T>& set) {
+    return Iterator<T>{std::make_shared<CollectionIteratorImpl<LinkedSet<T>>>(set)};
+}
+template<typename K, typename V>
+Iterator<std::pair<K, V>> iterator(const LinkedMap<K, V>& map) {
+    return Iterator<std::pair<K, V>>{std::make_shared<CollectionIteratorImpl<LinkedMap<K, V>>>(map)};
+}
+template<typename C>
+auto iterator(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    return Iterator<T>{std::make_shared<ListIteratorImpl<T>>(List<T>(container.begin(), container.end()))};
+}
+
+
 // zip: combine two collections into a list of pairs
 template<typename C1, typename C2>
 auto zip(const C1& c1, const C2& c2) {
@@ -2217,6 +2338,25 @@ auto zip(const C1& c1, const C2& c2, F transform) -> List<std::decay_t<decltype(
     while (it1 != c1.end() && it2 != c2.end()) result.push_back(transform(*it1++, *it2++));
     return result;
 }
+
+// getOrNull: the element at an index, or nullopt past the ends.
+template<typename C>
+auto getOrNull(const C& container, int32_t index) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+    if (index < 0 || static_cast<size_t>(index) >= container.size()) return std::nullopt;
+    return *(container.begin() + index);
+}
+
+// average: the mean of a number list as a double (NaN for an empty one, as Kotlin's).
+template<typename C>
+double average(const C& container) {
+    if (container.size() == 0) return std::numeric_limits<double>::quiet_NaN();
+    double sum = 0;
+    for (const auto& item : container) sum += static_cast<double>(item);
+    return sum / static_cast<double>(container.size());
+}
+
+// toCharArray: a String's chars as a list.
+inline List<char> toCharArray(const std::string& s) { return List<char>(s.begin(), s.end()); }
 
 // take: first n elements
 template<typename C>
@@ -3743,22 +3883,65 @@ int32_t compareValues(const T& a, const T& b) {
         return a < b ? -1 : (b < a ? 1 : 0);
     }
 }
+// A Kotlin Comparator is a VALUE that carries thenBy / thenByDescending / thenComparator / reversed: a functor over
+// the three-way function, which sortedWith and friends call as they call any comparator. A bare lambda had no
+// members, so `compareBy { }.thenBy { }` did not compile.
+template<typename F>
+struct Comparator;
+
+template<typename F>
+Comparator<F> makeComparator(F f) { return Comparator<F>{f}; }
+
+template<typename F>
+struct Comparator {
+    F cmp;
+    template<typename A, typename B>
+    int32_t operator()(const A& a, const B& b) const { return cmp(a, b); }
+    template<typename S>
+    auto thenBy(S selector) const {
+        auto first = *this;
+        return makeComparator([=](const auto& a, const auto& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : compareValues(selector(a), selector(b));
+        });
+    }
+    template<typename S>
+    auto thenByDescending(S selector) const {
+        auto first = *this;
+        return makeComparator([=](const auto& a, const auto& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : compareValues(selector(b), selector(a));
+        });
+    }
+    template<typename O>
+    auto thenComparator(O other) const {
+        auto first = *this;
+        return makeComparator([=](const auto& a, const auto& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : other(a, b);
+        });
+    }
+    auto reversed() const {
+        auto first = *this;
+        return makeComparator([=](const auto& a, const auto& b) -> int32_t { return -first(a, b); });
+    }
+};
+
 template<typename... Fs>
 auto compareBy(Fs... selectors) {
-    return [=](const auto& a, const auto& b) -> int32_t {
+    return makeComparator([=](const auto& a, const auto& b) -> int32_t {
         int32_t result = 0;
         ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
         return result;
-    };
+    });
 }
 template<typename... Fs>
 auto compareByDescending(Fs... selectors) {
     auto ascending = compareBy(selectors...);
-    return [=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); };
+    return makeComparator([=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); });
 }
-inline auto naturalOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(a, b); }; }
-inline auto reverseOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(b, a); }; }
-
+inline auto naturalOrder() { return makeComparator([](const auto& a, const auto& b) -> int32_t { return compareValues(a, b); }); }
+inline auto reverseOrder() { return makeComparator([](const auto& a, const auto& b) -> int32_t { return compareValues(b, a); }); }
 
 
 // ---------------------------------------------------------------------------
