@@ -1302,6 +1302,26 @@ std::optional<std::shared_ptr<T>> safeCast(const std::shared_ptr<U>& p) {
     return std::optional<std::shared_ptr<T>>{std::move(r)};
 }
 
+// `filterIsInstance<T>()`: the elements that ARE a T. A reference element by dynamic cast (a null is none); a value
+// element by its type, which is fixed for the whole list.
+template<typename T, typename C>
+auto filterIsInstance(const C& container) {
+    using E = std::decay_t<decltype(*container.begin())>;
+    if constexpr (IsSharedPtr<E>::value) {
+        List<std::shared_ptr<T>> result;
+        for (const auto& element : container) {
+            if (auto cast = std::dynamic_pointer_cast<T>(element)) result.push_back(cast);
+        }
+        return result;
+    } else {
+        List<T> result;
+        if constexpr (std::is_same_v<E, T>) {
+            for (const auto& element : container) result.push_back(element);
+        }
+        return result;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Equality-aware container faces for REFERENCE elements: Kotlin's contains/distinct/minus/
 // remove/sorted compare elements by equals/compareTo, and the generic helpers' shared_ptr

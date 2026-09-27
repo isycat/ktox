@@ -1902,6 +1902,16 @@ class CppExpressionTranspiler(
                 "ktox::filterNotNull($receiver)"
             }
 
+            // `filterIsInstance<T>()`: T is a reified TYPE argument (core names the class when the argument is
+            // inferred). It rendered as a member the list does not have.
+            "filterIsInstance" -> {
+                val target =
+                    call.typeArguments.singleOrNull()?.typeReference?.text
+                        ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)
+                        ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, funcName)
+                "ktox::filterIsInstance<${fileTranspiler.mapType(target, wrapPointer = false)}>($receiver)"
+            }
+
             "mapNotNull" -> {
                 val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::mapNotNull($receiver, $lambda)"

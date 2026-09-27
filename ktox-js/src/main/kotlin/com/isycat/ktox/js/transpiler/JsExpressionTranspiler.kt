@@ -3067,6 +3067,17 @@ class JsExpressionTranspiler(
                 "$listReceiver.filter((it) => it != null)"
             }
 
+            // `filterIsInstance<T>()`: T is a reified TYPE argument, and what it means at runtime is core's
+            // (INSTANCE_FILTER_KIND for a primitive kind, INSTANCE_FILTER_TABLE for a class or an interface) - the
+            // same answer `is` renders. Refused before, as a name with no lowering.
+            "filterIsInstance" -> {
+                val check =
+                    call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_KIND)?.let { "typeof __v === \"$it\"" }
+                        ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)?.let { jsIsCheck("__v", it) }
+                        ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, "filterIsInstance")
+                "$listReceiver.filter((__v) => $check)"
+            }
+
             "mapNotNull" -> {
                 "$listReceiver.map(${funcExpr("it")}).filter((it) => it != null)"
             }
