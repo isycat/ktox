@@ -1,18 +1,14 @@
 package com.isycat.ktox.cpp
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import java.io.File
-import java.nio.file.Files
 import kotlin.test.Test
-import kotlin.test.assertContains
-import kotlin.test.assertFailsWith
 
 /**
  * EXECUTED contract for behavior-carrying object literals: `object : Iface { override … }` over
  * a reference-model supertype emits a function-local derived struct handed out as
  * `shared_ptr<Iface>` — the override must dispatch through the interface, because the OLD
- * emission silently dropped the method (or refused the file). The soundness boundary stays
- * loud: a literal capturing an enclosing local/parameter is still rejected.
+ * emission silently dropped the method (or refused the file). A literal reading an enclosing
+ * local or parameter carries it as a member (core's OBJECT_LITERAL_CAPTURES).
  */
 class CppObjectLiteralBehaviorTest {
     @Test
@@ -83,38 +79,23 @@ class CppObjectLiteralBehaviorTest {
     }
 
     @Test
-    fun `a capturing literal still throws the unsupported rejection`() {
-        val tempDir = Files.createTempDirectory("ktox-cpp-obj-capture").toFile()
-        try {
-            val transpiler = KotlinToCppTranspiler()
-            try {
-                val kt =
-                    File(tempDir, "Test.kt").apply {
-                        writeText(
-                            """
-                            interface Greeter {
-                                fun greet(): String
-                            }
-                            fun make(): Greeter {
-                                val salutation = "yo"
-                                return object : Greeter {
-                                    override fun greet(): String = salutation
-                                }
-                            }
-                            """.trimIndent(),
-                        )
-                    }
-                val e =
-                    assertFailsWith<KtoxUnsupportedException> {
-                        transpiler.transpile(kt, allSourceFiles = listOf(kt))
-                    }
-                assertContains(e.message ?: "", "CAPTURES")
-                assertContains(e.message ?: "", "salutation")
-            } finally {
-                transpiler.close()
+    fun `a literal that reads an enclosing local carries it`() {
+        // The literal used to be refused for reading `salutation`: the local struct had nothing to capture with.
+        // Core stamps what it reads (OBJECT_LITERAL_CAPTURES); the struct takes it as a member.
+        CppExecutionHarness.assertProbe(
+            """
+            interface Greeter {
+                fun greet(): String
             }
-        } finally {
-            tempDir.deleteRecursively()
-        }
+            fun make(): Greeter {
+                val salutation = "yo"
+                return object : Greeter {
+                    override fun greet(): String = salutation
+                }
+            }
+            fun probe(): String = make().greet()
+            """,
+            "yo",
+        )
     }
 }

@@ -393,6 +393,13 @@ class CppExpressionTranspiler(
                 else -> "auto"
             }
         val keyword = if (property.isVar) "" else "const "
+        // A local `var` an object literal captures (core's BOXED_LOCAL) lives in a shared box, so the literal's copy
+        // and the function's reads name one variable; every reference to it renders `(*name)`.
+        property.getUserData(KtoxLoweringPass.BOXED_LOCAL)?.let { boxed ->
+            val type = fileTranspiler.mapType(boxed)
+            writer.line("auto $name = std::make_shared<$type>(${init?.let { asExpression(it, context) } ?: ""});")
+            return
+        }
         if (init != null) {
             writer.line("$keyword$cppType $name = ${asExpression(init, context)};")
         } else {
@@ -1045,18 +1052,25 @@ class CppExpressionTranspiler(
         }
         objectLiteralCapturedName(e)?.let { captured ->
             throw KtoxUnsupportedException(
-                "ktox-cpp: an object literal that CAPTURES an enclosing local/parameter " +
-                    "('$captured', ${e.containingKtFile.name}) cannot emit — the local struct " +
-                    "outlives the frame it would capture. Pass the value through a property of " +
-                    "a named class instead.",
+                "ktox-cpp: an object literal that reads an enclosing class through a labelled this " +
+                    "('$captured', ${e.containingKtFile.name}) cannot emit - the local struct has no such receiver. " +
+                    "Read the value into a local first.",
             )
         }
+        // The enclosing locals the literal READS (core's OBJECT_LITERAL_CAPTURES) are its members: a val by value, a var
+        // as the shared box the enclosing function keeps it in (core's BOXED_LOCAL), so both see one variable. The
+        // literal used to be refused for reading any.
+        val captures = e.getUserData(KtoxLoweringPass.OBJECT_LITERAL_CAPTURES).orEmpty()
         val superName = fileTranspiler.mapType(superTypeText, wrapPointer = false)
         val structName = "__ktox_obj_${fileTranspiler.nextObjectLiteralId()}"
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, decl, fileTranspiler)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         innerWriter.beginBlock("struct $structName : public $superName")
+        for (capture in captures) {
+            val type = fileTranspiler.mapType(capture.type)
+            innerWriter.line(if (capture.isVar) "std::shared_ptr<$type> ${capture.name};" else "$type ${capture.name};")
+        }
         for (prop in decl.body?.properties.orEmpty()) {
             val name = objectLiteralPropertyKey(prop, e)
             val declaredType = prop.typeReference?.text?.let { fileTranspiler.mapType(it) }
@@ -1074,8 +1088,16 @@ class CppExpressionTranspiler(
                 .orEmpty()
                 .mapNotNull { it.getArgumentExpression() }
                 .joinToString(", ") { innerExpr.asExpression(it, innerCtx) }
-        if (superArgs.isNotEmpty()) {
-            innerWriter.line("$structName() : $superName($superArgs) {}")
+        val captureParams =
+            captures.joinToString(", ") { capture ->
+                val type = fileTranspiler.mapType(capture.type)
+                "${if (capture.isVar) "std::shared_ptr<$type>" else type} ${capture.name}_"
+            }
+        val initializers =
+            listOfNotNull(superArgs.takeIf { it.isNotEmpty() }?.let { "$superName($it)" }) +
+                captures.map { "${it.name}(${it.name}_)" }
+        if (initializers.isNotEmpty()) {
+            innerWriter.line("$structName($captureParams) : ${initializers.joinToString(", ")} {}")
         }
         // Direct function emission into the INNER writer — context.transpileDefault dispatches
         // through the file transpiler, whose writer is the enclosing scope's, and a method
@@ -1088,8 +1110,14 @@ class CppExpressionTranspiler(
             fnTranspiler.transpileNamedFunction(fn, fnName, innerCtx)
         }
         innerWriter.endBlock(";")
-        innerWriter.line("return std::static_pointer_cast<$superName>(std::make_shared<$structName>());")
-        return "([]() {\n$innerWriter})()"
+        // A literal a local holds without a declared type keeps its own type (core's OBJECT_LITERAL_OWN_TYPE), as
+        // Kotlin types it: the local reads the literal's own members (`counter.calls`), which the supertype does not
+        // have, and `counter->calls` did not compile through the supertype. Anything else is handed out as the
+        // supertype, so an `if` or a list that has one of each agrees on one type.
+        val made = "std::make_shared<$structName>(${captures.joinToString(", ") { it.name }})"
+        val ownType = e.getUserData(KtoxLoweringPass.OBJECT_LITERAL_OWN_TYPE) == true
+        innerWriter.line(if (ownType) "return $made;" else "return std::static_pointer_cast<$superName>($made);")
+        return "(${if (captures.isEmpty()) "[]" else "[&]"}() {\n$innerWriter})()"
     }
 
     /**
@@ -1100,15 +1128,6 @@ class CppExpressionTranspiler(
      */
     private fun objectLiteralCapturedName(e: KtObjectLiteralExpression): String? {
         val decl = e.objectDeclaration
-        val refs =
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .findChildrenOfType(decl, KtNameReferenceExpression::class.java)
-        for (ref in refs) {
-            val parent = ref.parent
-            if (parent is KtQualifiedExpression && parent.selectorExpression === ref) continue
-            val name = ref.getReferencedName()
-            if (e.isLocalVariableName(name)) return name
-        }
         val labeledThis =
             org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
                 .findChildrenOfType(decl, KtThisExpression::class.java)
@@ -1741,6 +1760,8 @@ class CppExpressionTranspiler(
             return "ktox::unwrap($rendered)"
         }
         val narrowed = e.getUserData(KtoxLoweringPass.SMART_CAST_TYPE)
+        // A boxed local (core's BOXED_LOCAL_REF): the variable in its shared box, read or assigned.
+        if (e.getUserData(KtoxLoweringPass.BOXED_LOCAL_REF) == true) return "(*$rendered)"
         // Narrowed from `Any` (core's SMART_CAST_FROM_ANY): the value comes out of the runtime's box, whatever it is -
         // a reference, an Int, a String. A pointer cast of the box did not compile.
         if (narrowed != null && e.getUserData(KtoxLoweringPass.SMART_CAST_FROM_ANY) == true) {

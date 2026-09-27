@@ -52,6 +52,13 @@ import kotlin.reflect.jvm.javaField
  * Still ahead (see the design mandate): accessor→call structure rewrite, bare-call/constructor renames,
  * enum/value-class/identity classification tags, stdlib/scope-function tags.
  */
+/** An enclosing local or parameter an object literal reads: its name, whether it is a `var`, and its type's Kotlin spelling. */
+data class CapturedLocal(
+    val name: String,
+    val isVar: Boolean,
+    val type: String,
+)
+
 class KtoxLoweringPass(
     private val resolution: KtoxResolution,
     /**
@@ -687,6 +694,27 @@ class KtoxLoweringPass(
          */
         val INSTANCE_FILTER_KIND: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.instanceFilter.kind")
+
+        /**
+         * The enclosing locals and parameters an object literal READS ([CapturedLocal] each), on the literal. A target
+         * whose object literal is a class of its own (C++) takes them as members; a captured `var` is a BOXED local
+         * ([BOXED_LOCAL], its type's simple Kotlin spelling, on the declaration; [BOXED_LOCAL_REF] on every reference),
+         * so the literal's copy and the function's reads name one variable, as Kotlin's closure does.
+         */
+        val OBJECT_LITERAL_CAPTURES: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<CapturedLocal>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.objectLiteral.captures")
+        val BOXED_LOCAL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.boxedLocal")
+        val BOXED_LOCAL_REF: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.boxedLocalRef")
+
+        /**
+         * An object literal whose value keeps its OWN type, as Kotlin types it: the initializer of a local declared
+         * without a type. The local reads the literal's own members (`counter.calls`), which its supertype does not
+         * have; a target that hands a literal out as its supertype (C++) hands this one out as itself.
+         */
+        val OBJECT_LITERAL_OWN_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.objectLiteral.ownType")
 
         /**
          * The FINAL name of the runtime class RECORD that answers `filterIsInstance<T>()` — the emitted
@@ -1424,6 +1452,8 @@ class KtoxLoweringPass(
         stampUserContains(file)
         // Which `copy` calls are a data class's, and in what order its properties come.
         stampDataClassCopies(file)
+        // Which enclosing locals each object literal reads, and which of them are boxed for it.
+        stampObjectLiteralCaptures(file)
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
         stampEnumIdentityReads(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
@@ -2286,6 +2316,45 @@ class KtoxLoweringPass(
     private fun org.jetbrains.kotlin.psi.KtUnaryExpression.isStep(): Boolean =
         operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS ||
             operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS
+
+    /**
+     * Stamps every object literal with the enclosing locals and parameters it reads ([OBJECT_LITERAL_CAPTURES]), a
+     * captured `var` as a boxed local ([BOXED_LOCAL], every reference [BOXED_LOCAL_REF]), and a literal a local holds
+     * without a declared type as keeping its own type ([OBJECT_LITERAL_OWN_TYPE]).
+     */
+    private fun stampObjectLiteralCaptures(file: KtFile) {
+        val boxed = mutableSetOf<PsiElement>()
+        for (literal in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtObjectLiteralExpression>()) {
+            if (!literal.isValid) continue
+            val holder = (literal.parent as? KtProperty)?.takeIf { it.isLocal && it.typeReference == null && it.initializer === literal }
+            if (holder != null) literal.putUserData(OBJECT_LITERAL_OWN_TYPE, true)
+            val captures = linkedMapOf<String, CapturedLocal>()
+            for (reference in literal.collectDescendantsOfType<KtNameReferenceExpression>()) {
+                if ((reference.parent as? KtQualifiedExpression)?.selectorExpression === reference) continue
+                val target = KtoxAnalysis.declarationOfReference(reference) ?: continue
+                val local: org.jetbrains.kotlin.psi.KtNamedDeclaration =
+                    (target as? KtProperty)?.takeIf { it.isLocal }
+                        ?: (target as? org.jetbrains.kotlin.psi.KtParameter)?.takeIf { it.ownerFunction is KtNamedFunction || it.ownerFunction is org.jetbrains.kotlin.psi.KtFunctionLiteral }
+                        ?: continue
+                if (org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(literal, local, false)) continue
+                val name = local.name ?: continue
+                if (name in captures) continue
+                val type = KtoxAnalysis.declaredTypeFqnOf(reference)?.replace(Regex("\\b[a-z][A-Za-z0-9_]*\\."), "") ?: continue
+                val isVar = (local as? KtProperty)?.isVar == true
+                captures[name] = CapturedLocal(name, isVar, type)
+                if (isVar) {
+                    local.putUserData(BOXED_LOCAL, type)
+                    boxed.add(local)
+                }
+            }
+            if (captures.isNotEmpty()) literal.putUserData(OBJECT_LITERAL_CAPTURES, captures.values.toList())
+        }
+        if (boxed.isEmpty()) return
+        for (reference in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (!reference.isValid) continue
+            if (KtoxAnalysis.declarationOfReference(reference) in boxed) reference.putUserData(BOXED_LOCAL_REF, true)
+        }
+    }
 
     /** Stamps every `++`/`--` whose value is read where it stands ([STEP_VALUE_READ]) — see [valueIsRead]. */
     private fun stampStepValues(file: KtFile) {

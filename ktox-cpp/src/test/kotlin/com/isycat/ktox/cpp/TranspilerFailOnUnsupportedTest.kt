@@ -128,26 +128,24 @@ class TranspilerFailOnUnsupportedTest {
     }
 
     @Test
-    fun `an object literal that captures an enclosing local is rejected loudly`() {
-        // A non-capturing behavior literal emits a local derived struct (see
-        // CppObjectLiteralBehaviorTest); one that reads an enclosing local cannot — the struct
-        // outlives the frame — and silently binding a dangling reference is the cardinal sin.
-        val e =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpileSource(
-                    """
-                    interface Greeter {
-                        fun greet(): String
-                    }
+    fun `an object literal that captures an enclosing local carries it as a member`() {
+        // A behavior literal emits a local derived struct (see CppObjectLiteralBehaviorTest); one that reads an
+        // enclosing local or parameter takes it as a MEMBER, by value (core's OBJECT_LITERAL_CAPTURES) - the struct
+        // outlives the frame, and a reference into it would dangle. It used to be refused.
+        val cpp =
+            transpileSource(
+                """
+                interface Greeter {
+                    fun greet(): String
+                }
 
-                    fun make(name: String): Greeter = object : Greeter {
-                        override fun greet(): String = "hi " + name
-                    }
-                    """.trimIndent(),
-                )
-            }
-        assertContains(e.message ?: "", "CAPTURES")
-        assertContains(e.message ?: "", "name")
+                fun make(name: String): Greeter = object : Greeter {
+                    override fun greet(): String = "hi " + name
+                }
+                """.trimIndent(),
+            )
+        assertContains(cpp, "std::string name;")
+        assertContains(cpp, "std::make_shared<__ktox_obj_0>(name)")
     }
 
     @Test
