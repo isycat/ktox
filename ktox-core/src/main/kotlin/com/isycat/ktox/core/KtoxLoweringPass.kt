@@ -964,6 +964,14 @@ class KtoxLoweringPass(
         val RUNTIME_CLASS_MEMBER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.runtimeClassMember")
 
+        /**
+         * The receiver of a stdlib member call is a SET - on the receiver expression. A target whose set is an array
+         * table at run time (lua) cannot tell a set from a list by the value, and Kotlin's set semantics (a hash that
+         * is the sum of the members, an add that keeps one of each) are the type's, which the frontend names.
+         */
+        val SET_TYPED_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.setTypedValue")
+
         val STDLIB_ELIGIBLE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.stdlibEligible")
 
@@ -6072,6 +6080,9 @@ class KtoxLoweringPass(
         if (receiverExpr != null && isRuntimeClassValue(receiverExpr)) {
             call.putUserData(RUNTIME_CLASS_MEMBER, true)
             return
+        }
+        if (receiverExpr != null && KtoxAnalysis.typeFqnOf(receiverExpr)?.removeSuffix("?")?.substringBefore('<') in KotlinMetadata.SET_TYPE_FQNS) {
+            receiverExpr.putUserData(SET_TYPED_VALUE, true)
         }
         call.putUserData(STDLIB_ELIGIBLE, true)
         KtoxStringSurface.classify(call, source, receiverExpr)

@@ -217,6 +217,23 @@ class CppLanguageShapes2Test {
     }
 
     @Test
+    fun `a data class copies, compares, prints and destructures`() {
+        CppExecutionHarness.assertProbe(
+            """
+            data class Item(val name: String, val qty: Int = 1)
+
+            fun probe(): String {
+                val a = Item("pen")
+                val b = a.copy(qty = 3)
+                val (n, q) = b
+                return "" + a + "|" + b + "|" + (a == Item("pen", 1)) + "|" + (a == b) + "|" + n + q + "|" + (a.hashCode() == Item("pen").hashCode())
+            }
+            """,
+            dataClassProbe(),
+        )
+    }
+
+    @Test
     fun `an interface default and a delegation by`() {
         CppExecutionHarness.assertProbe(
             """
@@ -303,6 +320,21 @@ class CppLanguageShapes2Test {
             }
             """,
             foldProbe(),
+        )
+    }
+
+    @Test
+    fun `hashCode answers Java's values`() {
+        CppExecutionHarness.assertProbe(
+            """
+            data class Hashed(val name: String, val qty: Int)
+
+            fun probe(): String =
+                "" + "pen".hashCode() + "|" + 42.hashCode() + "|" + true.hashCode() + "|" + 'x'.hashCode() + "|" + 12345678901L.hashCode() + "|" +
+                    2.5.hashCode() + "|" + listOf(1, 2).hashCode() + "|" + Hashed("pen", 3).hashCode() + "|" + (1 to "a").hashCode() + "|" +
+                    setOf(3, 4).hashCode() + "|" + mapOf("k" to 1).hashCode() + "|" + (Hashed("a", 1).hashCode() == Hashed("a", 1).hashCode())
+            """,
+            hashProbe(),
         )
     }
 

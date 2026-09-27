@@ -4377,6 +4377,10 @@ class JsExpressionTranspiler(
                 "$receiver.length"
             }
 
+            "hashCode" -> {
+                "ktox_hashCode($receiver)"
+            }
+
             "uppercase", "toUpperCase" -> {
                 "$receiver.toUpperCase()"
             }

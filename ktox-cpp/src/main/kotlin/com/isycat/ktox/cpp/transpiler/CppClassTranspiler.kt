@@ -317,6 +317,20 @@ object CppClassTranspiler : KtClassTranspiler {
             ctorParams.forEachIndexed { i, p ->
                 writer.line("auto component${i + 1}() const { return ${p.name!!}; }")
             }
+            // hashCode(): Kotlin's generated one - the first property's hash, then 31 * result + each next one's, in
+            // 32-bit unsigned arithmetic so the wrap is defined.
+            val declaresHashCode =
+                cls.body
+                    ?.declarations
+                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedFunction>()
+                    ?.any { it.name == "hashCode" } == true
+            if (!declaresHashCode) {
+                writer.beginBlock("int32_t hashCode() const")
+                writer.line("uint32_t h = static_cast<uint32_t>(ktox::hashCode(${ctorParams[0].name!!}));")
+                for (p in ctorParams.drop(1)) writer.line("h = h * 31u + static_cast<uint32_t>(ktox::hashCode(${p.name!!}));")
+                writer.line("return static_cast<int32_t>(h);")
+                writer.endBlock()
+            }
         }
 
         writer.line()

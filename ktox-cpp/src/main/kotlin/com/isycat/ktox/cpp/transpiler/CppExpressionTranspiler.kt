@@ -2451,6 +2451,10 @@ class CppExpressionTranspiler(
                 "ktox::compareTo($receiver, $args)"
             }
 
+            "hashCode" -> {
+                "ktox::hashCode($receiver)"
+            }
+
             "replaceFirstChar" -> {
                 val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::replaceFirstChar($receiver, $lambda)"

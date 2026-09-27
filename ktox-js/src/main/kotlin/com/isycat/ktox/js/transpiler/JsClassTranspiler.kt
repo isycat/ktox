@@ -479,6 +479,19 @@ object JsClassTranspiler : KtClassTranspiler {
             writer.endBlock()
         }
 
+        // hashCode(): Kotlin's generated one - the first property's hash, then 31 * result + each next one's.
+        if (KotlinInfix.HASH_CODE !in definedMethods) {
+            writer.beginBlock("hashCode()")
+            if (fields.isEmpty()) {
+                writer.line("return 0;")
+            } else {
+                writer.line("let h = ktox_hashCode(this.${fields[0]});")
+                for (field in fields.drop(1)) writer.line("h = (Math.imul(h, 31) + ktox_hashCode(this.$field)) | 0;")
+                writer.line("return h;")
+            }
+            writer.endBlock()
+        }
+
         ctorParams.forEachIndexed { index, _ ->
             val compName = "component${index + 1}"
             if (compName in definedMethods) return@forEachIndexed

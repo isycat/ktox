@@ -2347,6 +2347,71 @@ auto withIndex(const C& container) {
     return out;
 }
 
+// hashCode: Kotlin's (Java's) hash of a value. An Int is itself; a Long the xor of its halves; a Boolean 1231/1237;
+// a Char its code; a Double/Float the xor of the halves of its IEEE bits (a NaN canonical); a String Java's
+// 31-polynomial over its units (bytes here); a List the 31-polynomial from 1; a Set the sum of its members; a Map
+// the sum of key xor value; a Pair/Triple Kotlin's generated one; a reference its own hashCode (a data class's) or
+// an identity hash; an optional its value's or 0; an enum its ordinal.
+inline int32_t hashCode(int32_t value) { return value; }
+inline int32_t hashCode(int64_t value) {
+    const auto bits = static_cast<uint64_t>(value);
+    return static_cast<int32_t>(static_cast<uint32_t>(bits ^ (bits >> 32)));
+}
+inline int32_t hashCode(bool value) { return value ? 1231 : 1237; }
+inline int32_t hashCode(char value) { return static_cast<unsigned char>(value); }
+inline int32_t hashCode(double value) {
+    const uint64_t bits = value != value ? 0x7ff8000000000000ULL : std::bit_cast<uint64_t>(value);
+    return static_cast<int32_t>(static_cast<uint32_t>(bits ^ (bits >> 32)));
+}
+inline int32_t hashCode(float value) { return value != value ? 0x7fc00000 : static_cast<int32_t>(std::bit_cast<uint32_t>(value)); }
+inline int32_t hashCode(const std::string& value) {
+    uint32_t h = 0;
+    for (const unsigned char c : value) h = h * 31u + c;
+    return static_cast<int32_t>(h);
+}
+inline int32_t hashCode(const char* value) { return hashCode(std::string(value)); }
+template<typename E>
+    requires std::is_enum_v<E>
+int32_t hashCode(E value) { return static_cast<int32_t>(value); }
+template<typename T>
+int32_t hashCode(const std::optional<T>& value) { return value ? hashCode(*value) : 0; }
+template<typename T>
+int32_t hashCode(const std::shared_ptr<T>& reference) {
+    if (!reference) return 0;
+    if constexpr (requires { { reference->hashCode() } -> std::convertible_to<int32_t>; }) {
+        return reference->hashCode();
+    } else {
+        return static_cast<int32_t>(std::hash<const void*>{}(reference.get()) & 0x7fffffffu);
+    }
+}
+template<typename T>
+int32_t hashCode(const List<T>& list) {
+    uint32_t h = 1;
+    for (const auto& element : list) h = h * 31u + static_cast<uint32_t>(hashCode(element));
+    return static_cast<int32_t>(h);
+}
+template<typename T>
+int32_t hashCode(const LinkedSet<T>& set) {
+    uint32_t h = 0;
+    for (const auto& element : set) h += static_cast<uint32_t>(hashCode(element));
+    return static_cast<int32_t>(h);
+}
+template<typename K, typename V>
+int32_t hashCode(const LinkedMap<K, V>& map) {
+    uint32_t h = 0;
+    for (const auto& entry : map) h += static_cast<uint32_t>(hashCode(entry.first)) ^ static_cast<uint32_t>(hashCode(entry.second));
+    return static_cast<int32_t>(h);
+}
+template<typename A, typename B>
+int32_t hashCode(const std::pair<A, B>& pair) {
+    return static_cast<int32_t>(static_cast<uint32_t>(hashCode(pair.first)) * 31u + static_cast<uint32_t>(hashCode(pair.second)));
+}
+template<typename A, typename B, typename C>
+int32_t hashCode(const Triple<A, B, C>& triple) {
+    const uint32_t h = static_cast<uint32_t>(hashCode(triple.first)) * 31u + static_cast<uint32_t>(hashCode(triple.second));
+    return static_cast<int32_t>(h * 31u + static_cast<uint32_t>(hashCode(triple.third)));
+}
+
 // single / singleOrNull: the only element, or the only one the predicate takes. Kotlin's two failures are DIFFERENT
 // exceptions - none is a NoSuchElementException, more than one an IllegalArgumentException - and the OrNull face
 // answers nothing for either.

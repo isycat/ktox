@@ -222,6 +222,11 @@ class TranspilerPackageAndFunctionTest {
                     if y == nil then y = self.y end
                     return Point:new(x, y)
                 end
+                function Point:hashCode()
+                    local h = ktox_hashCode(self.x)
+                    h = ktox_wrap32(ktox_imul(h, 31) + ktox_hashCode(self.y))
+                    return h
+                end
                 function Point:component1()
                     return self.x
                 end

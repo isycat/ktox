@@ -5957,11 +5957,11 @@ class PocketIssueMatrixTest {
     @Test
     fun `issue 235 - a member with no faithful lua answer fails the BUILD`() {
         // The loud half. Each of these used to emit output that loads clean and dies (or lies) at
-        // runtime: `ktox_hashCode` was a nil global, and `Regex.find` routed to the LIST helper
-        // `ktox_find` and answered nil rather than failing.
+        // runtime: `Regex.find` routed to the LIST helper `ktox_find` and answered nil rather than failing.
+        // (`s.hashCode()` was here while ktox_hashCode was a nil global; the runtime hashes as Kotlin does now -
+        // see the executing twin below.)
         for (source in
             listOf(
-                """fun f(s: String) = s.hashCode()""",
                 """fun f(s: String) = Regex("a").find(s)""",
                 """fun f(s: String) = s.substring(1..2)""",
             )
@@ -5972,6 +5972,12 @@ class PocketIssueMatrixTest {
                 }
             assertContains(thrown.message.orEmpty(), "ktox:", message = "#235: the message must be actionable")
         }
+    }
+
+    @Test
+    fun `issue 235 - a String's hashCode answers Kotlin's value`() {
+        val lua = transpileSource("""fun f(s: String) = s.hashCode()""")
+        assertEquals("110873", evalWith(lua, """f("pen")"""), "#235: Java's String hash: $lua")
     }
 
     // ── #253: `Type::member` is the member ACCESS, lowered ───────────────────────────────────

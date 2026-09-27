@@ -27,9 +27,6 @@ class LuaLibraryHelperCoverageTest {
      */
     private val refused: Map<String, String> =
         mapOf(
-            "hashCode" to
-                "Kotlin's String hash is a specified 32-bit-wrapping accumulation, and lua 5.1 has " +
-                "neither bitwise operators nor an integer type to wrap with",
             "toRegex" to
                 "Kotlin's Regex is Java-flavoured regex; lua patterns are a different language " +
                 "(`%` escapes, no alternation, `\\d` matches a literal d)",

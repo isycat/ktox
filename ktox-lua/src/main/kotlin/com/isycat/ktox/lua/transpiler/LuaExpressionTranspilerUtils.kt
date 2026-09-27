@@ -199,6 +199,9 @@ fun mapReceiverIteratesEntries(
     if (effectiveName == "count" && !hasCallback) return false
     // `isEmpty`/`isNotEmpty` test `next(m)`, which is the entry question already.
     if (effectiveName == "isEmpty" || effectiveName == "isNotEmpty") return false
+    // `hashCode` sums key xor value over the MAP itself (ktox_hashCode reads its key sidecar); handed the entry
+    // list it hashed a list of pairs.
+    if (effectiveName == "hashCode") return false
     return true
 }
 
@@ -216,6 +219,9 @@ fun setAwareHelperName(
 ): String =
     when {
         funcName == "add" && receiver?.resolvesToSetType() == true -> "addUnique"
+        // A set is an array table at run time, so its hash (the SUM of its members, Kotlin's) cannot be told from a
+        // list's (a 31-polynomial) by the value: the receiver's type decides.
+        funcName == "hashCode" && receiver?.getUserData(KtoxLoweringPass.SET_TYPED_VALUE) == true -> "hashCodeSet"
         // Kotlin Set.addAll must not append duplicates either — the blind list append answered
         // size 3 for add(1) + addAll(listOf(1, 2)) where Kotlin answers 2, wrong even for scalars.
         funcName == "addAll" && receiver?.resolvesToSetType() == true -> "addAllUnique"

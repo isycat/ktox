@@ -245,6 +245,25 @@ class LuaLanguageShapes2Test {
     }
 
     @Test
+    fun `a data class copies, compares, prints and destructures`() {
+        assertEquals(
+            dataClassProbe(),
+            probe(
+                """
+                data class Item(val name: String, val qty: Int = 1)
+
+                fun probe(): String {
+                    val a = Item("pen")
+                    val b = a.copy(qty = 3)
+                    val (n, q) = b
+                    return "" + a + "|" + b + "|" + (a == Item("pen", 1)) + "|" + (a == b) + "|" + n + q + "|" + (a.hashCode() == Item("pen").hashCode())
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `an interface default and a delegation by`() {
         assertEquals(
             interfaceProbe(),
@@ -339,6 +358,23 @@ class LuaLanguageShapes2Test {
                     return "" + xs.fold(10) { acc, x -> acc + x } + "|" + xs.reduce { acc, x -> acc * x } + "|" + xs.runningFold(0) { acc, x -> acc + x }.joinToString(",") + "|" +
                         xs.foldIndexed(0) { i, acc, x -> acc + i * x } + "|" + xs.reduceRight { x, acc -> x - acc } + "|" + xs.scan(1) { acc, x -> acc * x }.joinToString(",")
                 }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `hashCode answers Java's values`() {
+        assertEquals(
+            hashProbe(),
+            probe(
+                """
+                data class Hashed(val name: String, val qty: Int)
+
+                fun probe(): String =
+                    "" + "pen".hashCode() + "|" + 42.hashCode() + "|" + true.hashCode() + "|" + 'x'.hashCode() + "|" + 12345678901L.hashCode() + "|" +
+                        2.5.hashCode() + "|" + listOf(1, 2).hashCode() + "|" + Hashed("pen", 3).hashCode() + "|" + (1 to "a").hashCode() + "|" +
+                        setOf(3, 4).hashCode() + "|" + mapOf("k" to 1).hashCode() + "|" + (Hashed("a", 1).hashCode() == Hashed("a", 1).hashCode())
                 """,
             ),
         )

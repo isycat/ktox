@@ -536,6 +536,19 @@ object LuaClassTranspiler : KtClassTranspiler {
             writer.endBlock()
         }
 
+        // hashCode(): Kotlin's generated one - the first property's hash, then 31 * result + each next one's.
+        if (KotlinInfix.HASH_CODE !in definedMethods) {
+            writer.beginBlock("function $name:hashCode()")
+            if (fields.isEmpty()) {
+                writer.line("return 0")
+            } else {
+                writer.line("local h = ktox_hashCode(${luaDot("self", fields[0])})")
+                for (field in fields.drop(1)) writer.line("h = ktox_wrap32(ktox_imul(h, 31) + ktox_hashCode(${luaDot("self", field)}))")
+                writer.line("return h")
+            }
+            writer.endBlock()
+        }
+
         // componentN()
         for ((index, param) in ctorParams.withIndex()) {
             val compName = "component${index + 1}"

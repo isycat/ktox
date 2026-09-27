@@ -403,6 +403,11 @@ class TranspilerClassTest {
                 if y == nil then y = self.y end
                 return Point:new(x, y)
             end
+            function Point:hashCode()
+                local h = ktox_hashCode(self.x)
+                h = ktox_wrap32(ktox_imul(h, 31) + ktox_hashCode(self.y))
+                return h
+            end
             function Point:component1()
                 return self.x
             end
@@ -473,6 +478,10 @@ class TranspilerClassTest {
             function Item:copy(name)
                 if name == nil then name = self.name end
                 return Item:new(name)
+            end
+            function Item:hashCode()
+                local h = ktox_hashCode(self.name)
+                return h
             end
             function Item:component1()
                 return self.name

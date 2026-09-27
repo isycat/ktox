@@ -5249,3 +5249,81 @@ function ktox_StringBuilder_mt:deleteAt(index)
     return self
 end
 function ktox_StringBuilder_mt:get(index) return self.text:sub(index + 1, index + 1) end
+
+-- -------------------------------------------------------------------------
+-- hashCode: Kotlin's (Java's) hash of a value. An Int is itself; a Boolean 1231/1237; a Char (a one-character
+-- string here) its code, which is also the String polynomial of it; a String Java's 31-polynomial over its units
+-- (bytes here); a Long the xor of its two halves; a Double the xor of the halves of its IEEE bits; a List the
+-- 31-polynomial from 1; a Set the sum of its members (ktox_hashCodeSet - a set is an array table here, so the
+-- emitter says which); a Map the sum of key xor value; a Pair/Triple/data class Kotlin's generated one; nil 0. A
+-- whole-number Double is an Int here: one number type (documented). A plain object hashes by an identity id.
+local ktox_identity_ids = setmetatable({}, { __mode = "k" })
+local ktox_next_identity = 0
+local function ktox_double_halves(v)
+    if v ~= v then return 2146959360, 0 end
+    if v == math.huge then return 2146435072, 0 end
+    if v == -math.huge then return -1048576, 0 end
+    local sign = 0
+    if v < 0 or (v == 0 and 1 / v < 0) then sign = 2147483648; v = -v end
+    if v == 0 then return sign, 0 end
+    local m, e = math.frexp(v)
+    e = e - 1
+    local biased = e + 1023
+    if biased <= 0 then
+        local mant = v / (2 ^ -1074)
+        local hi = math.floor(mant / 4294967296)
+        return sign + hi, mant - hi * 4294967296
+    end
+    local frac = (m * 2 - 1) * 4503599627370496
+    local hi = math.floor(frac / 4294967296)
+    return sign + biased * 1048576 + hi, frac - hi * 4294967296
+end
+function ktox_hashCode(v)
+    if v == nil or v == ktox_null then return 0 end
+    local t = type(v)
+    if t == "boolean" then return v and 1231 or 1237 end
+    if t == "number" then
+        if v == math.floor(v) and v >= -2147483648 and v <= 2147483647 then return v end
+        if v == math.floor(v) and v > -9007199254740992 and v < 9007199254740992 then
+            local hi = math.floor(v / 4294967296)
+            return ktox_wrap32(bit.bxor(bit.tobit(v - hi * 4294967296), bit.tobit(hi)))
+        end
+        local hi, lo = ktox_double_halves(v)
+        return ktox_wrap32(bit.bxor(bit.tobit(lo), bit.tobit(hi)))
+    end
+    if t == "string" then
+        local h = 0
+        for i = 1, #v do h = ktox_wrap32(ktox_imul(h, 31) + v:byte(i)) end
+        return h
+    end
+    if t == "table" then
+        if type(v.hashCode) == "function" then return v:hashCode() end
+        local mt = getmetatable(v)
+        local cls = type(mt) == "table" and rawget(mt, "__ktox_class_name") or nil
+        if cls == nil and type(mt) == "table" and mt.__index ~= nil then cls = rawget(mt, "__ktox_class_name") end
+        if cls == "Pair" then return ktox_wrap32(ktox_imul(ktox_hashCode(v.first), 31) + ktox_hashCode(v.second)) end
+        if cls == "Triple" then
+            local h = ktox_wrap32(ktox_imul(ktox_hashCode(v.first), 31) + ktox_hashCode(v.second))
+            return ktox_wrap32(ktox_imul(h, 31) + ktox_hashCode(v.third))
+        end
+        if type(mt) == "table" and rawget(mt, "__ktox_keys") ~= nil then
+            local h = 0
+            for k, val in ktox_mpairs(v) do h = ktox_wrap32(h + bit.bxor(ktox_hashCode(ktox_unbox(k)), ktox_hashCode(ktox_unbox(val)))) end
+            return h
+        end
+        if mt == nil or mt.__index == nil then
+            local h = 1
+            for i = 1, #v do h = ktox_wrap32(ktox_imul(h, 31) + ktox_hashCode(ktox_unbox(v[i]))) end
+            return h
+        end
+        local id = ktox_identity_ids[v]
+        if id == nil then ktox_next_identity = ktox_next_identity + 1; id = ktox_next_identity; ktox_identity_ids[v] = id end
+        return id
+    end
+    return 0
+end
+function ktox_hashCodeSet(v)
+    local h = 0
+    for i = 1, #v do h = ktox_wrap32(h + ktox_hashCode(ktox_unbox(v[i]))) end
+    return h
+end

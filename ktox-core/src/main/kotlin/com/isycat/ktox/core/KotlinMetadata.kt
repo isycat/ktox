@@ -802,6 +802,13 @@ object KotlinMetadata {
      */
     val STRING_BUILDER_FQNS: Set<String> = setOf("kotlin.text.StringBuilder", "java.lang.StringBuilder")
 
+    /** The types a Kotlin SET value has, as the frontend names them (the JVM classes the aliases resolve to too). */
+    val SET_TYPE_FQNS: Set<String> =
+        setOf(
+            "kotlin.collections.Set", "kotlin.collections.MutableSet", "kotlin.collections.HashSet", "kotlin.collections.LinkedHashSet",
+            "java.util.Set", "java.util.HashSet", "java.util.LinkedHashSet", "java.util.TreeSet",
+        )
+
     /**
      * Kotlin sequence constructor / generator functions.
      *

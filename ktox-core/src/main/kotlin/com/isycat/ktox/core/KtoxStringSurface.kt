@@ -33,18 +33,16 @@ object KtoxStringSurface {
     private val CHAR_UNRENDERABLE = KotlinMetadata.CHAR_UNSUPPORTED_MEMBERS + setOf("titlecase", "titlecaseChar")
 
     /**
-     * String members with no faithful lowering in EITHER dynamic target, rejected by name.
-     *
-     * - `hashCode`: Kotlin's is a specified 32-bit-wrapping accumulation. Lua 5.1 has no bitwise
-     *   operators and no integer type, so the wrap cannot be reproduced; a hash that disagrees
-     *   between targets (or with Kotlin) is worse than no hash, because its whole use is as a key.
+     * String members with no faithful lowering in EITHER dynamic target, rejected by name. Empty since every runtime
+     * hashes a String as Kotlin does (`hashCode` used to be here: a 32-bit-wrapping accumulation lua 5.1 could not
+     * reproduce before the runtimes carried their own wrap).
      *
      * The Regex and format members are NOT here: whether a target HAS a pattern engine or a printf
      * formatter is a language capability, so core marks those calls [ENGINE_MEMBER] and each emitter
      * answers for itself — lua renders both (over lua patterns and `string.format`), JS refuses both,
      * loudly, where it used to emit `new Regex(...)` and `"…".format(…)` and be a runtime error.
      */
-    private val STRING_UNRENDERABLE = setOf("hashCode")
+    private val STRING_UNRENDERABLE = emptySet<String>()
 
     /**
      * Parameters whose value NEITHER dynamic target renders, per String member — the precise
@@ -350,10 +348,6 @@ object KtoxStringSurface {
     /** Why a spelling is refused — the half of a rejection an author can act on. */
     private fun reasonFor(subject: String): String =
         when (subject) {
-            "hashCode" ->
-                "Kotlin's String hash is a specified 32-bit-wrapping accumulation, and lua 5.1 has " +
-                    "neither bitwise operators nor an integer type to wrap — a hash that disagrees " +
-                    "with Kotlin's is worse than none, since its only use is as a key"
             "format" ->
                 "Java's format spec is not lua's string.format and is nothing at all in JS. Use " +
                     "string templates or explicit concatenation"
