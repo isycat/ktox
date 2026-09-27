@@ -1791,7 +1791,7 @@ class CppExpressionTranspiler(
         val unwrapped = if (e.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) "ktox::unwrap($rendered)" else rendered
         if (narrowed == null) return unwrapped
         if (!fileTranspiler.typeModel.isPointer(narrowed)) return unwrapped
-        return "std::static_pointer_cast<$narrowed>($unwrapped)"
+        return "std::static_pointer_cast<${fileTranspiler.mapType(narrowed, wrapPointer = false)}>($unwrapped)"
     }
 
     private fun transpileDotCall(

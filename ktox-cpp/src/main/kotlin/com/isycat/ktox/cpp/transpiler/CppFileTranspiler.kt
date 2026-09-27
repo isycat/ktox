@@ -385,6 +385,10 @@ class CppFileTranspiler(
         wrapPointer: Boolean,
     ): String {
         val t = kotlinType.trim()
+        // A star projection (`List<*>`) is `out Any?`: the runtime's box, nullable. A variance marker names the type
+        // after it.
+        if (t == "*") return "std::optional<ktox::Any>"
+        if (t.startsWith("out ") || t.startsWith("in ")) return mapType(t.substringAfter(' ').trim(), wrapPointer)
         // `Nothing?`, the type of a `null` alone (`val n: Nothing? = null`, `listOf(null)`, `mapOf(1 to null)`): an
         // optional of the runtime's Null, which converts to any optional. `Nothing` itself stays void, a function
         // that never returns; std::optional<void> is no type at all.

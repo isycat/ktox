@@ -292,6 +292,15 @@ object KtoxAnalysis {
             fqnOf(narrowed)
         }
 
+    /** [smartCastFqnOf]'s type in type-reference shape, arguments included (`List<*>`, `Box<Int>?`), or null. */
+    fun smartCastTypeTextOf(expr: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.smartCastTypeTextOf") {
+            val context = contextOf(expr) ?: return@count null
+            val narrowed = smartCastTypeOf(context, expr) ?: return@count null
+            if (narrowed.constructor.declarationDescriptor?.name?.isSpecial != false) return@count null
+            renderType(narrowed)
+        }
+
     /**
      * Whether Kotlin's smart cast of [reference] here DROPS ITS NULL: the reference is declared nullable and read
      * where the non-null value is wanted (`if (x == null) "-" else x`, `return x` after a null check, `x.length`

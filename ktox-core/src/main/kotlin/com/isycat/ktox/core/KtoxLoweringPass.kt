@@ -2576,8 +2576,10 @@ class KtoxLoweringPass(
     private fun stampSmartCasts(file: KtFile) {
         for (reference in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
             if (!reference.isValid) continue
-            val narrowed = KtoxAnalysis.smartCastFqnOf(reference) ?: continue
-            reference.putUserData(SMART_CAST_TYPE, narrowed.removeSuffix("?").substringAfterLast('.'))
+            // In type-reference shape, arguments included: `is List<*>` narrows to `List<*>`, and a target that maps
+            // the type has to see the star (C++ maps it to its nullable Any).
+            val narrowed = KtoxAnalysis.smartCastTypeTextOf(reference) ?: continue
+            reference.putUserData(SMART_CAST_TYPE, narrowed.removeSuffix("?"))
             if (KtoxAnalysis.smartCastDropsNull(reference)) reference.putUserData(SMART_CAST_DROPS_NULL, true)
             if (KtoxAnalysis.declaredTypeFqnOf(reference)?.removeSuffix("?") == "kotlin.Any") {
                 reference.putUserData(SMART_CAST_FROM_ANY, true)

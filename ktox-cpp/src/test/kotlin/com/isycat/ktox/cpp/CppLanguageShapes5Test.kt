@@ -850,6 +850,44 @@ class CppLanguageShapes5Test {
     }
 
     @Test
+    fun `when over Any with null, type and list branches, a subject binding, and membership`() {
+        CppExecutionHarness.assertProbe(
+            """
+            fun classify(x: Any?): String =
+                when (x) {
+                    null -> "null"
+                    is String -> if (x.isEmpty()) "empty" else "s:" + x.length
+                    is Int -> if (x < 0) "neg" else "int"
+                    is List<*> -> "list" + x.size
+                    is Boolean -> if (x) "yes" else "no"
+                    else -> "other"
+                }
+
+            fun grade(score: Int): String =
+                when {
+                    score >= 90 -> "A"
+                    score >= 80 -> "B"
+                    score in 50..79 -> "C"
+                    else -> "F"
+                }
+
+            fun probe(): String {
+                val vowels = setOf('a', 'e', 'i')
+                val v = "banana".count { it in vowels }
+                val items = listOf(null, "", "abc", -4, 7, listOf(1, 2), true, 2.5)
+                val w =
+                    when (val n = items.size) {
+                        8 -> "eight" + n
+                        else -> "n"
+                    }
+                return items.joinToString(",") { classify(it) } + "|" + grade(95) + grade(85) + grade(60) + grade(10) + "|" + v + "|" + w + "|" + ("x" in listOf("x", "y")) + (3 in mapOf(3 to "a").keys)
+            }
+            """,
+            whenProbe(),
+        )
+    }
+
+    @Test
     fun `integer division of negatives, Long, bit operations, Char arithmetic, kotlin math and Double spelling`() {
         CppExecutionHarness.assertProbe(
             """
@@ -925,5 +963,18 @@ class CppLanguageShapes5Test {
             """,
             sequencesProbe(),
         )
+    }
+
+    private enum class Suit(val symbol: String) {
+        HEARTS("h"),
+        SPADES("s"),
+    }
+
+    private fun pick(n: Int): Suit? = if (n == 0) null else Suit.entries[n - 1]
+
+    private fun nullableEnumProbe(): String {
+        val a = pick(1)
+        val b = pick(0)
+        return "" + a?.name + "," + a?.ordinal + "," + a?.symbol + "|" + b?.name + "," + b?.symbol + "|" + (a?.name ?: "-") + (b?.symbol ?: "-")
     }
 }
