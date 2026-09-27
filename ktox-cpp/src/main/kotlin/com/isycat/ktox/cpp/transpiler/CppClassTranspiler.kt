@@ -335,12 +335,17 @@ object CppClassTranspiler : KtClassTranspiler {
             // Only a class deriving the root (the POINTER kind) overrides its virtuals. A data class is held by reference
             // without the root: its operator== is what ktox::eq and an Any's equality read, and its hashCode a plain member
             // both find.
-            val reference = fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER
+            // A data class that EXTENDS a reference class (a sealed class's subclass) derives the root through it, and
+            // ktox::eq reaches the root's identity equals first: it overrides the virtuals too.
+            val reference =
+                fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER ||
+                    cls.superTypeListEntries.any { fileTranspiler.typeModel.isPointer(it.typeReference?.text?.substringBefore('<')?.trim()) }
             if (!declaresHashCode) {
                 writer.beginBlock(if (reference) "int32_t hashCode() override" else "int32_t hashCode() const")
-                writer.line("uint32_t h = static_cast<uint32_t>(ktox::hashCode(${ctorParams[0].name!!}));")
-                for (p in ctorParams.drop(1)) writer.line("h = h * 31u + static_cast<uint32_t>(ktox::hashCode(${p.name!!}));")
-                writer.line("return static_cast<int32_t>(h);")
+                // `__h`, not `h`: a field of that name (a Rect's height) shadowed the local, and the hash read the local.
+                writer.line("uint32_t __h = static_cast<uint32_t>(ktox::hashCode(${ctorParams[0].name!!}));")
+                for (p in ctorParams.drop(1)) writer.line("__h = __h * 31u + static_cast<uint32_t>(ktox::hashCode(${p.name!!}));")
+                writer.line("return static_cast<int32_t>(__h);")
                 writer.endBlock()
             }
             // equals(Any?): the structural comparison above, through the root's virtual, so a data class compared as
@@ -374,10 +379,14 @@ object CppClassTranspiler : KtClassTranspiler {
                         context.transpileDefault(decl)
                     }
 
-                    // Companion object: expand its members as static class members
+                    // Companion object: expand its members as static class members. A NESTED object or class is
+                    // hoisted to the top level by the file (each before or after its owner), not emitted again here:
+                    // `class Empty : public Shape` inside Shape derived from an incomplete type.
                     is org.jetbrains.kotlin.psi.KtObjectDeclaration -> {
-                        context.transpileDefault(decl)
+                        if (decl.isCompanion()) context.transpileDefault(decl)
                     }
+
+                    is KtClass -> {}
 
                     is KtProperty -> {
                         val pName = decl.name ?: continue

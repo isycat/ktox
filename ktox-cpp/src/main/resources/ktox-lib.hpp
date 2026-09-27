@@ -528,6 +528,22 @@ inline std::optional<int32_t> toIntOrNull(const std::string& text, int32_t radix
     return static_cast<int32_t>(answer);
 }
 
+// Kotlin's toDoubleOrNull: the whole text as a double, or nullopt.
+inline std::optional<double> toDoubleOrNull(const std::string& text) {
+    if (text.empty()) return std::nullopt;
+    char* end = nullptr;
+    const double value = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || *end != '\0') return std::nullopt;
+    return value;
+}
+
+// Kotlin's commonPrefixWith: the longest prefix both strings share.
+inline std::string commonPrefixWith(const std::string& a, const std::string& b) {
+    size_t n = 0;
+    while (n < a.size() && n < b.size() && a[n] == b[n]) ++n;
+    return a.substr(0, n);
+}
+
 inline std::optional<int64_t> toLongOrNull(const std::string& text, int32_t radix = 10) {
     checkRadix(radix);
     int64_t answer = 0;
@@ -897,6 +913,33 @@ public:
         return items_->insert(position, elements.begin(), elements.end());
     }
 
+    // IN PLACE, as Kotlin's MutableList has them: the list every name holding it sees changes.
+    void sort() const { std::stable_sort(items_->begin(), items_->end()); }
+    void sortDescending() const { std::stable_sort(items_->begin(), items_->end(), [](const T& a, const T& b) { return b < a; }); }
+    template<typename F>
+    void sortBy(F key) const { std::stable_sort(items_->begin(), items_->end(), [&](const T& a, const T& b) { return key(a) < key(b); }); }
+    template<typename F>
+    void sortByDescending(F key) const { std::stable_sort(items_->begin(), items_->end(), [&](const T& a, const T& b) { return key(b) < key(a); }); }
+    template<typename Cmp>
+    void sortWith(Cmp compare) const { std::stable_sort(items_->begin(), items_->end(), [&](const T& a, const T& b) { return compare(a, b) < 0; }); }
+    void reverse() const { std::reverse(items_->begin(), items_->end()); }
+    template<typename F>
+    bool removeAll(F predicate) const {
+        const auto before = items_->size();
+        items_->erase(std::remove_if(items_->begin(), items_->end(), predicate), items_->end());
+        return items_->size() != before;
+    }
+    // retainAll by a predicate, or by a COLLECTION (Kotlin's retainAll(elements): keep what it contains).
+    template<typename A>
+    bool retainAll(const A& keep) const {
+        const auto before = items_->size();
+        if constexpr (std::is_invocable_v<A, T>) {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return !keep(v); }), items_->end());
+        } else {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return !ktox::contains(keep, v); }), items_->end());
+        }
+        return items_->size() != before;
+    }
     iterator erase(iterator position) const { return items_->erase(position); }
     iterator erase(iterator first, iterator last) const { return items_->erase(first, last); }
 
@@ -992,6 +1035,28 @@ public:
             }
         }
         return false;
+    }
+
+    // removeAll / retainAll by a predicate, or by a COLLECTION, as Kotlin's MutableSet has them.
+    template<typename A>
+    bool removeAll(const A& drop) const {
+        const auto before = items_->size();
+        if constexpr (std::is_invocable_v<A, T>) {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return drop(v); }), items_->end());
+        } else {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return ktox::contains(drop, v); }), items_->end());
+        }
+        return items_->size() != before;
+    }
+    template<typename A>
+    bool retainAll(const A& keep) const {
+        const auto before = items_->size();
+        if constexpr (std::is_invocable_v<A, T>) {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return !keep(v); }), items_->end());
+        } else {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return !ktox::contains(keep, v); }), items_->end());
+        }
+        return items_->size() != before;
     }
 
     bool contains(const T& element) const {
@@ -1964,6 +2029,19 @@ inline List<std::string> split(const std::string& s, const std::string& delimite
     List<std::string> result;
     size_t start = 0, pos = 0;
     while ((pos = s.find(delimiter, start)) != std::string::npos) {
+        result.push_back(s.substr(start, pos - start));
+        start = pos + delimiter.size();
+    }
+    result.push_back(s.substr(start));
+    return result;
+}
+
+// split with Kotlin's LIMIT: at most `limit` pieces, the last one holding the rest of the string.
+inline List<std::string> split(const std::string& s, const std::string& delimiter, int32_t limit) {
+    if (limit <= 0) return split(s, delimiter);
+    List<std::string> result;
+    size_t start = 0, pos = 0;
+    while (static_cast<int32_t>(result.size()) < limit - 1 && (pos = s.find(delimiter, start)) != std::string::npos) {
         result.push_back(s.substr(start, pos - start));
         start = pos + delimiter.size();
     }
@@ -2977,6 +3055,65 @@ auto groupBy(const C& container, F keySelector) {
 }
 
 // associateBy: create map from key selector
+// associateBy with a VALUE transform: `associateBy({ it.id }, { it.name })`.
+template<typename C, typename F, typename G>
+auto associateBy(const C& container, F keySelector, G valueTransform) {
+    using K = std::decay_t<decltype(keySelector(*container.begin()))>;
+    using V = std::decay_t<decltype(valueTransform(*container.begin()))>;
+    LinkedMap<K, V> result;
+    for (const auto& item : container) result[keySelector(item)] = valueTransform(item);
+    return result;
+}
+
+// distinctBy: the first element for each distinct key, in order.
+template<typename C, typename F>
+ListResult<C> distinctBy(const C& container, F key) {
+    using K = std::decay_t<decltype(key(*container.begin()))>;
+    ListResult<C> result;
+    LinkedSet<K> seen;
+    for (const auto& item : container) {
+        if (seen.add(key(item))) result.push_back(item);
+    }
+    return result;
+}
+
+// zipWithNext: each element paired with the one after it, or the transform of the two.
+template<typename C>
+auto zipWithNext(const C& container) {
+    using T = typename C::value_type;
+    List<std::pair<T, T>> result;
+    auto it = container.begin();
+    if (it == container.end()) return result;
+    auto next = it;
+    ++next;
+    for (; next != container.end(); ++it, ++next) result.push_back({*it, *next});
+    return result;
+}
+template<typename C, typename F>
+auto zipWithNext(const C& container, F transform) {
+    using R = std::decay_t<decltype(transform(*container.begin(), *container.begin()))>;
+    List<R> result;
+    auto it = container.begin();
+    if (it == container.end()) return result;
+    auto next = it;
+    ++next;
+    for (; next != container.end(); ++it, ++next) result.push_back(transform(*it, *next));
+    return result;
+}
+
+// unzip: the Pair of the firsts and the seconds.
+template<typename C>
+auto unzip(const C& container) {
+    using P = typename C::value_type;
+    List<typename P::first_type> firsts;
+    List<typename P::second_type> seconds;
+    for (const auto& p : container) {
+        firsts.push_back(p.first);
+        seconds.push_back(p.second);
+    }
+    return std::make_pair(firsts, seconds);
+}
+
 template<typename C, typename F>
 auto associateBy(const C& container, F keySelector) {
     using K = std::decay_t<decltype(keySelector(*container.begin()))>;
@@ -3538,6 +3675,25 @@ public:
         });
     }
 
+    // Kotlin's generateSequence(seed, next): the seed, then next(previous) until it answers null.
+    template<typename F>
+    static KtoxSequence<T> generate(T seed, F next) {
+        return KtoxSequence<T>([seed, next]() {
+            auto current = std::make_shared<std::optional<T>>(seed);
+            auto started = std::make_shared<bool>(false);
+            return [current, started, next]() -> GenResult {
+                if (!*started) {
+                    *started = true;
+                    return *current;
+                }
+                if (!current->has_value()) return std::nullopt;
+                std::optional<T> following = next(**current);
+                *current = following;
+                return *current;
+            };
+        });
+    }
+
     // -----------------------------------------------------------------------
     // Intermediate operations
     // -----------------------------------------------------------------------
@@ -3592,6 +3748,14 @@ public:
                 return std::optional<R>{};
             };
         });
+    }
+
+    // Kotlin's first(): the first value, or NoSuchElementException on an empty sequence.
+    T front() const {
+        auto gen = _factory();
+        auto value = gen();
+        if (!value.has_value()) throw NoSuchElementException("Sequence is empty.");
+        return *value;
     }
 
     KtoxSequence<T> take(int32_t n) const {
@@ -3869,6 +4033,18 @@ bool any(const KtoxSequence<T>& seq, Pred pred) { return seq.any(pred); }
 
 template<typename T, typename Pred>
 bool all(const KtoxSequence<T>& seq, Pred pred) { return seq.all(pred); }
+
+// `generateSequence(seed) { next }`: the runtime's lazy sequence over the generator.
+template<typename T, typename F>
+KtoxSequence<std::decay_t<T>> generateSequence(T seed, F next) {
+    return KtoxSequence<std::decay_t<T>>::generate(seed, next);
+}
+
+// A sequence's own lazy takeWhile / dropWhile; the list helpers materialized nothing they could read.
+template<typename T, typename Pred>
+KtoxSequence<T> take_while(const KtoxSequence<T>& seq, Pred pred) { return seq.takeWhile(pred); }
+template<typename T, typename Pred>
+KtoxSequence<T> drop_while(const KtoxSequence<T>& seq, Pred pred) { return seq.dropWhile(pred); }
 
 template<typename T, typename Pred>
 bool none(const KtoxSequence<T>& seq, Pred pred) { return seq.none(pred); }

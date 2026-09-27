@@ -305,7 +305,7 @@ class CppExpressionTranspiler(
         when (e) {
             is KtConstantExpression -> transpileConstant(e, context)
             is KtStringTemplateExpression -> transpileStringTemplate(e, context)
-            is KtNameReferenceExpression -> narrowedToSmartCast(e, transpileName(e, context))
+            is KtNameReferenceExpression -> objectAsValue(e) ?: narrowedToSmartCast(e, transpileName(e, context))
             is KtThisExpression -> transpileThis(e, context)
             is KtSuperExpression -> transpileSuper(e, context)
             is KtDotQualifiedExpression -> transpileDot(e, context)
@@ -1445,7 +1445,11 @@ class CppExpressionTranspiler(
     ): String {
         val explicitParams = e.valueParameters
         val bindings = mutableListOf<String>()
-        val params =
+        // A lambda with a RECEIVER a program function takes (core's LAMBDA_RECEIVER_TYPE): the receiver is its first
+        // parameter, `self`, which its body's bare members read through. `this` outside a member did not compile.
+        val receiverType = e.getUserData(KtoxLoweringPass.LAMBDA_RECEIVER_TYPE)?.substringAfterLast('.')
+        val receiverParam = receiverType?.let { "${fileTranspiler.mapType(it)} self" }
+        val ownParams =
             if (explicitParams.isNotEmpty()) {
                 explicitParams
                     .mapIndexed { i, param ->
@@ -1454,15 +1458,21 @@ class CppExpressionTranspiler(
                             "$pType ${cppParamName(param.name, i)}"
                         }
                     }.joinToString(", ")
-            } else if (takesImplicitIt(e)) {
+            } else if (receiverParam == null && takesImplicitIt(e)) {
                 // Implicit `it` single-parameter lambda. A forwarding reference: it binds the
                 // temporary a `std::function` parameter hands over as well as a container's element.
                 "auto&& it"
             } else {
                 ""
             }
+        val params = listOfNotNull(receiverParam, ownParams.takeIf { it.isNotEmpty() }).joinToString(", ")
         val innerWriter = writer.createInnerWriter()
-        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
+        val innerExpr =
+            if (receiverType != null) {
+                CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias = "self", receiverAliasIsPointer = fileTranspiler.typeModel.isPointer(receiverType))
+            } else {
+                CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
+            }
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         bindings.forEach { innerWriter.line(it) }
         val body = e.bodyExpression
@@ -1483,8 +1493,13 @@ class CppExpressionTranspiler(
         while (parent is KtParenthesizedExpression || parent is KtAnnotatedExpression || parent is KtLabeledExpression) {
             parent = parent.parent
         }
+        // The VALUE of an enclosing lambda (`{ a -> { b -> a + b } }`) leaves that lambda's frame the same way.
+        val answersEnclosingLambda =
+            parent is KtBlockExpression && parent.parent is org.jetbrains.kotlin.psi.KtFunctionLiteral &&
+                parent.statements.lastOrNull() === lambda
         return parent is org.jetbrains.kotlin.psi.KtReturnExpression ||
-            (parent is KtNamedFunction && parent.bodyExpression === lambda)
+            (parent is KtNamedFunction && parent.bodyExpression === lambda) ||
+            answersEnclosingLambda
     }
 
     /** A lateinit property lives in an optional slot (core's LATEINIT_PROPERTY): initialized when it has a value. */
@@ -1660,10 +1675,11 @@ class CppExpressionTranspiler(
                     val cppArgs = buildCallArgList(selector, context)
                     return "${receiver}_$funcName($cppArgs)"
                 }
-                // Object singleton: Obj.func() → Obj::instance().func()
+                // Object singleton: Obj.func() → Obj::instance().func(); a reference object's through its pointer.
                 if (receiver in fileTranspiler.objectSingletonNames) {
-                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr, sep = ".")
-                    return inner.replaceFirst("$receiver.", "$receiver::instance().")
+                    val pointer = receiver in fileTranspiler.pointerObjectNames
+                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr, sep = if (pointer) "->" else ".")
+                    return inner.replaceFirst("$receiver${if (pointer) "->" else "."}", "$receiver::instance()${if (pointer) "->" else "."}")
                 }
                 // Companion class static method: Config.foo() → Config::foo()
                 if (receiver in fileTranspiler.companionClasses) {
@@ -1685,9 +1701,9 @@ class CppExpressionTranspiler(
                         "$receiver::$propName"
                     }
 
-                    // Object singleton property: Obj.PROP → Obj::instance().PROP
+                    // Object singleton property: Obj.PROP → Obj::instance().PROP; a reference object's through its pointer.
                     receiver in fileTranspiler.objectSingletonNames -> {
-                        "$receiver::instance().$propName"
+                        "$receiver::instance()${if (receiver in fileTranspiler.pointerObjectNames) "->" else "."}$propName"
                     }
 
                     // Companion class property: Config.DEFAULT_PORT → Config::DEFAULT_PORT
@@ -1747,6 +1763,19 @@ class CppExpressionTranspiler(
      * a nullable is held in: `if (x == null) "-" else x`, `return x` after a null check and `x.length` after one all
      * read the optional itself and did not compile. ktox::unwrap answers a pointer or a plain value as it is.
      */
+    /**
+     * An object's bare name used as a VALUE (`listOf(Circle(1.0), Empty)`, `s == Empty`): its instance. As a
+     * qualifier or a selector the name is rendered by the qualified path.
+     */
+    private fun objectAsValue(e: KtNameReferenceExpression): String? {
+        val name = e.getReferencedName()
+        if (name !in fileTranspiler.objectSingletonNames) return null
+        val parent = e.parent
+        if (parent is KtQualifiedExpression && (parent.receiverExpression === e || parent.selectorExpression === e)) return null
+        if (parent is KtCallExpression && parent.calleeExpression === e) return null
+        return "$name::instance()"
+    }
+
     private fun narrowedToSmartCast(
         e: KtNameReferenceExpression,
         rendered: String,
@@ -1776,6 +1805,12 @@ class CppExpressionTranspiler(
     ): String {
         val resolvedSep = sep ?: if (receiver == "this") "->" else "."
         val receiverIsRef = resolvedSep == "->"
+        // `value.fn(args)` on a function VALUE typed `T.() -> R` (core's RECEIVER_FUNCTION_VALUE_CALL): the qualifier
+        // is the function's first argument. The member form named a member the class does not have.
+        if (call.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
+            val passed = buildCallArgList(call, context)
+            return if (passed.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $passed)"
+        }
         val allRegular =
             call.valueArguments
                 .filter { it.getArgumentExpression() !is KtLambdaExpression }
@@ -1888,7 +1923,11 @@ class CppExpressionTranspiler(
             // `this` is a raw pointer and a reference receiver is a shared_ptr — both take the
             // arrow (bare accessor reads lower to `this.<prop>` qualified form in core and
             // land here).
-            return callWithDefaults(call, context, { buildArgList(call, context) }) { "$receiver$resolvedSep$nativeName($it)" }
+            // A generic MEMBER call is written with the type arguments the frontend resolved (core's
+            // RESOLVED_TYPE_ARGUMENTS), as a bare generic call is: C++ cannot deduce `R` in `fun <R> map(f: (T) -> R)`
+            // from a lambda, and `box->map([&](auto&& it) { ... })` did not compile.
+            val typeArgs = buildTypeArgString(call).let { if (it.isEmpty()) "" else "<$it>" }
+            return callWithDefaults(call, context, { buildArgList(call, context) }) { "$receiver$resolvedSep$nativeName$typeArgs($it)" }
         }
         // A kotlin.math RECEIVER extension, by core's stamp (MATH_EXTENSION): the same names are anyone's members
         // elsewhere, so the name alone says nothing.
@@ -1963,9 +2002,11 @@ class CppExpressionTranspiler(
                 "ktox::apply($receiver, $lambda)"
             }
 
+            // The QUALIFIED `x.run { }` binds x as the lambda's receiver, exactly as `with(x) { }` does; it rendered
+            // the bare run, and the body's `this` had nothing to name.
             "run" -> {
-                val lambda = lambdaStr(implicitReturn = true)
-                "ktox::run($lambda)"
+                val lambda = lambdaStr("auto& self", implicitReturn = true, innerReceiverAlias = "self", innerReceiverAliasIsPointer = receiverIsRef)
+                "ktox::with($receiver, $lambda)"
             }
 
             "takeIf" -> {
@@ -2029,8 +2070,8 @@ class CppExpressionTranspiler(
             }
 
             "none" -> {
-                val lambda = lambdaStr("auto&& it", implicitReturn = true)
-                "ktox::none($receiver, $lambda)"
+                // `none()` without a predicate is emptiness.
+                if (functionArgument == null) "$receiver.empty()" else "ktox::none($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})"
             }
 
             "sorted" -> {
@@ -2395,6 +2436,30 @@ class CppExpressionTranspiler(
                 "ktox::indexOfLast($receiver, $lambda)"
             }
 
+            // `toDoubleOrNull()`, `commonPrefixWith(other)`: string helpers the runtime has; they rendered as members
+            // std::string does not have.
+            "toDoubleOrNull" -> {
+                "ktox::toDoubleOrNull($receiver)"
+            }
+
+            "commonPrefixWith" -> {
+                "ktox::commonPrefixWith($receiver, $args)"
+            }
+
+            // `distinctBy`, `zipWithNext`, `unzip`: list helpers the runtime has; they rendered as members ktox::List
+            // does not have.
+            "distinctBy" -> {
+                "ktox::distinctBy($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})"
+            }
+
+            "zipWithNext" -> {
+                if (functionArgument != null) "ktox::zipWithNext($receiver, ${lambdaStr(implicitReturn = true)})" else "ktox::zipWithNext($receiver)"
+            }
+
+            "unzip" -> {
+                "ktox::unzip($receiver)"
+            }
+
             "getOrNull" -> {
                 "ktox::getOrNull($receiver, $args)"
             }
@@ -2417,8 +2482,14 @@ class CppExpressionTranspiler(
             }
 
             "associateBy" -> {
-                val lambda = lambdaStr("auto&& it", implicitReturn = true)
-                "ktox::associateBy($receiver, $lambda)"
+                // `associateBy({ it.id }, { it.name })`: two LAMBDA arguments, key and value; the trailing-lambda
+                // rendering took the second for the key.
+                val lambdas = call.valueArguments.mapNotNull { it.getArgumentExpression() as? KtLambdaExpression }
+                if (lambdas.size == 2) {
+                    "ktox::associateBy($receiver, ${asExpression(lambdas[0], context)}, ${asExpression(lambdas[1], context)})"
+                } else {
+                    "ktox::associateBy($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})"
+                }
             }
 
             "minByOrNull" -> {
@@ -2874,6 +2945,10 @@ class CppExpressionTranspiler(
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
+                // A map entry's key / value (core's MAP_ENTRY_MEMBER) on a pair: first and second.
+                e.getUserData(KtoxLoweringPass.MAP_ENTRY_MEMBER)?.let { member ->
+                    return "ktox::safe_get($receiver, [&](auto&& __it) { return __it$innerSep${if (member == "key") "first" else "second"}; })"
+                }
                 val innerResult =
                     transpileDotProperty("__it", propName, innerSep, stdlibEligible = e.isStdlibEligibleMember())
                 "ktox::safe_get($receiver, [&](auto&& __it) { return $innerResult; })"
@@ -2940,6 +3015,10 @@ class CppExpressionTranspiler(
         // the current mode, which is to nearest even. Core's stamp says the call is kotlin.math's (MATH_FUNCTION).
         if (e.getUserData(KtoxLoweringPass.MATH_FUNCTION) == "round" && e.valueArguments.size == 1) {
             e.valueArguments.single().getArgumentExpression()?.let { return "std::nearbyint(${asExpression(it, context)})" }
+        }
+        // kotlin.math's max / min (core's MATH_FUNCTION): the standard library's, which no header declares bare.
+        e.getUserData(KtoxLoweringPass.MATH_FUNCTION)?.takeIf { it == "max" || it == "min" }?.let { name ->
+            return "std::$name(${buildArgList(e, context)})"
         }
         // Built when first read: a default that reads another parameter is materialized only by the scoped rendering
         // ([callWithDefaults]), never by a list a branch below does not use.

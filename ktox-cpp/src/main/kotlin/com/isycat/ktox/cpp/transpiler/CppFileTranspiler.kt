@@ -90,7 +90,31 @@ class CppFileTranspiler(
     }
 
     /** Names of `object` declarations that are singleton (non-companion), visible from this file. */
-    internal val objectSingletonNames: Set<String> by lazy { collectObjectSingletonNames() }
+    // With the NESTED objects this file hoists to the top level (a sealed class's `object Empty : Shape()`).
+    internal val objectSingletonNames: Set<String> by lazy {
+        collectObjectSingletonNames() +
+            emittedDeclarations
+                .filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
+                .filter { !it.isCompanion() }
+                .mapNotNull { it.name }
+    }
+
+    /**
+     * The objects that EXTEND a reference class (`object Empty : Shape()`): each is emitted as that class, its
+     * instance a shared_ptr, so it stands where a Shape does and is compared by identity.
+     */
+    internal val pointerObjectNames: Set<String> by lazy {
+        emittedDeclarations
+            .filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
+            .filter { obj ->
+                obj.superTypeListEntries.any {
+                    it is org.jetbrains.kotlin.psi.KtSuperTypeCallEntry &&
+                        typeModel.isPointer(it.typeReference?.text?.substringBefore('<')?.trim())
+                }
+            }
+            .mapNotNull { it.name }
+            .toSet()
+    }
 
     /**
      * The user-class classifier: WHICH emission kind each visible class takes (reference,
@@ -283,10 +307,17 @@ class CppFileTranspiler(
             if (declaration !is KtClassOrObject) {
                 listOf(declaration)
             } else {
-                hoistingNestedClassifiers(declaration.declarations.filter { it.isHoistedClassifier() }) +
-                    declaration
+                val nested = declaration.declarations.filter { it.isHoistedClassifier() }
+                // A nested class that EXTENDS its owner (a sealed class's subclasses) needs the owner complete first,
+                // so it follows the owner; anything else precedes it, since the owner may be typed by it.
+                val (subclasses, others) = nested.partition { (it as KtClassOrObject).extendsClass(declaration.name) }
+                hoistingNestedClassifiers(others) + declaration + hoistingNestedClassifiers(subclasses)
             }
         }
+
+    private fun KtClassOrObject.extendsClass(name: String?): Boolean =
+        name != null &&
+            superTypeListEntries.any { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() == name }
 
     private fun org.jetbrains.kotlin.psi.KtDeclaration.isHoistedClassifier(): Boolean =
         this is KtClassOrObject &&
@@ -658,6 +689,14 @@ class CppFileTranspiler(
 
         /** A function type's parameter list and return type, or null when [t] is not one. */
         private fun functionTypeParts(t: String): Pair<String, String>? {
+            // A function type with a RECEIVER, `Html.() -> Unit`: the receiver is the function's first parameter.
+            val receiverDot = Regex("""^([A-Za-z_][A-Za-z0-9_.]*(?:<[^()]*>)?\??)\.\(""").find(t)
+            if (receiverDot != null) {
+                val receiver = receiverDot.groupValues[1]
+                val inner = functionTypeParts(t.substring(receiverDot.range.last)) ?: return null
+                val params = if (inner.first.isBlank()) receiver else "$receiver, ${inner.first}"
+                return params to inner.second
+            }
             if (!t.startsWith("(")) return null
             val close = matchingParen(t, 0)
             if (close < 0 || close == t.length - 1) return null
@@ -735,12 +774,15 @@ class CppFileTranspiler(
             var start = 0
             for (i in args.indices) {
                 when (args[i]) {
-                    '<' -> {
+                    // A function type in the list, `((Int) -> Int, (Int) -> Int) -> R`: its parentheses nest too, or
+                    // the comma inside them split it.
+                    '<', '(' -> {
                         depth++
                     }
 
-                    '>' -> {
-                        depth--
+                    // A `->`'s `>` is the arrow, not a closing angle: counted, `(Int) -> Int, (Int) -> Int` never split.
+                    '>', ')' -> {
+                        if (!(args[i] == '>' && i > 0 && args[i - 1] == '-')) depth--
                     }
 
                     ',' -> {

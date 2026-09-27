@@ -156,9 +156,9 @@ class TranspilerClassTest {
                 auto component1() const { return x; }
                 auto component2() const { return y; }
                 int32_t hashCode() const {
-                    uint32_t h = static_cast<uint32_t>(ktox::hashCode(x));
-                    h = h * 31u + static_cast<uint32_t>(ktox::hashCode(y));
-                    return static_cast<int32_t>(h);
+                    uint32_t __h = static_cast<uint32_t>(ktox::hashCode(x));
+                    __h = __h * 31u + static_cast<uint32_t>(ktox::hashCode(y));
+                    return static_cast<int32_t>(__h);
                 }
             """.trimIndent(),
         )

@@ -310,6 +310,23 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.typeArguments")
 
         /**
+         * The return type the frontend inferred for a class member function declared WITHOUT one (`override fun
+         * sound() = "woof"`), in type-reference shape - on the function. A target whose virtual member must spell its
+         * type reads it: C++'s `auto` cannot be virtual, and an override's type must match the base's.
+         */
+        val INFERRED_RETURN_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.inferredReturnType")
+
+        /**
+         * The RECEIVER type (FQN) of a lambda literal typed `T.() -> R` that a PROGRAM function or constructor takes
+         * (`html { tag("h1", "x") }` against `fun html(block: Html.() -> Unit)`) - on the lambda. Its body's bare
+         * members are the receiver's; a target whose lambda has no receiver of its own (C++) binds it as the first
+         * parameter. A lambda a stdlib call takes (apply, with, buildString) is that call's lowering.
+         */
+        val LAMBDA_RECEIVER_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lambdaReceiverType")
+
+        /**
          * The type a reference is SMART CAST to here, by simple name — on the reference.
          *
          * `when (shape) { is Box -> shape.side }` reads a Box's member off something DECLARED a Shape. A dynamic
@@ -2568,6 +2585,8 @@ class KtoxLoweringPass(
         }
         stampAnyValues(file)
         stampLateinitChecks(file)
+        stampInferredReturnTypes(file)
+        stampLambdaReceivers(file)
     }
 
     /**
@@ -2611,6 +2630,32 @@ class KtoxLoweringPass(
                 parent.operationToken in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS
         ) ||
             (parent is org.jetbrains.kotlin.psi.KtUnaryExpression && parent.isStep())
+    }
+
+    /**
+     * Stamps every class member function declared without a return type with the type the frontend inferred for it
+     * ([INFERRED_RETURN_TYPE]) - see the key.
+     */
+    private fun stampInferredReturnTypes(file: KtFile) {
+        for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
+            if (!function.isValid || function.typeReference != null || function.containingClassOrObject == null) continue
+            if (function.bodyExpression == null) continue
+            // A function a lowering WROTE (a secondary constructor's init member) has no descriptor to ask.
+            if (function.getUserData(SYNTHESIZED_DECLARATION) == true) continue
+            KtoxAnalysis.functionReturnTypeText(function)?.let { function.putUserData(INFERRED_RETURN_TYPE, it) }
+        }
+    }
+
+    /** Stamps every receiver-typed lambda a program declaration takes with its receiver ([LAMBDA_RECEIVER_TYPE]). */
+    private fun stampLambdaReceivers(file: KtFile) {
+        for (lambda in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtLambdaExpression>()) {
+            if (!lambda.isValid) continue
+            val call =
+                (lambda.parent as? org.jetbrains.kotlin.psi.KtLambdaArgument)?.parent as? KtCallExpression
+                    ?: ((lambda.parent as? org.jetbrains.kotlin.psi.KtValueArgument)?.parent?.parent as? KtCallExpression)
+            if (call != null && !boundToProgramDeclaration(call)) continue
+            KtoxAnalysis.lambdaReceiverFqn(lambda)?.let { lambda.putUserData(LAMBDA_RECEIVER_TYPE, it) }
+        }
     }
 
     /** Stamps the `is` operands, cast values, `when` subjects and elvis expressions described at [ANY_VALUE] and [ELVIS_NULLABLE_FALLBACK]. */

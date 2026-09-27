@@ -47,7 +47,6 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             } else {
                 fileTranspiler.buildParamList(element)
             }
-        val returnType = fileTranspiler.buildReturnType(element)
         val templateLine = fileTranspiler.buildTemplateParams(element.typeParameters)
 
         if (templateLine != null) {
@@ -91,6 +90,16 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             ownerClass != null &&
                 (funcIsAbstract || (ownerIsAbstract && element.bodyExpression == null))
 
+        // A virtual member spells its return type: `auto` cannot be virtual, and an override's type must match the
+        // base's. A member declared without one takes the type the frontend inferred (core's INFERRED_RETURN_TYPE).
+        val returnType =
+            fileTranspiler.buildReturnType(element).let { built ->
+                if (built == "auto" && needsVirtual) {
+                    element.getUserData(KtoxLoweringPass.INFERRED_RETURN_TYPE)?.let { fileTranspiler.mapType(it) } ?: built
+                } else {
+                    built
+                }
+            }
         // Build function qualifier prefix: static, inline, virtual, etc.
         // `[[noreturn]]` is emitted as a leading attribute for functions returning Nothing.
         val isNoReturn = element.typeReference?.text?.trim() == "Nothing"

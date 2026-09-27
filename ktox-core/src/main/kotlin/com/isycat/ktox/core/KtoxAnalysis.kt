@@ -914,6 +914,24 @@ object KtoxAnalysis {
      * The type the frontend gave [expression], as the simple-named source text a declaration spells it
      * with; null for `Unit` or `Nothing`, for a node it never analyzed, or without analysis.
      */
+    /**
+     * The return type of [fn] as the frontend has it - declared or inferred - in type-reference shape (simple
+     * names); null for Unit, Nothing, or no analysis.
+     */
+    fun functionReturnTypeText(fn: org.jetbrains.kotlin.psi.KtNamedFunction): String? =
+        KtoxTiming.count("KtoxAnalysis.functionReturnTypeText") {
+            val context = contextOf(fn) ?: return@count null
+            // A function the frontend never saw (one a lowering wrote) has no descriptor; the lookup throws for it.
+            val descriptor =
+                try {
+                    context[BindingContext.FUNCTION, fn]
+                } catch (e: org.jetbrains.kotlin.resolve.lazy.NoDescriptorForDeclarationException) {
+                    null
+                } ?: return@count null
+            val type = descriptor.returnType ?: return@count null
+            if (KotlinBuiltIns.isUnit(type) || KotlinBuiltIns.isNothing(type)) null else renderType(type)
+        }
+
     fun expressionTypeText(expression: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.expressionTypeText") {
             // A lowering that WROTE this expression stamped the type it answers ([SYNTHESIZED_TYPE]); the frontend
