@@ -7119,7 +7119,16 @@ class KtoxLoweringPass(
                 return null
             }
         }
-        val access = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
+        // A receiver the STANDARD LIBRARY owns has no member a program declares: its `size` is the list's, whatever
+        // same-named property the enclosing class declares. The by-name walk below found the enclosing class's own
+        // `val size get() = items.size` for the `items.size` inside it and rewrote the read to that getter - a call
+        // on a list that has no such member, in every target.
+        val access =
+            if (receiverExpr != null && KtoxAnalysis.isStandardLibraryOwnedReceiver(receiverExpr)) {
+                PropertyAccessInfo(propName, isFunctionCall = false)
+            } else {
+                resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
+            }
         // PLAIN-FIELD RENAME (a bare `@NativeName` on a property): position-AGNOSTIC — a read, an
         // assignment LHS, a compound LHS and statement `++/--` all use the same renamed field, so it
         // rewrites BEFORE the write-position guard (unlike accessor CALLS, which can't stand on an

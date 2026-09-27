@@ -1688,6 +1688,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         if (e.getUserData(KtoxLoweringPass.IDENTITY) == true) {
             return asExpression(e.receiverExpression, context)
         }
+        // The lowering classified this read as the STANDARD LIBRARY's (or a runtime class's) member: no program
+        // declaration can add a member to that receiver, so the by-name accessor resolution below has nothing to
+        // find. It found the enclosing class's own `val size get() = items.size` for the `items.size` inside it,
+        // and rendered the list's size as a call to that getter.
+        if (e.getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) == true || e.getUserData(KtoxLoweringPass.RUNTIME_CLASS_MEMBER) == true) {
+            return null
+        }
         val selector = e.selectorExpression as? KtNameReferenceExpression ?: return null
         val propName = selector.getReferencedName()
         val receiverExpr = e.receiverExpression
