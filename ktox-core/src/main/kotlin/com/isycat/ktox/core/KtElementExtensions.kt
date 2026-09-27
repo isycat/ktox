@@ -2870,7 +2870,10 @@ fun KtFile.collectOperatorOverloadClasses(): Map<String, Set<String>> {
                             func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
                                 func.name in KotlinMetadata.OPERATOR_METHOD_NAMES
                         ) ||
-                            func.hasModifier(KtTokens.INFIX_KEYWORD)
+                            func.hasModifier(KtTokens.INFIX_KEYWORD) ||
+                            // Comparable's compareTo is an operator by inheritance: `override fun compareTo` carries
+                            // no `operator` keyword of its own, and `a < b` on the class is that call.
+                            (func.name == "compareTo" && func.valueParameters.size == 1)
                     }?.mapNotNull { it.name }
                     ?.toSet()
             if (!ops.isNullOrEmpty()) {

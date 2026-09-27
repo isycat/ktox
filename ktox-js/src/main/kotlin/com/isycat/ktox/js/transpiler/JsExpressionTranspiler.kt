@@ -5665,6 +5665,16 @@ class JsExpressionTranspiler(
             val stored = steppedStore(e, base, op == "++") ?: return "$op$base"
             return "$base = $stored".let { if (valueRead) "($it)" else it }
         }
+        // A class's own unary operator (`-v` on a Vec declaring unaryMinus) is that call; JS's `-` on an object is
+        // NaN, silently.
+        val method =
+            when (op) {
+                "-" -> "unaryMinus"
+                "+" -> "unaryPlus"
+                "!" -> "not"
+                else -> null
+            }
+        if (method != null && declaredOperators(e.baseExpression)?.contains(method) == true) return "$base.$method()"
         return "$op$base"
     }
 
