@@ -18,6 +18,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
+#include <cstring>
+#include <cctype>
+#include <charconv>
 #include <iostream>
 #include <memory>
 #include <concepts>
@@ -29,11 +32,8 @@
 
 namespace ktox {
 
-// Base type for Any
-struct Any {
-    virtual ~Any() = default;
-    virtual std::string toString() const { return "Any"; }
-};
+// Kotlin's Any: defined at the end of this header, once every kind it may hold has its toString/equality/hash.
+class Any;
 
 // The root base every ROOT user class (pointer model) derives: user classes emit as
 // std::shared_ptr references, and this base carries the two things a reference root needs —
@@ -49,6 +49,11 @@ struct KtObject : std::enable_shared_from_this<KtObject> {
         oss << typeid(*this).name() << "@" << this;
         return oss.str();
     }
+    // Any.equals and Any.hashCode: identity, until a class overrides them (a data class does, with its structure).
+    // Through the root's virtuals, a comparison or a hash reached through an Any or a base-typed reference dispatches
+    // as Kotlin's does. Defined after Any, whose value the parameter is.
+    virtual bool equals(std::optional<Any> other);
+    virtual int32_t hashCode() { return static_cast<int32_t>(std::hash<const void*>{}(this) & 0x7fffffffu); }
     virtual ~KtObject() = default;
 };
 
@@ -233,15 +238,29 @@ Range<T> range_until(T start, T end) { return Range<T>(start, end, false); }
 template<typename T>
 Range<T> range_down_to(T start, T end) { return Range<T>(start, end, true, true); }
 
-// Safe optional access helpers
+// Whether T is a std::optional / a std::shared_ptr: the helpers below ask before wrapping or casting.
+template<typename T> struct IsOptional : std::false_type {};
+template<typename T> struct IsOptional<std::optional<T>> : std::true_type {};
+template<typename T> struct IsSharedPtr : std::false_type {};
+template<typename T> struct IsSharedPtr<std::shared_ptr<T>> : std::true_type {};
+
+// Safe optional access helpers. `x?.f()` / `x?.p`: nullopt when x is, else the member - itself an optional when the
+// member answers one, never an optional of an optional (a chain `a?.b?.c` nested them, and `__it->c` on the nested
+// one did not compile).
 template<typename T, typename F>
     requires (!std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>)
-auto safe_call(const std::optional<T>& opt, F func) -> std::optional<decltype(func(*opt))> {
-    if (!opt.has_value()) return std::nullopt;
-    return func(*opt);
+auto safe_call(const std::optional<T>& opt, F func) {
+    using R = std::decay_t<decltype(func(*opt))>;
+    if constexpr (IsOptional<R>::value) {
+        if (!opt.has_value()) return R{};
+        return func(*opt);
+    } else {
+        if (!opt.has_value()) return std::optional<R>{};
+        return std::optional<R>{func(*opt)};
+    }
 }
 
-// A call whose function answers nothing — a statement `x?.let { … }` — has no value to wrap, and
+// A call whose function answers nothing - a statement `x?.let { ... }` - has no value to wrap, and
 // std::optional<void> does not exist: this one runs the function when there is a value, and is void.
 template<typename T, typename F>
     requires std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>
@@ -250,9 +269,15 @@ void safe_call(const std::optional<T>& opt, F func) {
 }
 
 template<typename T, typename F>
-auto safe_get(const std::optional<T>& opt, F func) -> std::optional<decltype(func(*opt))> {
-    if (!opt.has_value()) return std::nullopt;
-    return func(*opt);
+auto safe_get(const std::optional<T>& opt, F func) {
+    using R = std::decay_t<decltype(func(*opt))>;
+    if constexpr (IsOptional<R>::value) {
+        if (!opt.has_value()) return R{};
+        return func(*opt);
+    } else {
+        if (!opt.has_value()) return std::optional<R>{};
+        return std::optional<R>{func(*opt)};
+    }
 }
 
 // Contains helper for collections
@@ -1299,6 +1324,26 @@ std::optional<std::shared_ptr<T>> safeCast(const std::shared_ptr<U>& p) {
     return std::optional<std::shared_ptr<T>>{std::move(r)};
 }
 
+// `filterIsInstance<T>()`: the elements that ARE a T. A reference element by dynamic cast (a null is none); a value
+// element by its type, which is fixed for the whole list.
+template<typename T, typename C>
+auto filterIsInstance(const C& container) {
+    using E = std::decay_t<decltype(*container.begin())>;
+    if constexpr (IsSharedPtr<E>::value) {
+        List<std::shared_ptr<T>> result;
+        for (const auto& element : container) {
+            if (auto cast = std::dynamic_pointer_cast<T>(element)) result.push_back(cast);
+        }
+        return result;
+    } else {
+        List<T> result;
+        if constexpr (std::is_same_v<E, T>) {
+            for (const auto& element : container) result.push_back(element);
+        }
+        return result;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Equality-aware container faces for REFERENCE elements: Kotlin's contains/distinct/minus/
 // remove/sorted compare elements by equals/compareTo, and the generic helpers' shared_ptr
@@ -1714,6 +1759,11 @@ inline std::string to_lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
     return s;
 }
+
+// A Char's uppercase()/lowercase() answer a String, as Kotlin's do: `replaceFirstChar { it.uppercase() }` did not
+// compile against the std::string overloads.
+inline std::string to_upper(char c) { return std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(c)))); }
+inline std::string to_lower(char c) { return std::string(1, static_cast<char>(std::tolower(static_cast<unsigned char>(c)))); }
 
 inline std::string trim(std::string s) {
     s.erase(s.begin(), std::find_if(s.begin(), s.end(), [](unsigned char c) { return !std::isspace(c); }));
@@ -2155,6 +2205,16 @@ auto zip(const C1& c1, const C2& c2) {
     while (it1 != c1.end() && it2 != c2.end()) {
         result.push_back({*it1++, *it2++});
     }
+    return result;
+}
+
+// zip with a transform: the transform's value for each pair of elements, as many as the shorter has.
+template<typename C1, typename C2, typename F>
+auto zip(const C1& c1, const C2& c2, F transform) -> List<std::decay_t<decltype(transform(*c1.begin(), *c2.begin()))>> {
+    List<std::decay_t<decltype(transform(*c1.begin(), *c2.begin()))>> result;
+    auto it1 = c1.begin();
+    auto it2 = c2.begin();
+    while (it1 != c1.end() && it2 != c2.end()) result.push_back(transform(*it1++, *it2++));
     return result;
 }
 
@@ -2715,19 +2775,21 @@ V getOrElse(const LinkedMap<K, V>& map, const KP& key, F defaultBlock) {
     return it != map.end() ? it->second : defaultBlock();
 }
 
+// mapValues / mapKeys: the transform takes the ENTRY (`it.value`, `it.key`), as Kotlin's does. It took the value
+// alone, so `mapValues { it.value.size }` did not compile.
 template<typename K, typename V, typename F>
 auto mapValues(const LinkedMap<K, V>& map, F transform)
-    -> LinkedMap<K, std::decay_t<decltype(transform(std::declval<V>()))>> {
-    LinkedMap<K, std::decay_t<decltype(transform(std::declval<V>()))>> result;
-    for (const auto& p : map) result[p.first] = transform(p.second);
+    -> LinkedMap<K, std::decay_t<decltype(transform(*map.begin()))>> {
+    LinkedMap<K, std::decay_t<decltype(transform(*map.begin()))>> result;
+    for (const auto& p : map) result[p.first] = transform(p);
     return result;
 }
 
 template<typename K, typename V, typename F>
 auto mapKeys(const LinkedMap<K, V>& map, F transform)
-    -> LinkedMap<std::decay_t<decltype(transform(std::declval<K>()))>, V> {
-    LinkedMap<std::decay_t<decltype(transform(std::declval<K>()))>, V> result;
-    for (const auto& p : map) result[transform(p.first)] = p.second;
+    -> LinkedMap<std::decay_t<decltype(transform(*map.begin()))>, V> {
+    LinkedMap<std::decay_t<decltype(transform(*map.begin()))>, V> result;
+    for (const auto& p : map) result[transform(p)] = p.second;
     return result;
 }
 
@@ -2787,6 +2849,331 @@ inline std::string remove_suffix(const std::string& s, const std::string& suffix
         s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0)
         return s.substr(0, s.size() - suffix.size());
     return s;
+}
+
+// Kotlin's `"...".format(args)` / `String.format(f, args)`: Java's Formatter, the part of its spec a program spells by
+// hand. `%[index$][flags][width][.precision]conversion` - flags `-#+ 0,(`, conversions b B s S c C d o x X e E f g
+// G h H % n. Rounding is Java's HALF_UP on the value's exact decimal expansion (the C library's is half-even), so
+// the digits are taken with twenty extra places and rounded by hand. A `d` on a non-integer, a missing argument and
+// an unknown conversion throw IllegalArgumentException (Java's IllegalFormat family extends it). Each argument
+// arrives as a FormatArg: what it is decides what a conversion may do with it.
+struct FormatArg {
+    enum Kind { None, Boolean, Character, Integer, Floating, Text } kind = None;
+    bool b = false;
+    char c = 0;
+    int64_t i = 0;
+    bool int32 = false;
+    double d = 0;
+    std::string s;
+    FormatArg(std::nullopt_t) : kind(None) {}
+    FormatArg(const Null&) : kind(None) {}
+    FormatArg(bool v) : kind(Boolean), b(v) {}
+    FormatArg(char v) : kind(Character), c(v) {}
+    FormatArg(int8_t v) : kind(Integer), i(v), int32(true) {}
+    FormatArg(int16_t v) : kind(Integer), i(v), int32(true) {}
+    FormatArg(int32_t v) : kind(Integer), i(v), int32(true) {}
+    FormatArg(int64_t v) : kind(Integer), i(v), int32(false) {}
+    FormatArg(uint8_t v) : kind(Integer), i(v), int32(true) {}
+    FormatArg(uint16_t v) : kind(Integer), i(v), int32(true) {}
+    FormatArg(uint32_t v) : kind(Integer), i(static_cast<int64_t>(v)), int32(false) {}
+    FormatArg(uint64_t v) : kind(Integer), i(static_cast<int64_t>(v)), int32(false) {}
+    FormatArg(double v) : kind(Floating), d(v) {}
+    FormatArg(float v) : kind(Floating), d(v) {}
+    FormatArg(const std::string& v) : kind(Text), s(v) {}
+    FormatArg(const char* v) : kind(Text), s(v) {}
+    template <size_t N>
+    FormatArg(const char (&v)[N]) : kind(Text), s(v) {}
+    template <typename T>
+    FormatArg(const std::optional<T>& v) : FormatArg(v.has_value() ? FormatArg(*v) : FormatArg(std::nullopt)) {}
+    template <typename T>
+    FormatArg(const T& v) : kind(Text), s(ktox::toString(v)) {}
+};
+
+inline std::string formatPad(const std::string& text, const std::string& flags, int width) {
+    if (width < 0 || static_cast<int>(text.size()) >= width) return text;
+    std::string fill(width - text.size(), ' ');
+    return flags.find('-') != std::string::npos ? text + fill : fill + text;
+}
+
+inline std::string formatGroup(const std::string& digits) {
+    std::string out;
+    for (size_t i = 0; i < digits.size(); ++i) {
+        if (i > 0 && (digits.size() - i) % 3 == 0) out += ',';
+        out += digits[i];
+    }
+    return out;
+}
+
+// A signed number's text: `body` the digits (a decimal point and fraction included), `intDigits` its integer part
+// (empty when the body has no groupable integer part).
+inline std::string formatNumber(bool negative, std::string body, const std::string& flags, int width, const std::string& intDigits) {
+    if (!intDigits.empty() && flags.find(',') != std::string::npos) body = formatGroup(intDigits) + body.substr(intDigits.size());
+    std::string sign, tail;
+    if (negative) {
+        if (flags.find('(') != std::string::npos) { sign = "("; tail = ")"; } else sign = "-";
+    } else if (flags.find('+') != std::string::npos) {
+        sign = "+";
+    } else if (flags.find(' ') != std::string::npos) {
+        sign = " ";
+    }
+    if (flags.find('0') != std::string::npos && width > static_cast<int>(sign.size() + body.size() + tail.size())) {
+        body = std::string(width - sign.size() - body.size() - tail.size(), '0') + body;
+    }
+    return formatPad(sign + body + tail, flags, width);
+}
+
+// The SHORTEST decimal spelling of a non-negative finite double, as its significant digits and the position of the
+// decimal point among them (`pointPos` digits precede it: 0.00125 is "125" at -2). Java's Formatter rounds THESE
+// digits half-up (2.675 prints "2.68" where the exact expansion snprintf rounds gives "2.67"), and std::to_chars
+// spells them.
+struct FormatDigits {
+    std::string digits;
+    int pointPos;
+};
+
+inline FormatDigits formatDigits(double abs) {
+    if (abs == 0) return {"0", 1};
+    char buffer[64];
+    auto result = std::to_chars(buffer, buffer + sizeof(buffer), abs);
+    std::string text(buffer, result.ptr);
+    auto e = text.find_first_of("eE");
+    std::string mantissa = e == std::string::npos ? text : text.substr(0, e);
+    int exponent = e == std::string::npos ? 0 : std::atoi(text.c_str() + e + 1);
+    auto dot = mantissa.find('.');
+    std::string integer = dot == std::string::npos ? mantissa : mantissa.substr(0, dot);
+    std::string fraction = dot == std::string::npos ? "" : mantissa.substr(dot + 1);
+    std::string digits = integer + fraction;
+    int pointPos = static_cast<int>(integer.size()) + exponent;
+    size_t lead = 0;
+    while (lead < digits.size() && digits[lead] == '0') ++lead;
+    digits = digits.substr(lead);
+    pointPos -= static_cast<int>(lead);
+    while (!digits.empty() && digits.back() == '0') digits.pop_back();
+    if (digits.empty()) return {"0", 1};
+    return {digits, pointPos};
+}
+
+// Keeps the first `keep` significant digits, rounding HALF_UP on the next; a carry out of the first digit adds one
+// and moves the point.
+inline FormatDigits formatKeep(const FormatDigits& d, int keep) {
+    if (keep < 0) return {"", d.pointPos};
+    if (keep >= static_cast<int>(d.digits.size())) return d;
+    std::string kept = d.digits.substr(0, keep);
+    int pointPos = d.pointPos;
+    if (d.digits[keep] >= '5') {
+        int k = static_cast<int>(kept.size()) - 1;
+        bool carry = true;
+        while (k >= 0 && carry) {
+            if (kept[k] == '9') { kept[k] = '0'; } else { kept[k] += 1; carry = false; }
+            --k;
+        }
+        if (carry) { kept = "1" + kept; pointPos += 1; }
+    }
+    return {kept, pointPos};
+}
+
+// Fixed notation with p decimals.
+inline std::string formatFixed(double abs, int p) {
+    FormatDigits d = formatDigits(abs);
+    d = formatKeep(d, d.pointPos + p);
+    std::string integer, fraction;
+    if (d.pointPos <= 0) {
+        integer = "0";
+        fraction = std::string(-d.pointPos, '0') + d.digits;
+    } else {
+        integer = d.digits.substr(0, d.pointPos) + std::string(std::max(0, d.pointPos - static_cast<int>(d.digits.size())), '0');
+        fraction = static_cast<int>(d.digits.size()) > d.pointPos ? d.digits.substr(d.pointPos) : "";
+    }
+    fraction = (fraction + std::string(p, '0')).substr(0, p);
+    return p == 0 ? integer : integer + "." + fraction;
+}
+
+// Scientific notation with p decimals: d.ddd e+xx.
+inline std::string formatExp(double abs, int p, bool upper) {
+    FormatDigits d = formatKeep(formatDigits(abs), p + 1);
+    std::string digits = d.digits + std::string(std::max(0, p + 1 - static_cast<int>(d.digits.size())), '0');
+    int exponent = abs == 0 ? 0 : d.pointPos - 1;
+    std::string text(1, digits[0]);
+    if (p > 0) text += "." + digits.substr(1, p);
+    std::string ed = std::to_string(std::abs(exponent));
+    if (ed.size() < 2) ed = "0" + ed;
+    return text + (upper ? "E" : "e") + (exponent < 0 ? "-" : "+") + ed;
+}
+
+inline std::string formatRadix(uint64_t n, int radix) {
+    if (n == 0) return "0";
+    std::string out;
+    while (n > 0) {
+        out += "0123456789abcdef"[n % radix];
+        n /= radix;
+    }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
+inline std::string formatKindName(const FormatArg& a) {
+    switch (a.kind) {
+        case FormatArg::None: return "null";
+        case FormatArg::Boolean: return "boolean";
+        case FormatArg::Character: return "char";
+        case FormatArg::Integer: return "number";
+        case FormatArg::Floating: return "number";
+        default: return "string";
+    }
+}
+
+inline std::string formatOne(const FormatArg& a, const std::string& flags, int width, int precision, char conv) {
+    char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(conv)));
+    bool upper = conv != lower;
+    std::string text;
+    auto mismatch = [&]() { return IllegalArgumentException(std::string(1, conv) + " != " + formatKindName(a)); };
+    switch (lower) {
+        case 'b':
+            text = a.kind == FormatArg::None ? "false" : (a.kind == FormatArg::Boolean ? (a.b ? "true" : "false") : "true");
+            if (precision >= 0) text = text.substr(0, precision);
+            text = formatPad(text, flags, width);
+            break;
+        case 'h': {
+            if (a.kind == FormatArg::None) text = "null";
+            else {
+                int32_t h = a.kind == FormatArg::Text ? hashCode(a.s) : a.kind == FormatArg::Integer ? (a.int32 ? hashCode(static_cast<int32_t>(a.i)) : hashCode(a.i)) : a.kind == FormatArg::Floating ? hashCode(a.d) : a.kind == FormatArg::Boolean ? hashCode(a.b) : hashCode(a.c);
+                text = formatRadix(static_cast<uint32_t>(h), 16);
+            }
+            if (precision >= 0) text = text.substr(0, precision);
+            text = formatPad(text, flags, width);
+            break;
+        }
+        case 's':
+            switch (a.kind) {
+                case FormatArg::None: text = "null"; break;
+                case FormatArg::Boolean: text = a.b ? "true" : "false"; break;
+                case FormatArg::Character: text = std::string(1, a.c); break;
+                case FormatArg::Integer: text = ktox::toString(a.i); break;
+                case FormatArg::Floating: text = ktox::toString(a.d); break;
+                default: text = a.s;
+            }
+            if (precision >= 0) text = text.substr(0, precision);
+            text = formatPad(text, flags, width);
+            break;
+        case 'c':
+            if (a.kind == FormatArg::None) text = "null";
+            else if (a.kind == FormatArg::Character) text = std::string(1, a.c);
+            else if (a.kind == FormatArg::Integer) text = std::string(1, static_cast<char>(a.i));
+            else if (a.kind == FormatArg::Text && a.s.size() == 1) text = a.s;
+            else throw mismatch();
+            text = formatPad(text, flags, width);
+            break;
+        case 'd': {
+            if (a.kind != FormatArg::Integer) throw mismatch();
+            uint64_t magnitude = a.i < 0 ? static_cast<uint64_t>(-(a.i + 1)) + 1 : static_cast<uint64_t>(a.i);
+            std::string digits = std::to_string(magnitude);
+            text = formatNumber(a.i < 0, digits, flags, width, digits);
+            break;
+        }
+        case 'o':
+        case 'x': {
+            if (a.kind != FormatArg::Integer) throw mismatch();
+            int radix = lower == 'x' ? 16 : 8;
+            // A negative Int is its 32-bit two's complement, a negative Long its 64-bit one.
+            uint64_t n = a.int32 ? static_cast<uint64_t>(static_cast<uint32_t>(a.i)) : static_cast<uint64_t>(a.i);
+            std::string body = formatRadix(n, radix);
+            std::string prefix = flags.find('#') != std::string::npos ? (radix == 16 ? "0x" : "0") : "";
+            if (flags.find('0') != std::string::npos && width > static_cast<int>(prefix.size() + body.size())) body = std::string(width - prefix.size() - body.size(), '0') + body;
+            text = formatPad(prefix + body, flags, width);
+            break;
+        }
+        case 'f':
+        case 'e':
+        case 'g': {
+            if (a.kind != FormatArg::Floating) throw mismatch();
+            double v = a.d;
+            if (std::isnan(v)) { text = formatPad("NaN", flags, width); break; }
+            if (std::isinf(v)) {
+                std::string inf = v > 0 ? (flags.find('+') != std::string::npos ? "+Infinity" : "Infinity") : (flags.find('(') != std::string::npos ? "(Infinity)" : "-Infinity");
+                text = formatPad(inf, flags, width);
+                break;
+            }
+            bool negative = std::signbit(v);
+            double abs = std::fabs(v);
+            if (lower == 'f') {
+                std::string fixed = formatFixed(abs, precision < 0 ? 6 : precision);
+                text = formatNumber(negative, fixed, flags, width, fixed.substr(0, fixed.find('.')));
+            } else if (lower == 'e') {
+                text = formatNumber(negative, formatExp(abs, precision < 0 ? 6 : precision, upper), flags, width, "");
+            } else {
+                // %g: p significant digits; the ROUNDED magnitude decides between the two notations.
+                int p = precision < 0 ? 6 : (precision == 0 ? 1 : precision);
+                FormatDigits rounded = formatKeep(formatDigits(abs), p);
+                int exponent = abs == 0 ? 0 : rounded.pointPos - 1;
+                if (exponent >= -4 && exponent < p) {
+                    std::string plain = formatFixed(abs, std::max(0, p - 1 - exponent));
+                    text = formatNumber(negative, plain, flags, width, plain.substr(0, plain.find('.')));
+                } else {
+                    text = formatNumber(negative, formatExp(abs, p - 1, upper), flags, width, "");
+                }
+            }
+            break;
+        }
+        default:
+            throw IllegalArgumentException(std::string("Conversion = '") + conv + "'");
+    }
+    if (upper) for (auto& ch : text) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return text;
+}
+
+inline std::string formatArgs(const std::string& fmt, const std::vector<FormatArg>& args) {
+    std::string out;
+    size_t i = 0, nextArg = 0, n = fmt.size();
+    while (i < n) {
+        if (fmt[i] != '%') {
+            size_t j = fmt.find('%', i);
+            if (j == std::string::npos) j = n;
+            out.append(fmt, i, j - i);
+            i = j;
+            continue;
+        }
+        size_t k = i + 1;
+        size_t digitsStart = k;
+        while (k < n && std::isdigit(static_cast<unsigned char>(fmt[k]))) ++k;
+        int argIndex = -1;
+        if (k < n && fmt[k] == '$' && k > digitsStart) {
+            argIndex = std::atoi(fmt.substr(digitsStart, k - digitsStart).c_str()) - 1;
+            ++k;
+        } else {
+            k = digitsStart;
+        }
+        std::string flags;
+        while (k < n && std::strchr("-#+ 0,(", fmt[k]) != nullptr) flags += fmt[k++];
+        int width = -1;
+        if (k < n && std::isdigit(static_cast<unsigned char>(fmt[k]))) {
+            width = 0;
+            while (k < n && std::isdigit(static_cast<unsigned char>(fmt[k]))) width = width * 10 + (fmt[k++] - '0');
+        }
+        int precision = -1;
+        if (k < n && fmt[k] == '.') {
+            ++k;
+            precision = 0;
+            while (k < n && std::isdigit(static_cast<unsigned char>(fmt[k]))) precision = precision * 10 + (fmt[k++] - '0');
+        }
+        if (k >= n || !(std::isalpha(static_cast<unsigned char>(fmt[k])) || fmt[k] == '%')) {
+            throw IllegalArgumentException("Unknown format specifier at " + std::to_string(i) + " in '" + fmt + "'");
+        }
+        char conv = fmt[k++];
+        std::string spec = fmt.substr(i, k - i);
+        i = k;
+        if (conv == '%') { out += formatPad("%", flags, width); continue; }
+        if (conv == 'n') { out += '\n'; continue; }
+        size_t index = argIndex >= 0 ? static_cast<size_t>(argIndex) : nextArg++;
+        if (index >= args.size()) throw IllegalArgumentException("Format specifier '" + spec + "'");
+        out += formatOne(args[index], flags, width, precision, conv);
+    }
+    return out;
+}
+
+template <typename... Args>
+std::string format(const std::string& fmt, const Args&... args) {
+    std::vector<FormatArg> collected{FormatArg(args)...};
+    return formatArgs(fmt, collected);
 }
 
 inline std::string str_repeat(const std::string& s, int32_t n) {
@@ -3372,5 +3759,175 @@ auto compareByDescending(Fs... selectors) {
 inline auto naturalOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(a, b); }; }
 inline auto reverseOrder() { return [](const auto& a, const auto& b) -> int32_t { return compareValues(b, a); }; }
 
+
+
+// ---------------------------------------------------------------------------
+// Kotlin's Any: a value of ANY kind. A program's class instance is its reference; a built-in (a number, a Boolean, a
+// Char, a String) or a runtime value (a List, a Map, a Pair) is held by value, with its toString, equality and hash
+// captured at construction. `x is T` asks the held kind (isA), a smart cast or `as` takes the value out (anyAs),
+// `as?` answers nullopt on a mismatch (anyAsOrNull). It was an empty polymorphic struct no value converted to, so
+// `val o: Any = "hi"` did not compile and `other is Money` on an `Any?` was a dynamic_cast of the box.
+// ---------------------------------------------------------------------------
+class Any {
+public:
+    std::any value;
+    std::shared_ptr<KtObject> object;
+    std::string (*str)(const std::any&) = nullptr;
+    bool (*same)(const std::any&, const std::any&) = nullptr;
+    int32_t (*hash)(const std::any&) = nullptr;
+
+    Any() = default;
+    Any(const char* text) : Any(std::string(text)) {}
+    template <typename T,
+              typename = std::enable_if_t<!std::is_same_v<std::decay_t<T>, Any> && !IsOptional<std::decay_t<T>>::value &&
+                                          !std::is_same_v<std::decay_t<T>, std::nullopt_t>>>
+    Any(T&& v) {
+        using V = std::decay_t<T>;
+        if constexpr (IsSharedPtr<V>::value && std::is_convertible_v<V, std::shared_ptr<KtObject>>) {
+            object = std::forward<T>(v);
+        } else {
+            value = V(std::forward<T>(v));
+            str = [](const std::any& a) -> std::string {
+                if constexpr (requires(const V& x) { { ktox::toString(x) } -> std::convertible_to<std::string>; }) {
+                    return ktox::toString(std::any_cast<const V&>(a));
+                } else {
+                    return typeid(V).name();
+                }
+            };
+            same = [](const std::any& a, const std::any& b) -> bool {
+                if (b.type() != typeid(V)) return false;
+                if constexpr (requires(const V& x, const V& y) { { ktox::eq(x, y) } -> std::convertible_to<bool>; }) {
+                    return ktox::eq(std::any_cast<const V&>(a), std::any_cast<const V&>(b));
+                } else {
+                    return false;
+                }
+            };
+            hash = [](const std::any& a) -> int32_t {
+                if constexpr (requires(const V& x) { { ktox::hashCode(x) } -> std::convertible_to<int32_t>; }) {
+                    return ktox::hashCode(std::any_cast<const V&>(a));
+                } else {
+                    return 0;
+                }
+            };
+        }
+    }
+};
+
+// `x is T` on an Any: a class by dynamic cast of the reference, a value by its exact type.
+template <typename T>
+bool isA(const Any& any) {
+    if constexpr (std::is_base_of_v<KtObject, T>) {
+        return any.object != nullptr && std::dynamic_pointer_cast<T>(any.object) != nullptr;
+    } else {
+        // A class held by reference without the root (a data class) sits in the box as its shared_ptr.
+        return any.value.has_value() && (any.value.type() == typeid(T) || any.value.type() == typeid(std::shared_ptr<T>));
+    }
+}
+
+template <typename T>
+bool isA(const std::optional<Any>& any) { return any.has_value() && isA<T>(*any); }
+
+// `x as T` / a smart cast on an Any: the value out of the box, or Kotlin's ClassCastException.
+template <typename T>
+auto anyAs(const Any& any) {
+    if constexpr (std::is_base_of_v<KtObject, T>) {
+        auto cast = any.object ? std::dynamic_pointer_cast<T>(any.object) : nullptr;
+        if (!cast) throw ClassCastException("the value is not of the requested type");
+        return cast;
+    } else if constexpr (std::is_class_v<T> && !std::is_same_v<T, std::string>) {
+        // A class held by reference without the root (a data class): the box holds its shared_ptr, and the value the
+        // program works with IS that reference.
+        if (any.value.has_value() && any.value.type() == typeid(std::shared_ptr<T>)) return std::any_cast<std::shared_ptr<T>>(any.value);
+        if (!any.value.has_value() || any.value.type() != typeid(T)) throw ClassCastException("the value is not of the requested type");
+        return std::make_shared<T>(std::any_cast<T>(any.value));
+    } else {
+        if (!any.value.has_value() || any.value.type() != typeid(T)) throw ClassCastException("the value is not of the requested type");
+        return std::any_cast<T>(any.value);
+    }
+}
+
+template <typename T>
+auto anyAs(const std::optional<Any>& any) {
+    if (!any.has_value()) throw NullPointerException("null cannot be cast to non-null type");
+    return anyAs<T>(*any);
+}
+
+// `x as? T` on an Any: nullopt on a mismatch.
+template <typename T>
+auto anyAsOrNull(const Any& any) -> std::optional<decltype(anyAs<T>(any))> {
+    if (!isA<T>(any)) return std::nullopt;
+    return anyAs<T>(any);
+}
+
+template <typename T>
+auto anyAsOrNull(const std::optional<Any>& any) -> std::optional<decltype(anyAs<T>(*any))> {
+    if (!any.has_value() || !isA<T>(*any)) return std::nullopt;
+    return anyAs<T>(*any);
+}
+
+// `x as Any` / `x as Any?`: into the box; a null into the non-null type is Kotlin's NullPointerException.
+template <typename T>
+Any toAny(const T& value) { return Any(value); }
+template <typename T>
+Any toAny(const std::optional<T>& value) {
+    if (!value.has_value()) throw NullPointerException("null cannot be cast to non-null type Any");
+    return Any(*value);
+}
+inline Any toAny(const Any& value) { return value; }
+inline Any toAny(const std::optional<Any>& value) {
+    if (!value.has_value()) throw NullPointerException("null cannot be cast to non-null type Any");
+    return *value;
+}
+template <typename T>
+std::optional<Any> toAnyOrNull(const T& value) { return Any(value); }
+template <typename T>
+std::optional<Any> toAnyOrNull(const std::optional<T>& value) {
+    if (!value.has_value()) return std::nullopt;
+    return Any(*value);
+}
+inline std::optional<Any> toAnyOrNull(const std::optional<Any>& value) { return value; }
+
+inline std::string toString(const Any& any) {
+    if (any.object) return toString(any.object);
+    if (any.str) return any.str(any.value);
+    return "null";
+}
+
+inline bool eq(const Any& a, const Any& b) {
+    if (a.object || b.object) return a.object && b.object && eq(a.object, b.object);
+    if (!a.same) return !b.same;
+    return a.same(a.value, b.value);
+}
+inline bool operator==(const Any& a, const Any& b) { return eq(a, b); }
+inline bool operator!=(const Any& a, const Any& b) { return !eq(a, b); }
+
+inline int32_t hashCode(const Any& any) {
+    if (any.object) return hashCode(any.object);
+    if (any.hash) return any.hash(any.value);
+    return 0;
+}
+
+inline bool KtObject::equals(std::optional<Any> other) {
+    return other.has_value() && other->object.get() == this;
+}
+
+// A when's `in range` branch on an Any subject: the range's kind of value, and within it.
+template <typename R>
+bool containsAny(const R& range, const Any& any) {
+    using E = std::decay_t<decltype(*range.begin())>;
+    return isA<E>(any) && contains(range, anyAs<E>(any));
+}
+template <typename R>
+bool containsAny(const R& range, const std::optional<Any>& any) { return any.has_value() && containsAny(range, *any); }
+
+// `a ?: b` where b is itself nullable: the whole is nullable.
+template <typename T, typename U>
+auto elvis(const std::optional<T>& value, const std::optional<U>& fallback) -> std::optional<std::common_type_t<T, U>> {
+    if (value.has_value()) return std::optional<std::common_type_t<T, U>>{*value};
+    if (fallback.has_value()) return std::optional<std::common_type_t<T, U>>{*fallback};
+    return std::nullopt;
+}
+template <typename T, typename U>
+T elvis(const std::optional<T>& value, const U& fallback) { return value.has_value() ? *value : static_cast<T>(fallback); }
 
 } // namespace ktox

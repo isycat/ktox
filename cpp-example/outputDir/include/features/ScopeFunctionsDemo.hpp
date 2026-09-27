@@ -64,7 +64,7 @@ namespace com {
 
             int32_t demoRepeat() {
                 auto count = 0;
-                ktox::repeat(5, [&](int32_t __i) {
+                ktox::repeat(5, [&](int32_t it) {
                 ktox::postInc32(count);
 });
                 return count;
