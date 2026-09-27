@@ -710,6 +710,14 @@ object LuaClassTranspiler : KtClassTranspiler {
                     // named `then` or `end` cannot follow the colon (`function Greeter:then() end` is a syntax error
                     // the whole file dies of at load), and is declared as `Greeter["then"] = function(self) end`.
                     is KtNamedFunction -> {
+                        // A DEFAULT body is a function on the interface's table, which `super<Greeter>.greet()` in
+                        // an implementor reaches as `Greeter.greet(self)`; implementors that do not override take
+                        // their copies as before. A bodiless member is a stub.
+                        // An Any member's default (toString / equals / hashCode) never materializes anywhere, as before.
+                        if (member.bodyExpression != null && member.name !in INTERFACE_ANY_MEMBERS) {
+                            context.transpileDefault(member)
+                            continue
+                        }
                         val funcName = (member.name ?: continue) + member.memberOverloadSuffix()
                         val params = member.valueParameters.joinToString(", ") { it.name ?: "_" }
                         writer.line("${luaMethodHeader(name, ":", funcName, params)} end")
@@ -729,6 +737,9 @@ object LuaClassTranspiler : KtClassTranspiler {
         }
         writer.line()
     }
+
+    /** The Any members an interface may (invalidly) default: never emitted as a default anywhere. */
+    private val INTERFACE_ANY_MEMBERS: Set<String> = setOf("toString", "equals", "hashCode")
 
     override fun transpileEnumClassDeclaration(
         enum: KtClass,

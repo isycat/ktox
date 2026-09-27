@@ -2906,6 +2906,11 @@ class CppExpressionTranspiler(
                 "$receiver$sep" + "message()"
             }
 
+            // Kotlin's exception.cause is a Throwable?: ktox::Throwable::cause() answers the optional.
+            "cause" -> {
+                "$receiver$sep" + "cause()"
+            }
+
             else -> {
                 // @NativeName renames never reach this fallback — CORE resolves them and pushes through
                 // transpileQualifiedFieldRead. Only cpp's own computed-property routing remains - by name, so a member

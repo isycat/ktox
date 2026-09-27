@@ -96,14 +96,22 @@ class Throwable : public std::exception {
 public:
     Throwable() : message_(), hasMessage_(false) {}
     explicit Throwable(std::string message) : message_(std::move(message)), hasMessage_(true) {}
+    // Kotlin's (message, cause): the cause is kept as a Throwable - its message and string form - since the
+    // `Throwable?` Kotlin types it as maps to an optional of the base; `e.cause?.message` reads it back.
+    Throwable(std::string message, const std::optional<Throwable>& cause) : message_(std::move(message)), hasMessage_(true) {
+        if (cause.has_value()) cause_ = std::make_shared<Throwable>(*cause);
+    }
     const char* what() const noexcept override { return message_.c_str(); }
     // Kotlin's `message`: a String?, null when the exception was given none - what() is a const char* and read as
     // Kotlin's property it neither took `?:` nor `?.`.
     std::optional<std::string> message() const { return hasMessage_ ? std::optional<std::string>(message_) : std::nullopt; }
+    // Kotlin's `cause`: a Throwable?, the one the exception was built with.
+    std::optional<Throwable> cause() const { return cause_ ? std::optional<Throwable>(*cause_) : std::nullopt; }
 
 private:
     std::string message_;
     bool hasMessage_;
+    std::shared_ptr<Throwable> cause_;
 };
 
 class Exception : public Throwable { public: using Throwable::Throwable; };

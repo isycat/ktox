@@ -268,8 +268,9 @@ end
 -- so any of the common Kotlin bases resolves; subclasses override :new/:toString as usual.
 Exception = {}
 Exception.__index = Exception
-function Exception:new(message)
-    return setmetatable({message = message}, self)
+function Exception:new(message, cause)
+    -- Kotlin's (message, cause): `e.cause?.message` reads the cause an exception was built with.
+    return setmetatable({message = message, cause = cause}, self)
 end
 function Exception:toString()
     return (self.__ktox_exception or "Exception") .. ": " .. tostring(self.message)

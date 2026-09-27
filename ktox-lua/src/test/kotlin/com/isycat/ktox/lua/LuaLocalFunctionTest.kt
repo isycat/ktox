@@ -1,13 +1,11 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import org.luaj.vm2.lib.jse.JsePlatform
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 
 /**
  * A LOCAL function declares `local function name(...)` in the body it sits in, and its name is
@@ -38,20 +36,20 @@ class LuaLocalFunctionTest {
     }
 
     @Test
-    fun `a local function named with a Lua reserved word is refused`() {
-        val thrown =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    fun probe(): String {
-                        fun local(): String = "x"
-                        return local()
-                    }
-                    """,
-                )
-            }
-        assertContains(thrown.message.orEmpty(), "local function 'local'")
-        assertContains(thrown.message.orEmpty(), "reserved word")
+    fun `a local function named with a Lua reserved word renames, as a local does`() {
+        // `local function local()` is no lua; core renames the declaration and every call of it (`local_`), the way a
+        // local variable named with a target's word renames.
+        val lua =
+            transpile(
+                """
+                fun probe(): String {
+                    fun local(): String = "x"
+                    return local() + "y"
+                }
+                """,
+            )
+        assertContains(lua, "local function local_()")
+        assertEquals("xy", run(lua))
     }
 
     /** The plain shape keeps its `local function`, in the scope it is written in. */

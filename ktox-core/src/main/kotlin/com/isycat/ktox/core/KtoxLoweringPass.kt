@@ -3327,8 +3327,13 @@ class KtoxLoweringPass(
             if (callee.getReferencedName() != "compareTo") continue
             val other = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: continue
             val member = KtoxAnalysis.resolvedCallableFqn(callee) ?: continue
-            if (member.substringBeforeLast('.') !in KotlinMetadata.NUMERIC_TYPE_FQNS) continue
-            val rule = rules.require(COMPARE_NUMBERS)
+            // A Char's compareTo counts -1/0/1 as a number's does; the targets' `<` on its one-character string orders only.
+            val rule =
+                when (member.substringBeforeLast('.')) {
+                    in KotlinMetadata.NUMERIC_TYPE_FQNS -> rules.require(COMPARE_NUMBERS)
+                    "kotlin.Char" -> rules.require(COMPARE_CHARS)
+                    else -> continue
+                }
             // `a?.compareTo(b)`: the receiver decides whether the comparison happens at all, which is what `?.let`
             // says, and the answer is nullable — a string conversion of it prints "null", as Kotlin does.
             val safe = qualified is KtSafeQualifiedExpression
@@ -5738,6 +5743,8 @@ class KtoxLoweringPass(
                 isReserved(name) &&
                     (
                         (decl is KtProperty && decl.isLocal) ||
+                            // A LOCAL function is a `local function name` in lua, which no keyword can name.
+                            (decl is KtNamedFunction && decl.isLocal) ||
                             (decl is org.jetbrains.kotlin.psi.KtParameter && !decl.hasValOrVar()) ||
                             decl is org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry
                     )

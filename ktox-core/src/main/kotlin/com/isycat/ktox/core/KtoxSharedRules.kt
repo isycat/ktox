@@ -85,6 +85,22 @@ internal val COMPARE_NUMBERS =
     )
 
 /**
+ * Kotlin's comparison of two Chars: exactly -1, 0 or 1 (the JVM's Intrinsics.compare), where the `<` a target has on
+ * the one-character string lua and JS hold a Char as, or on C++'s char, orders but does not count.
+ */
+internal val COMPARE_CHARS =
+    SharedRule(
+        "__ktox_compareChars",
+        """
+        fun __ktox_compareChars(a: Char, b: Char): Int {
+            if (a < b) return -1
+            if (a > b) return 1
+            return 0
+        }
+        """.trimIndent(),
+    )
+
+/**
  * Kotlin's `mod`, the remainder that takes the DIVISOR's sign (`(-7).mod(3)` is 2), against `%`, whose result takes
  * the dividend's (-1). One per type the receiver can be, since each is a different function in Kotlin.
  */

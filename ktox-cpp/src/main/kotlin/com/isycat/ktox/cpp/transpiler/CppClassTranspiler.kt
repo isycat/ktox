@@ -573,6 +573,8 @@ object CppClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
         cls: KtClass,
         signature: String,
+        /** What the in-class DECLARATION carries and the out-of-line definition may not: `virtual `, a default argument. */
+        declaredAs: String = signature,
         body: (CppExpressionTranspiler, TranspilerContext, CppWriter) -> Unit,
     ) {
         val writer = context.writer as CppWriter
@@ -581,13 +583,13 @@ object CppClassTranspiler : KtClassTranspiler {
         val after = fileTranspiler.outOfLineAfter
         val owner = fileTranspiler.outOfLineOwner
         if (after == null || owner == null) {
-            writer.beginBlock(signature)
+            writer.beginBlock(declaredAs)
             body(expr, context, writer)
             writer.endBlock()
             writer.line()
             return
         }
-        writer.line("$signature;")
+        writer.line("$declaredAs;")
         writer.line()
         val out = CppWriter()
         val outExpr = CppExpressionTranspiler(out, cls, fileTranspiler)
@@ -737,6 +739,9 @@ object CppClassTranspiler : KtClassTranspiler {
         }
     }
 
+    /** The Any members an interface may (invalidly) default: never emitted as a default anywhere. */
+    private val INTERFACE_ANY_MEMBERS: Set<String> = setOf("toString", "equals", "hashCode")
+
     override fun transpileInterfaceDeclaration(
         iface: KtClass,
         name: String,
@@ -774,6 +779,29 @@ object CppClassTranspiler : KtClassTranspiler {
             val returnType = ctx.fileTranspiler.buildReturnType(decl)
             val params = ctx.fileTranspiler.buildParamList(decl)
             val funcName = decl.declaredNativeName() ?: decl.name ?: "unknown"
+            val body = decl.bodyExpression
+            if (body != null && iface.typeParameters.isEmpty() && decl.typeParameters.isEmpty() &&
+                decl.name !in INTERFACE_ANY_MEMBERS
+            ) {
+                // A DEFAULT body: declared virtual here and defined after the interface (CppFileTranspiler
+                // .deferDefinition), where `super<Greeter>.greet()` in an implementor reaches it as `Greeter::greet()`;
+                // implementors that do not override take their copies as before. A generic one stays pure.
+                val savedOwner = ctx.fileTranspiler.outOfLineOwner
+                val savedAfter = ctx.fileTranspiler.outOfLineAfter
+                ctx.fileTranspiler.outOfLineOwner = name
+                ctx.fileTranspiler.outOfLineAfter = name
+                bodiedMember(
+                    context,
+                    iface,
+                    "$returnType $funcName(${ctx.fileTranspiler.buildParamList(decl, withDefaults = false)})",
+                    declaredAs = "virtual $returnType $funcName($params)",
+                ) { ex, cx, w ->
+                    if (body is KtBlockExpression) ex.transpileBlock(body, cx) else w.line("return ${ex.asExpression(body, cx)};")
+                }
+                ctx.fileTranspiler.outOfLineOwner = savedOwner
+                ctx.fileTranspiler.outOfLineAfter = savedAfter
+                continue
+            }
             writer.line("virtual $returnType $funcName($params) = 0;")
         }
         // The interface's PROPERTIES are virtual accessors - what an interface-typed reference reads (`getName()`),

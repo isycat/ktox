@@ -56,7 +56,9 @@ class LuaInterfaceDefaultMemberTest {
         assertTrue(act < tone && tone < also && also < hue, "per-interface methods-then-properties order:\n$lua")
         // First interface wins the duplicated name: Second's act() must not overwrite it.
         assertContains(lua, "return \"f\"", message = "the FIRST interface's act() wins:\n$lua")
-        assertFalse(lua.contains("return \"s\"\n"), "the second interface's duplicate act() must not emit:\n$lua")
+        // Both's act() is First's; Second's own act() stays on Second's table (where `super<Second>.act()` reaches it).
+        val bothAct = lua.substring(act).substringBefore("end")
+        assertFalse(bothAct.contains("return \"s\""), "the second interface's duplicate act() must not materialize into Both:\n$lua")
     }
 
     @Test

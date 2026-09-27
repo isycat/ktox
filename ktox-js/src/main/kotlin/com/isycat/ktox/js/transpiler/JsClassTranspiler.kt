@@ -1,5 +1,7 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.memberEmission
+
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtArgumentReorderer
@@ -125,7 +127,7 @@ object JsClassTranspiler : KtClassTranspiler {
                 // super(message) call carries through).
                 ?.let { if (it in KotlinMetadata.EXCEPTION_SUPERTYPES) "Error" else it }
 
-        val superCtorArgs =
+        val superCtorArgList =
             cls.superTypeListEntries
                 .filterIsInstance<KtSuperTypeCallEntry>()
                 .firstOrNull()
@@ -134,10 +136,11 @@ object JsClassTranspiler : KtClassTranspiler {
                 // Transpiled like any expression — raw Kotlin text leaked `!!`, suffixed
                 // literals and Kotlin-only call syntax into the emitted super(...)
                 // (KTOX-ISSUES #24).
-                ?.joinToString(", ") { arg ->
+                ?.map { arg ->
                     arg.getArgumentExpression()?.let { expr.asExpression(it, context) } ?: arg.text
                 }
-                ?: ""
+                .orEmpty()
+        val superCtorArgs = superCtorArgList.joinToString(", ")
 
         // A nested classifier is a flat SIBLING — core's rule, which the reference side already
         // follows by flattening `Outer.Nested` to the bare name — and a JS class body is a BLOCK
@@ -195,7 +198,14 @@ object JsClassTranspiler : KtClassTranspiler {
             // `this` in a derived constructor before `super()` runs, so a no-argument
             // `class Sub : Base()` threw at construction — every instance of it, unconditionally.
             if (superClass != null) {
-                writer.line("super($superCtorArgs);")
+                // An exception's second argument is Kotlin's `cause`: JS's Error takes the message alone (a later
+                // engine reads a `{ cause }` options object, never the value itself), so the cause is set here.
+                if (superClass == "Error" && superCtorArgList.size == 2) {
+                    writer.line("super(${superCtorArgList[0]});")
+                    writer.line("this.cause = ${superCtorArgList[1]};")
+                } else {
+                    writer.line("super($superCtorArgs);")
+                }
             }
 
             transpileConstructorParamInits(cls, context)
@@ -598,9 +608,36 @@ object JsClassTranspiler : KtClassTranspiler {
     ) {
         // JS has no runtime interface concept — emit a comment.
         val writer = context.writer as? JsWriter ?: return
-        writer.line("// interface $name (not emitted; JS has no interface runtime representation)")
+        // An Any member's default (toString / equals / hashCode) never materializes anywhere, as before.
+        val defaults =
+            iface.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>()
+                .filter { it.bodyExpression != null && it.name !in INTERFACE_ANY_MEMBERS }
+        if (defaults.isEmpty()) {
+            writer.line("// interface $name (not emitted; JS has no interface runtime representation)")
+            writer.line()
+            return
+        }
+        // A holder for the interface's DEFAULT bodies, which `super<Greeter>.greet()` in an implementor reaches by
+        // name (`Greeter.prototype.greet.call(this)`); implementors that do not override take their copies as before.
+        val bodyExpr = (context.expressionTranspiler as? JsExpressionTranspiler)?.withOwner(iface) ?: return
+        val bodyContext = context.makeInner(writer, bodyExpr)
+        writer.beginBlock("class $name")
+        for (fn in defaults) {
+            val params = JsFunctionTranspiler.buildParamList(fn, bodyExpr, bodyContext, isExtension = false)
+            // Under its emitted face: an overloaded default is `f_Int`, as its implementors carry it.
+            writer.beginBlock("${fn.memberEmission()?.name ?: fn.declaredNativeName() ?: fn.name}($params)")
+            when (val body = fn.bodyExpression) {
+                is org.jetbrains.kotlin.psi.KtBlockExpression -> bodyExpr.transpileBlock(body, bodyContext)
+                else -> writer.line("return ${bodyExpr.asExpression(body!!, bodyContext)};")
+            }
+            writer.endBlock()
+        }
+        writer.endBlock()
         writer.line()
     }
+
+    /** The Any members an interface may (invalidly) default: never emitted as a default anywhere. */
+    private val INTERFACE_ANY_MEMBERS: Set<String> = setOf("toString", "equals", "hashCode")
 
     override fun transpileEnumClassDeclaration(
         enum: KtClass,

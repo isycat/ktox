@@ -169,15 +169,16 @@ class TranspilerPackageAndFunctionTest {
             }
             """.trimIndent()
         )
+        // `double` is a C++ word: a local function renames for every target's reserved words, as a local does.
         assertContains(
             lua, """
             function outer()
                 ---@param x number
-                local function double(x)
+                local function double_(x)
                     return ktox_imul(x, 2)
                 end
 
-                double(5)
+                double_(5)
             end
         """.trimIndent().trim()
         )
