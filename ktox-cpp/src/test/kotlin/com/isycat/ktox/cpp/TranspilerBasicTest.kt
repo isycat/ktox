@@ -177,6 +177,8 @@ class TranspilerBasicTest {
 
                 Person(std::string name, int32_t age) : name(name), age(age) {}
 
+                std::string toString() override { return "Person"; }
+
             };
             """.trimIndent(),
         )

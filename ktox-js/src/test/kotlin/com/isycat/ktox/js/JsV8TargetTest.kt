@@ -125,6 +125,7 @@ class JsV8TargetTest {
                 activate() {
                     console.log(this.id);
                 }
+                toString() { return "PanoramaPanel"; }
             }
             """.trimIndent(),
         )

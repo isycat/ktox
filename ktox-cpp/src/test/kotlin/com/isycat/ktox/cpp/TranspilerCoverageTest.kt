@@ -386,6 +386,8 @@ class TranspilerCoverageTest {
                     return std::make_shared<Vec>(ktox::add32(x, other->x), ktox::add32(y, other->y));
                 }
 
+                std::string toString() override { return "Vec"; }
+
             };
             inline std::shared_ptr<Vec> operator+(const std::shared_ptr<Vec>& a, std::shared_ptr<Vec> b) { return a->plus(b); }
             """.trimIndent(),
@@ -415,6 +417,8 @@ class TranspilerCoverageTest {
                     return std::make_shared<Vec>(ktox::sub32(x, other->x), ktox::sub32(y, other->y));
                 }
 
+                std::string toString() override { return "Vec"; }
+
             };
             inline std::shared_ptr<Vec> operator-(const std::shared_ptr<Vec>& a, std::shared_ptr<Vec> b) { return a->minus(b); }
             """.trimIndent(),
@@ -443,6 +447,8 @@ class TranspilerCoverageTest {
                 std::shared_ptr<Vec> unaryMinus() {
                     return std::make_shared<Vec>(ktox::neg32(x), ktox::neg32(y));
                 }
+
+                std::string toString() override { return "Vec"; }
 
             };
             inline std::shared_ptr<Vec> operator-(const std::shared_ptr<Vec>& a) { return a->unaryMinus(); }
@@ -498,6 +504,8 @@ class TranspilerCoverageTest {
                     return ktox::sub32(value, other->value);
                 }
 
+                std::string toString() override { return "Score"; }
+
             };
             """.trimIndent(),
         )
@@ -528,6 +536,8 @@ class TranspilerCoverageTest {
                 std::shared_ptr<Vec> times(int32_t scalar) {
                     return std::make_shared<Vec>(ktox::mul32(x, scalar), ktox::mul32(y, scalar));
                 }
+
+                std::string toString() override { return "Vec"; }
 
             };
             inline std::shared_ptr<Vec> operator*(const std::shared_ptr<Vec>& a, int32_t b) { return a->times(b); }

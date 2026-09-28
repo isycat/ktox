@@ -572,6 +572,16 @@ object CppClassTranspiler : KtClassTranspiler {
             }
         }
 
+        // A class no toString in its hierarchy overrides prints the JVM name it prints before its identity hash (core's
+        // DEFAULT_TO_STRING), where the root's answered the mangled C++ type name. Only a class deriving the root has the
+        // virtual.
+        if (fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER) {
+            cls.getUserData(KtoxLoweringPass.DEFAULT_TO_STRING)?.let {
+                writer.line("std::string toString() override { return \"$it\"; }")
+                writer.line()
+            }
+        }
+
         // Virtual destructor for open/abstract/sealed classes
         if (isOpenLike) {
             writer.line("virtual ~$name() = default;")

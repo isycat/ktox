@@ -100,6 +100,8 @@ class TranspilerInfixPropertiesAndInheritanceTest {
                     return ktox::add32(ktox::mul32(x, other->x), ktox::mul32(y, other->y));
                 }
 
+                std::string toString() override { return "Vec"; }
+
             };
             """.trimIndent(),
         )
@@ -146,6 +148,8 @@ class TranspilerInfixPropertiesAndInheritanceTest {
                     return ktox::mul32(width, height);
                 }
 
+                std::string toString() override { return "Rect"; }
+
             };
             """.trimIndent(),
         )
@@ -189,6 +193,8 @@ class TranspilerInfixPropertiesAndInheritanceTest {
                 void setLabel(std::string value) {
                     label = ktox::trim(value);
                 }
+
+                std::string toString() override { return "Box"; }
 
             };
             """.trimIndent(),
@@ -240,6 +246,8 @@ class TranspilerInfixPropertiesAndInheritanceTest {
                 static std::shared_ptr<Config> createDefault() {
                     return std::make_shared<Config>("localhost", 8080);
                 }
+
+                std::string toString() override { return "Config"; }
 
             };
             """.trimIndent(),

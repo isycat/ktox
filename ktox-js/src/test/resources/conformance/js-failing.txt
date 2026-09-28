@@ -1,21 +1,15 @@
 # Conformance programs js does not answer as the JVM does yet, each with its first symptom. Only shrinks:
 # JsConformanceTest fails for an unlisted program that fails and for a listed one that passes.
-collectionpluschain/AMinusAfterAMapPlusDropsTheKey  # answers 2:undefined,4 where Kotlin answers 2:null,4
 comparatorops/SortWithOrdersTheListInPlace  # refused: ktox: 'sortWith' has no JS lowering and a JS array has no such method — `sortWith { a, b -> a - b }` at  line 5. Emitting it would parse fine
-elementequality/NestedCollectionElementsCompareByContent  # answers false/false where Kotlin answers true/true
 emittercalleerule/ADottedCallToAProgramMemberNamedToIsTheMemberNeverThePairLow  # does not compile: ?
-emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordRides  # answers hl:3 hl:4 hl:7 0 where Kotlin answers hl:3 hl:4 hl:7 3
 enummemberfunction/AnOverrideAndABoundReferenceToAMemberAreRefusedNotDropped  # refused: enum 'Kind' declares member function 'title()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
 funinterfaceshapes/AFunInterfaceMethodWhoseVarargIsNotLastIsRefused  # refused: fun interface conversion: conformance.funinterfaceshapes.afuninterfacemethodwhosevarargisnotlastisrefused.Joiner.join's vararg parameter is n
-inheritedtostring/AClassWithNoToStringAnywhereKeepsTheQualifiedName  # answers object Object where Kotlin answers conformance.inheritedtostring.aclasswithnotostringanywherekeepsthequalifiedname.Derived
 languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # refused: enum 'Suit' declares member function 'label()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
-mapmissingkey/ReadingAKeyTheMapDoesNotHoldAnswersNullAndDoesNotPutIt  # answers undefined|36|1|true where Kotlin answers null|36|1|true
 memberoverloadfaces/DelegatingAnInterfaceWhoseOverloadSharesAnAnyMemberSNameIsRe  # refused: ktox: cannot lower `I by …` on 'W' () — 'toString' is overloaded in `I` (Any's members hold their names too), and a `by` forwarder carries on
 nestedclassifieremission/AnInnerClassReachingTwoLevelsOutIsRejectedLoudlyOnTheJSDispa  # refused: ktox: inner class 'In' reads 'n' from 'Outer', two levels out ( line 8) - an inner class reaches only the class it is declared in. Take that
 nestedclassifieremission/AnInterfaceNestedClassifierIsRejectedLoudly  # refused: interface 'Contract' declares nested classifier 'Impl' () — an interface emits no body of its own, so the nested declaration is emitted NOWHE
 objectexpressionsupertype/AMemberBodyCapturingAnEnclosingMemberIsRejectedLoudly  # refused: Object expression captures enclosing member 'count' — member bodies belong to the anonymous object, so the reference would emit a bare global
 objectexpressionsupertype/APropertyInitializerReadingASiblingMemberIsRejectedLoudly  # refused: Object expression: property initializer reads sibling member 'a' — a literal's entries cannot see each other during construction. Compute the
-objectsupertype/AWhenBranchThatAnswersUnitEmitsANoOpNotABareName  # throws: ReferenceError: Unit is not defined
 propertydelegation/ACompiledClasspathDelegateIsRejectedLoudly  # refused: ktox: cannot lower `by` on 'seeded' ( line 3) — its getValue is 'kotlin.getValue', which is compiled code no target emits. A delegate has to
 propertydelegation/ADelegatedLocalIsRejectedLoudly  # refused: ktox: cannot lower a delegated LOCAL 'v' ( line 10) — a local has no accessor to route its reads through, so the delegate would be the value
 propertydelegation/ALocalDelegatesObservableStillRejectsAsLOCAL  # refused: ktox: cannot lower a delegated LOCAL 'watched' ( line 6) — a local has no accessor to route its reads through, so the delegate would be the v

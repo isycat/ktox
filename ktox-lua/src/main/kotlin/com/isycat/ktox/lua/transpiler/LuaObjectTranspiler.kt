@@ -29,9 +29,13 @@ object LuaObjectTranspiler : KtObjectTranspiler {
         val base = LuaClassTranspiler.superConstructorCall(element, context)
         writer.line("$name = ${base ?: "{}"}")
         emitInterfaceMembership(element, name, context)
-        // A data object prints its name (core's DATA_OBJECT_NAME): its own toString, reached by tostring through the
-        // metatable - a base class's already dispatches to it, a bare table is given one.
-        element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DATA_OBJECT_NAME)?.let { printed ->
+        // A data object prints its name (core's DATA_OBJECT_NAME), and any other object the JVM name it prints before its
+        // identity hash (DEFAULT_TO_STRING): its own toString, reached by tostring through the metatable - a base class's
+        // already dispatches to it, a bare table is given one.
+        (
+            element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DATA_OBJECT_NAME)
+                ?: element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_TO_STRING)
+        )?.let { printed ->
             writer.line("function $name:toString() return \"$printed\" end")
             if (base == null) writer.line("setmetatable($name, { __tostring = function(a) return a:toString() end })")
         }

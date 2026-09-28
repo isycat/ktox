@@ -36,6 +36,8 @@ class JsFunctionPropertyCallTest {
             "use strict";
             const assert = require("node:assert/strict");
 
+            ${KtoxJsRuntime.lib}
+
             $js
 
             assert.strictEqual(String(case0()), ${'"'}$expected${'"'});

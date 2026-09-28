@@ -64,6 +64,8 @@ class TranspilerPropertiesAndFunctionsTest {
                     return ktox::mul32(width, height);
                 }
 
+                std::string toString() override { return "Box"; }
+
             };
             """.trimIndent(),
         )
@@ -92,6 +94,8 @@ class TranspilerPropertiesAndFunctionsTest {
                 std::string getLabel() const {
                     return "Counter";
                 }
+
+                std::string toString() override { return "Counter"; }
 
             };
             """.trimIndent(),
@@ -213,6 +217,8 @@ class TranspilerPropertiesAndFunctionsTest {
                     return ktox::add32(ktox::mul32(x, other->x), ktox::mul32(y, other->y));
                 }
 
+                std::string toString() override { return "Vec"; }
+
             };
             """.trimIndent(),
         )
@@ -276,6 +282,8 @@ class TranspilerPropertiesAndFunctionsTest {
                     return *__expensive_lazy;
                 }
 
+                std::string toString() override { return "Foo"; }
+
             };
             """.trimIndent(),
         )
@@ -310,6 +318,8 @@ class TranspilerPropertiesAndFunctionsTest {
                 void setX(int32_t value) {
                     __x_field = ktox::div32(value, 2);
                 }
+
+                std::string toString() override { return "Wrapper"; }
 
             };
             """.trimIndent(),

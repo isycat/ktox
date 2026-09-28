@@ -1742,7 +1742,8 @@ function ktox_idiv(a, b)
     if q >= 0 then
         return math.floor(q)
     else
-        return math.ceil(q)
+        -- `+ 0`: ceil(-0.33) is -0, which LuaJIT prints as "-0"; an Int has no negative zero.
+        return math.ceil(q) + 0
     end
 end
 
@@ -1756,6 +1757,13 @@ end
 function ktox_rem(a, b)
     if b == 0 then ktox_throw("ArithmeticException", "/ by zero") end
     return math.fmod(a, b)
+end
+
+-- irem: `%` of two integers. fmod of a negative dividend that divides exactly is -0, which LuaJIT prints as "-0";
+-- `+ 0` is +0 for it, and an Int or a Long has no negative zero.
+function ktox_irem(a, b)
+    if b == 0 then ktox_throw("ArithmeticException", "/ by zero") end
+    return math.fmod(a, b) + 0
 end
 
 -- mod: Kotlin's `Int.mod`/`Double.mod` — FLOORED, which is precisely what lua's native `%` already
@@ -6228,6 +6236,34 @@ local function ktox_floating_string(v, shorten)
     return sign .. head .. "." .. tail .. "E" .. tostring(exponent)
 end
 
+-- Every digit of a whole number and no negative zero, as Kotlin prints an integer. No format is portable: LuaJ writes
+-- `%d` in 32 bits (3000000001 read -1294967295) and `%.0f` as Java's double text ("2.0"), and LuaJIT's tostring keeps
+-- 14 significant digits. Below 1e14 every VM's tostring is exact; above it the digits are taken by arithmetic, which
+-- is exact for every integer a double holds.
+function ktox_integer_digits(v)
+    if v == 0 then return "0" end
+    if v > -1e14 and v < 1e14 then return tostring(v) end
+    local negative = v < 0
+    if negative then v = -v end
+    local digits, n = {}, 0
+    while v >= 1 do
+        local d = v % 10
+        n = n + 1
+        digits[n] = string.char(48 + d)
+        v = (v - d) / 10
+    end
+    local out = {}
+    for i = n, 1, -1 do out[n - i + 1] = digits[i] end
+    return (negative and "-" or "") .. table.concat(out)
+end
+
+-- A Long prints every digit, as Kotlin prints it: LuaJIT's own printer keeps 14 significant digits, and wrote
+-- 9007199254740990 as "9.007199254741e+15".
+function ktox_tostring_long(v)
+    if v == nil then return "null" end
+    return ktox_integer_digits(v)
+end
+
 function ktox_tostring_double(v)
     -- A Double? that is null prints as Kotlin prints it (the formatter compared nil with a number).
     if v == nil then return "null" end
@@ -6273,6 +6309,12 @@ function ktox_tostring(v)
             if count == 0 then return ordered and "{}" or "[]" end
             return "{" .. table.concat(parts, ", ") .. "}"
         end
+    end
+    -- A whole number prints every digit and no negative zero, as a Kotlin integer does: LuaJIT keeps 14 significant
+    -- digits and writes an integral -0 as "-0". A value core knows is floating has its own printer
+    -- (ktox_tostring_double); the numbers that come here untyped are the integers the program holds.
+    if type(v) == "number" and v == math.floor(v) and v > -9.2233720368547758e18 and v < 9.2233720368547758e18 then
+        return ktox_integer_digits(v)
     end
     return tostring(v)
 end

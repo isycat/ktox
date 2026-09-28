@@ -339,6 +339,22 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatingStringForm")
 
         /**
+         * A **Long** value at a string form's site ([FLOATING_STRING_FORM]'s sites): Kotlin writes every digit of it. A
+         * target whose numbers are doubles and whose own printer rounds to fewer digits (LuaJIT writes 9007199254740990
+         * as `9.007199254741e+15`) needs to know which values are Longs; only the static type says so.
+         */
+        val LONG_STRING_FORM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.longStringForm")
+
+        /**
+         * A NULLABLE value at a string form's site ([FLOATING_STRING_FORM]'s sites): Kotlin prints its null as "null". A
+         * target whose runtime answers an absent value its own way (JS's `Map.get` answers `undefined`, which `+`
+         * writes as "undefined") prints it through its own printer.
+         */
+        val NULLABLE_STRING_FORM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nullableStringForm")
+
+        /**
          * On the call a property READ was rewritten to (`o.move` → `o.getMove()`, the member's custom getter): it is that
          * member's accessor, whatever else in the program is named like it. An extension function spelled like the
          * accessor (`fun Unit2.getMove(i: Int)`) took the call by name - `Unit2_getMove(o)`, a nil call at runtime
@@ -346,6 +362,23 @@ class KtoxLoweringPass(
          */
         val MEMBER_ACCESSOR_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.memberAccessorCall")
+
+        /**
+         * On a class no `toString` in its hierarchy overrides: what its `toString()` answers, its JVM name
+         * ([KtoxAnalysis.defaultToStringName]). A target whose own default prints something else (JS's "[object Object]")
+         * writes this one.
+         */
+        val DEFAULT_TO_STRING: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.defaultToString")
+
+        /**
+         * On a `contains` / `indexOf` / `lastIndexOf` call, or an `in` / `!in`, over a list or a set whose elements are
+         * themselves collections: the runtime's deep comparer that decides element equality
+         * ([resolveElementDeepEqualityHelper], `deepEquals` or `deepEqualsUnordered`). A collection's equality is its
+         * contents; an identity search answers false for `listOf(listOf(1)).contains(listOf(1))`.
+         */
+        val ELEMENT_DEEP_EQUALITY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.elementDeepEquality")
 
         /**
          * A value that is a Kotlin **Float** and must be ROUNDED to one — on the arithmetic that produces it, and on
@@ -1689,7 +1722,11 @@ class KtoxLoweringPass(
         lowerCollectionCompoundAssignments(file)
         // An operator bound to an EXTENSION operator the program declares is the call of that extension - on the pristine
         // tree too, while the frontend can still say which operator function each one is.
+        stampDefaultToStrings(file)
+        stampElementDeepEqualities(file)
+        lowerUnitStatements(file)
         lowerExtensionOperators(file)
+        lowerMemberIndexOperators(file)
         // A val evaluated at load that reads another declaration waits for its first read, as Kotlin's objects do.
         lowerDeferredLoadTimeVals(file)
         // And what each untyped `by lazy` answers, while its value is still a node the frontend typed.
@@ -2283,7 +2320,8 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Stamps every value whose string form is a FLOATING one's ([FLOATING_STRING_FORM]).
+     * Stamps every value whose string form is a FLOATING one's ([FLOATING_STRING_FORM]), every Long's
+     * ([LONG_STRING_FORM]) and every nullable one's ([NULLABLE_STRING_FORM]).
      *
      * Kotlin writes a Double by Java's rule: a whole-valued one keeps its fraction ("1.0", "2.0"), and a magnitude
      * outside [1e-3, 1e7) goes to exponent form. lua and JS write a number their own way, and both write 1.0 as "1",
@@ -2296,7 +2334,17 @@ class KtoxLoweringPass(
     private fun stampFloatingStringForms(file: KtFile) {
         fun stamp(expression: KtExpression?) {
             val target = expression ?: return
-            val fqn = KtoxAnalysis.typeFqnOf(target)?.removeSuffix("?") ?: return
+            val written = KtoxAnalysis.typeFqnOf(target) ?: return
+            if (written.endsWith("?")) {
+                target.putUserData(NULLABLE_STRING_FORM, true)
+                org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(target).putUserData(NULLABLE_STRING_FORM, true)
+            }
+            val fqn = written.removeSuffix("?")
+            if (fqn == "kotlin.Long") {
+                target.putUserData(LONG_STRING_FORM, true)
+                org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(target).putUserData(LONG_STRING_FORM, true)
+                return
+            }
             if (fqn != "kotlin.Double" && fqn != "kotlin.Float") return
             val simple = fqn.substringAfterLast('.')
             target.putUserData(FLOATING_STRING_FORM, simple)
@@ -4595,6 +4643,77 @@ class KtoxLoweringPass(
             val callee = KtoxAnalysis.programExtensionOperatorCallee(expression) ?: continue
             val name = callee.declaration?.name ?: continue
             lowerExtensionOperator(expression, name, callee)
+        }
+    }
+
+    /** Stamps [DEFAULT_TO_STRING] on every class in [file] no `toString` in its hierarchy overrides. */
+    private fun stampDefaultToStrings(file: KtFile) {
+        for (cls in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtClassOrObject>()) {
+            if (!cls.isValid) continue
+            KtoxAnalysis.defaultToStringName(cls)?.let { cls.putUserData(DEFAULT_TO_STRING, it) }
+        }
+    }
+
+    /** Stamps [ELEMENT_DEEP_EQUALITY] on every element search over a list or a set of collections in [file]. */
+    private fun stampElementDeepEqualities(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: continue
+            if (name != "contains" && name != "indexOf" && name != "lastIndexOf") continue
+            val receiver = (call.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === call }?.receiverExpression ?: continue
+            receiver.resolveElementDeepEqualityHelper()?.let { call.putUserData(ELEMENT_DEEP_EQUALITY, it) }
+        }
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid) continue
+            val token = binary.operationToken
+            if (token != org.jetbrains.kotlin.lexer.KtTokens.IN_KEYWORD && token != org.jetbrains.kotlin.lexer.KtTokens.NOT_IN) continue
+            binary.right?.resolveElementDeepEqualityHelper()?.let { binary.putUserData(ELEMENT_DEEP_EQUALITY, it) }
+        }
+    }
+
+    /**
+     * Removes every `Unit` whose value nothing reads: Kotlin's explicit no-op (`null -> Unit`, a body ending in `Unit`). A
+     * bare name is no statement in lua (the module did not load, pocket2 KTOX-ISSUES #261) and a ReferenceError in JS,
+     * which declares no `Unit`. A branch's body becomes an empty block; a statement of a block goes.
+     */
+    private fun lowerUnitStatements(file: KtFile) {
+        for (ref in file.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "Unit" }) {
+            if (!ref.isValid) continue
+            val parent = ref.parent
+            if (parent is KtQualifiedExpression || parent is KtCallExpression) continue
+            if (KtoxAnalysis.typeFqnOf(ref) != "kotlin.Unit") continue
+            if (KtoxAnalysis.isUsedAsExpression(ref) != false) continue
+            when (parent) {
+                is org.jetbrains.kotlin.psi.KtBlockExpression -> parent.node.removeChild(ref.node)
+                is org.jetbrains.kotlin.psi.KtWhenEntry, is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody ->
+                    ref.node.treeParent.replaceChild(ref.node, factory.createEmptyBody().node)
+                else -> {}
+            }
+        }
+    }
+
+    /**
+     * Lowers every indexed read `a[i, j]` and plain write `a[i, j] = v` the frontend bound to a PROGRAM member
+     * `operator fun get` / `set` ([KtoxAnalysis.programMemberIndexOperatorCallee]) to the member call it is, `a.get(i, j)`
+     * and `a.set(i, j, v)`: the operands moved in, the call stamped with the frontend's callee. lua took `g[1, 0]` for the
+     * operator only when the class's simple name matched the type the frontend gave - which it does not in a file with a
+     * package, the file every consumer writes - and read `g[1][0]` otherwise. A compound assignment and a step keep their
+     * own route, which evaluates the receiver and the index once.
+     */
+    private fun lowerMemberIndexOperators(file: KtFile) {
+        val accesses = file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtArrayAccessExpression>()
+        for (access in accesses.sortedByDescending { it.depthInTree() }) {
+            if (!access.isValid) continue
+            val parent = access.parent
+            // A compound assignment's target (`a[i] += 1`) keeps its own route; an operand of any other operator is a read.
+            if (parent is KtBinaryExpression && parent.left === access && parent.operationToken in org.jetbrains.kotlin.lexer.KtTokens.AUGMENTED_ASSIGNMENTS) continue
+            if (parent is org.jetbrains.kotlin.psi.KtUnaryExpression) {
+                val token = parent.operationToken
+                if (token == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS || token == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS) continue
+            }
+            val callee = KtoxAnalysis.programMemberIndexOperatorCallee(access) ?: continue
+            val name = callee.declaration?.name ?: continue
+            lowerExtensionOperator(access, name, callee)
         }
     }
 

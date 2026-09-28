@@ -266,7 +266,7 @@ class LuaExpressionTranspiler(
      */
     private fun floatingPrinterFor(expr: KtExpression?): String? =
         when (expr?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.FLOATING_STRING_FORM)) {
-            null -> null
+            null -> if (expr?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.LONG_STRING_FORM) == true) "ktox_tostring_long" else null
             "Float" -> "ktox_tostring_float"
             else -> "ktox_tostring_double"
         }
@@ -1512,6 +1512,12 @@ class LuaExpressionTranspiler(
         }
     }
 
+    /** Whether both operands of the compound assignment [rhs] is the right side of are integers. */
+    private fun compoundOperandsAreIntegers(rhs: KtExpression): Boolean {
+        val compound = rhs.parent as? KtBinaryExpression ?: return false
+        return producesInteger(compound.left) && producesInteger(rhs)
+    }
+
     /**
      * Lua-specific compound-assign new-value computation.
      *
@@ -1536,8 +1542,13 @@ class LuaExpressionTranspiler(
             }
             KtTokens.MINUSEQ -> "$getterExpr - $rhsStr"
             KtTokens.MULTEQ -> "$getterExpr * $rhsStr"
-            KtTokens.DIVEQ -> "$getterExpr / $rhsStr"
-            KtTokens.PERCEQ -> "$getterExpr % $rhsStr"
+            // Kotlin's `/` of two integers truncates and its `%` takes the dividend's sign; lua's `/` is a double's and
+            // its `%` floors. An accessor property's compound assignment wrote them native, so `p.hp /= 2` stored 2.5
+            // and `p.hp %= 3` of -4 stored 2 where Kotlin stores -1 - the same helpers as a plain one's.
+            KtTokens.DIVEQ ->
+                if (compoundOperandsAreIntegers(rhs)) "ktox_idiv($getterExpr, $rhsStr)" else "$getterExpr / $rhsStr"
+            KtTokens.PERCEQ ->
+                if (compoundOperandsAreIntegers(rhs)) "ktox_irem($getterExpr, $rhsStr)" else "ktox_rem($getterExpr, $rhsStr)"
             else -> "$getterExpr ${token.toString().removeSuffix("=")} $rhsStr"
         }
     }

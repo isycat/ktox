@@ -26,10 +26,12 @@ import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.resolve.BindingContext
 import org.jetbrains.kotlin.resolve.calls.util.getResolvedCall
 import org.jetbrains.kotlin.resolve.descriptorUtil.classId
 import org.jetbrains.kotlin.resolve.descriptorUtil.fqNameSafe
+import org.jetbrains.kotlin.resolve.descriptorUtil.getSuperClassNotAny
 import org.jetbrains.kotlin.resolve.descriptorUtil.module
 import org.jetbrains.kotlin.serialization.deserialization.descriptors.DeserializedMemberDescriptor
 import org.jetbrains.kotlin.types.KotlinType
@@ -870,6 +872,82 @@ object KtoxAnalysis {
             if (declaration.receiverTypeReference == null || declaration.parent !is org.jetbrains.kotlin.psi.KtFile) return@count null
             if (!declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD)) return@count null
             calleeOf(descriptor, element.project)
+        }
+
+    /**
+     * The callee record of the PROGRAM member `operator fun get` / `set` an indexed access is bound to - `g[1, 0]` to
+     * `Grid.get(x, y)`, `g[1, 0] = 5` (as a plain assignment's target) to `Grid.set` - or null for an index of the
+     * language's own, a collection's, a library's, an extension's ([programExtensionOperatorCallee]), an engine binding
+     * (`external`, `@NativeName` on the member or its class), or when analysis cannot answer.
+     */
+    fun programMemberIndexOperatorCallee(access: org.jetbrains.kotlin.psi.KtArrayAccessExpression): ResolvedCallee? =
+        KtoxTiming.count("KtoxAnalysis.programMemberIndexOperatorCallee") {
+            val context = contextOf(access) ?: return@count null
+            val assigned =
+                (access.parent as? org.jetbrains.kotlin.psi.KtBinaryExpression)?.let {
+                    it.left === access && it.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ
+                } == true
+            val resolved =
+                context[if (assigned) BindingContext.INDEXED_LVALUE_SET else BindingContext.INDEXED_LVALUE_GET, access]
+                    ?: return@count null
+            val descriptor = resolved.resultingDescriptor
+            if (descriptor.dispatchReceiverParameter == null || descriptor.extensionReceiverParameter != null) return@count null
+            val declaration = sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction ?: return@count null
+            if (!declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD)) return@count null
+            val owner = declaration.containingClassOrObject ?: return@count null
+            if (owner.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD) ||
+                declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD)
+            ) {
+                return@count null
+            }
+            if (declaration.nativeName() != null || owner.nativeName() != null) return@count null
+            calleeOf(descriptor, access.project)
+        }
+
+    /**
+     * What [cls]'s `toString()` answers when no class in its hierarchy overrides `Any`'s: its JVM name (`pkg.Outer$Inner`),
+     * which is the JVM's answer before the `@` and the identity hash. Null when a `toString` in the hierarchy says
+     * otherwise (a declared one, a data class's, an enum's, an exception's), for a local or anonymous class, or when
+     * analysis cannot answer.
+     */
+    fun defaultToStringName(cls: KtClassOrObject): String? =
+        KtoxTiming.count("KtoxAnalysis.defaultToStringName") {
+            val context = contextOf(cls) ?: return@count null
+            val descriptor = context[BindingContext.CLASS, cls] ?: return@count null
+            val toString =
+                descriptor.unsubstitutedMemberScope
+                    .getContributedFunctions(
+                        org.jetbrains.kotlin.name.Name.identifier("toString"),
+                        org.jetbrains.kotlin.incremental.components.NoLookupLocation.FROM_BACKEND,
+                    ).firstOrNull { it.valueParameters.isEmpty() && it.extensionReceiverParameter == null }
+                    ?: return@count null
+            fun declaredOnlyByAny(function: org.jetbrains.kotlin.descriptors.FunctionDescriptor): Boolean =
+                if (function.kind == org.jetbrains.kotlin.descriptors.CallableMemberDescriptor.Kind.FAKE_OVERRIDE) {
+                    function.overriddenDescriptors.all {
+                        it.modality == org.jetbrains.kotlin.descriptors.Modality.ABSTRACT || declaredOnlyByAny(it)
+                    }
+                } else {
+                    (function.containingDeclaration as? ClassDescriptor)?.fqNameSafe?.asString() == "kotlin.Any"
+                }
+            if (!declaredOnlyByAny(toString)) return@count null
+            // A class extending one the HOST provides (an engine or panorama class ktox does not emit) keeps the host
+            // object's own string form: a default here would hide it. A ktox LIBRARY's class, from a jar, is ktox's own.
+            val superclasses =
+                generateSequence(descriptor.getSuperClassNotAny()) { it.getSuperClassNotAny() }
+            if (superclasses.any { sourceOf(it) == null && !isEmittedByKtox(it, cls.project) }) return@count null
+            val classes = generateSequence(descriptor as org.jetbrains.kotlin.descriptors.DeclarationDescriptor) { it.containingDeclaration }
+            val chain = classes.takeWhile { it is ClassDescriptor }.toList().reversed()
+            val pkg = classes.firstOrNull { it !is ClassDescriptor } as? org.jetbrains.kotlin.descriptors.PackageFragmentDescriptor
+                ?: return@count null
+            val prefix = pkg.fqName.asString().let { if (it.isEmpty()) "" else "$it." }
+            prefix + chain.joinToString("${'$'}") { it.name.asString() }
+        }
+
+    /** Whether the frontend holds [function] for an operator: declared `operator`, or overriding one. Null when unanalyzed. */
+    fun isOperatorFunction(function: org.jetbrains.kotlin.psi.KtNamedFunction): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.isOperatorFunction") {
+            val context = contextOf(function) ?: return@count null
+            (context[BindingContext.FUNCTION, function] ?: return@count null).isOperator
         }
 
     fun resolvedInfixCallee(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): ResolvedCallee? =

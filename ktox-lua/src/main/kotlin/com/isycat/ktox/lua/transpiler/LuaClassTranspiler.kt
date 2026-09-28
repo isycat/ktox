@@ -378,7 +378,10 @@ object LuaClassTranspiler : KtClassTranspiler {
                 // which may differ due to @NativeName.
                 val pkg = cls.containingKtFile.packageFqName.asString()
                 val kotlinName = cls.name ?: name
-                val fqName = if (pkg.isNotEmpty()) "$pkg.$kotlinName" else kotlinName
+                // The JVM's name, a nested class's with its outer class's (`pkg.Outer${'$'}Inner`), from core.
+                val fqName =
+                    cls.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_TO_STRING)
+                        ?: if (pkg.isNotEmpty()) "$pkg.$kotlinName" else kotlinName
                 writer.beginBlock("function $name:toString()")
                 writer.line("return \"$fqName\"")
                 writer.endBlock()

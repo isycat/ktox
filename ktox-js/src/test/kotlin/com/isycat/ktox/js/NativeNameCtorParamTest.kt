@@ -49,6 +49,7 @@ class NativeNameCtorParamTest {
                 constructor(id) {
                     this.SetId(id);
                 }
+                toString() { return "Panel"; }
             }
             """.trimIndent().trim(),
         )
@@ -78,6 +79,7 @@ class NativeNameCtorParamTest {
                     this.SetId("default");
                     console.log(this.GetId());
                 }
+                toString() { return "Panel"; }
             }
             """.trimIndent().trim(),
         )

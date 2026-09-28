@@ -1643,7 +1643,7 @@ class TranspilerInfixAndExtensionTest {
                 x = ktox_wrap32(x - 2)
                 x = ktox_imul(x, 3)
                 x = ktox_wrap32(ktox_idiv(x, 4))
-                x = ktox_rem(x, 5)
+                x = ktox_irem(x, 5)
             end
             """.trimIndent(),
         )

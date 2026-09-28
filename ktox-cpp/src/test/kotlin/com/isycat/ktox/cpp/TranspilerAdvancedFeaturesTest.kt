@@ -125,6 +125,8 @@ class TranspilerAdvancedFeaturesTest {
                     return value;
                 }
 
+                std::string toString() override { return "Wrapper"; }
+
             };
             """.trimIndent(),
         )
@@ -253,6 +255,8 @@ class TranspilerAdvancedFeaturesTest {
                     return "I am " + ktox::toString(name) + "";
                 }
 
+                std::string toString() override { return "Animal"; }
+
                 virtual ~Animal() = default;
 
             };
@@ -280,6 +284,8 @@ class TranspilerAdvancedFeaturesTest {
 
                 virtual double area() = 0;
 
+                std::string toString() override { return "Shape"; }
+
                 virtual ~Shape() = default;
 
             };
@@ -297,6 +303,8 @@ class TranspilerAdvancedFeaturesTest {
                 virtual double area() {
                     return side * side;
                 }
+
+                std::string toString() override { return "Square"; }
 
             };
             """.trimIndent(),
@@ -322,6 +330,8 @@ class TranspilerAdvancedFeaturesTest {
             class Result : public ktox::KtObject {
             public:
 
+                std::string toString() override { return "Result"; }
+
                 virtual ~Result() = default;
 
             };
@@ -336,6 +346,8 @@ class TranspilerAdvancedFeaturesTest {
 
                 Success(int32_t value) : value(value) {}
 
+                std::string toString() override { return "Success"; }
+
             };
             """.trimIndent(),
         )
@@ -347,6 +359,8 @@ class TranspilerAdvancedFeaturesTest {
                 std::string error;
 
                 Failure(std::string error) : error(error) {}
+
+                std::string toString() override { return "Failure"; }
 
             };
             """.trimIndent(),
@@ -528,6 +542,8 @@ class TranspilerAdvancedFeaturesTest {
                 auto add(int32_t n) {
                     ktox::addAssign32(total, n);
                 }
+
+                std::string toString() override { return "Accumulator"; }
 
             };
             """.trimIndent(),

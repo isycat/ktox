@@ -248,6 +248,8 @@ class TranspilerMissingFeaturesTest {
                     return Animal::describe() + " (Dog)";
                 }
 
+                std::string toString() override { return "Dog"; }
+
             };
             """.trimIndent(),
         )
@@ -277,6 +279,8 @@ class TranspilerMissingFeaturesTest {
                 double radius;
 
                 Circle(std::string color, double radius) : Shape(color), radius(radius) {}
+
+                std::string toString() override { return "Circle"; }
 
             };
             """.trimIndent(),
@@ -383,6 +387,8 @@ class TranspilerMissingFeaturesTest {
                     return ktox::add32(x, n);
                 }
 
+                std::string toString() override { return "Adder"; }
+
             };
             """.trimIndent(),
         )
@@ -416,6 +422,8 @@ class TranspilerMissingFeaturesTest {
                     ktox::postInc32(count);
                     return count;
                 }
+
+                std::string toString() override { return "Counter"; }
 
             };
             """.trimIndent(),
@@ -509,6 +517,8 @@ class TranspilerMissingFeaturesTest {
                 [[noreturn]] virtual void error(std::string msg) {
                     throw ktox::RuntimeException(msg);
                 }
+
+                std::string toString() override { return "Base"; }
 
                 virtual ~Base() = default;
 

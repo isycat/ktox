@@ -469,6 +469,8 @@ class TranspilerNativeNameTest {
                     const auto focusval = this->BAcceptsFocus();
                 }
 
+                std::string toString() override { return "GoodDayHud"; }
+
             };
             """.trimIndent().trim(),
         )
@@ -517,6 +519,8 @@ class TranspilerNativeNameTest {
                     const auto h = this->GetHealth();
                 }
 
+                std::string toString() override { return "Entity"; }
+
             };
             """.trimIndent().trim(),
         )
@@ -555,6 +559,8 @@ class TranspilerNativeNameTest {
                 std::string getPotato() {
                     return hero.GetPotato();
                 }
+
+                std::string toString() override { return "HeroStats"; }
 
             };
             """.trimIndent().trim(),

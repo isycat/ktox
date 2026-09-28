@@ -923,6 +923,7 @@ function ktox_tostring_double(v) {
 }
 
 function ktox_tostring_float(v) {
+    if (v === null || v === undefined) return "null";
     return ktox_floating_string(v, true);
 }
 

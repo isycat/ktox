@@ -91,9 +91,13 @@ object JsObjectTranspiler : KtObjectTranspiler {
         // the get<Name>/set<Name> accessors its field-backed abstract properties owe, which this
         // emitter never carried at all.
         emitInterfaceDefaults(element, context, objectLiteralStyle = !context.objectMembersEmitClassStyle)
-        // A data object prints its name (core's DATA_OBJECT_NAME).
-        element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DATA_OBJECT_NAME)?.let { printed ->
-            writer.line("toString() { return \"$printed\"; },")
+        // A data object prints its name (core's DATA_OBJECT_NAME), and any other object the JVM name it prints before its
+        // identity hash (DEFAULT_TO_STRING): a JS object's own is "[object Object]".
+        (
+            element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DATA_OBJECT_NAME)
+                ?: element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_TO_STRING)
+        )?.let { printed ->
+            writer.line("toString() { return \"$printed\"; }" + if (context.objectMembersEmitClassStyle) "" else ",")
         }
         val initializers = element.body?.anonymousInitializers.orEmpty()
         val expr = context.expressionTranspiler as? JsExpressionTranspiler

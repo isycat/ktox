@@ -1428,7 +1428,11 @@ class JsExpressionTranspiler(
             "Float" -> return "ktox_tostring_float($rendered)"
             else -> return "ktox_tostring_double($rendered)"
         }
-        return printedCollection(expression, rendered) ?: rendered
+        // A NULLABLE value prints its null as "null": an absent map key reads `undefined` in JS, and `"" + undefined` is
+        // "undefined" (core's NULLABLE_STRING_FORM).
+        printedCollection(expression, rendered)?.let { return it }
+        if (expression.getUserData(KtoxLoweringPass.NULLABLE_STRING_FORM) == true) return "ktox_toString($rendered)"
+        return rendered
     }
 
     /**
@@ -3842,6 +3846,11 @@ class JsExpressionTranspiler(
                         elementComparer(receiverExpr)?.let { eq ->
                             return "ktox_hasBy($receiver, $args, $eq.__ktox_eq)"
                         }
+                        // An element that is itself a collection compares by its contents (core names the runtime's
+                        // deep comparer): `listOf(listOf(1)).contains(listOf(1))` is true.
+                        call.getUserData(KtoxLoweringPass.ELEMENT_DEEP_EQUALITY)?.let { helper ->
+                            return "ktox_hasBy($receiver, $args, ktox_$helper)"
+                        }
                     }
                 }
                 val method =
@@ -3934,12 +3943,18 @@ class JsExpressionTranspiler(
             // case-blind.
             "indexOf", "lastIndexOf" -> {
                 val flag = caseFlag(call, context)
-                val elementEq = if (flag != CaseFlag.Off) null else elementComparer(receiverExpr)
+                val elementEq =
+                    if (flag != CaseFlag.Off) {
+                        null
+                    } else {
+                        elementComparer(receiverExpr)?.let { "$it.__ktox_eq" }
+                            ?: call.getUserData(KtoxLoweringPass.ELEMENT_DEEP_EQUALITY)?.let { "ktox_$it" }
+                    }
                 if (elementEq != null) {
                     val other = call.valueArguments.firstOrNull()?.getArgumentExpression()
                     val finder = if (funcName == "lastIndexOf") "findLastIndex" else "findIndex"
                     if (other != null) {
-                        return "((__xs, __v) => __xs.$finder((__e) => $elementEq.__ktox_eq(__e, __v)))" +
+                        return "((__xs, __v) => __xs.$finder((__e) => $elementEq(__e, __v)))" +
                             "($listReceiver, ${asExpression(other, context)})"
                     }
                 }

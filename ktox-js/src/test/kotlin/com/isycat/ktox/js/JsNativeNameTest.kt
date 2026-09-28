@@ -248,6 +248,7 @@ class JsNativeNameTest {
                 constructor(health) {
                     this.health = health;
                 }
+                toString() { return "Hero"; }
             }
             """.trimIndent(),
         )
@@ -510,6 +511,7 @@ class JsNativeNameTest {
                     this.SetAcceptsFocus(true);
                     const focusval = this.BAcceptsFocus();
                 }
+                toString() { return "GoodDayHud"; }
             }
             """.trimIndent().trim(),
         )
@@ -550,6 +552,7 @@ class JsNativeNameTest {
                     this.SetHealth(200);
                     const h = this.GetHealth();
                 }
+                toString() { return "Entity"; }
             }
             """.trimIndent().trim(),
         )
@@ -580,6 +583,7 @@ class JsNativeNameTest {
                 check() {
                     const v = this.IsVisible();
                 }
+                toString() { return "MyWidget"; }
             }
             """.trimIndent().trim(),
         )

@@ -355,6 +355,10 @@ object JsClassTranspiler : KtClassTranspiler {
         // beat an interface default, never the other way round.
         emitInterfaceDefaults(cls, context, objectLiteralStyle = false)
 
+        // A class no toString in its hierarchy overrides prints as the JVM names it, without the identity hash (core's
+        // defaultToStringName): a JS object's own answer is "[object Object]".
+        cls.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_TO_STRING)?.let { writer.line("toString() { return \"$it\"; }") }
+
         // Data class: the members Kotlin SYNTHESIZES. ktox-lua is the reference for what they are.
         if (cls.isData()) {
             emitDataClassMembers(cls, name, ctorParams, context)

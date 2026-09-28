@@ -27,7 +27,6 @@ functionvalueinvokearguments/ACallThroughAFunctionValuePassesExactlyItsOwnArgume
 funinterfaceshapes/AConversionToAFunInterfaceWithDefaultMembersIsRefused  # refused: fun interface conversion: C++ builds a conformance.funinterfaceshapes.aconversiontoafuninterfacewithdefaultmembersisrefused.Greeter object on
 funinterfaceshapes/AFunInterfaceMethodWhoseVarargIsNotLastIsRefused  # refused: fun interface conversion: conformance.funinterfaceshapes.afuninterfacemethodwhosevarargisnotlastisrefused.Joiner.join's vararg parameter is n
 funinterfaceshapes/Probe  # refused: fun interface conversion: C++ builds a conformance.funinterfaceshapes.probe.Greeter object only for a source fun interface with no default me
-inheritedtostring/AClassWithNoToStringAnywhereKeepsTheQualifiedName  # answers N11conformance17inheritedtostring49aclasswithnotostringanywherekeepsthequalifiedname7DerivedE where Kotlin answers conformance.inheritedtostri
 languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # refused: enum 'Suit' declares member function 'label()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
 languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # does not compile: no viable conversion from 'shared_ptr<conformance::languageshapes7::declarationsitevarianceaproducerreadasawidertypeaconsumergiv::Co
 languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v
@@ -147,6 +146,7 @@ stringsurface/S152AbcSubstringBeforeLast  # answers abc where Kotlin answers ab
 stringsurface/S153AbcSubstringAfterLast  # answers  where Kotlin answers c
 stringsurface/S154SubstringBeforeLastNone  # answers  where Kotlin answers none
 stringsurface/S155SubstringAfterLastNone  # answers  where Kotlin answers none
+tostring/AnObjectWithoutToStringPrintsItsJvmName  # does not compile: an object passed as Any has no string form (ktox::toString of the object's struct)
 userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorStaysTheO  # answers 1 a|b a>b a|b where Kotlin answers true a|b a>b a|b
 userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorsStayOper  # answers 1 3 a|b a>b a|b where Kotlin answers true 3 a|b a>b a|b
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id

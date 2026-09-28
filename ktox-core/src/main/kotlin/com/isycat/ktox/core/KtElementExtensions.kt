@@ -2875,8 +2875,13 @@ fun KtFile.collectOperatorOverloadClasses(): Map<String, Set<String>> {
                     ?.filterIsInstance<KtNamedFunction>()
                     ?.filter { func ->
                         (
-                            func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
-                                func.name in KotlinMetadata.OPERATOR_METHOD_NAMES
+                            func.name in KotlinMetadata.OPERATOR_METHOD_NAMES &&
+                                (
+                                    func.hasModifier(KtTokens.OPERATOR_KEYWORD) ||
+                                        // An override of an operator is one without the keyword (`override fun plus` of an
+                                        // interface's `operator fun plus`): the frontend's descriptor says so.
+                                        func.hasModifier(KtTokens.OVERRIDE_KEYWORD) && KtoxAnalysis.isOperatorFunction(func) == true
+                                )
                         ) ||
                             func.hasModifier(KtTokens.INFIX_KEYWORD) ||
                             // Comparable's compareTo is an operator by inheritance: `override fun compareTo` carries

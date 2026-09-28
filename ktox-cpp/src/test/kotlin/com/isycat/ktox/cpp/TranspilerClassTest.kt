@@ -60,6 +60,8 @@ class TranspilerClassTest {
 
                 Point(int32_t x, int32_t y) : x(x), y(y) {}
 
+                std::string toString() override { return "Point"; }
+
             };
             """.trimIndent(),
         )
@@ -88,6 +90,8 @@ class TranspilerClassTest {
                 std::string greet() {
                     return "Hello";
                 }
+
+                std::string toString() override { return "Greeter"; }
 
             };
             """.trimIndent(),
@@ -192,6 +196,8 @@ class TranspilerClassTest {
                     return "...";
                 }
 
+                std::string toString() override { return "Animal"; }
+
                 virtual ~Animal() = default;
 
             };
@@ -222,6 +228,8 @@ class TranspilerClassTest {
                     return 0;
                 }
 
+                std::string toString() override { return "Base"; }
+
                 virtual ~Base() = default;
 
             };
@@ -237,6 +245,8 @@ class TranspilerClassTest {
                 virtual int32_t compute() {
                     return 42;
                 }
+
+                std::string toString() override { return "Derived"; }
 
             };
             """.trimIndent(),
@@ -274,6 +284,8 @@ class TranspilerClassTest {
                     return "shape";
                 }
 
+                std::string toString() override { return "Shape"; }
+
                 virtual ~Shape() = default;
 
             };
@@ -303,6 +315,8 @@ class TranspilerClassTest {
                 virtual bool isSuccess() {
                     return false;
                 }
+
+                std::string toString() override { return "Result"; }
 
                 virtual ~Result() = default;
             """.trimIndent(),
@@ -334,6 +348,8 @@ class TranspilerClassTest {
                 Counter(int32_t start) : start(start) {
                     ktox::println(start);
                 }
+
+                std::string toString() override { return "Counter"; }
 
             };
             """.trimIndent(),
@@ -432,6 +448,8 @@ class TranspilerClassTest {
                     return ktox::add32(c, v);
                 }
 
+                std::string toString() override { return "Foo"; }
+
             };
             """.trimIndent(),
         )
@@ -462,6 +480,8 @@ class TranspilerClassTest {
                     const auto p = plainProp;
                     plainProp = "world";
                 }
+
+                std::string toString() override { return "Foo"; }
 
             };
             """.trimIndent(),

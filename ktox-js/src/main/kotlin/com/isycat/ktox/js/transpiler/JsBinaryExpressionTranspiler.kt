@@ -342,6 +342,9 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 } else {
                     e.right?.resolveElementComparerClass(expr.resolution())?.let { eq ->
                         "ktox_hasBy($right, $left, $eq.__ktox_eq)"
+                    } ?: e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ELEMENT_DEEP_EQUALITY)?.let { helper ->
+                        // An element that is itself a collection compares by its contents (core's ELEMENT_DEEP_EQUALITY).
+                        "ktox_hasBy($right, $left, ktox_$helper)"
                     }
                 }
             val test =

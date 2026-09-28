@@ -108,6 +108,8 @@ class TranspilerLanguageCoverageTest {
                     return std::make_shared<Config>("localhost");
                 }
 
+                std::string toString() override { return "Config"; }
+
             };
             """.trimIndent(),
         )
@@ -354,6 +356,8 @@ class TranspilerLanguageCoverageTest {
                 T get() {
                     return value;
                 }
+
+                std::string toString() override { return "Box"; }
 
             };
             """.trimIndent(),

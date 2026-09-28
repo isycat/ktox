@@ -297,6 +297,8 @@ class TranspilerClassTest {
         assertContains(
             lua, """
             Registry = {}
+            function Registry:toString() return "Registry" end
+            setmetatable(Registry, { __tostring = function(a) return a:toString() end })
 
             Registry.version = 1
 

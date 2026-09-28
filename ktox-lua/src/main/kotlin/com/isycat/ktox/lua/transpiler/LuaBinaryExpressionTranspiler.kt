@@ -306,8 +306,12 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     // which `%` was left out of.
                     //
                     // Kotlin's Double `rem` is truncated too, so this routes UNCONDITIONALLY — there is
-                    // no producesInteger gate, because there is no operand kind for which lua's `%`
-                    // agrees with Kotlin on a negative operand.
+                    // no operand kind for which lua's `%` agrees with Kotlin on a negative operand. An
+                    // INTEGER remainder has no negative zero: `-4 % 2` is 0, where fmod answers -0, which
+                    // LuaJIT prints as "-0".
+                    if (expressionTranspiler.producesInteger(e.left) && expressionTranspiler.producesInteger(e.right)) {
+                        return "ktox_irem($left, $right)"
+                    }
                     return "ktox_rem($left, $right)"
                 }
 
@@ -534,8 +538,13 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             } else {
                                 "$left = $left / $right"
                             }
-                        // Same truncated-vs-floored divergence as the bare `%` above.
-                        KtTokens.PERCEQ -> "$left = ktox_rem($left, $right)"
+                        // Same truncated-vs-floored divergence as the bare `%` above, and the same integer remainder.
+                        KtTokens.PERCEQ ->
+                            if (expressionTranspiler.producesInteger(e.left) && expressionTranspiler.producesInteger(e.right)) {
+                                "$left = ktox_irem($left, $right)"
+                            } else {
+                                "$left = ktox_rem($left, $right)"
+                            }
                         else -> "$left = $left ${e.operationReference.text.removeSuffix("=")} $right"
                     }
                 }

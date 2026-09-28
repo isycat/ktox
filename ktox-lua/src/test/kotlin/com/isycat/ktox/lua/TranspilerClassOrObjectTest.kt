@@ -91,6 +91,8 @@ class TranspilerClassOrObjectTest {
             lua,
             """
             Config = {}
+            function Config:toString() return "Config" end
+            setmetatable(Config, { __tostring = function(a) return a:toString() end })
 
             Config.maxRetries = 3
 
@@ -137,7 +139,7 @@ class TranspilerClassOrObjectTest {
         // `$NAME` inside the object must resolve to Cfg.NAME, not the nil global NAME — and NAME is a
         // (non-null) String, so it needs no tostring (Lua `..` concatenates strings directly).
         assertContains(lua, "Cfg.NAME")
-        assertFalse(lua.contains("tostring"), "a non-null String const needs no tostring, got:\n$lua")
+        assertFalse(lua.contains("tostring(Cfg.NAME)"), "a non-null String const needs no tostring, got:\n$lua")
     }
 
     // ─── 2. Old KtClassTranspiler override (PSI + classpath) ─────────────────

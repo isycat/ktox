@@ -48,6 +48,7 @@ class JsClassTest {
                 increment() {
                     this.count = ((this.count + 1) | 0);
                 }
+                toString() { return "Counter"; }
             }
             """.trimIndent(),
         )
@@ -106,6 +107,7 @@ class JsClassTest {
                 constructor(name) {
                     this.name = name;
                 }
+                toString() { return "Animal"; }
             }
             """.trimIndent(),
         )
@@ -116,6 +118,7 @@ class JsClassTest {
                 constructor(name) {
                     super(name);
                 }
+                toString() { return "Dog"; }
             }
             """.trimIndent(),
         )
@@ -178,6 +181,7 @@ class JsClassTest {
             js,
             """
             class Empty {
+                toString() { return "Empty"; }
             }
             """.trimIndent(),
         )
@@ -256,6 +260,7 @@ class JsClassTest {
                 greet() {
                     return "Hello, " + this.name;
                 }
+                toString() { return "Person"; }
             }
             """.trimIndent(),
         )
@@ -291,6 +296,7 @@ class JsClassTest {
             const AddonInfo = {
                 NAME: "ktoxtest",
                 VERSION: "1.0.0",
+                toString() { return "AddonInfo"; },
             };
             Object.freeze(AddonInfo);
         """.trimIndent().trim()
@@ -312,6 +318,7 @@ class JsClassTest {
                 greet() {
                     return "hello";
                 },
+                toString() { return "Greeter"; },
             };
             Object.freeze(Greeter);
         """.trimIndent().trim()
@@ -337,6 +344,7 @@ class JsClassTest {
                 getWelcomeMessage() {
                     return `Hello from ${'$'}{this.NAME} v${'$'}{this.VERSION}!`;
                 },
+                toString() { return "AddonInfo"; },
             };
             Object.freeze(AddonInfo);
         """.trimIndent().trim()

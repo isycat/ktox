@@ -143,7 +143,7 @@ class TranspilerSequenceTest {
             """
             function test(t)
                 return ktox_asSequence(t):filter(function(it)
-                    return ktox_rem(it, 2) == 0
+                    return ktox_irem(it, 2) == 0
                 end):map(function(it)
                     return ktox_imul(it, 10)
                 end):toList()
@@ -402,7 +402,7 @@ class TranspilerSequenceTest {
             """
             function test(t)
                 return ktox_asSequence(t):groupBy(function(it)
-                    return ktox_rem(it, 2)
+                    return ktox_irem(it, 2)
                 end)
             end
             """.trimIndent().trim()
@@ -546,7 +546,7 @@ class TranspilerSequenceTest {
             """
             function test()
                 return ktox_asSequence({1, 2, 3, 4}):filter(function(it)
-                    return ktox_rem(it, 2) == 0
+                    return ktox_irem(it, 2) == 0
                 end):toList()
             end
             """.trimIndent().trim()

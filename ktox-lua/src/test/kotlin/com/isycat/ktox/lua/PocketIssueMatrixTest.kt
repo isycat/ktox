@@ -1131,7 +1131,7 @@ class PocketIssueMatrixTest {
         )
         assertContains(
             lua,
-            "ktox_charAt(CHARSET, ktox_rem(i, #(CHARSET)))",
+            "ktox_charAt(CHARSET, ktox_irem(i, #(CHARSET)))",
             message = "#64: string index must emit the char helper:\n$lua",
         )
         assertContains(lua, "ktox_charAt(s, 0)", message = "#64: param string index must emit the char helper:\n$lua")
