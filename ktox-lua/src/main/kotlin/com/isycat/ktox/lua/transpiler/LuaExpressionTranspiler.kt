@@ -3268,6 +3268,10 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val thrown = e.thrownExpression!!
+        // Built as the value it is by the construction (core's STDLIB_EXCEPTION_ARGUMENTS), cause and all.
+        if (thrown is KtCallExpression && thrown.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_ARGUMENTS) != null) {
+            return "error(${transpileExpression(thrown, context)})"
+        }
         if (thrown is KtCallExpression) {
             val callee = (thrown.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
             val supertypes = callee?.let { KotlinMetadata.EXCEPTION_SUPERTYPES[it] }
@@ -4884,6 +4888,17 @@ class LuaExpressionTranspiler(
             return "$callee($args)"
         }
 
+        // A standard library exception (core's STDLIB_EXCEPTION_ARGUMENTS): the typed error value, built where it is
+        // constructed, with its message and its cause. No lua class exists to `:new`.
+        e.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_ARGUMENTS)?.let { arguments ->
+            val type = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+            val supertypes = type?.let { KotlinMetadata.EXCEPTION_SUPERTYPES[it] }
+            if (type != null && supertypes != null) {
+                val message = arguments.message?.let { transpileExpression(it, context) } ?: "nil"
+                val cause = arguments.cause?.let { ", " + transpileExpression(it, context) }.orEmpty()
+                return "ktox_exception(\"$type\", $message, {${supertypes.joinToString(", ") { "$it = true" }}}$cause)"
+            }
+        }
         // Apply known Lua mappings for well-known Kotlin constructor types.
         tryTranspileAsKnownConstructor(e, callee, args, context)?.let { return it }
 
@@ -5538,9 +5553,11 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val operand = transpileExpression(e.leftHandSide, context)
-        // Against a reified T (core's REIFIED_TYPE_CHECK): the function's hidden descriptor parameter.
+        // Against a reified T (core's REIFIED_TYPE_CHECK): the function's hidden descriptor parameter. Against a value
+        // class (core's VALUE_CLASS_KIND): its underlying value's kind.
         val check =
             e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { "ktox_isinstance_of($operand, $it)" }
+                ?: e.getUserData(KtoxLoweringPass.VALUE_CLASS_KIND)?.let { "ktox_isKind($operand, \"$it\")" }
                 ?: luaIsCheck(operand, e.typeReference?.text ?: "?")
         return if (e.isNegated) "not ($check)" else check
     }

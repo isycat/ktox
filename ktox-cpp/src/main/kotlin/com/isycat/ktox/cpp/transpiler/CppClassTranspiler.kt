@@ -102,13 +102,15 @@ object CppClassTranspiler : KtClassTranspiler {
         val isPointerKind = fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER
         val rootObjectBase =
             "ktox::KtObject".takeIf { isPointerKind && superClass == null }
+        // An interface is a VIRTUAL base: a class reaching one through two paths (it and an interface extending it) holds
+        // it once, as Kotlin's type does.
         val allBases =
-            listOfNotNull(mappedSuperClass ?: superClass) +
-                extraBases.map { fileTranspiler.mapType(it, wrapPointer = false) } +
-                listOfNotNull(rootObjectBase)
+            listOfNotNull(mappedSuperClass ?: superClass).map { "public $it" } +
+                extraBases.map { "public virtual ${fileTranspiler.mapType(it, wrapPointer = false)}" } +
+                listOfNotNull(rootObjectBase).map { "public $it" }
         val classHeader =
             if (allBases.isNotEmpty()) {
-                "class $name : ${allBases.joinToString(", ") { "public $it" }}"
+                "class $name : ${allBases.joinToString(", ")}"
             } else {
                 "class $name"
             }
@@ -335,6 +337,16 @@ object CppClassTranspiler : KtClassTranspiler {
                     ?.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedFunction>()
                     ?.any { it.name == "toString" } == true
             if (!declaresToString) writer.line("std::string toString() const { return $toStringParts; }")
+            // Deriving the root, the data class overrides its virtual toString as well: through a base reference the
+            // root's own (a mangled name and an address) answered.
+            val derivesRoot =
+                fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER ||
+                    cls.superTypeListEntries.any {
+                        it is KtSuperTypeCallEntry && fileTranspiler.typeModel.isPointer(it.typeReference?.text?.substringBefore('<')?.trim())
+                    }
+            if (!declaresToString && derivesRoot) {
+                writer.line("std::string toString() override { return static_cast<const $name*>(this)->toString(); }")
+            }
             // copy() answers a FRESH reference over a field-wise copy — mutating the copy must
             // not touch the original, exactly Kotlin's copy(). Every property is an optional parameter, in
             // declaration order: a call names the ones it changes and the rest keep the original's values
@@ -413,7 +425,18 @@ object CppClassTranspiler : KtClassTranspiler {
                     // hoisted to the top level by the file (each before or after its owner), not emitted again here:
                     // `class Empty : public Shape` inside Shape derived from an incomplete type.
                     is org.jetbrains.kotlin.psi.KtObjectDeclaration -> {
-                        if (decl.isCompanion()) context.transpileDefault(decl)
+                        if (decl.isCompanion() && cls.typeParameters.isEmpty()) {
+                            context.transpileDefault(decl)
+                        } else if (decl.isCompanion()) {
+                            // A GENERIC class's companion: a template's static is reachable only with its arguments
+                            // (`Box::of` named nothing) and the companion's own `T` shadowed the class's, so its members
+                            // live in a struct of their own after the class. The expansion writes through the file's
+                            // writer (a fresh context), so what it wrote here is cut out and moved.
+                            val mark = writer.mark()
+                            context.transpileDefault(decl)
+                            val members = writer.takeFrom(mark)
+                            fileTranspiler.deferDefinition(name, "struct ${name}_Companion {\n$members};\n\n")
+                        }
                     }
 
                     is KtClass -> {}
@@ -793,8 +816,42 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.line()
             return
         }
+        // A GENERIC interface derives a non-template STAR base holding its members that name no type parameter: what
+        // `Repo<*>` is here (`is Repo<*>` asked for a `Repo<Any?>`, which no implementor is).
+        val typeParameterNames = iface.typeParameters.mapNotNull { it.name }
+        fun namesTypeParameter(text: String): Boolean = typeParameterNames.any { Regex("\\b${Regex.escape(it)}\\b").containsMatchIn(text) }
+        val starBase = if (typeParameterNames.isNotEmpty()) "${name}_Star" else null
+        if (starBase != null) {
+            writer.beginBlock("class $starBase")
+            writer.dedent()
+            writer.line("public:")
+            writer.indent()
+            for (decl in functions) {
+                if (decl.typeParameters.isNotEmpty() || decl.name in INTERFACE_ANY_MEMBERS) continue
+                val returnType = ctx.fileTranspiler.resolvedReturnType(decl)
+                val params = ctx.fileTranspiler.buildParamList(decl)
+                if (namesTypeParameter(returnType) || namesTypeParameter(params)) continue
+                writer.line("virtual $returnType ${decl.declaredNativeName() ?: decl.name ?: "unknown"}($params) = 0;")
+            }
+            for (prop in properties) {
+                val propType = prop.typeReference?.text?.let { ctx.fileTranspiler.mapType(it) } ?: continue
+                if (namesTypeParameter(propType)) continue
+                val propName = prop.declaredNativeName() ?: prop.name ?: continue
+                writer.line("virtual $propType get${propName.replaceFirstChar { it.uppercaseChar() }}() const = 0;")
+            }
+            writer.line("virtual ~$starBase() = default;")
+            writer.endBlock(";")
+            writer.line()
+        }
+        // The interfaces it extends are its (virtual) bases: an `Entity : Named` implementor is a Named.
+        val superInterfaces =
+            iface.superTypeListEntries
+                .mapNotNull { it.typeReference?.text?.trim() }
+                .filter { ctx.fileTranspiler.typeModel.kindOf(it.substringBefore('<').trim()) == CppClassKind.POINTER }
+                .map { ctx.fileTranspiler.mapType(it, wrapPointer = false) }
+        val interfaceBases = listOfNotNull(starBase) + superInterfaces
         template?.let { writer.line(it) }
-        writer.beginBlock("class $name")
+        writer.beginBlock(if (interfaceBases.isEmpty()) "class $name" else "class $name : ${interfaceBases.joinToString(", ") { "public virtual $it" }}")
         writer.dedent()
         writer.line("public:")
         writer.indent()
@@ -913,6 +970,8 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.endBlock()
             writer.line("return \"\";")
             writer.endBlock()
+            // What ktox::toString prints an enum value by (found by ADL): its entry's name, as Kotlin prints it.
+            writer.line("inline std::string ktox_enum_name($name value) { return ${name}_name(value); }")
             writer.line()
             writer.beginBlock("inline int32_t ${name}_ordinal($name value)")
             writer.beginBlock("switch (value)")

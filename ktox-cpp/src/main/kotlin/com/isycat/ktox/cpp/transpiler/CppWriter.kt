@@ -8,6 +8,17 @@ class CppWriter(
 ) : BaseTranspilerWriter(indentUnit = indentUnit, initialIndent = initialIndent) {
     fun line() = line("")
 
+    /** Where the text written so far ends, for [takeFrom]. */
+    fun mark(): Int = sb.length
+
+    /** Removes and answers the text written since [mark] (a caller moving what an expansion wrote elsewhere). */
+    fun takeFrom(mark: Int): String {
+        val text = sb.substring(mark)
+        sb.setLength(mark)
+        outputLineCount -= text.count { it == '\n' }
+        return text
+    }
+
     override fun openBlock(header: String) {
         if (header.isNotEmpty()) {
             line("$header {")

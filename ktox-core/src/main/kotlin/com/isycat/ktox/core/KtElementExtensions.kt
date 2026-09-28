@@ -3169,6 +3169,15 @@ fun KtCallableDeclaration.extensionFreeReceiverPrefix(
     // receiver and emitted a colon install that indexed a nil global at load (#95).
     val classpathNative = resolveFqn(base, containingKtFile)?.let { resolveNativeNameFromClasspath(it) }
     if (classpathNative != null) return classpathNative
+    // A COMPANION object's receiver (`fun Registry.Companion.reset()`): the free face, named for the class and its
+    // companion - lua installed `function Registry.Companion:reset()` onto a nil table, and the module did not load.
+    if ('.' in base) {
+        val owner = resolveSourceClass?.invoke(base.substringBeforeLast('.').substringAfterLast('.'))
+        val companion = base.substringAfterLast('.')
+        if (owner != null && owner.companionObjects.any { (it.name ?: "Companion") == companion }) {
+            return "${owner.name}_$companion"
+        }
+    }
     resolveSourceClass?.invoke(base)?.let { cls ->
         // A SOURCE-declared extern (class-level @NativeName in THIS project — pocket2's
         // PocketUnit) is just as table-less at runtime as a classpath one: the extension must
@@ -3191,6 +3200,10 @@ fun KtCallableDeclaration.extensionFreeReceiverPrefix(
     if (isValueClassOrTypealias(base, containingKtFile) || isSameFileValueClass(base, containingKtFile)) {
         return base
     }
+    // An UNBOUNDED type-parameter receiver (`fun <T> T?.orDefault(d: T)`): every value is one, so no class table can
+    // carry the extension - lua installed `function T:orDefault` onto a nil global, and the module did not load. (`Any`
+    // itself keeps each language's own naming.)
+    if (typeParameters.any { it.name == originalBase }) return "Any"
     return null
 }
 

@@ -43,11 +43,12 @@ object CppObjectTranspiler : KtObjectTranspiler {
         val printed = element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DATA_OBJECT_NAME)
         val initBlocks = element.body?.declarations.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtAnonymousInitializer>()
         if (asReference && expr != null) {
+            // Its interfaces are VIRTUAL bases, as a class's are.
             val bases =
-                listOfNotNull(superName.takeIf { extendsReference }) +
-                    interfaceBases.map { fileTranspiler!!.mapType(it, wrapPointer = false) } +
-                    listOfNotNull("ktox::KtObject".takeIf { !extendsReference })
-            writer.beginBlock("class $name : ${bases.joinToString(", ") { "public $it" }}")
+                listOfNotNull(superName.takeIf { extendsReference }).map { "public $it" } +
+                    interfaceBases.map { "public virtual ${fileTranspiler!!.mapType(it, wrapPointer = false)}" } +
+                    listOfNotNull("ktox::KtObject".takeIf { !extendsReference }).map { "public $it" }
+            writer.beginBlock("class $name : ${bases.joinToString(", ")}")
             writer.line("public:")
             writer.line("static std::shared_ptr<$name> instance()")
             writer.beginBlock("")

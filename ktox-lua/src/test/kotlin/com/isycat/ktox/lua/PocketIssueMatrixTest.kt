@@ -1862,14 +1862,15 @@ class PocketIssueMatrixTest {
             fun make(n: Int?): Status = if (n != null) Count(n) else Item()
             """,
         )
+        // By the underlying value's KIND (core's VALUE_CLASS_KIND): an Int-backed class is the whole-number kind.
         assertContains(
             lua,
-            "type(s) == \"string\"",
+            "ktox_isKind(s, \"string\")",
             message = "#132: `is Item` must discriminate by the underlying runtime type:\n$lua",
         )
         assertContains(
             lua,
-            "type(s) == \"number\"",
+            "ktox_isKind(s, \"int\")",
             message = "#132: `is Count` must discriminate by the underlying runtime type:\n$lua",
         )
         assertFalse(
@@ -4209,15 +4210,15 @@ class PocketIssueMatrixTest {
 
     @Test
     fun `issue 195 - an enum property that cannot be lowered is REJECTED, not dropped`() {
-        // An entry is a bare wire string at runtime, so a body property's getter has no
-        // per-entry receiver to run against. Dropping it silently is what shipped.
+        // An entry is a bare wire string at runtime, so a body property with STORAGE has nowhere to live. (A getter-only
+        // one is an extension on the enum now.) Dropping it silently is what shipped.
         assertFailsWith<KtoxUnsupportedException> {
             transpileSource(
                 """
                 enum class Prestige(val wire: String) {
                     DIAMOND("diamond"),
                     ;
-                    val tier: Int get() = ordinal + 1
+                    val tier: Int = 1
                 }
                 """,
             )

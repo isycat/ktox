@@ -146,6 +146,15 @@ data class ReifiedDescriptor(
     val name: String? = null,
 )
 
+/**
+ * A standard library exception's construction (`IllegalStateException("x", cause)`), as core read it: the argument that is
+ * its [message] and the one that is its [cause], either absent.
+ */
+data class ExceptionArguments(
+    val message: org.jetbrains.kotlin.psi.KtExpression?,
+    val cause: org.jetbrains.kotlin.psi.KtExpression?,
+)
+
 /** A reified type parameter of a call's callee and what the call gives it (see [KtoxAnalysis.reifiedTypeArgumentsOf]). */
 data class ReifiedTypeArgument(
     val parameter: String,

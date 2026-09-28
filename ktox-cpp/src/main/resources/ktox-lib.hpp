@@ -344,9 +344,14 @@ void print(const T& value) {
 // toString helpers
 template<typename T>
 std::string toString(const T& value) {
-    std::ostringstream oss;
-    oss << value;
-    return oss.str();
+    // An enum prints its entry's name: each emitted enum defines ktox_enum_name for itself, found by ADL.
+    if constexpr (std::is_enum_v<T>) {
+        return ktox_enum_name(value);
+    } else {
+        std::ostringstream oss;
+        oss << value;
+        return oss.str();
+    }
 }
 
 // Kotlin's Double.toString, which the stream form is not: C++ writes a whole-valued double without a fraction ("1"
@@ -873,6 +878,12 @@ public:
     List(It first, It last) : items_(std::make_shared<Store>(first, last)) {}
 
     List(std::vector<T> items) : items_(adopt(std::move(items))) {}
+
+    // Kotlin's List is covariant (`List<out E>`): a List of a subtype's references stands where a List of the
+    // supertype's is declared, as a copy of the references.
+    template<typename U>
+        requires(!std::is_same_v<U, T> && std::is_convertible_v<const U&, T>)
+    List(const List<U>& other) : items_(std::make_shared<Store>(other.begin(), other.end())) {}
 
     List(const List&) = default;
     List(List&& other) noexcept : items_(other.items_) {}
@@ -2698,6 +2709,22 @@ List<ListResult<C>> windowed(const C& container, int32_t size, int32_t step = 1,
 }
 template<typename C>
 List<ListResult<C>> chunked(const C& container, int32_t size) { return windowed(container, size, size, true); }
+// kotlin.properties' delegate interfaces and kotlin.reflect's KProperty as a delegate sees it (its name). A delegate
+// class is called through its own type, so the interfaces declare nothing to override.
+template<typename T>
+struct KProperty {
+    std::string name;
+    KProperty(const char* n) : name(n) {}
+    KProperty(std::string n) : name(std::move(n)) {}
+};
+template<typename T, typename V>
+struct ReadWriteProperty {
+    virtual ~ReadWriteProperty() = default;
+};
+template<typename T, typename V>
+struct ReadOnlyProperty {
+    virtual ~ReadOnlyProperty() = default;
+};
 
 // drop: skip first n elements
 template<typename C>

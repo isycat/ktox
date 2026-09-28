@@ -110,9 +110,9 @@ local _ktox_exception_mt = {
     end,
 }
 
-function ktox_exception(typeName, message, supertypes)
+function ktox_exception(typeName, message, supertypes, cause)
     return setmetatable(
-        {__ktox_exception = typeName, __supertypes = supertypes or {}, message = message},
+        {__ktox_exception = typeName, __supertypes = supertypes or {}, message = message, cause = cause},
         _ktox_exception_mt
     )
 end

@@ -1980,6 +1980,10 @@ class KtoxResolution(
         objectLiteralMemberOf(receiverExpr, propName)?.let {
             return resolvePropertyAccess(it, propName, null, isSetter, receiverExpr?.containingKtFile)
         }
+        // An enum's getter-only body property is an extension on the enum (KtoxLoweringPass.lowerEnumGetterProperties),
+        // whose free getter is its only face; the frontend bound the read as a MEMBER's, which bars every extension
+        // face below.
+        enumGetterPropertyAccess(receiverExpr, propName, isSetter)?.let { return it }
         // A MEMBER always beats a same-named extension, and the frontend has already bound the
         // selector. On `DotaUnit : BaseNPC, PureUnit`, `unit.dota.health` is BaseNPC's member even
         // inside `val PureUnit.health`'s own getter; by name, the extension claimed it, so the getter
@@ -2146,6 +2150,24 @@ class KtoxResolution(
         val selector = qualifiedSelectorOf(receiverExpr, propName) ?: return null
         val bound = selector.getUserData(KtoxLoweringPass.RESOLVED_PROPERTY) ?: KtoxAnalysis.boundPropertyOf(selector) ?: return null
         return if (isSetter) bound.setter else bound.getter
+    }
+
+    /** The free getter a read of an enum getter property calls ([enumOfGetterProperty]): `<Enum>_<name>(entry)`. */
+    private fun enumGetterPropertyAccess(
+        receiverExpr: KtExpression?,
+        propName: String,
+        isSetter: Boolean,
+    ): PropertyAccessInfo? {
+        if (isSetter) return null
+        val selector = qualifiedSelectorOf(receiverExpr, propName) ?: return null
+        val property = KtoxAnalysis.declarationOfReference(selector) as? KtProperty ?: return null
+        val enum = property.enumOfGetterProperty() ?: return null
+        // The prefix the moved extension's own emission takes (extensionFreeReceiverPrefix of a source receiver).
+        val prefix =
+            enum.annotationEntries.firstOrNull { it.shortName?.asString() == "NativeName" }?.let { enum.nativeName() }
+                ?: enum.name
+                ?: return null
+        return PropertyAccessInfo("${prefix}_${property.declaredNativeName() ?: propName}", isFunctionCall = true, isFreeFunction = true)
     }
 
     /** The object literal's own property the qualified access `receiverExpr.propName` is bound to, or null. */

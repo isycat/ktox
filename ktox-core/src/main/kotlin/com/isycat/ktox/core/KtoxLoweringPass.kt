@@ -59,6 +59,25 @@ data class CapturedLocal(
     val type: String,
 )
 
+/**
+ * The enum [this] is a getter-only BODY property of - `val gravity: Double get() = ...`, no storage, no override - whether
+ * [KtoxLoweringPass] has moved it out as an extension on the enum yet or not; null for any other property.
+ */
+internal fun KtProperty.enumOfGetterProperty(): KtClass? {
+    getUserData(KtoxLoweringPass.ENUM_GETTER_PROPERTY)?.let { return it }
+    val enum = (parent as? org.jetbrains.kotlin.psi.KtClassBody)?.parent as? KtClass ?: return null
+    if (!enum.isEnum()) return null
+    val lowerable =
+        !isVar &&
+            initializer == null &&
+            delegate == null &&
+            receiverTypeReference == null &&
+            getter?.bodyExpression != null &&
+            !hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) &&
+            !hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD)
+    return enum.takeIf { lowerable }
+}
+
 class KtoxLoweringPass(
     private val resolution: KtoxResolution,
     /**
@@ -439,6 +458,27 @@ class KtoxLoweringPass(
          * binary: Kotlin's ClosedRange.contains, `a <= v && v <= b` by compareTo, with `v` evaluated once. A target's
          * range is a numeric progression.
          */
+        /**
+         * A standard library exception constructed (`IllegalArgumentException("sign")`, a `cause` beside it), on the call:
+         * which argument is its message and which its cause, by the declared parameter types. The value is built where
+         * it is constructed, as Kotlin builds it - lua lowered only a direct `throw X(..)`, so a cause built as an
+         * argument indexed a nil global - and both erased targets dropped the cause.
+         */
+        val STDLIB_EXCEPTION_ARGUMENTS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<ExceptionArguments> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.stdlibExceptionArguments")
+
+        /**
+         * An `is` or a when-branch `is` against a program VALUE class, on the check (or condition): the runtime kind of its
+         * underlying value - an Int-backed one the whole-number kind, as its `as?` already was. `2.5 is Meters` answered
+         * true on the number type alone.
+         */
+        val VALUE_CLASS_KIND: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.valueClassKind")
+
+        /** An enum getter property moved out as an extension ([lowerEnumGetterProperties]), on the property: its enum. */
+        val ENUM_GETTER_PROPERTY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<KtClass> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumGetterProperty")
+
         val COMPARABLE_RANGE_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.comparableRangeCheck")
 
@@ -460,6 +500,13 @@ class KtoxLoweringPass(
          * An elvis whose RIGHT side is itself nullable (`a ?: b` where b is a `T?`): the whole is a `T?`, and a target
          * that renders the elvis as an optional's value_or cannot hand it an optional.
          */
+        /**
+         * A smart cast of a variable declared as a program INTERFACE, on the reference: a target where an interface is a
+         * virtual base (C++) narrows it through a dynamic cast, which a static one cannot do.
+         */
+        val SMART_CAST_VIA_INTERFACE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.smartCast.viaInterface")
+
         val ELVIS_NULLABLE_FALLBACK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.elvis.nullableFallback")
 
@@ -1573,6 +1620,9 @@ class KtoxLoweringPass(
         stampDataObjects(file)
         // Reified type parameters, their arguments and the checks against them.
         stampReifiedTypes(file)
+        // A standard library exception's message and cause, and the checks against value classes.
+        stampStdlibExceptionConstructions(file)
+        stampValueClassChecks(file)
         stampMemberEmissions(file)
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
         // the synthesized lambda's arity and receiver type, and it can only be asked about the
@@ -1584,6 +1634,8 @@ class KtoxLoweringPass(
         // And `x.inc()` / `x.dec()` on a number - Kotlin's `x + 1` / `x - 1`, which a `Int::inc` reference leaves too -
         // before the arithmetic stamps read the operands.
         lowerNamedIncDec(file)
+        // An enum's getter-only body property is a member function, and each read of it that function's free call.
+        lowerEnumGetterProperties(file)
         // An enum member the ENTRIES override is one member switching on the entry, before the members leave the enum.
         lowerEnumEntryBodies(file)
         // After the stamps it reads: which members a body's bare names reach, and each member's emitted name.
@@ -1598,8 +1650,12 @@ class KtoxLoweringPass(
         lowerCharFromCode(file)
         // And what says an ordering compares ENUM values, which order by ordinal in every target.
         lowerEnumComparisons(file)
+        // A local `by lazy` is its lambda, a cached value and a getter every read calls.
+        lowerLocalLazyProperties(file)
         // `buildString { }` is `StringBuilder().apply { }.toString()`, which every target renders piecewise.
         lowerBuildString(file)
+        // And `enumValueOf<E>(..)` / `enumValues<E>()` / `enumEntries<E>()` over a concrete enum its own members.
+        lowerReifiedEnumFunctions(file)
         // And the NAMED forms of the numeric operators (`a.rem(b)`, `a.and(b)`, `a.inv()`, `a.mod(b)`), which only
         // Kotlin spells as calls.
         lowerNamedNumericOperators(file)
@@ -2792,8 +2848,12 @@ class KtoxLoweringPass(
             val narrowed = KtoxAnalysis.smartCastTypeTextOf(reference) ?: continue
             reference.putUserData(SMART_CAST_TYPE, narrowed.removeSuffix("?"))
             if (KtoxAnalysis.smartCastDropsNull(reference)) reference.putUserData(SMART_CAST_DROPS_NULL, true)
-            if (KtoxAnalysis.declaredTypeFqnOf(reference)?.removeSuffix("?") == "kotlin.Any") {
+            val declared = KtoxAnalysis.declaredTypeFqnOf(reference)?.removeSuffix("?")
+            if (declared == "kotlin.Any") {
                 reference.putUserData(SMART_CAST_FROM_ANY, true)
+            }
+            if (declared != null && resolution.resolveSymbols(declared.substringAfterLast('.')).any { it is KtClass && it.isInterface() }) {
+                reference.putUserData(SMART_CAST_VIA_INTERFACE, true)
             }
         }
         stampAnyValues(file)
@@ -3577,6 +3637,110 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Stamps each construction of a standard library exception ([STDLIB_EXCEPTION_ARGUMENTS]) with its message and cause
+     * arguments, told apart by the parameter types the frontend resolved (`(String)`, `(String, Throwable)`,
+     * `(Throwable)`); without analysis, the first argument is the message, as the emitters read it before.
+     */
+    private fun stampStdlibExceptionConstructions(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() !in KotlinMetadata.EXCEPTION_SUPERTYPES) continue
+            if ((call.parent as? KtQualifiedExpression)?.selectorExpression === call) continue
+            if (resolution.resolveSymbols(callee.getReferencedName()).any { it is KtClass }) continue
+            val arguments = call.valueArguments.map { it.getArgumentExpression() }
+            val types = KtoxAnalysis.parameterTypeFqns(call)
+            var message: KtExpression? = null
+            var cause: KtExpression? = null
+            arguments.forEachIndexed { i, argument ->
+                when (types.getOrNull(i)?.removeSuffix("?")) {
+                    "kotlin.Throwable", "java.lang.Throwable" -> cause = argument
+                    "kotlin.String", "java.lang.String" -> message = argument
+                    else -> if (i == 0 && types.isEmpty()) message = argument
+                }
+            }
+            call.putUserData(STDLIB_EXCEPTION_ARGUMENTS, ExceptionArguments(message, cause))
+        }
+    }
+
+    /** Stamps each `is` against a program value class with its underlying runtime kind ([VALUE_CLASS_KIND]). */
+    private fun stampValueClassChecks(file: KtFile) {
+        fun kindFor(typeText: String?): String? {
+            val simple = typeText?.substringBefore('<')?.trimEnd('?')?.trim()?.substringAfterLast('.') ?: return null
+            val cls = resolution.resolveSymbols(simple).filterIsInstance<KtClass>().firstOrNull() ?: return null
+            if (!cls.isValueClass()) return null
+            return valueClassRuntimeKind(cls)
+        }
+        for (check in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIsExpression>()) {
+            kindFor(check.typeReference?.text)?.let { check.putUserData(VALUE_CLASS_KIND, it) }
+        }
+        for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionIsPattern>()) {
+            kindFor(condition.typeReference?.text)?.let { condition.putUserData(VALUE_CLASS_KIND, it) }
+        }
+    }
+
+    /**
+     * Lowers a local `val x by lazy { body }` to what the delegate is, written out:
+     *
+     *     val __ktox_lazy_x = { body }
+     *     var __ktox_lazy_x_value: T? = null
+     *     var __ktox_lazy_x_done = false
+     *     fun __ktox_lazy_x_get(): T { if (!__ktox_lazy_x_done) { __ktox_lazy_x_value = __ktox_lazy_x(); __ktox_lazy_x_done = true }; return __ktox_lazy_x_value!! }
+     *
+     * and every read of `x` the getter's call. The lambda MOVES (its body keeps the frontend's analysis). lua and JS
+     * declared a function named `x` and read it as the value - a function concatenated, NaN - and lua dropped a block
+     * body's value outright.
+     */
+    private fun lowerLocalLazyProperties(file: KtFile) {
+        for (property in file.collectDescendantsOfType<KtProperty> { it.isLocal && it.delegate != null }) {
+            if (!property.isValid) continue
+            val call = property.delegate?.expression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "lazy" || KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.lazy") continue
+            if (call.valueArguments.size != 1) continue
+            val lambda =
+                call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                    ?: call.valueArguments.single().getArgumentExpression() as? org.jetbrains.kotlin.psi.KtLambdaExpression
+                    ?: continue
+            val block = property.parent as? KtBlockExpression ?: continue
+            val name = property.name ?: continue
+            val reads =
+                block.collectDescendantsOfType<KtNameReferenceExpression> {
+                    it.getReferencedName() == name && KtoxAnalysis.declarationOfReference(it) === property
+                }
+            val typeText = property.typeReference?.text ?: reads.firstNotNullOfOrNull { KtoxAnalysis.expressionTypeText(it) } ?: continue
+            val nullable = typeText.endsWith("?")
+            val stem = "__ktox_lazy_$name"
+            val result = if (nullable) "$stem${"_"}value as $typeText" else "$stem${"_"}value!!"
+            val statements =
+                listOf(
+                    "val $stem = __ktox_lazy_body",
+                    "var ${stem}_value: ${typeText.removeSuffix("?")}? = null",
+                    "var ${stem}_done = false",
+                    "fun ${stem}_get(): $typeText {\n    if (!${stem}_done) {\n        ${stem}_value = $stem()\n        ${stem}_done = true\n    }\n    return $result\n}",
+                )
+            var inserted: PsiElement? = null
+            for (text in statements) {
+                val statement = if (text.startsWith("fun ")) factory.createFunction(text) else factory.createProperty(text)
+                val added = block.addBefore(statement, property)
+                block.addBefore(factory.createNewLine(), property)
+                if (inserted == null) inserted = added
+            }
+            val placeholder =
+                inserted!!.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_lazy_body" }.single()
+            val lambdaNode = lambda.node
+            lambdaNode.treeParent.removeChild(lambdaNode)
+            placeholder.node.treeParent.replaceChild(placeholder.node, lambdaNode)
+            for (read in reads) {
+                if (!read.isValid) continue
+                val getterCall = factory.createExpression("${stem}_get()")
+                getterCall.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, KtoxAnalysis.typeFqnOf(read) ?: typeText)
+                read.node.treeParent.replaceChild(read.node, getterCall.node)
+            }
+            property.delete()
+        }
+    }
+
+    /**
      * Stamps a program's reified type parameters ([REIFIED_PARAMETERS]), the descriptors each call of such a function
      * gives them ([REIFIED_ARGUMENTS]), and every check against one inside it ([REIFIED_TYPE_CHECK]).
      */
@@ -4188,6 +4352,99 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Lowers `enumValueOf<E>(name)`, `enumValues<E>()` and `enumEntries<E>()` over a CONCRETE program enum to the enum's
+     * own `E.valueOf(name)`, `E.values()` and `E.entries`, which every target has. No target had the reified functions.
+     */
+    private fun lowerReifiedEnumFunctions(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            if ((call.parent as? KtQualifiedExpression)?.selectorExpression === call) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val name = callee.getReferencedName()
+            if (name != "enumValueOf" && name != "enumValues" && name != "enumEntries") continue
+            val fqn = KtoxAnalysis.resolvedCallableFqn(callee) ?: continue
+            if (fqn != "kotlin.$name" && fqn != "kotlin.enums.$name") continue
+            val typeText = call.typeArguments.singleOrNull()?.typeReference?.text ?: continue
+            val enum = resolution.resolveSymbols(typeText.substringAfterLast('.')).filterIsInstance<KtClass>().firstOrNull { it.isEnum() } ?: continue
+            val enumName = enum.name ?: continue
+            val text =
+                when (name) {
+                    "enumValueOf" -> if (call.valueArguments.size == 1) "$enumName.valueOf(__ktox_n)" else continue
+                    "enumValues" -> "$enumName.values()"
+                    else -> "$enumName.entries"
+                }
+            val rewritten = factory.createExpression(text)
+            if (name == "enumValueOf") {
+                val slot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_n" }.single()
+                val argument = call.valueArguments.single().getArgumentExpression() ?: continue
+                val node = argument.node
+                node.treeParent.removeChild(node)
+                slot.node.treeParent.replaceChild(slot.node, node)
+            }
+            KtoxAnalysis.typeFqnOf(call)?.let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            call.node.treeParent.replaceChild(call.node, rewritten.node)
+        }
+    }
+
+    /**
+     * An enum's getter-only BODY property - `val gravity: Double get() = G * mass / (radius * radius)` - becomes what a
+     * person writes by hand: an extension property on the enum, `val Planet.gravity: Double get() = ...`, after the
+     * top-level declaration the enum sits in. An entry is a bare value at runtime, so the member had nowhere to live,
+     * and all three targets refused the enum.
+     *
+     * The ORIGINAL node moves, as [lowerEnumMemberFunctions] moves a function: its body keeps the frontend's analysis
+     * (a fresh declaration holding it was fatal - the analyzer answers nothing inside a declaration it never saw).
+     * Before it moves, every bare read reaching the entry through the implicit `this` is spelled `this.x`, in its own
+     * getter and wherever the enum reads it bare. The frontend bound every read as a MEMBER's; the resolver gives them
+     * the extension's free getter ([enumOfGetterProperty]).
+     */
+    private fun lowerEnumGetterProperties(file: KtFile) {
+        for (enum in file.collectDescendantsOfType<KtClass> { it.isEnum() }) {
+            val enumName = enum.name ?: continue
+            val enumFqn = enum.fqName?.asString() ?: enumName
+            val properties = enum.body?.declarations.orEmpty().filterIsInstance<KtProperty>().filter { it.enumOfGetterProperty() != null }
+            if (properties.isEmpty()) continue
+            // A bare read of one inside the enum reaches the entry through the implicit receiver: spell it out.
+            for (ref in enum.collectDescendantsOfType<KtNameReferenceExpression>()) {
+                if (!ref.isValid) continue
+                val bound = KtoxAnalysis.declarationOfReference(ref) as? KtProperty ?: continue
+                if (properties.none { it === bound }) continue
+                val parent = ref.parent
+                if ((parent as? KtQualifiedExpression)?.selectorExpression === ref) continue
+                if (parent is org.jetbrains.kotlin.psi.KtCallableReferenceExpression) continue
+                val (owner, innermost) = KtoxAnalysis.implicitDispatchReceiverOf(ref) ?: continue
+                if (owner !== enum) continue
+                if (!innermost) {
+                    throw KtoxUnsupportedException(
+                        "ktox: enum property '$enumName.${bound.name}' is read bare from inside a lambda with a receiver " +
+                            "of its own (${ref.containingKtFile.name} line ${ref.kotlinLine()}). The property is lowered to " +
+                            "an extension on the enum, and there a bare `this` names the lambda's receiver. Write " +
+                            "`this@$enumName.${bound.name}`.",
+                    )
+                }
+                qualifyMoved(ref, "this").receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, enumFqn)
+            }
+            var topLevel: PsiElement = enum
+            while (topLevel.parent !is KtFile) topLevel = topLevel.parent
+            val anchor = topLevel.nextSibling
+            for (property in properties) {
+                qualifyImplicitEntryReceiver(property, enum, enumFqn)
+                property.putUserData(ENUM_GETTER_PROPERTY, enum)
+                for (modifier in listOf(
+                    org.jetbrains.kotlin.lexer.KtTokens.PROTECTED_KEYWORD,
+                    org.jetbrains.kotlin.lexer.KtTokens.OPEN_KEYWORD,
+                    org.jetbrains.kotlin.lexer.KtTokens.FINAL_KEYWORD,
+                )) {
+                    property.removeModifier(modifier)
+                }
+                insertMoved(file, property, anchor)
+                file.addBefore(factory.createNewLine(2), property)
+                property.setReceiverTypeReference(factory.createType(enumName))
+            }
+        }
+    }
+
+    /**
      * Replaces [target] with [text], whose `__ktox_l` and `__ktox_r` slots take [left] and [right] BY NODE (a PSI copy
      * would carry none of the frontend's types), and records [answeredType] as the rewritten expression's type.
      */
@@ -4522,7 +4779,7 @@ class KtoxLoweringPass(
      * a bare `this` would name the lambda's.
      */
     private fun qualifyImplicitEntryReceiver(
-        function: KtNamedFunction,
+        function: org.jetbrains.kotlin.psi.KtCallableDeclaration,
         enum: KtClass,
         enumFqn: String,
     ) {
@@ -5584,24 +5841,37 @@ class KtoxLoweringPass(
     ) {
         val name = property.name ?: return
         val holder = "__ktox_delegate_$name"
+        // The map as it is (`Map<String, Any?>` behind a `val theme: String`): Kotlin's delegate reads the value out and
+        // casts it to the property's type. Typed as the property's own value type, a statically typed target assigned
+        // the one map type to the other.
+        val mapType = property.delegate?.expression?.let { KtoxAnalysis.expressionTypeText(it) }
+        val mapValueType = mapType?.substringAfter(',', "")?.substringBeforeLast('>')?.trim()?.takeIf { it.isNotEmpty() }
+        val casts = mapValueType != null && mapValueType != target.valueTypeText
         val holderType =
-            if (property.isVar) {
-                "MutableMap<String, ${target.valueTypeText}>"
-            } else {
-                "Map<String, ${target.valueTypeText}>"
+            when {
+                casts -> mapType!!.replaceFirst(Regex("^(Mutable)?Map"), if (property.isVar) "MutableMap" else "Map")
+                property.isVar -> "MutableMap<String, ${target.valueTypeText}>"
+                else -> "Map<String, ${target.valueTypeText}>"
             }
         insertHolder(property, "private val $holder: $holderType = __ktox_e", property.takeDelegateNode())
         ensureDeclaredType(property, target)
+        val read = if (casts) "$holder.getValue(\"$name\") as ${target.valueTypeText}" else "$holder.getValue(\"$name\")"
         val accessors =
             attachAccessors(
                 property,
                 "val $name: ${target.valueTypeText}\n" +
-                    "    get() = $holder.getValue(\"$name\")" +
+                    "    get() = $read" +
                     if (property.isVar) "\n    set(value) { $holder.put(\"$name\", value) }" else "",
             )
         for (accessor in accessors) {
             accessor.collectDescendantsOfType<KtCallExpression>().forEach {
                 it.putUserData(STDLIB_ELIGIBLE, true)
+            }
+            // Read out of a map of Anys, the value is the runtime's box until the cast takes it out.
+            if (casts && mapValueType?.removeSuffix("?") == "Any") {
+                accessor.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS>().forEach {
+                    it.left.putUserData(ANY_VALUE, true)
+                }
             }
         }
     }

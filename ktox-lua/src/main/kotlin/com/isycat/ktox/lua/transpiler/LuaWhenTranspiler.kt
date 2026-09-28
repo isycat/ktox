@@ -230,6 +230,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                     (expressionTranspiler as LuaExpressionTranspiler)
                         .let { tr ->
                             cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { "ktox_isinstance_of($target, $it)" }
+                                ?: cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.VALUE_CLASS_KIND)?.let { "ktox_isKind($target, \"$it\")" }
                                 ?: tr.luaIsCheck(target, cond.typeReference?.text ?: "?")
                         }
                 if (cond.isNegated) "not ($check)" else check

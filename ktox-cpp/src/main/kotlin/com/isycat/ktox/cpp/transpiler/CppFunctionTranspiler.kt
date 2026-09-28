@@ -45,6 +45,20 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
                 enumCompanionOf?.let { "${it}_$name" } ?: element.getUserData(KtoxLoweringPass.EXTENSION_FREE_NAME) ?: name
             }
         val receiverTypeRef = element.receiverTypeReference
+        // A COMPANION object's extension (`fun Registry.Companion.reset()`): a C++ companion is its class's statics, and
+        // there is no value to pass as the receiver.
+        receiverTypeRef?.text?.trim()?.takeIf { '.' in it }?.let { text ->
+            val owner = fileTranspiler.resolveSymbols(text.substringBeforeLast('.').substringAfterLast('.'))
+                .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>().firstOrNull()
+            val companion = text.substringAfterLast('.')
+            if (owner != null && owner.companionObjects.any { (it.name ?: "Companion") == companion }) {
+                throw com.isycat.ktox.core.KtoxUnsupportedException(
+                    "ktox-cpp: '${element.name}' extends a companion object ($text, ${element.containingKtFile.name}). A C++ " +
+                        "companion is its class's static members, and there is no companion value to pass as the " +
+                        "receiver. Declare the function inside the companion instead.",
+                )
+            }
+        }
         val params =
             if (receiverTypeRef != null) {
                 fileTranspiler.buildExtensionParamList(element)

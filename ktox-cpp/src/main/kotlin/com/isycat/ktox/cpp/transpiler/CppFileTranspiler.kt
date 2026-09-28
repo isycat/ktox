@@ -130,6 +130,13 @@ class CppFileTranspiler(
     /** Names of classes that have a companion object, visible from this file. */
     internal val companionClasses: Set<String> by lazy { collectClassesWithCompanions() }
 
+    /** The classes among [companionClasses] with type parameters: their companion is a struct of its own. */
+    internal val genericCompanionClasses: Set<String> by lazy {
+        companionClasses.filter { name ->
+            resolveSymbols(name).any { it is org.jetbrains.kotlin.psi.KtClass && it.typeParameters.isNotEmpty() }
+        }.toSet()
+    }
+
     /**
      * The class whose bodied members are DECLARED in its body and DEFINED after [outOfLineAfter] (an inner class, core's
      * INNER_CLASS_OUTER: its members dereference the outer, which is complete only after it), or null.
@@ -402,6 +409,11 @@ class CppFileTranspiler(
 
     fun mapType(kotlinType: String): String = mapType(kotlinType, wrapPointer = true)
 
+    /** Whether [name] is a program interface with type parameters emitted as a class (it has a STAR base). */
+    private fun isGenericClassInterface(name: String): Boolean =
+        typeModel.kindOf(name) == CppClassKind.POINTER &&
+            resolveSymbols(name).any { it is org.jetbrains.kotlin.psi.KtClass && it.isInterface() && it.typeParameters.isNotEmpty() }
+
     /**
      * Maps a Kotlin type reference to its C++ spelling. POINTER-classified user classes wrap to
      * `std::shared_ptr<T>` at EVERY nesting level (`List<Dog>` → `ktox::List<std::shared_ptr<Dog>>`;
@@ -451,8 +463,14 @@ class CppFileTranspiler(
                 val returnType = rawArgs.last().trim().let { if (it == "Unit") "void" else mapType(it) }
                 return "std::function<$returnType(${rawArgs.dropLast(1).joinToString(", ") { mapType(it) }})>"
             }
+            // A generic interface with every argument a star is its STAR base (CppClassTranspiler): `Repo<*>`.
+            if (rawArgs.all { it.trim() == "*" } && isGenericClassInterface(baseName)) {
+                return if (wrapPointer) "std::shared_ptr<${baseName}_Star>" else "${baseName}_Star"
+            }
             val typeArgs = rawArgs.joinToString(", ") { mapType(it) }
             KOTLIN_COLLECTION_TO_CPP[baseName]?.let { return "$it<$typeArgs>" }
+            // kotlin.properties' delegate interfaces and kotlin.reflect's KProperty: the runtime's.
+            RUNTIME_GENERIC_TYPES[baseName]?.takeIf { typeModel.kindOf(baseName) == null }?.let { return "$it<$typeArgs>" }
             // Kotlin's Result<T>, unless the program declares its own Result.
             if (baseName == "Result" && typeModel.kindOf(baseName) == null) return "ktox::Result<$typeArgs>"
             val generic = "$baseName<$typeArgs>"
@@ -461,6 +479,11 @@ class CppFileTranspiler(
         // A program's own class of a runtime type's name (its own `Result`) keeps its name.
         KOTLIN_TYPE_TO_CPP[t]?.takeUnless { typeModel.kindOf(t) != null }?.let { return it }
         if (typeModel.isPointer(t)) {
+            return if (wrapPointer) "std::shared_ptr<$t>" else t
+        }
+        // A REFERENCE object (one implementing a reference interface or extending a reference class): its one instance
+        // is a shared_ptr, and so is its type (`listOf(UnitSquare)` held values of the struct).
+        if (t in pointerObjectNames) {
             return if (wrapPointer) "std::shared_ptr<$t>" else t
         }
         // A plain unmapped name: try to resolve its native name.
@@ -729,6 +752,14 @@ class CppFileTranspiler(
 
         // Declared AFTER the exception map it reads: an object's properties initialise in declaration order, so
         // naming the map above this point would compose with one that is still null.
+        /** Kotlin's generic types the C++ runtime defines under its own name. */
+        val RUNTIME_GENERIC_TYPES: Map<String, String> =
+            mapOf(
+                "ReadWriteProperty" to "ktox::ReadWriteProperty",
+                "ReadOnlyProperty" to "ktox::ReadOnlyProperty",
+                "KProperty" to "ktox::KProperty",
+            )
+
         val KOTLIN_TYPE_TO_CPP: Map<String, String> =
             run {
                 val scalars =

@@ -57,8 +57,9 @@ class JsSealedUnionTest {
                 fun make(n: Int?): Status = if (n != null) Count(n) else Item()
                 """,
             )
-        assertContains(js, "typeof s === \"string\"", message = "is Item must typeof-discriminate:\n$js")
-        assertContains(js, "typeof s === \"number\"", message = "is Count must typeof-discriminate:\n$js")
+        // By the underlying value's KIND (core's VALUE_CLASS_KIND): an Int-backed class is the whole-number kind.
+        assertContains(js, "ktox_isKind(s, \"string\")", message = "is Item must typeof-discriminate:\n$js")
+        assertContains(js, "ktox_isKind(s, \"int\")", message = "is Count must typeof-discriminate:\n$js")
         assertFalse(js.contains("instanceof Item") || js.contains("instanceof Count"),
             "no instanceof may survive on erased values:\n$js")
         assertFalse(js.contains("new Item") || js.contains("new Count"),

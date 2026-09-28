@@ -302,7 +302,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            class Doc : public Printable, public ktox::KtObject {
+            class Doc : public virtual Printable, public ktox::KtObject {
             """.trimIndent(),
         )
     }
@@ -326,11 +326,11 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            class Doc : public Printable, public Serializable, public ktox::KtObject {
+            class Doc : public virtual Printable, public virtual Serializable, public ktox::KtObject {
             """.trimIndent(),
         )
         assertFalse(
-            cpp.contains("class Doc : public Printable, public ktox::KtObject {"),
+            cpp.contains("class Doc : public virtual Printable, public ktox::KtObject {"),
             "All implemented interfaces must appear in the inheritance list",
         )
     }
@@ -351,7 +351,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            class Cat : public Animal, public Nameable {
+            class Cat : public Animal, public virtual Nameable {
             """.trimIndent(),
         )
     }

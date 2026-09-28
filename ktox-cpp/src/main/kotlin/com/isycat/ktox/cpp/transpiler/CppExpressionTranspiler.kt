@@ -1724,7 +1724,10 @@ class CppExpressionTranspiler(
                 // the struct does not have (#247).
                 if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
                     val freeArgs = buildCallArgList(selector, context)
-                    return if (freeArgs.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $freeArgs)"
+                    // With the type arguments Kotlin inferred: C++ cannot deduce `T` of `fun <T> T?.orDefault(d: T)` from an
+                    // optional and a literal.
+                    val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
+                    return if (freeArgs.isEmpty()) "$funcName$typeArgs($receiver)" else "$funcName$typeArgs($receiver, $freeArgs)"
                 }
                 // If this is a same-file extension function, emit as free call: funcName(receiver, args)
                 if (funcName in fileTranspiler.extensionFunctions) {
@@ -1754,13 +1757,16 @@ class CppExpressionTranspiler(
                 (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER)
                     ?.let { enumName -> return "${enumName}_$funcName(${buildCallArgList(selector, context)})" }
-                // Companion class static method: Config.foo() → Config::foo()
+                // Companion class static method: Config.foo() → Config::foo(); a GENERIC class's companion is its own
+                // struct (`Box_Companion::of(21)`).
                 if (receiver in fileTranspiler.companionClasses) {
+                    val owner = if (receiver in fileTranspiler.genericCompanionClasses) "${receiver}_Companion" else receiver
                     val cppArgs = buildCallArgList(selector, context)
+                    val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
                     return if (cppArgs.isEmpty()) {
-                        "$receiver::$funcName()"
+                        "$owner::$funcName$typeArgs()"
                     } else {
-                        "$receiver::$funcName($cppArgs)"
+                        "$owner::$funcName$typeArgs($cppArgs)"
                     }
                 }
                 transpileDotCall(receiver, funcName, selector, context, receiverExpr, sep)
@@ -1789,9 +1795,9 @@ class CppExpressionTranspiler(
                         "$receiver::instance()${if (receiver in fileTranspiler.pointerObjectNames) "->" else "."}$propName"
                     }
 
-                    // Companion class property: Config.DEFAULT_PORT → Config::DEFAULT_PORT
+                    // Companion class property: Config.DEFAULT_PORT → Config::DEFAULT_PORT (a generic class's own struct).
                     receiver in fileTranspiler.companionClasses -> {
-                        "$receiver::$propName"
+                        if (receiver in fileTranspiler.genericCompanionClasses) "${receiver}_Companion::$propName" else "$receiver::$propName"
                     }
 
                     else -> {
@@ -1886,6 +1892,10 @@ class CppExpressionTranspiler(
         val unwrapped = if (e.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) "ktox::unwrap($rendered)" else rendered
         if (narrowed == null) return unwrapped
         if (!fileTranspiler.typeModel.isPointer(narrowed)) return unwrapped
+        // From an INTERFACE (core's SMART_CAST_VIA_INTERFACE), a virtual base here: only a dynamic cast goes down from one.
+        if (e.getUserData(KtoxLoweringPass.SMART_CAST_VIA_INTERFACE) == true) {
+            return "std::dynamic_pointer_cast<${fileTranspiler.mapType(narrowed, wrapPointer = false)}>($unwrapped)"
+        }
         return "std::static_pointer_cast<${fileTranspiler.mapType(narrowed, wrapPointer = false)}>($unwrapped)"
     }
 
@@ -3117,7 +3127,8 @@ class CppExpressionTranspiler(
                 // value names a member it does not have.
                 if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
                     val freeArgs = buildCallArgList(selector, context)
-                    val call = if (freeArgs.isEmpty()) "$funcName(__it)" else "$funcName(__it, $freeArgs)"
+                    val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
+                    val call = if (freeArgs.isEmpty()) "$funcName$typeArgs(__it)" else "$funcName$typeArgs(__it, $freeArgs)"
                     return "ktox::safe_call($receiver, [&](auto&& __it) { return $call; })"
                 }
                 // Delegate to transpileDotCall so that stdlib mappings (e.g. uppercase →

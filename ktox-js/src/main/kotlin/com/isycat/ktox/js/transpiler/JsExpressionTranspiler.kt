@@ -1753,6 +1753,8 @@ class JsExpressionTranspiler(
         val neg = if (e.isNegated) "!" else ""
         // Against a reified T (core's REIFIED_TYPE_CHECK): the function's hidden descriptor parameter.
         e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { return "${neg}ktox_isOfType($expr, $it)" }
+        // Against a value class (core's VALUE_CLASS_KIND): its underlying value's kind.
+        e.getUserData(KtoxLoweringPass.VALUE_CLASS_KIND)?.let { return "${neg}ktox_isKind($expr, \"$it\")" }
         return "$neg${jsIsCheck(expr, e.typeReference?.text ?: "Object")}"
     }
 
@@ -5865,14 +5867,14 @@ class JsExpressionTranspiler(
         // The value is built here rather than at the throw, because a Kotlin exception is an ordinary value: one
         // held in a `val` and thrown later must carry its type just as much as one thrown where it is made.
         KotlinMetadata.EXCEPTION_SUPERTYPES[rawCallee]?.let { supertypes ->
-            // Kotlin's exception constructors take (message, cause); the message is the first, as lua's read is.
+            // Kotlin's exception constructors take a message, a cause or both (core's STDLIB_EXCEPTION_ARGUMENTS).
+            val arguments = e.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_ARGUMENTS)
             val message =
-                e.valueArguments
-                    .firstOrNull()
-                    ?.getArgumentExpression()
+                (arguments?.message ?: e.valueArguments.takeIf { arguments == null }?.firstOrNull()?.getArgumentExpression())
                     ?.let { asExpression(it, context) } ?: "null"
+            val cause = arguments?.cause?.let { ", " + asExpression(it, context) }.orEmpty()
             val supers = supertypes.joinToString(", ") { "$it: true" }
-            return "ktox_exception(\"$rawCallee\", $message, { $supers })"
+            return "ktox_exception(\"$rawCallee\", $message, { $supers }$cause)"
         }
         val args = buildCallArgList(e, context)
         return if (args.isEmpty()) "new $rawCallee()" else "new $rawCallee($args)"
