@@ -66,6 +66,15 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         }
 
         val left = e.left?.let { expr.asExpression(it, context) } ?: ""
+        // A NAMED infix the frontend bound to a program MEMBER (core's RESOLVED_CALLEE): that member's call on the left
+        // operand, under the name the member emits (`and_` for C++'s word) - `g and h` on a class is not C++'s `&`.
+        e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)
+            ?.takeIf { e.operationReference.operationSignTokenType == null && !it.isExtension && it.declaration != null }
+            ?.memberEmission
+            ?.let { emission ->
+                val sep = if (expr.exprIsPointer(e.left)) "->" else "."
+                return "$left$sep${emission.name}($right)"
+            }
         // CHAR arithmetic, from core's classification of the operand types. A Kotlin Char is a `char` here, and C++
         // promotes `char + int` to an int, so `'c' + 1` printed 100 where Kotlin prints d.
         e.getUserData(KtoxLoweringPass.CHAR_ARITHMETIC)?.let { kind ->

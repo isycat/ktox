@@ -3651,7 +3651,8 @@ class JsExpressionTranspiler(
                     val transform = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
                     "((__a, __s, __p, __q, __l, __tr, __f) => { " +
                         "const __n = __l >= 0 ? Math.min(__l, __a.length) : __a.length; const __r = []; " +
-                        "for (let __i = 0; __i < __n; __i++) __r.push(__f ? __f(__a[__i]) : String(__a[__i])); " +
+                        // Each element as Kotlin's toString has it: a nested list is `[9, 5]` (String() gave `9,5`).
+                        "for (let __i = 0; __i < __n; __i++) __r.push(__f ? __f(__a[__i]) : ktox_toString(__a[__i])); " +
                         "let __b = __r.join(__s); " +
                         "if (__l >= 0 && __a.length > __l) __b += (__r.length ? __s : \"\") + __tr; " +
                         "return __p + __b + __q; })" +
@@ -5900,7 +5901,9 @@ class JsExpressionTranspiler(
     ): String {
         val op = e.operationReference.text
         val base = asExpression(e.baseExpression ?: return "", context)
-        if (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) == "neg") return "((-$base) | 0)"
+        // The operand grouped unless it is one primary expression (core's RenderedText): `- -d` was `--d`, a decrement.
+        val grouped = com.isycat.ktox.core.RenderedText.prefixOperand(op, base)
+        if (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) == "neg") return "((-$grouped) | 0)"
         // A step bound to the class's own inc / dec (core's USER_STEP) is that call; JS's `++` on an object is NaN.
         e.getUserData(KtoxLoweringPass.USER_STEP)?.let { step ->
             val valueRead = e.getUserData(KtoxLoweringPass.STEP_VALUE_READ) == true
@@ -5913,17 +5916,12 @@ class JsExpressionTranspiler(
             val stored = steppedStore(e, base, op == "++") ?: return "$op$base"
             return "$base = $stored".let { if (valueRead) "($it)" else it }
         }
-        // A class's own unary operator (`-v` on a Vec declaring unaryMinus) is that call; JS's `-` on an object is
-        // NaN, silently.
-        val method =
-            when (op) {
-                "-" -> "unaryMinus"
-                "+" -> "unaryPlus"
-                "!" -> "not"
-                else -> null
-            }
-        if (method != null && declaredOperators(e.baseExpression)?.contains(method) == true) return "$base.$method()"
-        return "$op$base"
+        // A member operator the program declares (core's USER_UNARY_OPERATOR: `-v` on a Vec declaring unaryMinus) is that
+        // call; JS's `-` on an object is NaN, silently.
+        e.getUserData(KtoxLoweringPass.USER_UNARY_OPERATOR)?.let { member ->
+            return com.isycat.ktox.core.RenderedText.memberReceiver(base) + "." + member + "()"
+        }
+        return "$op$grouped"
     }
 
     /**

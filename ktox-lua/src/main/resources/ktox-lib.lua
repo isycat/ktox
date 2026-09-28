@@ -3126,8 +3126,10 @@ function ktox_reverseOrder()
     return _comparator(function(a, b) return -ktox_compare(a, b) end)
 end
 
--- maxOf / minOf over Comparables (a class with compareTo, a String): kotlin.comparisons', not kotlin.math's.
-function ktox_maxOf(...)
+-- maxOf / minOf over Comparables (a class with compareTo, a String): kotlin.comparisons', not kotlin.math's. Named apart
+-- from the collection's ktox_maxOf(t, selector) above: a second ktox_maxOf replaced it, and every `xs.maxOf { }` compared
+-- the list with its selector.
+function ktox_maxOfComparables(...)
     local best = select(1, ...)
     for i = 2, select("#", ...) do
         local v = select(i, ...)
@@ -3136,7 +3138,7 @@ function ktox_maxOf(...)
     return best
 end
 
-function ktox_minOf(...)
+function ktox_minOfComparables(...)
     local best = select(1, ...)
     for i = 2, select("#", ...) do
         local v = select(i, ...)

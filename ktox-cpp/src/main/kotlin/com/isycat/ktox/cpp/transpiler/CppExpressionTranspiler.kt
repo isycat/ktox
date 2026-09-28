@@ -3934,10 +3934,10 @@ class CppExpressionTranspiler(
             "inc" -> return "ktox::preInc32($base)"
             "dec" -> return "ktox::preDec32($base)"
         }
+        // The operand grouped unless it is one primary expression (core's RenderedText): `!m.containsKey(k)` was
+        // `!m.count(k) > 0`, and `- -d` was `--d`, a decrement.
         return when (op) {
-            "!" -> "!$base"
-            "-" -> "-$base"
-            "+" -> "+$base"
+            "!", "-", "+" -> op + com.isycat.ktox.core.RenderedText.prefixOperand(op, base)
             "++" -> "++$base"
             "--" -> "--$base"
             else -> "$op$base"

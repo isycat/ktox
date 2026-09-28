@@ -4566,7 +4566,7 @@ class LuaExpressionTranspiler(
         // off, unlike kotlin.math), so mapped unconditionally for the top-level no-lambda form; the
         // collection form (`receiver.minOf { … }`) is a dot-qualified call handled elsewhere.
         // maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by compareTo.
-        e.getUserData(KtoxLoweringPass.COMPARABLE_MINMAX)?.let { return "ktox_$it($args)" }
+        e.getUserData(KtoxLoweringPass.COMPARABLE_MINMAX)?.let { return "ktox_${it}Comparables($args)" }
         if (calleeRef != null &&
             resolvedCallee in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&
             e.isStdlibEligibleCall() &&
@@ -5188,15 +5188,17 @@ class LuaExpressionTranspiler(
     ): String {
         if (e.operationToken == KtTokens.PLUSPLUS || e.operationToken == KtTokens.MINUSMINUS) return stepInPlace(e, context)
         val operand = transpileExpression(e.baseExpression, context)
-        val methodName = KotlinMetadata.UNARY_OPERATOR_MAP[e.operationReference.text]
-        if (methodName != null) {
-            resolveUnaryOverload(methodName, operand, e.baseExpression)?.let { return it }
+        // A member operator the program declares (core's USER_UNARY_OPERATOR) is that member's call.
+        e.getUserData(KtoxLoweringPass.USER_UNARY_OPERATOR)?.let { member ->
+            return luaMethodCall(com.isycat.ktox.core.RenderedText.memberReceiver(operand), member, "")
         }
 
+        // The operand grouped unless it is one primary expression (core's RenderedText): `- -d` was `--d`, a comment.
         return when (e.operationToken) {
             KtTokens.MINUS -> {
+                val negated = "-" + com.isycat.ktox.core.RenderedText.prefixOperand("-", operand)
                 // `-Int.MIN_VALUE` is Int.MIN_VALUE: the one negation that wraps (core's INT_ARITHMETIC).
-                if (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) != null) "ktox_wrap32(-$operand)" else "-$operand"
+                if (e.getUserData(KtoxLoweringPass.INT_ARITHMETIC) != null) "ktox_wrap32($negated)" else negated
             }
 
             KtTokens.PLUS -> {
@@ -5204,11 +5206,11 @@ class LuaExpressionTranspiler(
             }
 
             KtTokens.EXCL -> {
-                "not $operand"
+                "not " + com.isycat.ktox.core.RenderedText.prefixOperand("not ", operand)
             }
 
             else -> {
-                "${e.operationReference.text}$operand"
+                e.operationReference.text + com.isycat.ktox.core.RenderedText.prefixOperand(e.operationReference.text, operand)
             }
         }
     }

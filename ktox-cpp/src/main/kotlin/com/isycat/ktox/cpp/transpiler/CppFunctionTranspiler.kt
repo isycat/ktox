@@ -36,7 +36,10 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val resolvedName =
             // A COMPANION's invoke is a static the class name calls by name (core spells `Money(3)` as
             // `Money.invoke(3)`); a static `operator()` is not C++.
+            // A MEMBER's only: an EXTENSION invoke is the free function its calls name (`V_invoke(v, 1)`), and a free
+            // `operator()` is not C++.
             if (name == "invoke" &&
+                element.receiverTypeReference == null &&
                 element.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
                 (element.containingClassOrObject as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() != true
             ) {

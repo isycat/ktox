@@ -721,6 +721,20 @@ object KtoxAnalysis {
         }
 
     /**
+     * The name of the MEMBER operator function the PROGRAM declares that the prefix [unary] is bound to (`not`,
+     * `unaryMinus`, `unaryPlus`), or null for an operator of the language's own, the standard library's, or an extension.
+     */
+    fun programMemberUnaryOperatorOf(unary: org.jetbrains.kotlin.psi.KtUnaryExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.programMemberUnaryOperatorOf") {
+            val context = contextOf(unary) ?: return@count null
+            val descriptor = unary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            if (sourceOf(descriptor) !is org.jetbrains.kotlin.psi.KtNamedFunction) return@count null
+            // A MEMBER only: an extension operator is a free function, called as every other extension is.
+            if (descriptor.dispatchReceiverParameter == null || descriptor.extensionReceiverParameter != null) return@count null
+            descriptor.name.asString()
+        }
+
+    /**
      * The Kotlin name of the operator function the PROGRAM declares that [binary] is bound to (`plusAssign`, `plus`,
      * `contains`...), or null for an operator of the language's own or the standard library's.
      */
@@ -813,6 +827,37 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.operatorParameterName") {
             val context = contextOf(binary) ?: return@count null
             binary.operationReference.getResolvedCall(context)?.resultingDescriptor?.valueParameters?.singleOrNull()?.name?.asString()
+        }
+
+    /**
+     * The callee record of the PROGRAM extension operator [element] is bound to - `a + b` to `operator fun V.plus`,
+     * `-v` to `operator fun V.unaryMinus`, `a[i]` to `operator fun V.get` (or `set`, as an assignment's target), `v(1)`
+     * to `operator fun V.invoke` - or null when the operator is a member's, the language's, a library's, or analysis
+     * cannot answer.
+     */
+    fun programExtensionOperatorCallee(element: org.jetbrains.kotlin.psi.KtExpression): ResolvedCallee? =
+        KtoxTiming.count("KtoxAnalysis.programExtensionOperatorCallee") {
+            val context = contextOf(element) ?: return@count null
+            val resolved =
+                when (element) {
+                    is org.jetbrains.kotlin.psi.KtOperationExpression -> element.operationReference.getResolvedCall(context)
+                    is org.jetbrains.kotlin.psi.KtArrayAccessExpression -> {
+                        val assigned =
+                            (element.parent as? org.jetbrains.kotlin.psi.KtBinaryExpression)?.let {
+                                it.left === element && it.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ
+                            } == true
+                        context[if (assigned) BindingContext.INDEXED_LVALUE_SET else BindingContext.INDEXED_LVALUE_GET, element]
+                    }
+                    is KtCallExpression ->
+                        (element.getResolvedCall(context) as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall)
+                            ?.functionCall
+                    else -> null
+                } ?: return@count null
+            val descriptor = resolved.resultingDescriptor
+            val declaration = sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction ?: return@count null
+            if (declaration.receiverTypeReference == null || declaration.parent !is org.jetbrains.kotlin.psi.KtFile) return@count null
+            if (!declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD)) return@count null
+            calleeOf(descriptor, element.project)
         }
 
     fun resolvedInfixCallee(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): ResolvedCallee? =

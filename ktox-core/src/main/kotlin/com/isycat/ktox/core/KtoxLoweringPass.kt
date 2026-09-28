@@ -847,6 +847,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.userStep")
 
         /**
+         * A prefix `!` / `-` / `+` the frontend bound to a MEMBER operator the program declares (`operator fun not()` on
+         * a class), on the prefix expression: the member's name (`not`, `unaryMinus`, `unaryPlus`). The call is the
+         * member's, `box.not()`; lua's `not` of the object was false for every one, silently.
+         */
+        val USER_UNARY_OPERATOR: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.userUnaryOperator")
+
+        /**
          * A compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) the frontend bound to an operator the PROGRAM declares -
          * the operator's name on the binary: "plusAssign" (`bag += x` is `bag.plusAssign(x)`) or "plus" (`v += w` on a
          * class declaring only `plus` is `v = v.plus(w)`). JS's `+=` on an object concatenated strings, silently.
@@ -1633,6 +1641,9 @@ class KtoxLoweringPass(
         // A mutable collection's `+=` / `-=` is the mutation it is - on the pristine tree, before any pass rebuilds the
         // assignment and leaves an operator the frontend never saw.
         lowerCollectionCompoundAssignments(file)
+        // An operator bound to an EXTENSION operator the program declares is the call of that extension - on the pristine
+        // tree too, while the frontend can still say which operator function each one is.
+        lowerExtensionOperators(file)
         // And before anything STAMPS a name: a reserved-word local or top-level declaration is respelled here, so
         // every stamp taken from a declaration or a reference below carries the spelling the emitters write.
         renameSelfCollisions(file)
@@ -2639,6 +2650,10 @@ class KtoxLoweringPass(
             if (KtoxAnalysis.stepIsProgramDeclaration(unary)) {
                 unary.putUserData(USER_STEP, if (unary.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS) "inc" else "dec")
             }
+        }
+        for (prefix in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtPrefixExpression>()) {
+            if (!prefix.isValid || prefix.isStep()) continue
+            KtoxAnalysis.programMemberUnaryOperatorOf(prefix)?.let { prefix.putUserData(USER_UNARY_OPERATOR, it) }
         }
         for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
             if (!binary.isValid) continue
@@ -4503,6 +4518,193 @@ class KtoxLoweringPass(
             call.putUserData(STANDARD_LIBRARY_CALLEE, true)
             binary.node.treeParent.replaceChild(binary.node, rewritten.node)
         }
+    }
+
+    /**
+     * Lowers every operator the frontend bound to an EXTENSION `operator fun` the program declares to the explicit call it
+     * is ([KtoxAnalysis.programExtensionOperatorCallee]), its operands MOVED into the call and the call stamped with the
+     * frontend's callee ([RESOLVED_CALLEE]), so the extension-call rewrite names it exactly as it names a written call of
+     * the extension: `a + b` is `a.plus(b)`, `a in b` is `b.contains(a)`, `a < b` is `a.compareTo(b) < 0`, `-v` is
+     * `v.unaryMinus()`, `a[i]` is `a.get(i)`, `a[i] = v` is `a.set(i, v)`, `v(1)` is `v.invoke(1)`, `bag += 5` is
+     * `bag.plusAssign(5)` (or `x = x.plus(y)` for a `var` name), and a `c++` statement is `c = c.inc()`. No target had
+     * them: each read the operator as its own.
+     *
+     * Refused, as no rewrite keeps Kotlin's meaning without evaluating something twice: an extension `inc` / `dec` used as
+     * a VALUE or stepping anything but a local name, and an extension `plus` reassigned onto anything but a name.
+     */
+    private fun lowerExtensionOperators(file: KtFile) {
+        val candidates =
+            file.collectDescendantsOfType<KtExpression> {
+                it is org.jetbrains.kotlin.psi.KtOperationExpression || it is org.jetbrains.kotlin.psi.KtArrayAccessExpression ||
+                    it is KtCallExpression
+            }
+        // Innermost first: an operand that is itself an extension operator is rewritten before the expression holding it
+        // moves it.
+        for (expression in candidates.sortedByDescending { it.depthInTree() }) {
+            if (!expression.isValid) continue
+            val callee = KtoxAnalysis.programExtensionOperatorCallee(expression) ?: continue
+            val name = callee.declaration?.name ?: continue
+            lowerExtensionOperator(expression, name, callee)
+        }
+    }
+
+    private val EXTENSION_COMPARISONS =
+        setOf(
+            org.jetbrains.kotlin.lexer.KtTokens.LT,
+            org.jetbrains.kotlin.lexer.KtTokens.GT,
+            org.jetbrains.kotlin.lexer.KtTokens.LTEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.GTEQ,
+        )
+
+    private fun PsiElement.depthInTree(): Int {
+        var depth = 0
+        var current: PsiElement? = parent
+        while (current != null) {
+            depth++
+            current = current.parent
+        }
+        return depth
+    }
+
+    /** Rewrites one [expression] bound to the extension operator [name] (see [lowerExtensionOperators]). */
+    private fun lowerExtensionOperator(
+        expression: KtExpression,
+        name: String,
+        callee: ResolvedCallee,
+    ) {
+        val operands = mutableListOf<KtExpression>()
+        val text: String =
+            when (expression) {
+                is org.jetbrains.kotlin.psi.KtPrefixExpression -> {
+                    val base = expression.baseExpression ?: return
+                    val token = expression.operationToken
+                    if (token == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS || token == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS) {
+                        return lowerExtensionStep(expression, base, name, callee)
+                    }
+                    operands += base
+                    "__ktox_o0.$name()"
+                }
+                is org.jetbrains.kotlin.psi.KtPostfixExpression -> {
+                    val base = expression.baseExpression ?: return
+                    return lowerExtensionStep(expression, base, name, callee)
+                }
+                is KtBinaryExpression -> {
+                    val left = expression.left ?: return
+                    val right = expression.right ?: return
+                    val token = expression.operationToken
+                    when {
+                        token == org.jetbrains.kotlin.lexer.KtTokens.IN_KEYWORD || token == org.jetbrains.kotlin.lexer.KtTokens.NOT_IN -> {
+                            operands += right
+                            operands += left
+                            (if (token == org.jetbrains.kotlin.lexer.KtTokens.NOT_IN) "!" else "") + "__ktox_o0.$name(__ktox_o1)"
+                        }
+                        token in EXTENSION_COMPARISONS && name == "compareTo" -> {
+                            operands += left
+                            operands += right
+                            "__ktox_o0.compareTo(__ktox_o1) ${expression.operationReference.text} 0"
+                        }
+                        token in org.jetbrains.kotlin.lexer.KtTokens.AUGMENTED_ASSIGNMENTS && name.endsWith("Assign") -> {
+                            operands += left
+                            operands += right
+                            "__ktox_o0.$name(__ktox_o1)"
+                        }
+                        token in org.jetbrains.kotlin.lexer.KtTokens.AUGMENTED_ASSIGNMENTS -> {
+                            // `x += y` bound to an extension `plus`: `x = x.plus(y)`, for a name only.
+                            val target = left as? KtNameReferenceExpression
+                                ?: throw KtoxUnsupportedException(
+                                    "ktox: the extension operator '$name' reassigned onto '${left.text}' " +
+                                        "(${KtoxUnsupportedException.locationOf(expression)}) would evaluate it twice - assign the " +
+                                        "result to a local first.",
+                                )
+                            operands += right
+                            "${target.getReferencedName()} = ${target.getReferencedName()}.$name(__ktox_o0)"
+                        }
+                        else -> {
+                            operands += left
+                            operands += right
+                            "__ktox_o0.$name(__ktox_o1)"
+                        }
+                    }
+                }
+                is org.jetbrains.kotlin.psi.KtArrayAccessExpression -> {
+                    val array = expression.arrayExpression ?: return
+                    val assignment = expression.parent as? KtBinaryExpression
+                    if (name == "set" && assignment != null && assignment.left === expression) {
+                        val value = assignment.right ?: return
+                        operands += array
+                        operands += expression.indexExpressions
+                        operands += value
+                        val args = (1 until operands.size).joinToString(", ") { "__ktox_o$it" }
+                        return replaceWithExtensionCall(assignment, "__ktox_o0.set($args)", operands, callee, typed = null)
+                    }
+                    operands += array
+                    operands += expression.indexExpressions
+                    val args = (1 until operands.size).joinToString(", ") { "__ktox_o$it" }
+                    "__ktox_o0.$name($args)"
+                }
+                is KtCallExpression -> {
+                    // `v(1)` through an extension invoke: the value called is the receiver.
+                    val value = expression.calleeExpression ?: return
+                    operands += value
+                    val arguments = expression.valueArguments.mapNotNull { it.getArgumentExpression() }
+                    if (arguments.size != expression.valueArguments.size) return
+                    operands += arguments
+                    val args = (1 until operands.size).joinToString(", ") { "__ktox_o$it" }
+                    "__ktox_o0.invoke($args)"
+                }
+                else -> return
+            }
+        replaceWithExtensionCall(expression, text, operands, callee, typed = KtoxAnalysis.typeFqnOf(expression))
+    }
+
+    /**
+     * An extension `inc` / `dec` on a local NAME, as a statement: `c = c.inc()`. Its value (`val d = c++`) would need the
+     * old and the new value at once - refused, as is a step of anything but a name.
+     */
+    private fun lowerExtensionStep(
+        expression: org.jetbrains.kotlin.psi.KtUnaryExpression,
+        base: KtExpression,
+        name: String,
+        callee: ResolvedCallee,
+    ) {
+        val target = base as? KtNameReferenceExpression
+        if (target == null || expression.parent !is org.jetbrains.kotlin.psi.KtBlockExpression) {
+            throw KtoxUnsupportedException(
+                "ktox: the extension operator '$name' as a value, or on '${base.text}' " +
+                    "(${KtoxUnsupportedException.locationOf(expression)}), would read its operand twice - write " +
+                    "`x = x.$name()` as a statement.",
+            )
+        }
+        val spelled = target.getReferencedName()
+        replaceWithExtensionCall(expression, "$spelled = $spelled.$name()", emptyList(), callee, typed = null)
+    }
+
+    /**
+     * Replaces [original] with [text], each `__ktox_oN` placeholder taking the moved [operands] node N, and stamps the one
+     * call to the extension with [callee] (and the whole with the type [typed], when there is one).
+     */
+    private fun replaceWithExtensionCall(
+        original: KtExpression,
+        text: String,
+        operands: List<KtExpression>,
+        callee: ResolvedCallee,
+        typed: String?,
+    ) {
+        val rewritten = factory.createExpression(text)
+        for ((i, operand) in operands.withIndex()) {
+            val slot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_o$i" }.single()
+            val node = operand.node
+            node.treeParent.removeChild(node)
+            slot.node.treeParent.replaceChild(slot.node, node)
+        }
+        val name = callee.declaration?.name
+        val call =
+            rewritten.collectDescendantsOfType<KtCallExpression> {
+                (it.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == name && it.parent is KtQualifiedExpression
+            }.last()
+        call.putUserData(RESOLVED_CALLEE, callee)
+        typed?.let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        original.node.treeParent.replaceChild(original.node, rewritten.node)
     }
 
     /**

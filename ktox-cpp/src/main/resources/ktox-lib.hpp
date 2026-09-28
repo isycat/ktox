@@ -4868,6 +4868,17 @@ template<typename T>
 T minOf(const T& a, const T& b) { return compareValues(a, b) <= 0 ? a : b; }
 template<typename T, typename... R>
 T minOf(const T& a, const T& b, const R&... rest) { return minOf(minOf(a, b), rest...); }
+// Strings: literals of different lengths are different array types no one T is deduced from (`maxOf("kiwi", "apple")`).
+inline std::string maxOf(const std::string& a, const std::string& b) { return compareValues(a, b) >= 0 ? a : b; }
+template<typename... R>
+std::string maxOf(const std::string& a, const std::string& b, const R&... rest) {
+    return maxOf(maxOf(a, b), std::string(rest)...);
+}
+inline std::string minOf(const std::string& a, const std::string& b) { return compareValues(a, b) <= 0 ? a : b; }
+template<typename... R>
+std::string minOf(const std::string& a, const std::string& b, const R&... rest) {
+    return minOf(minOf(a, b), std::string(rest)...);
+}
 
 // Kotlin's selector-less max() / min() of a container: NoSuchElementException on an empty one, by compareValues.
 template<typename C>

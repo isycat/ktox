@@ -78,11 +78,12 @@ class OperatorOverloadTest {
             }
         """.trimIndent()).normalizeLua()
         
+        // `not` is a lua keyword: the member is called through an index (`p:not()` does not parse).
         val expected = """
             local p = Point:new(1, 1)
             local p1 = p:unaryPlus()
             local p2 = p:unaryMinus()
-            local b = p:not()
+            local b = p["not"](p)
         """.trimIndent().normalizeLua()
 
         assertTrue(lua.contains(expected), "Missing expected unary operator calls:\n$lua")
