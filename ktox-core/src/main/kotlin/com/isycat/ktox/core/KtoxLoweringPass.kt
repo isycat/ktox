@@ -339,6 +339,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.floatingStringForm")
 
         /**
+         * On the call a property READ was rewritten to (`o.move` → `o.getMove()`, the member's custom getter): it is that
+         * member's accessor, whatever else in the program is named like it. An extension function spelled like the
+         * accessor (`fun Unit2.getMove(i: Int)`) took the call by name - `Unit2_getMove(o)`, a nil call at runtime
+         * (pocket2 MoveSlotPicks, 2026-09-28).
+         */
+        val MEMBER_ACCESSOR_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.memberAccessorCall")
+
+        /**
          * A value that is a Kotlin **Float** and must be ROUNDED to one — on the arithmetic that produces it, and on
          * the assignment that stores it.
          *
@@ -10095,7 +10104,11 @@ class KtoxLoweringPass(
         // stopped seeing the dependency. The module then loaded without the one that DEFINES the
         // function it calls, and answered nil in any load order that did not happen to pull it in.
         (e.selectorExpression as? KtCallExpression)?.putUserData(SOURCE_CALLEE_NAME, propName)
-        if (access.isFreeFunction) e.putUserData(FREE_FUNCTION_CALL, true)
+        if (access.isFreeFunction) {
+            e.putUserData(FREE_FUNCTION_CALL, true)
+        } else {
+            (e.selectorExpression as? KtCallExpression)?.putUserData(MEMBER_ACCESSOR_CALL, true)
+        }
         // A SAFE read of a BOOLEAN-typed accessor gets the same false-preserving tag a safe
         // Boolean CALL gets ([classifyBooleanResult]). The nil-guard shapes built from `and`/`or`
         // degrade a `false` result to nil, and this rewrite is what turns a read into a call —
@@ -11473,6 +11486,8 @@ class KtoxLoweringPass(
         source: String,
         owner: KtClassOrObject?,
     ): Boolean {
+        // A member's accessor a property read was rewritten to is that member's (MEMBER_ACCESSOR_CALL).
+        if (call.getUserData(MEMBER_ACCESSOR_CALL) == true) return false
         val callee = call.getUserData(RESOLVED_CALLEE)
         // A callee the frontend bound to anything but an extension — a member beside a same-named
         // extension, a runtime-owned member — takes no extension face, whatever the by-type

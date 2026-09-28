@@ -2290,6 +2290,8 @@ class JsExpressionTranspiler(
         // apply, and a CLASSPATH extension is its descriptor's face.
         if (selector.boundToStandardLibrary()) return null
         if (selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension == false) return null
+        // A member's accessor a property read was rewritten to is that member's, whatever extension is spelled like it.
+        if (selector.getUserData(KtoxLoweringPass.MEMBER_ACCESSOR_CALL) == true) return null
         classpathExtensionFace(selector)?.let { return freeCall(it) }
         // The overload core chose among same-receiver declarations rides as a suffix, exactly as
         // the declaration emitted it (a primitive receiver's prefix is this emitter's own).

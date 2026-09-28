@@ -1740,8 +1740,13 @@ class CppExpressionTranspiler(
                     val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
                     return if (freeArgs.isEmpty()) "$funcName$typeArgs($receiver)" else "$funcName$typeArgs($receiver, $freeArgs)"
                 }
-                // If this is a same-file extension function, emit as free call: funcName(receiver, args)
-                if (funcName in fileTranspiler.extensionFunctions) {
+                // If this is a same-file extension function, emit as free call: funcName(receiver, args). Not a call the
+                // frontend bound to a member, nor a member's accessor a property read was rewritten to: the name alone
+                // routed `o.move`'s `getMove()` to an unrelated `fun Unit2.getMove(i: Int)`.
+                if (funcName in fileTranspiler.extensionFunctions &&
+                    selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension != false &&
+                    selector.getUserData(KtoxLoweringPass.MEMBER_ACCESSOR_CALL) != true
+                ) {
                     val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
                     val args = buildCallArgList(selector, context)
                     // With its type arguments: a REIFIED parameter (`mixed.only<String>()`) appears in no argument, and C++

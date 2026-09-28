@@ -4131,6 +4131,8 @@ class LuaExpressionTranspiler(
         // The frontend already picked (#210's lua half): a MEMBER call never routes to a same-named
         // extension's free face, whatever the receiver's spelling can or cannot say about its type.
         if (selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension == false) return null
+        // A member's accessor a property read was rewritten to is that member's, whatever extension is spelled like it.
+        if (selector.getUserData(KtoxLoweringPass.MEMBER_ACCESSOR_CALL) == true) return null
         // A CLASSPATH extension the frontend bound is its descriptor's free face — the receiver
         // prefix the library emitted under, the name, the overload suffix — whatever the by-name
         // maps below hold for the name. Those maps admit what the loader's scan lists, not what
