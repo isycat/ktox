@@ -365,6 +365,40 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   `super.method(...)`; C++ scopes members by class and answers both. Give the base property a getter,
   or read the field directly.
 
+### lua and panorama: a top-level val that reads a class still loading
+
+```kotlin
+// Moves.kt, which loads while Conditions.kt is still half-loaded in a require cycle (lua)
+// or before Conditions.kt's script (panorama)
+val SHARPENERS = listOf(Focus::class, Cheer::class)   // Cheer is nil in lua, a ReferenceError in panorama
+```
+
+Kotlin initializes a file's top-level values on first use; lua and panorama evaluate them as the module or script
+loads. A companion's or an object's val like this one is initialized on its first read instead, so the class is there.
+A top-level val is not, because it is its module's public name: hand-written lua, KV and the engine read and write the
+global, and a lazy one would ignore their writes.
+
+- **Backends:** lua (inside a tolerated require cycle), panorama (script order).
+- **Workaround:** declare the value in a companion or an object, or build it inside the function that uses it.
+
+---
+
+### C++: the class of a value (`x::class`)
+
+```kotlin
+val kind = Focus::class      // works: ktox::classOf<Focus>
+val same = x::class == kind  // refused in C++
+```
+
+A class literal of a named class is the runtime's `ktox::KClass`, which compares, sits in lists and maps and answers
+`simpleName` / `qualifiedName`. A value's runtime class has no C++ face without reflection. The transpile is refused
+with the literal's text and file rather than emitting something that cannot compile.
+
+- **Backends:** C++.
+- **Workaround:** test the value with `is` (`x is Focus`), or keep the class literal of a named class.
+
+---
+
 ### C++: an extension on a companion object
 
 ```kotlin
