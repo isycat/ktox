@@ -32,7 +32,7 @@ namespace com {
 
             bool demoContainsKey() {
                 const auto m = ktox::LinkedMap<std::string, int32_t>{std::make_pair("a", 1), std::make_pair("b", 2)};
-                return m.count("a") > 0 && !m.count("z") > 0;
+                return m.count("a") > 0 && !(m.count("z") > 0);
             }
 
             int32_t demoGetOrDefault() {

@@ -2777,6 +2777,28 @@ auto chunked(const C& container, int32_t size, F transform) {
 
 // Kotlin's Grouping (`xs.groupingBy { key }`): the source and its key selector, answered per key in first-seen order,
 // keys compared as the map compares them (a data class by value).
+// Kotlin's KClass: a class's identity and its names. `Focus::class` is `ktox::classOf<Focus>("Focus", "demo.Focus")`. The
+// identity is the address of a tag the class's own instantiation owns, so a class the header declares later has one too
+// (typeid would need the class complete).
+template<typename T>
+struct ClassTag {
+    static inline const char id = 0;
+};
+struct KClass {
+    const void* id = nullptr;
+    std::optional<std::string> simpleName;
+    std::optional<std::string> qualifiedName;
+    bool operator==(const KClass& other) const { return id == other.id; }
+    bool operator!=(const KClass& other) const { return id != other.id; }
+    bool operator<(const KClass& other) const { return std::less<const void*>()(id, other.id); }
+};
+template<typename T>
+KClass classOf(const char* simple, const char* qualified) {
+    return KClass{&ClassTag<T>::id, std::string(simple), std::string(qualified)};
+}
+// As Kotlin prints one: `class demo.Focus`.
+inline std::string toString(const KClass& k) { return "class " + k.qualifiedName.value_or(k.simpleName.value_or("?")); }
+
 // The accumulator a Grouping's aggregate hands its operation: the value as a nullable (an already nullable one as it is).
 template<typename T>
 struct GroupingAccumulator {
@@ -4868,6 +4890,17 @@ template<typename T>
 T minOf(const T& a, const T& b) { return compareValues(a, b) <= 0 ? a : b; }
 template<typename T, typename... R>
 T minOf(const T& a, const T& b, const R&... rest) { return minOf(minOf(a, b), rest...); }
+// Strings: literals of different lengths are different array types no one T is deduced from (`maxOf("kiwi", "apple")`).
+inline std::string maxOf(const std::string& a, const std::string& b) { return compareValues(a, b) >= 0 ? a : b; }
+template<typename... R>
+std::string maxOf(const std::string& a, const std::string& b, const R&... rest) {
+    return maxOf(maxOf(a, b), std::string(rest)...);
+}
+inline std::string minOf(const std::string& a, const std::string& b) { return compareValues(a, b) <= 0 ? a : b; }
+template<typename... R>
+std::string minOf(const std::string& a, const std::string& b, const R&... rest) {
+    return minOf(minOf(a, b), std::string(rest)...);
+}
 
 // Kotlin's selector-less max() / min() of a container: NoSuchElementException on an empty one, by compareValues.
 template<typename C>
