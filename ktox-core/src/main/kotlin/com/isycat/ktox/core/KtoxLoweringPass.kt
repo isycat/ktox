@@ -181,6 +181,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.standardLibraryCallee")
 
         /**
+         * On a [STANDARD_LIBRARY_CALLEE] call bound to a TOP-LEVEL function (declared in a package, taking no extension
+         * receiver, so no receiver explicit or implicit is part of it): that package, `kotlin.io` for `println`,
+         * `kotlin.math` for `sqrt`. A target whose runtime provides each package in a scope of its own reaches it there.
+         */
+        val STANDARD_LIBRARY_TOP_LEVEL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.standardLibraryTopLevel")
+
+        /**
          * The accessor faces of the CLASSPATH program property a bare read or write was bound to
          * ([KtoxAnalysis.boundPropertyOf]), carried onto the selector the lowering respells it on
          * (`this.name`): that node is synthesized, so the binding cannot be asked of it, and the
@@ -5717,7 +5725,10 @@ class KtoxLoweringPass(
                     call.putUserData(RESOLVED_CALLEE, if (emission === callee.memberEmission) callee else callee.copy(memberEmission = emission))
                 }
                 KtoxAnalysis.implicitReceiverBindingOf(call)?.let { call.putUserData(IMPLICIT_RECEIVER_BINDING, it) }
-                if (KtoxAnalysis.resolvesToStandardLibrary(call)) call.putUserData(STANDARD_LIBRARY_CALLEE, true)
+                if (KtoxAnalysis.resolvesToStandardLibrary(call)) {
+                    call.putUserData(STANDARD_LIBRARY_CALLEE, true)
+                    KtoxAnalysis.topLevelFunctionPackageOf(call)?.let { call.putUserData(STANDARD_LIBRARY_TOP_LEVEL, it) }
+                }
                 if (KtoxAnalysis.invokesFunctionValue(call)) call.putUserData(INVOKES_FUNCTION_VALUE, true)
                 if (KtoxAnalysis.invokesReceiverFunctionValue(call)) call.putUserData(RECEIVER_FUNCTION_VALUE_CALL, true)
                 KtoxAnalysis.samArgumentsOf(call)?.let { stampSamArguments(call, it) }
@@ -6182,7 +6193,7 @@ class KtoxLoweringPass(
             if (property.setter?.bodyExpression == null) continue
             throw KtoxUnsupportedException(
                 "ktox: a top-level `var` with a custom setter and no custom getter " +
-                    "('${'$'}{property.name}', ${'$'}{file.name} line ${'$'}{property.kotlinLine()}) has no sound " +
+                    "('${property.name}', ${file.name} line ${property.kotlinLine()}) has no sound " +
                     "emission — the setter function is not generated, so every write is a nil call. " +
                     "Move it into an object, or declare a private backing property with explicit " +
                     "get<Name>()/set<Name>() functions.",

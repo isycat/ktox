@@ -7,6 +7,7 @@ import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.cpp.transpiler.CppTypeModel.Companion.isReference
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.callsImplicitReceiverMemberFunction
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.lazyDelegateBody
@@ -463,11 +464,13 @@ object CppClassTranspiler : KtClassTranspiler {
                         if (getter?.bodyExpression != null) {
                             val body2 = getter.bodyExpression!!
                             // A getter that hands `this` on as a VALUE (a delegated property's `getValue(this, "x")`)
-                            // needs the non-const shared_from_this; every other bodied getter is const.
+                            // needs the non-const shared_from_this, and one that calls a member function of its own
+                            // class (`get() = field(3)`) calls a non-const member; every other bodied getter is const.
                             val handsThisOn =
                                 org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
                                     .findChildrenOfType(body2, org.jetbrains.kotlin.psi.KtThisExpression::class.java)
-                                    .any { it.parent is org.jetbrains.kotlin.psi.KtValueArgument }
+                                    .any { it.parent is org.jetbrains.kotlin.psi.KtValueArgument } ||
+                                    body2.callsImplicitReceiverMemberFunction()
                             // An OPEN property's getter is virtual, as an open function is: an override's is the one a
                             // base-typed reference reaches.
                             val getterSignature = "$pType $getterName()${if (handsThisOn) "" else " const"}"

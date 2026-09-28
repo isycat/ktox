@@ -65,7 +65,7 @@ class TranspilerCollectionOperationsTest {
             """
             auto printAll(ktox::List<int32_t> items) {
                 ktox::forEach(items, [&](auto&& it) {
-                println(it);
+                ktox::println(it);
             });
             """.trimIndent(),
         )
@@ -85,7 +85,7 @@ class TranspilerCollectionOperationsTest {
             """
             auto printAll(ktox::List<std::string> items) {
                 ktox::forEach(items, [&](auto s) {
-                println(s);
+                ktox::println(s);
             });
             """.trimIndent(),
         )

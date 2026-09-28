@@ -3097,6 +3097,26 @@ fun KtCallExpression.isUnloweredStandardLibraryCall(): Boolean =
 fun KtElement.boundToStandardLibrary(): Boolean = getUserData(KtoxLoweringPass.STANDARD_LIBRARY_CALLEE) == true
 
 /**
+ * True when [this] body calls a member FUNCTION through its declaration's implicit `this` (`field(3)` in a getter of the
+ * class declaring `fun field(n: Int)`), as the frontend bound it. A target that marks a member read-only has to leave
+ * such a body writable: the member it calls may write the object.
+ */
+fun KtExpression.callsImplicitReceiverMemberFunction(): Boolean =
+    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+        .findChildrenOfType(this, KtCallExpression::class.java)
+        .plus(listOfNotNull(this as? KtCallExpression))
+        .any { it.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.implicitReceiverClass != null }
+
+/**
+ * The package of the standard library's TOP-LEVEL function this bare call is to (`kotlin.io` for `println`, `kotlin.math`
+ * for `sqrt`), or null when it is not one: the frontend bound it to the stdlib, to no receiver and no program
+ * declaration. A target whose runtime provides such a function in a scope of its own reaches it by that scope; the call
+ * is written in the program's.
+ */
+fun KtCallExpression.standardLibraryTopLevelPackage(): String? =
+    getUserData(KtoxLoweringPass.STANDARD_LIBRARY_TOP_LEVEL)?.takeIf { boundToStandardLibrary() }
+
+/**
  * The free-face facts of a CLASSPATH extension the frontend bound this call — dotted, named
  * infix, or bare through a local — to ([ExtensionEmission]), or null when it is not one: a call
  * the frontend did not bind, one bound to a member, to a SOURCE extension (its free face is

@@ -255,6 +255,8 @@ class TranspilerPropertiesAndFunctionsTest {
     fun `by lazy member property emits mutable optional and cached getter`() {
         val cpp = transpileSource(
             """
+            fun computeIt(): Int = 42
+
             class Foo {
                 val expensive: Int by lazy { computeIt() }
             }

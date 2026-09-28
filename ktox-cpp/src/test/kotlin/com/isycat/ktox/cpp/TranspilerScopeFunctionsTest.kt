@@ -99,7 +99,7 @@ class TranspilerScopeFunctionsTest {
             """
             int32_t test(int32_t n) {
                 return ktox::also(n, [&](auto&& it) {
-                println(it);
+                ktox::println(it);
             });
             """.trimIndent(),
         )
@@ -201,7 +201,7 @@ class TranspilerScopeFunctionsTest {
             """
             auto test(int32_t n) {
                 ktox::repeat(n, [&](int32_t it) {
-                println("hello");
+                ktox::println("hello");
             });
             """.trimIndent(),
         )
@@ -223,7 +223,7 @@ class TranspilerScopeFunctionsTest {
             """
             auto test() {
                 ktox::repeat(3, [&](int32_t it) {
-                println("tick");
+                ktox::println("tick");
             });
             """.trimIndent(),
         )
@@ -247,7 +247,7 @@ class TranspilerScopeFunctionsTest {
             """
             auto test(ktox::List<int32_t> items) {
                 ktox::forEach(items, [&](auto item) {
-                println(item);
+                ktox::println(item);
             });
             """.trimIndent(),
         )

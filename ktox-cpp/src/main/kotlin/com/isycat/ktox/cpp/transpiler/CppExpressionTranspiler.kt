@@ -1,5 +1,6 @@
 package com.isycat.ktox.cpp.transpiler
 
+import com.isycat.ktox.core.standardLibraryTopLevelPackage
 import com.isycat.ktox.core.stdlibVarargArguments
 import com.isycat.ktox.core.withValueStamps
 import com.isycat.ktox.core.AsImplicitReturn
@@ -724,6 +725,15 @@ class CppExpressionTranspiler(
         // Any arity, forwarded: `this::reset` takes none, and a one-argument lambda could not be called without one.
         return "[this](auto&&... args){ return ${thisRef}${sep}$name(std::forward<decltype(args)>(args)...); }"
     }
+
+    // A companion member is a static member function: `Cat::isCute`, forwarded, so an overloaded or defaulted static is
+    // still one value. `Cat.isCute` named nothing C++ has.
+    override fun transpileStaticMemberCallableReference(
+        e: KtCallableReferenceExpression,
+        ownerName: String,
+        name: String,
+        context: TranspilerContext,
+    ): String = "[](auto&&... args){ return $ownerName::$name(std::forward<decltype(args)>(args)...); }"
 
     override fun transpileExplicitReceiverCallableReference(
         e: KtCallableReferenceExpression,
@@ -3495,7 +3505,16 @@ class CppExpressionTranspiler(
         // The FINAL callee name (its @NativeName when one applies, overload-aware), already resolved by
         // CORE and passed in — never resolved here. Null strictly means the callee is not a simple name
         // (then its raw text is the callee).
-        return callWithDefaults(e, context, { args }) { "$callee$typeArgsPart($it)" }
+        // A standard-library top-level function no rendering above claimed is reached in its scope: kotlin.math's in
+        // <cmath>'s std, every other package's in the runtime's namespace. A file with no package has no
+        // `using namespace ktox`, and its bare `println(item)` named nothing.
+        val runtimeScope =
+            when (e.standardLibraryTopLevelPackage()) {
+                null -> ""
+                "kotlin.math" -> "std::"
+                else -> "ktox::"
+            }
+        return callWithDefaults(e, context, { args }) { "$runtimeScope$callee$typeArgsPart($it)" }
     }
 
     /**

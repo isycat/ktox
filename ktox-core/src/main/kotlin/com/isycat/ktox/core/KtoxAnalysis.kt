@@ -638,6 +638,18 @@ object KtoxAnalysis {
             isStandardLibraryCall(call.getResolvedCall(context) ?: return@count false, call.project)
         }
 
+    /**
+     * The package of the TOP-LEVEL function the frontend bound [call] to (declared in a package, taking no extension
+     * receiver), or null for any other callee.
+     */
+    fun topLevelFunctionPackageOf(call: KtCallExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.topLevelFunctionPackageOf") {
+            val context = contextOf(call) ?: return@count null
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            if (descriptor.extensionReceiverParameter != null) return@count null
+            (descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.PackageFragmentDescriptor)?.fqName?.asString()
+        }
+
     /** [resolvesToStandardLibrary] for a NAMED-INFIX call (`a step b`, `a until b`), by [resolvedInfixCallee]'s rule. */
     fun infixResolvesToStandardLibrary(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.infixResolvesToStandardLibrary") {

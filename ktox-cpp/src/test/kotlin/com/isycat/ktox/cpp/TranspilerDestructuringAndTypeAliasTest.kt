@@ -54,7 +54,7 @@ class TranspilerDestructuringAndTypeAliasTest {
             """
             auto test(std::pair<int32_t, std::string> p) {
                 const auto [a, b] = p;
-                println(a);
+                ktox::println(a);
             }
             """.trimIndent(),
         )
@@ -96,7 +96,7 @@ class TranspilerDestructuringAndTypeAliasTest {
             """
             auto test(std::pair<int32_t, std::string> p) {
                 const auto [first, __ktox_u1] = p;
-                println(first);
+                ktox::println(first);
             }
             """.trimIndent(),
         )

@@ -313,7 +313,7 @@ class TranspilerAdvancedCollectionsTest {
             """
             auto printWithIndex(ktox::List<std::string> items) {
                 ktox::forEachIndexed(items, [&](auto index, auto item) {
-                println(item);
+                ktox::println(item);
             });
             """.trimIndent(),
         )

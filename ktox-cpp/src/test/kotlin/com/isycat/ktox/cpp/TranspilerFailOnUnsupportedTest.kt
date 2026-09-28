@@ -79,7 +79,7 @@ class TranspilerFailOnUnsupportedTest {
     }
 
     @Test
-    fun `callable reference to companion function emits qualified owner-dot-name`() {
+    fun `callable reference to companion function emits the static member function`() {
         val cpp =
             transpileSource(
                 """
@@ -88,10 +88,11 @@ class TranspilerFailOnUnsupportedTest {
                         fun isCute(cat: Cat): Boolean = true
                     }
                 }
-                val fn = ::isCute
+                val fn = Cat.Companion::isCute
                 """.trimIndent(),
             )
-        assertContains(cpp, "Cat.isCute")
+        // The static member function, forwarded: `Cat.isCute` named nothing C++ has, and the test pinned it as expected.
+        assertContains(cpp, "Cat::isCute(std::forward<decltype(args)>(args)...)")
         assertFalse(cpp.contains("unsupported"), "Companion callable ref must not produce unsupported output")
     }
 

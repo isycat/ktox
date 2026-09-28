@@ -3210,7 +3210,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 // forms — `X.Companion::m`, `X::m`, `Companion::m` — emit the one static the bare
                 // `::m` form already emitted, and none of them reads the receiver's text or claims a
                 // receiver the call site never passes.
-                e.referenceStaticOwner() != null -> "${e.referenceStaticOwner()}.$name"
+                e.referenceStaticOwner() != null -> transpileStaticMemberCallableReference(e, e.referenceStaticOwner()!!, name, context)
                 // `Object::member` — the frontend's callee is a named object's member: the same
                 // routing as the bare `::objectFun`, forwarding through the object when it is
                 // INSTANCE-LIKE (#152 colon dispatch). The PSI target below is the route for a
@@ -3242,7 +3242,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 is CallableReferenceKind.ObjectMember ->
                     if (kind.isCompanion) {
                         // Companion members are statics — the detached qualified form is safe.
-                        "${kind.ownerName}.$name"
+                        transpileStaticMemberCallableReference(e, kind.ownerName, name, context)
                     } else {
                         transpileObjectMemberCallableReference(e, kind.ownerName, name, kind.instanceLike, context)
                     }
@@ -3253,6 +3253,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             }
         }
     }
+
+    /**
+     * A reference to a COMPANION member, a static of [ownerName]: detached, it needs no receiver. lua and JS reach a
+     * static with a dot (`Owner.name`); a target that reaches statics otherwise renders its own.
+     */
+    open fun transpileStaticMemberCallableReference(
+        e: KtCallableReferenceExpression,
+        ownerName: String,
+        name: String,
+        context: TranspilerContext,
+    ): String = "$ownerName.$name"
 
     /**
      * Transpiles `Type::member` — an UNBOUND instance-member reference whose call site passes the

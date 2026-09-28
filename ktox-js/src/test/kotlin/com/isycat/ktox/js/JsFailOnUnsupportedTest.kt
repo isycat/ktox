@@ -102,7 +102,7 @@ class JsFailOnUnsupportedTest {
                         fun isCute(cat: Cat): Boolean = true
                     }
                 }
-                val fn = ::isCute
+                val fn = Cat.Companion::isCute
                 """.trimIndent(),
             )
         assertContains(js, "Cat.isCute")

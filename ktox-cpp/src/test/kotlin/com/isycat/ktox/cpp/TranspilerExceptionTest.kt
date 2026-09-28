@@ -478,7 +478,7 @@ class TranspilerExceptionTest {
                 try {
                     throw DomainException("domain error")
                 } catch (e: DomainException) {
-                    return e.message
+                    return e.message ?: "no message"
                 }
                 return "ok"
             }

@@ -332,7 +332,7 @@ class TranspilerClassTest {
                 int32_t start;
 
                 Counter(int32_t start) : start(start) {
-                    println(start);
+                    ktox::println(start);
                 }
 
             };
@@ -418,7 +418,7 @@ class TranspilerClassTest {
                 }
 
                 void setCounter(int32_t value) {
-                    println(value);
+                    ktox::println(value);
                 }
 
                 int32_t getComputed() const {
