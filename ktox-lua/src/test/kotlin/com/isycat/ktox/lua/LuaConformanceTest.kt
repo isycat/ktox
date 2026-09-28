@@ -139,6 +139,7 @@ class LuaConformanceTest(
          */
         private val HARNESS =
             """
+            local traceback = debug.traceback
             local before = {}
             for k in pairs(_G) do before[k] = true end
             for _, m in ipairs({"ktox-lib", "ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence"}) do
@@ -174,10 +175,16 @@ class LuaConformanceTest(
                 assert(loadstring(__ktox_program, "@Program.lua"))()
                 return tostring(probe())
             end, function(e)
-                if type(e) == "table" then
-                    return "!! " .. tostring(e.__ktox_exception or "error") .. ": " .. tostring(e.message) .. "\n" .. debug.traceback()
-                end
-                return "!! " .. tostring(e) .. "\n" .. debug.traceback()
+                -- A handler that fails is LuaJIT's "error in error handling", which hides the error: every step here is
+                -- protected, and the traceback is the VM's own (ktox's sourcemap support replaces debug.traceback).
+                local ok, text = pcall(function()
+                    if type(e) == "table" then
+                        return tostring(rawget(e, "__ktox_exception") or "error") .. ": " .. tostring(rawget(e, "message"))
+                    end
+                    return tostring(e)
+                end)
+                local _, stack = pcall(traceback)
+                return "!! " .. (ok and text or "an error") .. "\n" .. tostring(stack)
             end)
             local names = {}
             for k in pairs(executed) do names[#names + 1] = k end
