@@ -255,12 +255,11 @@ class CppFileTranspiler(
         writer.line()
     }
 
-    fun transpile(): String {
-        transpileFile()
-        return writer.toString()
-    }
+    override val emissionLanguage: String get() = "cpp"
 
-    fun transpileWithMapping(): TranspileResult {
+    override val emissionDialect: String get() = "c++20"
+
+    override fun emitFile(): TranspileResult {
         transpileFile()
         val content = writer.toString()
         val sparse = writer.sparseMapping

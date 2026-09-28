@@ -313,10 +313,12 @@ class LuaFileTranspiler(
 
     private val writer = LuaWriter()
 
-    fun transpile(): String = doTranspile().content
+    override val emissionLanguage: String get() = "lua"
+
+    override val emissionDialect: String get() = if (luaVersion == LuaVersion.LUA_5_3) "5.3" else "5.1"
 
     /**
-     * Like [transpile] but also returns a dense [com.isycat.ktox.core.TranspileResult.mapping] that
+     * The emitted lua and a dense [com.isycat.ktox.core.TranspileResult.mapping] that
      * covers every output line (1-based) of the generated file.
      *
      * The mapping is built by forward-filling the [LuaWriter]'s sparse mapping:
@@ -324,7 +326,7 @@ class LuaFileTranspiler(
      * `end` keywords, etc.) inherits the most recent Kotlin line seen.  The
      * initial fallback is Kotlin line 1, so the file header is always covered.
      */
-    fun transpileWithMapping(): TranspileResult = doTranspile()
+    override fun emitFile(): TranspileResult = doTranspile()
 
     private fun doTranspile(): TranspileResult {
         var t = System.currentTimeMillis()

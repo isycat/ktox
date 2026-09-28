@@ -57,6 +57,9 @@ tasks.named<Test>("test") {
     // Every transpiler test instance runs a K1 analysis (the KtoxAnalysis type oracle)
     // over the test classpath — transient but peaky.
     maxHeapSize = "3g"
+    // Every file a test emits goes through its target's own loader (core's KtoxEmissionCheck; the verifier is this
+    // module's test source set's): a test pinning text its target cannot load fails.
+    systemProperty("ktox.verifyEmission", "true")
     // Forward the ktox tuning/diagnostic knobs into the test JVM (throughput guard runs).
     for (knob in listOf("ktox.timing", "ktox.parallel", "ktox.parallelAnalysis")) {
         System.getProperty(knob)?.let { systemProperty(knob, it) }

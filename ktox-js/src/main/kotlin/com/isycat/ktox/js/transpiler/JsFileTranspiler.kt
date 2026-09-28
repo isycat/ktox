@@ -173,12 +173,18 @@ open class JsFileTranspiler(
         )
     }
 
-    fun transpile(): String {
-        transpileFile()
-        return writer.toString()
-    }
+    override val emissionLanguage: String get() = "js"
 
-    fun transpileWithMapping(): TranspileResult {
+    override val emissionDialect: String
+        get() =
+            when (moduleSystem) {
+                JsModuleSystem.ESModules -> "module"
+                JsModuleSystem.CommonJS -> "commonjs"
+                JsModuleSystem.AMD -> "amd"
+                JsModuleSystem.None -> "script"
+            }
+
+    override fun emitFile(): TranspileResult {
         transpileFile()
         val content = writer.toString()
         val sparse = writer.sparseMapping

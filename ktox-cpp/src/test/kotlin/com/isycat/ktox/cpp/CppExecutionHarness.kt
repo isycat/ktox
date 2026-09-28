@@ -20,6 +20,25 @@ object CppExecutionHarness {
         CppOutputChecker.Toolchain(File(requiredProperty("ktox.zig.dir")), File(requiredProperty("ktox.zig.cache")))
     }
 
+    /** ktox-lib.hpp from the test classpath, precompiled beside itself once per test JVM: `-include-pch` it with `-I` its directory. */
+    val precompiledRuntime: File by lazy {
+        val dir = Files.createTempDirectory("ktox-cpp-pch").toFile()
+        Runtime.getRuntime().addShutdownHook(Thread { dir.deleteRecursively() })
+        val runtime = File(dir, "ktox-lib.hpp")
+        val resource = CppExecutionHarness::class.java.getResourceAsStream("/ktox-lib.hpp") ?: error("ktox-lib.hpp is not on the test classpath")
+        resource.use { runtime.writeBytes(it.readBytes()) }
+        val pch = File(dir, "ktox-lib.hpp.pch")
+        val tc = toolchain
+        val (code, log) =
+            tc.run(
+                listOf(tc.driver.absolutePath, "c++", "-x", "c++-header", "-std=c++20", runtime.absolutePath, "-o", pch.absolutePath),
+                dir,
+                timeoutSeconds = 900,
+            )
+        check(code == 0) { "ktox: ktox-lib.hpp does not precompile:${System.lineSeparator()}$log" }
+        pch
+    }
+
     /** A system property gradle/ktox-zig.gradle.kts sets on the test JVM. */
     fun requiredProperty(name: String): String =
         checkNotNull(System.getProperty(name)) { "ktox: the test JVM has no `$name`; gradle/ktox-zig.gradle.kts supplies it" }

@@ -640,6 +640,37 @@ abstract class KtFileTranspiler(
         get() = emptySet()
 
     /**
+     * [bindsHostDeclarations] for the emission check, answered at construction: the lowering in `init` below rewrites the
+     * program's bindings onto the host's names.
+     */
+    private val bindsHost: Boolean = KtoxEmissionCheck.enabled && bindsHostDeclarations(file, allFiles)
+
+    /** The target this transpiler emits for, as a [KtoxEmissionVerifier] names it: `lua`, `js`, `cpp`. */
+    protected abstract val emissionLanguage: String
+
+    /** The variant of [emissionLanguage] this file is written in: a lua version, a JS `script` or `module`, a C++ standard. */
+    protected abstract val emissionDialect: String
+
+    /** Emits the whole file with its dense line mapping. Only [transpileWithMapping] calls it, and verifies what it answers. */
+    protected abstract fun emitFile(): TranspileResult
+
+    /**
+     * The emitted file and its line mapping. Every target's every emission comes out here, so under [KtoxEmissionCheck]
+     * (every test task) a file its own target cannot load fails the transpile that wrote it.
+     */
+    fun transpileWithMapping(): TranspileResult =
+        emitFile().also {
+            if (KtoxEmissionCheck.enabled) {
+                KtoxEmissionCheck.verify(
+                    KtoxEmittedFile(emissionLanguage, emissionDialect, JFile(file.name).name, it.content, bindsHost),
+                )
+            }
+        }
+
+    /** The emitted file ([transpileWithMapping]'s content). */
+    fun transpile(): String = transpileWithMapping().content
+
+    /**
      * True when [fqn] has a transpiled artifact in the program (its own module or a classpath
      * jar bundling transpiled output) — such a symbol has runtime identity in the emitted code.
      */

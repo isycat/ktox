@@ -46,6 +46,11 @@ kotlin {
 tasks.named<Test>("test") {
     dependsOn(":ktox-core:test")
     useJUnit()
+    // Every file a test emits goes through its target's own loader (core's KtoxEmissionCheck; the verifier is this
+    // module's test source set's): a test pinning text its target cannot load fails. Each
+    // header is compiled, so the classes run in parallel JVMs.
+    systemProperty("ktox.verifyEmission", "true")
+    maxParallelForks = 4
 }
 
 tasks.register<Exec>("docs") {
