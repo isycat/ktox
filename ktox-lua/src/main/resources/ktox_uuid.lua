@@ -31,10 +31,10 @@ end
 function ktox_uuid.random()
     local b = {}
     for i = 1, 16 do b[i] = _randomByte() end
-    -- Set version 4 (bits 4-7 of byte 7 = 0100).
-    b[7] = (b[7] & 0x0f) | 0x40
-    -- Set variant 1 (bits 6-7 of byte 9 = 10xx).
-    b[9] = (b[9] & 0x3f) | 0x80
+    -- Set version 4 (bits 4-7 of byte 7 = 0100) and variant 1 (bits 6-7 of byte 9 = 10xx), in arithmetic every lua
+    -- loads: `&` and `|` are Lua 5.3's, and LuaJIT - the VM Dota runs - refused the whole file.
+    b[7] = (b[7] % 16) + 64
+    b[9] = (b[9] % 64) + 128
     return string.format(
         "%s%s%s%s-%s%s-%s%s-%s%s-%s%s%s%s%s%s",
         _hex(b[1], 2), _hex(b[2], 2), _hex(b[3], 2), _hex(b[4], 2),

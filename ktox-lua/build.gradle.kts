@@ -32,6 +32,11 @@ dependencies {
     compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     implementation("org.luaj:luaj-jse:3.0.1")
     testImplementation(kotlin("test"))
+    // The emission check loads every emitted file in LuaJIT 2.1 (the VM Dota runs) or Lua 5.3, per the target's dialect.
+    testImplementation("party.iroiro.luajava:luajit:4.1.0")
+    testRuntimeOnly("party.iroiro.luajava:luajit-platform:4.1.0:natives-desktop")
+    testImplementation("party.iroiro.luajava:lua53:4.1.0")
+    testRuntimeOnly("party.iroiro.luajava:lua53-platform:4.1.0:natives-desktop")
     testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
 }
 
