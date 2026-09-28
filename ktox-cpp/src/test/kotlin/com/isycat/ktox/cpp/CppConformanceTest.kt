@@ -1,0 +1,171 @@
+package com.isycat.ktox.cpp
+
+import com.isycat.ktox.conformance.ConformanceCorpus
+import com.isycat.ktox.conformance.ConformanceProgram
+import com.isycat.ktox.cpp.toolchain.ZigToolchain
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/**
+ * Every program of the conformance corpus (ktox-conformance), transpiled to C++, compiled with the `zig c++` the build
+ * supplies against ktox-lib.hpp and run, answers what the same Kotlin answers on the JVM. No expected value is written
+ * by hand: the corpus module compiles each program, and [ConformanceProgram.jvmAnswer] runs it.
+ *
+ * `conformance/cpp-failing.txt` names the programs C++ does not answer yet, and may only shrink: a listed program must
+ * still fail, and an unlisted one must pass.
+ *
+ * Each program's header lives in its package's namespace, so programs compile [BATCH] to an executable on a pool of
+ * compilers; a batch that does not compile, or dies, is compiled and run one program at a time, so one program's failure
+ * is only its own.
+ */
+@RunWith(Parameterized::class)
+class CppConformanceTest(
+    private val program: ConformanceProgram,
+) {
+    @Test
+    fun `answers as the JVM answers`() {
+        val expected = program.jvmAnswer
+        val outcome = outcomes.getValue(program.id)
+        if (program.id in failing) {
+            assertTrue(
+                outcome.answer != expected,
+                "${program.id} now answers as the JVM does: take it off conformance/cpp-failing.txt",
+            )
+            return
+        }
+        assertEquals(expected, outcome.answer, "${program.id} in C++:\n--- Kotlin:\n${program.text}\n--- C++:\n${outcome.cpp}")
+    }
+
+    private class Outcome(
+        val answer: String,
+        val cpp: String,
+    )
+
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.programs.map { arrayOf<Any>(it) }
+
+        private const val BATCH = 16
+
+        private val failing: Set<String> by lazy {
+            (CppConformanceTest::class.java.getResource("/conformance/cpp-failing.txt")?.readText() ?: "")
+                .lineSequence()
+                .map { it.substringBefore('#').trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        }
+
+        /** Every program's outcome, computed at the first test: transpiled one by one, compiled and run in batches in parallel. */
+        private val outcomes: Map<String, Outcome> by lazy {
+            val root = Files.createTempDirectory("ktox-cpp-conformance").toFile()
+            Runtime.getRuntime().addShutdownHook(Thread { root.deleteRecursively() })
+            val transpiled = mutableListOf<Pair<ConformanceProgram, String>>()
+            val results = mutableMapOf<String, Outcome>()
+            for (program in ConformanceCorpus.programs) {
+                val cpp =
+                    try {
+                        val kt = File(root, program.source.name).apply { writeText(program.text) }
+                        val transpiler = KotlinToCppTranspiler(classpath = ConformanceCorpus.transpilerClasspath)
+                        try {
+                            transpiler.transpile(kt, allSourceFiles = listOf(kt))
+                        } finally {
+                            transpiler.close()
+                        }
+                    } catch (e: Exception) {
+                        results[program.id] = Outcome("!! transpile: ${e.message?.lineSequence()?.firstOrNull()}", "")
+                        continue
+                    }
+                transpiled += program to cpp
+            }
+            val pool = Executors.newFixedThreadPool(maxOf(2, Runtime.getRuntime().availableProcessors() / 4))
+            try {
+                val futures =
+                    transpiled.chunked(BATCH).mapIndexed { i, batch ->
+                        pool.submit(Callable { runBatch(File(root, "batch$i").apply { mkdirs() }, batch) })
+                    }
+                for (future in futures) results.putAll(future.get())
+            } finally {
+                pool.shutdownNow()
+            }
+            results
+        }
+
+        private fun namespaceOf(program: ConformanceProgram): String = program.packageName.replace(".", "::")
+
+        /** Compiles [batch] into one executable and runs it; a batch that fails runs each of its programs alone. */
+        private fun runBatch(
+            dir: File,
+            batch: List<Pair<ConformanceProgram, String>>,
+        ): Map<String, Outcome> {
+            val together = compileAndRun(dir, batch)
+            if (together != null && together.size == batch.size) return together
+            return batch
+                .mapIndexed { i, entry ->
+                    val alone = File(dir, "alone$i").apply { mkdirs() }
+                    val answer = compileAndRun(alone, listOf(entry))?.get(entry.first.id)?.answer ?: "!! ${lastLog[alone] ?: "no answer"}"
+                    entry.first.id to Outcome(answer, entry.second)
+                }.toMap()
+        }
+
+        private val lastLog = java.util.concurrent.ConcurrentHashMap<File, String>()
+
+        /** The answers of [programs] compiled together into one executable in [dir], or null when it does not compile. */
+        private fun compileAndRun(
+            dir: File,
+            programs: List<Pair<ConformanceProgram, String>>,
+        ): Map<String, Outcome>? {
+            val tc = CppExecutionHarness.toolchain
+            val pch = CppExecutionHarness.precompiledRuntime
+            val main = StringBuilder("#include <iostream>\n#include <exception>\n")
+            programs.forEachIndexed { i, (_, cpp) ->
+                File(dir, "Program$i.hpp").writeText(cpp)
+                main.append("#include \"Program$i.hpp\"\n")
+            }
+            main.append("int main() {\n")
+            programs.forEachIndexed { i, (program, _) ->
+                main.append("    std::cout << \"\\n__ktox_begin $i\\n\" << std::flush;\n")
+                main.append("    try { std::cout << ${namespaceOf(program)}::probe(); }\n")
+                main.append("    catch (const std::exception& e) { std::cout << \"!! \" << e.what(); }\n")
+                main.append("    catch (...) { std::cout << \"!! a non-std exception\"; }\n")
+                main.append("    std::cout << \"\\n__ktox_end $i\\n\" << std::flush;\n")
+            }
+            main.append("    return 0;\n}\n")
+            val mainCpp = File(dir, "main.cpp").apply { writeText(main.toString()) }
+            val exe = ZigToolchain.programFile(dir, "conformance")
+            val (compileCode, compileLog) =
+                tc.run(
+                    listOf(
+                        tc.driver.absolutePath, "c++", "-std=c++20", "-include-pch", pch.absolutePath,
+                        "-I", pch.parentFile.absolutePath, "-I", dir.absolutePath, mainCpp.absolutePath, "-o", exe.absolutePath,
+                    ),
+                    dir,
+                    timeoutSeconds = 1800,
+                )
+            if (compileCode != 0) {
+                lastLog[dir] = "compile: " + (compileLog.lineSequence().firstOrNull { ": error:" in it } ?: compileLog.take(2000))
+                return null
+            }
+            val (runCode, printed) = tc.run(listOf(exe.absolutePath), dir, timeoutSeconds = 120)
+            // A Windows program's text-mode stdout writes each `\n` as `\r\n`.
+            val output = printed.replace("\r\n", "\n")
+            val answers = mutableMapOf<String, Outcome>()
+            programs.forEachIndexed { i, (program, cpp) ->
+                val begin = output.indexOf("\n__ktox_begin $i\n")
+                val end = output.indexOf("\n__ktox_end $i\n")
+                if (begin >= 0 && end > begin) {
+                    answers[program.id] = Outcome(output.substring(begin + "\n__ktox_begin $i\n".length, end), cpp)
+                }
+            }
+            if (answers.size < programs.size) lastLog[dir] = "exit $runCode: " + output.takeLast(2000)
+            return answers
+        }
+    }
+}

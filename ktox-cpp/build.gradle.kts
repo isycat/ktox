@@ -36,6 +36,7 @@ dependencies {
     implementation("org.tukaani:xz:1.10")
     compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     testImplementation(kotlin("test"))
+    testImplementation(project(":ktox-conformance"))
     testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
 }
 
@@ -50,6 +51,9 @@ tasks.named<Test>("test") {
     // module's test source set's): a test pinning text its target cannot load fails. Each
     // header is compiled, so the classes run in parallel JVMs.
     systemProperty("ktox.verifyEmission", "true")
+    // The conformance corpus (ktox-conformance): its programs are this suite's ConformanceTest, and its classes answer them.
+    systemProperty("ktox.conformance.dir", project(":ktox-conformance").file("src/main/kotlin/conformance").absolutePath)
+    inputs.dir(project(":ktox-conformance").file("src/main/kotlin/conformance")).withPropertyName("conformanceCorpus")
     maxParallelForks = 4
 }
 

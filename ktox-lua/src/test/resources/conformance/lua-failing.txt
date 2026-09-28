@@ -1,0 +1,26 @@
+# Conformance programs lua does not answer as the JVM does yet, each with its first symptom. Only shrinks:
+# LuaConformanceTest fails for an unlisted program that fails and for a listed one that passes.
+booleanlist/ABooleanListLoopsWritesAndSortsOverRealValues  # answers error in error handling where Kotlin answers 2,true,false,true
+enummemberfunction/AnOverrideAndABoundReferenceToAMemberAreRefusedNotDropped  # refused: enum 'Kind' declares member function 'title()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
+funinterfaceshapes/AFunInterfaceMethodWhoseVarargIsNotLastIsRefused  # refused: fun interface conversion: conformance.funinterfaceshapes.afuninterfacemethodwhosevarargisnotlastisrefused.Joiner.join's vararg parameter is n
+intwrap/AStepUsedAsAValueStandsWhereverAValueDoes  # answers ...7216E7|1.6777216E7|9.00719925474e+15|9.00719925474e+15|-2147483648|2147483... where Kotlin answers ...7216E7|1.6777216E7|9007199254740000|9
+languageshapes4/AClassWithItsOwnGetSetContainsAndIteratorOperators  # answers error in error handling where Kotlin answers 50|truefalsetrue|12
+languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # refused: enum 'Suit' declares member function 'label()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
+languageshapes7/LongArithmeticAndConversionsLiteralsPastIntDivisionAndRemain  # answers ...01300000042|trueff|9.007199254741e+15|69-3000000000|2, 4... where Kotlin answers ...01300000042|trueff|9007199254740990|69-3000000000|2, 4.
+languageshapes7/OperatorOverloadsIndexGetAndSetInvokeContainsIteratorUnaryMi  # answers error in error handling where Kotlin answers 42|truefalse|-72128|1204|-48
+languageshapes9/OperatorOverloadingGetAndSetWithTwoIndicesContainsInvokePlus  # answers error in error handling where Kotlin answers 5true9|$2.51-251true1234|712
+memberoverloadfaces/DelegatingAnInterfaceWhoseOverloadSharesAnAnyMemberSNameIsRe  # refused: ktox: cannot lower `I by …` on 'W' () — 'toString' is overloaded in `I` (Any's members hold their names too), and a `by` forwarder carries on
+nestedclassifieremission/ACompanionConstantConstructingANestedSiblingBindsItFirst  # answers error in error handling where Kotlin answers 1
+nestedclassifieremission/AnInnerClassReachingTwoLevelsOutIsRejectedLoudlyOnTheJSDispa  # refused: ktox: inner class 'In' reads 'n' from 'Outer', two levels out ( line 8) - an inner class reaches only the class it is declared in. Take that
+nestedclassifieremission/AnInterfaceNestedClassifierIsRejectedLoudly  # refused: interface 'Contract' declares nested classifier 'Impl' () — an interface emits no body of its own, so the nested declaration is emitted NOWHE
+numericsemantics/DivisionByZeroThrowsTheOverflowingQuotientWrapsADoublePrints  # answers ...ith|9|9|-2147483648|-0|-3|-1|1.0E21|1.0E-... where Kotlin answers ...ith|9|9|-2147483648|0|-3|-1|1.0E21|1.0E-...
+objectexpressionsupertype/AMemberBodyCapturingAnEnclosingMemberIsRejectedLoudly  # refused: Object expression captures enclosing member 'count' — member bodies belong to the anonymous object, so the reference would emit a bare global
+objectexpressionsupertype/APropertyInitializerReadingASiblingMemberIsRejectedLoudly  # refused: Object expression: property initializer reads sibling member 'a' — a literal's entries cannot see each other during construction. Compute the
+propertydelegation/ACompiledClasspathDelegateIsRejectedLoudly  # refused: ktox: cannot lower `by` on 'seeded' ( line 3) — its getValue is 'kotlin.getValue', which is compiled code no target emits. A delegate has to
+propertydelegation/ADelegatedLocalIsRejectedLoudly  # refused: ktox: cannot lower a delegated LOCAL 'v' ( line 10) — a local has no accessor to route its reads through, so the delegate would be the value
+propertydelegation/ALocalDelegatesObservableStillRejectsAsLOCAL  # refused: ktox: cannot lower a delegated LOCAL 'watched' ( line 6) — a local has no accessor to route its reads through, so the delegate would be the v
+runtimenamespaceshadow/LocalsNamedAfterTheNamespacesTheEmittedCodeQualifiesWith  # answers error in error handling where Kotlin answers s,a-b,2
+setteronlycompoundassign/ATopLevelSetterOnlyVarRejectsTheBuild  # refused: ktox: a top-level `var` with a custom setter and no custom getter ('total',  line 5) has no sound emission — the setter function is not gener
+stringsurface/S104AbcdSubstring  # refused: ktox: 'substring(… range = …)' has no lowering — `substring(1..2)` at  line 7. an IntRange is not a value either target carries. The two-Int
+stringsurface/S105AbcdSlice  # refused: ktox: 'slice(… indices = …)' has no lowering — `slice(1..2)` at  line 7. an IntRange is not a value either target carries. The two-Int spelli
+stringtonumber/ALongKeepsIts64Bits  # answers error in error handling where Kotlin answers 9007199254740993,-9007199254740993,null

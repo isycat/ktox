@@ -1,0 +1,188 @@
+package com.isycat.ktox.lua
+
+import com.isycat.ktox.conformance.ConformanceCorpus
+import com.isycat.ktox.conformance.ConformanceProgram
+import org.junit.AfterClass
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
+import party.iroiro.luajava.Lua
+import party.iroiro.luajava.LuaException
+import party.iroiro.luajava.luajit.LuaJit
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * Every program of the conformance corpus (ktox-conformance), transpiled to lua and run in LuaJIT 2.1 - the VM Dota runs -
+ * with the runtime files as they ship, answers what the same Kotlin answers on the JVM. No expected value is written by
+ * hand: the corpus module compiles each program, and [ConformanceProgram.jvmAnswer] runs it.
+ *
+ * Two ratchets hold the rest, each a resource file that may only shrink:
+ * - `conformance/lua-failing.txt` names the programs lua does not answer yet. A listed program must still fail (a fixed one
+ *   leaves the list), and an unlisted one must pass: a regression cannot hide.
+ * - `conformance/lua-unexecuted.txt` names the runtime functions no program executes. Every function the runtime defines
+ *   is wrapped to record its calls; one no program reaches is a function whose behaviour nothing holds. A runtime
+ *   function that is defined twice, whose second definition replaced the first, is one the corpus reaches only through
+ *   the survivor, and the program exercising the other fails. The list is checked when the whole corpus ran.
+ */
+@RunWith(Parameterized::class)
+class LuaConformanceTest(
+    private val program: ConformanceProgram,
+) {
+    @Test
+    fun `answers as the JVM answers`() {
+        val expected = program.jvmAnswer
+        val (answer, lua) = run(program)
+        ran.add(program.id)
+        val listed = program.id in failing
+        if (listed) {
+            assertTrue(
+                answer != expected,
+                "${program.id} now answers as the JVM does: take it off conformance/lua-failing.txt",
+            )
+            return
+        }
+        assertEquals(expected, answer, "${program.id} in LuaJIT:\n--- Kotlin:\n${program.text}\n--- lua:\n$lua")
+    }
+
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.programs.map { arrayOf<Any>(it) }
+
+        private val failing: Set<String> by lazy { listed("/conformance/lua-failing.txt") }
+
+        private val ran: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** Every runtime function, as `name` or `table.name`. */
+        private val defined: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        private val executed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        private val tempDir: File by lazy { Files.createTempDirectory("ktox-lua-conformance").toFile().apply { deleteOnExit() } }
+
+        /** The runtime modules emitted lua requires, as the build ships them. */
+        private val runtimeModules: List<String> =
+            listOf("ktox-lib", "ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence")
+
+        private fun resource(name: String): String =
+            checkNotNull(LuaConformanceTest::class.java.getResource(name)) { "$name is not on the test classpath" }.readText()
+
+        private fun listed(name: String): Set<String> =
+            (LuaConformanceTest::class.java.getResource(name)?.readText() ?: "")
+                .lineSequence()
+                .map { it.substringBefore('#').trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+
+        /** The program's answer (or the error it died with) and the lua it ran. */
+        private fun run(program: ConformanceProgram): Pair<String, String> {
+            val lua =
+                try {
+                    val file = File(tempDir, program.source.name).apply { writeText(program.text) }
+                    val transpiler = KotlinToLuaTranspiler(classpath = ConformanceCorpus.transpilerClasspath)
+                    try {
+                        transpiler.transpile(file, allSourceFiles = listOf(file))
+                    } finally {
+                        transpiler.close()
+                    }
+                } catch (e: Exception) {
+                    return "!! transpile: ${e.message?.lineSequence()?.firstOrNull()}" to ""
+                }
+            LuaJit().use { vm ->
+                vm.openLibraries()
+                for (module in runtimeModules) {
+                    vm.push(resource("/$module.lua"))
+                    vm.setGlobal("__ktox_src_" + module.replace('-', '_'))
+                }
+                vm.push(lua)
+                vm.setGlobal("__ktox_program")
+                return try {
+                    vm.run(HARNESS)
+                    vm.getGlobal("__ktox_defined")
+                    defined.addAll(vm.toString(-1).orEmpty().lineSequence().filter { it.isNotEmpty() })
+                    vm.getGlobal("__ktox_executed")
+                    executed.addAll(vm.toString(-1).orEmpty().lineSequence().filter { it.isNotEmpty() })
+                    vm.getGlobal("__ktox_answer")
+                    vm.toString(-1).orEmpty() to lua
+                } catch (e: LuaException) {
+                    "!! ${e.message}" to lua
+                }
+            }
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun `every runtime function is executed by a program, but those listed`() {
+            // A filtered run executes part of the corpus; only the whole corpus answers for the runtime.
+            if (ran.size < ConformanceCorpus.programs.size) return
+            val unexecuted = defined - executed
+            val listed = listed("/conformance/lua-unexecuted.txt")
+            val newlyUnexecuted = (unexecuted - listed).sorted()
+            val nowExecuted = (listed - unexecuted).sorted()
+            if (newlyUnexecuted.isNotEmpty() || nowExecuted.isNotEmpty()) {
+                fail(
+                    "the lua runtime functions no conformance program executes are not conformance/lua-unexecuted.txt:\n" +
+                        (if (newlyUnexecuted.isEmpty()) "" else "no program executes (add a program that does):\n" + newlyUnexecuted.joinToString("\n") { "  $it" } + "\n") +
+                        (if (nowExecuted.isEmpty()) "" else "executed now (take them off the list):\n" + nowExecuted.joinToString("\n") { "  $it" }),
+                )
+            }
+        }
+
+        /**
+         * Loads the runtime as the program's own `require`s would, wraps every function it defined to record its calls,
+         * then runs the program and asks `probe()`. A ktox exception is reported by its type and message.
+         */
+        private val HARNESS =
+            """
+            local before = {}
+            for k in pairs(_G) do before[k] = true end
+            for _, m in ipairs({"ktox-lib", "ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence"}) do
+                package.preload[m] = assert(loadstring(_G["__ktox_src_" .. m:gsub("-", "_")], "@" .. m .. ".lua"))
+            end
+            require("ktox-lib")
+            for _, m in ipairs({"ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence"}) do
+                ktox_require(m)
+            end
+            local executed, defined = {}, {}
+            local function wrap(name, f)
+                defined[#defined + 1] = name
+                return function(...)
+                    executed[name] = true
+                    return f(...)
+                end
+            end
+            for k, v in pairs(_G) do
+                if not before[k] and type(k) == "string" and k:sub(1, 8) ~= "__ktox_s" and k ~= "__ktox_program" then
+                    if type(v) == "function" then
+                        _G[k] = wrap(k, v)
+                    elseif type(v) == "table" and k:sub(1, 5) == "ktox_" then
+                        for fk, fv in pairs(v) do
+                            if type(fk) == "string" and type(fv) == "function" and fk:sub(1, 2) ~= "__" then
+                                v[fk] = wrap(k .. "." .. fk, fv)
+                            end
+                        end
+                    end
+                end
+            end
+            __ktox_defined = table.concat(defined, "\n")
+            local ok, answer = xpcall(function()
+                assert(loadstring(__ktox_program, "@Program.lua"))()
+                return tostring(probe())
+            end, function(e)
+                if type(e) == "table" then
+                    return "!! " .. tostring(e.__ktox_exception or "error") .. ": " .. tostring(e.message) .. "\n" .. debug.traceback()
+                end
+                return "!! " .. tostring(e) .. "\n" .. debug.traceback()
+            end)
+            local names = {}
+            for k in pairs(executed) do names[#names + 1] = k end
+            __ktox_executed = table.concat(names, "\n")
+            __ktox_answer = answer
+            """.trimIndent()
+    }
+}

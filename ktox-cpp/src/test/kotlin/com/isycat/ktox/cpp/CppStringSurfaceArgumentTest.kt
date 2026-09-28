@@ -12,9 +12,10 @@ import kotlin.test.assertTrue
 /**
  * Every String/Char overload in [STRING_SURFACE_PROBES] either REJECTS or keeps all of its arguments, in C++ that compiles.
  *
- * This pins what an emission is made of: `s.startsWith('.')` dropped its Char argument in BOTH other backends and
- * emitted `startsWith("")`, which is true for every input. An argument that vanishes is the shape of that whole family
- * of defects, and an emitted literal is enough to see it.
+ * The answers are the conformance corpus's (ktox-conformance's `stringsurface` programs run every expression here in every
+ * backend against the JVM). This pins what an emission is made of: `s.startsWith('.')` dropped its Char argument in BOTH
+ * other backends and emitted `startsWith("")`, which is true for every input. An argument that vanishes is the shape of
+ * that whole family of defects, and an emitted literal is enough to see it.
  *
  * Every emission is compiled (core's KtoxEmissionCheck). The expressions in [UNCOMPILED] emit C++ that does not compile
  * today; the list may only shrink, and one that compiles has to leave it.

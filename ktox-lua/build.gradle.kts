@@ -32,6 +32,7 @@ dependencies {
     compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     implementation("org.luaj:luaj-jse:3.0.1")
     testImplementation(kotlin("test"))
+    testImplementation(project(":ktox-conformance"))
     // The emission check loads every emitted file in LuaJIT 2.1 (the VM Dota runs) or Lua 5.3, per the target's dialect.
     testImplementation("party.iroiro.luajava:luajit:4.1.0")
     testRuntimeOnly("party.iroiro.luajava:luajit-platform:4.1.0:natives-desktop")
@@ -60,6 +61,9 @@ tasks.named<Test>("test") {
     // Every file a test emits goes through its target's own loader (core's KtoxEmissionCheck; the verifier is this
     // module's test source set's): a test pinning text its target cannot load fails.
     systemProperty("ktox.verifyEmission", "true")
+    // The conformance corpus (ktox-conformance): its programs are this suite's ConformanceTest, and its classes answer them.
+    systemProperty("ktox.conformance.dir", project(":ktox-conformance").file("src/main/kotlin/conformance").absolutePath)
+    inputs.dir(project(":ktox-conformance").file("src/main/kotlin/conformance")).withPropertyName("conformanceCorpus")
     // Forward the ktox tuning/diagnostic knobs into the test JVM (throughput guard runs).
     for (knob in listOf("ktox.timing", "ktox.parallel", "ktox.parallelAnalysis")) {
         System.getProperty(knob)?.let { systemProperty(knob, it) }

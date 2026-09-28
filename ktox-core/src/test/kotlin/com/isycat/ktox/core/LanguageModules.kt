@@ -10,8 +10,11 @@ import java.io.File
  * asks a different question of the same set, and a set written out twice is a set that drifts.
  */
 internal object LanguageModules {
-    /** `ktox-*` modules that render nothing: core decides, and the annotations are a consumer-facing surface. */
-    val NOT_LANGUAGES = setOf("ktox-core", "ktox-annotations")
+    /**
+     * `ktox-*` modules that render nothing: core decides, the annotations are a consumer-facing surface, and the
+     * conformance corpus is Kotlin every language runs.
+     */
+    val NOT_LANGUAGES = setOf("ktox-core", "ktox-annotations", "ktox-conformance")
 
     val repoRoot: File = File("..").absoluteFile.normalize()
 

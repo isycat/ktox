@@ -34,6 +34,7 @@ dependencies {
     implementation(gradleApi())
     compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     testImplementation(kotlin("test"))
+    testImplementation(project(":ktox-conformance"))
     testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
 }
 
@@ -50,6 +51,9 @@ tasks.named<Test>("test") {
     // Every file a test emits goes through its target's own loader (core's KtoxEmissionCheck; the verifier is this
     // module's test source set's): a test pinning text its target cannot load fails.
     systemProperty("ktox.verifyEmission", "true")
+    // The conformance corpus (ktox-conformance): its programs are this suite's ConformanceTest, and its classes answer them.
+    systemProperty("ktox.conformance.dir", project(":ktox-conformance").file("src/main/kotlin/conformance").absolutePath)
+    inputs.dir(project(":ktox-conformance").file("src/main/kotlin/conformance")).withPropertyName("conformanceCorpus")
 }
 
 tasks.register<Exec>("docs") {

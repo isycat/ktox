@@ -1,0 +1,72 @@
+package com.isycat.ktox.conformance
+
+import java.io.File
+
+/**
+ * One program of the corpus: a Kotlin file declaring `fun probe(): String`, in a package of its own. [jvmAnswer] is what
+ * the same file answers compiled by kotlinc and run on this JVM, so no backend is ever held to a hand-written value.
+ */
+class ConformanceProgram(
+    /** The file's path under the corpus root, without `.kt`: `languageshapes10/UnaryOperators`. */
+    val id: String,
+    val source: File,
+) {
+    val text: String by lazy { source.readText() }
+
+    val packageName: String by lazy {
+        PACKAGE.find(text)?.groupValues?.get(1) ?: error("ktox conformance: $id declares no package")
+    }
+
+    /** What `probe()` answers on the JVM, or the exception it throws there. */
+    val jvmAnswer: String by lazy {
+        val facade = Class.forName("$packageName.${source.nameWithoutExtension}Kt")
+        try {
+            facade.getMethod("probe").invoke(null) as String
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            throw IllegalStateException("ktox conformance: $id throws on the JVM", e.targetException)
+        }
+    }
+
+    override fun toString(): String = id
+
+    private companion object {
+        val PACKAGE = Regex("^package ([A-Za-z0-9_.]+)", RegexOption.MULTILINE)
+    }
+}
+
+/**
+ * The corpus every backend runs. Its root comes from `ktox.conformance.dir`, which each backend's test task sets to this
+ * module's `src/main/kotlin/conformance`; the JVM answers come from this module's classes on the test classpath.
+ */
+object ConformanceCorpus {
+    const val PROPERTY = "ktox.conformance.dir"
+
+    val root: File by lazy {
+        File(System.getProperty(PROPERTY) ?: error("ktox conformance: $PROPERTY is not set; the test task sets it"))
+    }
+
+    val programs: List<ConformanceProgram> by lazy {
+        root
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .map { ConformanceProgram(it.relativeTo(root).invariantSeparatorsPath.removeSuffix(".kt"), it) }
+            .sortedBy { it.id }
+            .toList()
+            .also { check(it.isNotEmpty()) { "ktox conformance: no programs under $root" } }
+    }
+
+    /**
+     * The classpath a backend transpiles a program against: the test JVM's, without this module's own classes. A
+     * transpiler given none analyses against the process classpath, where every program's declarations would also be
+     * there compiled, under the very names its source declares.
+     */
+    val transpilerClasspath: List<File> by lazy {
+        val own = File(ConformanceCorpus::class.java.protectionDomain.codeSource.location.toURI()).canonicalFile
+        System
+            .getProperty("java.class.path")
+            .split(File.pathSeparator)
+            .filter { it.isNotBlank() }
+            .map { File(it) }
+            .filter { it.canonicalFile != own }
+    }
+}

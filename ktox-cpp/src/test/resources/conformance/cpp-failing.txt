@@ -1,0 +1,155 @@
+# Conformance programs cpp does not answer as the JVM does yet, each with its first symptom. Only shrinks:
+# CppConformanceTest fails for an unlisted program that fails and for a listed one that passes.
+abstractpropertyaccess/AVarAbstractPropertyWritesThroughTheInterface  # does not compile: no member named 'hits' in 'std::shared_ptr<conformance::abstractpropertyaccess::avarabstractpropertywritesthroughtheinterface::Count
+callablereferencescope/ATopLevelFunctionOfTheSameNameDoesNotCaptureAnObjectSReferen  # does not compile: 'Mode' does not refer to a value
+callablereferencescope/AnObjectSOwnMemberWinsOverAnotherObjectSMemberOfTheSameName  # does not compile: 'Mode' does not refer to a value
+classsimplename/APlainClassAndItsSubclassEachAnswerTheirOwnName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
+classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
+controlflowruntime/ATryUsedAsAValueRunsItsFinally  # does not compile: variable has incomplete type 'const void'
+elementequality/MapMemberContractsAnswerThePreviousValueForAStructuralKey  # answers 2/2/2/2/0 where Kotlin answers 1/2/2/2/0
+elementequality/SetPlusAndMinusOperatorsCompareByValue  # answers 1/2/0 where Kotlin answers 1/1/0
+elementequality/SetPlusKeepsSetSemanticsForScalars  # does not compile: no viable conversion from 'const ktox::List<int>' to 'const int'
+elementequality/SetRemovalsFindTheEqualMember  # answers true/false/true/0 where Kotlin answers true/true/true/0
+emittercalleerule/ACallBoundToTheStandardLibrarySScopeFunctionIsNeverClaimedBy  # does not compile: no matching function for call to 'let'
+emittercalleerule/ADottedCallToAProgramMemberNamedToIsTheMemberNeverThePairLow  # does not compile: invalid suffix 'to' on floating constant
+emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordIsThe  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordisthe::Handler') do
+emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordRides  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordrides::Handler') do
+enumextensionread/ABareConstructorPropertyInAnExtension  # does not compile: member reference base type 'Tier' is not a structure or union
+enumextensionread/ABareNameInAnExtension  # does not compile: member reference base type 'Mode' is not a structure or union
+enumextensionread/ABareOrdinalInAnExtension  # does not compile: member reference base type 'Mode' is not a structure or union
+enummemberfunction/AnOverrideAndABoundReferenceToAMemberAreRefusedNotDropped  # refused: enum 'Kind' declares member function 'title()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
+extensionimplicitreceivermember/AnExtensionReadsItsBuiltinReceiverSMembersWithoutNamingIt  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'int32_t' (aka 'int'))
+extensionthisvalue/AWhenOnThisInAClassExtensionSExpressionBody2  # does not compile: no member named 'side' in 'conformance::extensionthisvalue::awhenonthisinaclassextensionsexpressionbody2::Shape'
+fold/AListFoldsAndReducesInKotlinSParameterOrder  # does not compile: no member named 'foldRightIndexed' in 'ktox::List<std::string>'
+fold/AStringFoldsAndReducesOverItsCharacters  # does not compile: no member named 'foldRightIndexed' in 'std::string'
+frontendresolution/AMemberCallNeverRoutesToASameNamedExtension  # does not compile: use of undeclared identifier 'label'
+functionvalueinvokearguments/ACallThroughAFunctionValuePassesExactlyItsOwnArguments  # does not compile: no matching function for call to object of type 'const std::function<int32_t (int32_t, std::function<int32_t ()>)>' (aka 'const func
+funinterfaceshapes/AConversionToAFunInterfaceWithDefaultMembersIsRefused  # refused: fun interface conversion: C++ builds a conformance.funinterfaceshapes.aconversiontoafuninterfacewithdefaultmembersisrefused.Greeter object on
+funinterfaceshapes/AFunInterfaceMethodWhoseVarargIsNotLastIsRefused  # refused: fun interface conversion: conformance.funinterfaceshapes.afuninterfacemethodwhosevarargisnotlastisrefused.Joiner.join's vararg parameter is n
+funinterfaceshapes/Probe  # refused: fun interface conversion: C++ builds a conformance.funinterfaceshapes.probe.Greeter object only for a source fun interface with no default me
+inheritedtostring/AClassWithNoToStringAnywhereKeepsTheQualifiedName  # answers N11conformance17inheritedtostring49aclasswithnotostringanywherekeepsthequalifiedname7DerivedE where Kotlin answers conformance.inheritedtostri
+languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # refused: enum 'Suit' declares member function 'label()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
+languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # does not compile: no viable conversion from 'shared_ptr<conformance::languageshapes7::declarationsitevarianceaproducerreadasawidertypeaconsumergiv::Co
+languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v
+loadorder/LoadTimeCodeReadsDeclarationsFurtherDownTheFile  # does not compile: use of undeclared identifier 'Stage'
+mapnotnullchain/AKeyTheTableDoesNotCarryIsDroppedNotAssertedOn  # does not compile: type 'std::pair<std::string, std::shared_ptr<conformance::mapnotnullchain::akeythetabledoesnotcarryisdroppednotassertedon::Move>>' d
+mapspreadruntime/ASpreadBetweenPlainEntriesKeepsInsertionOrder  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')
+mapspreadruntime/ASpreadOfPairsBecomesTheMapSEntries  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')
+mapspreadruntime/AVarargPassThroughBuildsTheCallerSEntries  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')
+memberoverloadfaces/ABareReferenceInsideAnInstanceLikeObjectForwardsWithTheObjec  # refused: ktox: 'Inst::go' references a member of an INSTANCE-LIKE object — this target renders no forwarder through the object; wrap it in a lambda in
+memberoverloadfaces/ABareReferenceToATopLevelFunctionBesideASameNamedMemberTakes  # does not compile: reference to non-static member function must be called
+memberoverloadfaces/ABareReferenceToAnExtensionPropertyThroughTheImplicitThisTak  # does not compile: no member named 'p' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionpropertythroughtheimplicitthist
+memberoverloadfaces/ABareReferenceToAnExtensionThroughTheImplicitThisTakesTheExt  # does not compile: no member named 'f' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionthroughtheimplicitthistakesthee
+memberoverloadfaces/ACompanionOverloadBesideAnInstanceMemberRoutesBareAndDotted  # does not compile: use of undeclared identifier 'f'
+memberoverloadfaces/AnInterfaceDefaultOverloadingAnAnyMemberSNameMaterializesInT  # does not compile: field type '__value_type' (aka 'conformance::memberoverloadfaces::aninterfacedefaultoverloadingananymembersnamematerializesint::C')
+memberoverloadfaces/AnInterfaceStubCarriesTheOverloadSuffixItsImplementorsEmitUn  # does not compile: no member named 'area_Int' in 'conformance::memberoverloadfaces::aninterfacestubcarriestheoverloadsuffixitsimplementorsemitun::Shape
+memberoverloadfaces/AnObjectLiteralOverridingAnOverloadedMemberAnswersThroughThe  # does not compile: use of undeclared identifier 'f_Int'
+memberoverloadfaces/AnOverrideWithRootsOfDifferentEmittedNamesAnswersToEveryRoot  # does not compile: no member named 'f_Int' in 'conformance::memberoverloadfaces::anoverridewithrootsofdifferentemittednamesanswerstoeveryroot::A'
+memberoverloadfaces/DelegatingAnInterfaceWhoseOverloadSharesAnAnyMemberSNameIsRe  # refused: ktox: cannot lower `I by …` on 'W' () — 'toString' is overloaded in `I` (Any's members hold their names too), and a `by` forwarder carries on
+memberoverloadfaces/InterfaceDefaultOverloadsMaterializeInAnImplementorUnderThei  # does not compile: no member named 'f_Int' in 'conformance::memberoverloadfaces::interfacedefaultoverloadsmaterializeinanimplementorunderthei::I'
+memberoverloadfaces/TheBareFaceInsideTheClassAndTheCompanionFaceRun  # does not compile: use of undeclared identifier 'make'
+nestedclassifieremission/AnInnerClassReachingTwoLevelsOutIsRejectedLoudlyOnTheJSDispa  # refused: ktox: inner class 'In' reads 'n' from 'Outer', two levels out ( line 8) - an inner class reaches only the class it is declared in. Take that
+nestedclassifieremission/AnInterfaceNestedClassifierIsRejectedLoudly  # refused: interface 'Contract' declares nested classifier 'Impl' () — an interface emits no body of its own, so the nested declaration is emitted NOWHE
+numericsemantics/NamedRemainderFunctions  # does not compile: invalid operands to binary expression ('double' and 'double')
+objectexpressionsupertype/AMemberBodyCapturingAnEnclosingMemberIsRejectedLoudly  # does not compile: virtual function 'tick' has a different return type ('auto') than the function it overrides (which has return type 'void')
+objectexpressionsupertype/APropertyInitializerReadingASiblingMemberIsRejectedLoudly  # does not compile: use of undeclared identifier 'a'
+objectexpressionsupertype/AnInitBlockInsideAnObjectExpressionRunsInDeclarationOrder  # does not compile: cannot deduce actual type for variable 'o' with type 'const auto' from initializer list
+objectexpressionsupertype/AnObjectExpressionWithNothingToInheritStaysAPlainTable  # does not compile: cannot deduce actual type for variable 'o' with type 'const auto' from initializer list
+objectexpressionsupertype/InterfaceDefaultsAreMaterializedOntoAnObjectExpression  # does not compile: use of undeclared identifier 'who'
+objectexpressionsupertype/IsAnswersForTheExtendedClassAndTheImplementedInterface  # answers false/true/false where Kotlin answers true/true/false
+objectexpressionsupertype/NamedAndPartialSuperConstructorArgumentsBindTheDeclaredSlots  # does not compile: no matching constructor for initialization of 'Effect'
+objectexpressionsupertype/OverloadsOfAnObjectExpressionEmitAndRouteUnderTheirOwnNames  # does not compile: no member named 'f_Int' in '__ktox_obj_0'
+objectsupertype/AnExtensionOnAnObjectReachesItsMembersWithoutShiftingTheirAr  # does not compile: use of undeclared identifier 'at'
+objectsupertype/AnObjectAnswersAnIsCheckForItsBaseAndForTheInterfacesItDecla  # does not compile: taking the address of a temporary object of type 'std::shared_ptr<Reflect>' -Waddress-of-temporary
+objectsupertype/AnObjectCarriesTheConstructorPropertiesItsBaseDeclares  # does not compile: no matching constructor for initialization of 'Effect'
+propertydelegation/ACompanionNotNullDelegateEmitsAStaticAccessor  # does not compile: no viable conversion from returned value of type 'const std::optional<std::string>' (aka 'const optional<basic_string<char>>') to fu
+propertydelegation/ACompiledClasspathDelegateIsRejectedLoudly  # refused: ktox: cannot lower `by` on 'seeded' ( line 3) — its getValue is 'kotlin.getValue', which is compiled code no target emits. A delegate has to
+propertydelegation/ADelegatedLocalIsRejectedLoudly  # refused: ktox: cannot lower a delegated LOCAL 'v' ( line 10) — a local has no accessor to route its reads through, so the delegate would be the value
+propertydelegation/ALocalDelegatesObservableStillRejectsAsLOCAL  # refused: ktox: cannot lower a delegated LOCAL 'watched' ( line 6) — a local has no accessor to route its reads through, so the delegate would be the v
+propertydelegation/ANotNullDelegateThrowsOnUnassignedReadNamingTheProperty  # does not compile: no viable conversion from returned value of type 'const std::optional<int32_t>' (aka 'const optional<int>') to function return type
+propertydelegation/AProvideDelegateProviderStoresWhatItProvidesOnce  # does not compile: no member named 'provideDelegate' in 'std::shared_ptr<conformance::propertydelegation::aprovidedelegateproviderstoreswhatitprovideso
+propertydelegation/AProvidedDelegatedVarWritesThroughTheProvidedSetValue  # does not compile: no member named 'provideDelegate' in 'std::shared_ptr<conformance::propertydelegation::aprovideddelegatedvarwritesthroughtheprovided
+propertydelegation/TopLevelObservableAndNotNullDelegatesWork  # does not compile: no viable conversion from returned value of type 'const std::optional<int32_t>' (aka 'const optional<int>') to function return type
+qualifiedstandardlibrary/StandardLibraryCallsSpelledWithTheirPackageReachTheStandardL  # does not compile: use of undeclared identifier 'Random'
+runtimeglobalshadow/APropertyNamedLikeALuaGlobalKeepsItsName  # answers FIRST/1;N11conformance19runtimeglobalshadow40apropertynamedlikealuaglobalkeepsitsname4NodeE@0x2497ae939e0 where Kotlin answers FIRST/1;Node(ty
+runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte::Doubler'
+runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte2  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte2::Doubler
+runtimeownedmember/AReceiverFunctionValueCalledBareInAnExtensionBodyTakesTheExt  # does not compile: no matching function for call to 'Ctx_dsl'
+runtimeownedmember/AReceiverFunctionValueCalledBareInAnExtensionBodyTakesTheExt2  # does not compile: no matching function for call to 'Ctx_dsl'
+runtimeownedmember/AStdlibTypedMemberReadKeepsTheCollectionLoweringBesideAUserM  # does not compile: use of undeclared identifier 'kotlin'
+runtimeownedmember/AnExplicitInvokeOnAFunctionValueIsTheValueSCallAndADelegateS  # does not compile: no template named 'KFunction1'
+runtimeownedmember/TheStdlibRandomObjectSOverloadedNextIntKeepsItsLowering  # does not compile: use of undeclared identifier 'Random'
+safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member named 'invoke' in 'conformance::safefalseresult::anoperatorinvokethroughasafecall::Pred'
+setteronlycompoundassign/ATopLevelSetterOnlyVarRejectsTheBuild  # refused: ktox: a top-level `var` with a custom setter and no custom getter ('total',  line 5) has no sound emission — the setter function is not gener
+statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
+stdlibthrowtype/TheEmptyCollectionAndNegativeCountThrowsCarryTheTypesKotlinT  # answers ...uchElementException/no throw where Kotlin answers ...uchElementException/IllegalArgumentException
+stdlibthrowtype/TheParsingSizeAndLookupThrowsCarryTheTypesKotlinThrows  # does not compile: invalid suffix 'digitToChar' on floating constant
+stringequalsnull/EqualsWithANullOperandAnswersWhatKotlinAnswers  # does not compile: no viable conversion from 'const std::optional<std::string>' (aka 'const optional<basic_string<char>>') to 'const std::string' (aka
+stringignorecaseflag/AnIgnoreCaseHeldInAVariableAnswersWhatKotlinAnswers  # does not compile: no matching function for call to 'contains'
+stringreplaceedge/ReplaceAndReplaceFirstAnswerWhatKotlinAnswersAtTheEdges  # does not compile: no matching function for call to 'replace_all'
+stringreplacefind/TheReplaceFamilyRegionMatchesAndFindAnyOfAnswerWhatKotlinAns  # does not compile: no member named 'replaceAfter' in 'std::string'
+stringsearchedge/IndexOfAnyAndLastIndexOfAnyTakeIgnoreCase  # does not compile: no matching function for call to 'lastIndexOfElement'
+stringsearchedge/IndexOfAnyAndLastIndexOfAnyTakeIgnoreCase2  # does not compile: no member named 'lastIndexOfAny' in 'std::string'
+stringsearchedge/IndexOfAnyAndLastIndexOfAnyTakeIgnoreCase3  # does not compile: no member named 'indexOfAny' in 'std::string'
+stringsplitedge/SplitTakesIgnoreCase  # does not compile: no matching function for call to 'split'
+stringsplitedge/SplitTakesIgnoreCase2  # does not compile: no matching function for call to 'split'
+stringsurface/S016TrueToBoolean  # does not compile: no member named 'toBoolean' in 'std::string'
+stringsurface/S028XxaxxTrimItX  # refused: ktox: `trim` with a PREDICATE has no C++ rendering — wrap it in a lambda over a loop instead ().
+stringsurface/S031XxaxxTrimStartItX  # refused: ktox: `trimStart` with a PREDICATE has no C++ rendering — wrap it in a lambda over a loop instead ().
+stringsurface/S032XxaxxTrimEndItX  # refused: ktox: `trimEnd` with a PREDICATE has no C++ rendering — wrap it in a lambda over a loop instead ().
+stringsurface/S033AXbXcIndexOfXIgnoreCaseTrue  # answers -1 where Kotlin answers 1
+stringsurface/S034AXbXcLastIndexOfXIgnoreCaseTrue  # does not compile: no matching function for call to 'lastIndexOfElement'
+stringsurface/S037AbcStartsWithBc  # answers false where Kotlin answers true
+stringsurface/S039AbcContainsBIgnoreCaseTrue  # does not compile: no matching function for call to 'contains'
+stringsurface/S040AXbXReplaceXIgnoreCaseTrue  # does not compile: no matching function for call to 'replace_all'
+stringsurface/S048AbcEqualsAbc  # does not compile: no member named 'equals' in 'std::string'
+stringsurface/S050AbcCompareToABCIgnoreCaseTrue  # does not compile: too many arguments to function call, expected 2, have 3
+stringsurface/S052AbcdefSubSequenceToString  # does not compile: no member named 'subSequence' in 'std::string'
+stringsurface/S053ANbPrependIndent  # does not compile: no member named 'prependIndent' in 'std::string'
+stringsurface/S054ANBReplaceIndent  # does not compile: no member named 'replaceIndent' in 'std::string'
+stringsurface/S057AbcdefReplaceRangeX  # does not compile: no member named 'replaceRange' in 'std::string'
+stringsurface/S058AbcdefRemoveRange  # does not compile: no member named 'removeRange' in 'std::string'
+stringsurface/S060AbcIndexOfAnyListOfCB  # does not compile: no member named 'indexOfAny' in 'std::string'
+stringsurface/S061AbcLastIndexOfAnyListOfAB  # does not compile: no member named 'lastIndexOfAny' in 'std::string'
+stringsurface/S062ToByteOrNull  # does not compile: no member named 'toByteOrNull' in 'std::string'
+stringsurface/S063ToByteOrNull  # does not compile: no member named 'toByteOrNull' in 'std::string'
+stringsurface/S064ToShortOrNull  # does not compile: no member named 'toShortOrNull' in 'std::string'
+stringsurface/S065TrueToBooleanStrict  # does not compile: no member named 'toBooleanStrict' in 'std::string'
+stringsurface/S066YesToBooleanStrictOrNull  # does not compile: no member named 'toBooleanStrictOrNull' in 'std::string'
+stringsurface/S067AbcToCharArrayConcatToString  # does not compile: no member named 'concatToString' in 'ktox::List<char>'
+stringsurface/S071AbcPlus  # does not compile: no matching function for call to 'concat'
+stringsurface/S080ABFilterNotItIsDigit  # does not compile: no member named 'filterNot' in 'std::string'
+stringsurface/S095AbcdefDropLast  # does not compile: no member named 'dropLast' in 'std::string'
+stringsurface/S097AbcdefDropLast  # does not compile: no member named 'dropLast' in 'std::string'
+stringsurface/S100ABTakeLastWhileItIsLetter  # does not compile: no member named 'takeLastWhile' in 'std::string'
+stringsurface/S101ABDropLastWhileItIsLetter  # does not compile: no member named 'dropLastWhile' in 'std::string'
+stringsurface/S104AbcdSubstring  # does not compile: no matching function for call to 'substring'
+stringsurface/S105AbcdSlice  # does not compile: no member named 'slice' in 'std::string'
+stringsurface/S113AbcGetOrElseZToString  # does not compile: no matching function for call to 'getOrElse'
+stringsurface/S114AbZipCdSize  # does not compile: type 'char3' cannot be used prior to '::' because it has no members
+stringsurface/S127DigitToCharToString  # does not compile: invalid suffix 'digitToChar' on floating constant
+stringsurface/S129AbcStartsWithA  # does not compile: no matching function for call to 'starts_with'
+stringsurface/S130AbcStartsWithB  # does not compile: no matching function for call to 'starts_with'
+stringsurface/S131AbcEndsWithC  # does not compile: no matching function for call to 'ends_with'
+stringsurface/S132AbcEndsWithB  # does not compile: no matching function for call to 'ends_with'
+stringsurface/S135AbcStartsWithAIgnoreCaseTrue  # does not compile: no matching function for call to 'starts_with'
+stringsurface/S136AbcStartsWithZIgnoreCaseTrue  # does not compile: no matching function for call to 'starts_with'
+stringsurface/S137AbcEndsWithCIgnoreCaseTrue  # does not compile: no matching function for call to 'ends_with'
+stringsurface/S138AbcEndsWithZIgnoreCaseTrue  # does not compile: no matching function for call to 'ends_with'
+stringsurface/S139AbcContainsBIgnoreCaseTrue  # does not compile: no matching function for call to 'contains'
+stringsurface/S140AbcContainsZIgnoreCaseTrue  # does not compile: no matching function for call to 'contains'
+stringsurface/S143AbcIndexOfB  # does not compile: no matching function for call to 'indexOfElement'
+stringsurface/S144AXbXcIndexOfXIgnoreCaseTrue  # does not compile: no matching function for call to 'indexOfElement'
+stringsurface/S145AXbXReplaceX  # does not compile: no matching function for call to 'replace_all'
+stringsurface/S146ABSplitJoinToString  # does not compile: no matching function for call to 'split'
+stringsurface/S147ABCSplitJoinToString  # does not compile: no matching function for call to 'split'
+stringsurface/S152AbcSubstringBeforeLast  # answers abc where Kotlin answers ab
+stringsurface/S153AbcSubstringAfterLast  # answers  where Kotlin answers c
+stringsurface/S154SubstringBeforeLastNone  # answers  where Kotlin answers none
+stringsurface/S155SubstringAfterLastNone  # answers  where Kotlin answers none
+userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorStaysTheO  # answers 1 a|b a>b a|b where Kotlin answers true a|b a>b a|b
+userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorsStayOper  # answers 1 3 a|b a>b a|b where Kotlin answers true 3 a|b a>b a|b
+userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
+userinfixresolution/OverloadsOnOneReceiverAreToldApartByAFunctionTypeParameter  # does not compile: no matching function for call to 'Speaker_says_Fn0'
+useroperator/AnImplicitInvokeCallsTheMember  # does not compile: no member named 'invoke' in 'conformance::useroperator::animplicitinvokecallsthemember::Doubler'
+whensubjectequality/ADataClassSubjectMatchesAnEqualValue  # answers miss where Kotlin answers hit
