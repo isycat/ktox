@@ -127,6 +127,13 @@ object JsClassTranspiler : KtClassTranspiler {
                 // super(message) call carries through).
                 ?.let { if (it in KotlinMetadata.EXCEPTION_SUPERTYPES) "Error" else it }
 
+        // A `val`/`var` constructor parameter named with a JS reserved word is a local of its own spelling in the
+        // constructor (its super arguments, initializers and init blocks included), and its property keeps the name.
+        val paramSlots =
+            cls.primaryConstructorParameters
+                .filter { it.hasValOrVar() && it.name in KotlinMetadata.JS_RESERVED_NAMES }
+                .associate { it.name!! to it.name!! + "_" }
+        expr.constructorParamSlots = paramSlots
         val superCtorArgList =
             cls.superTypeListEntries
                 .filterIsInstance<KtSuperTypeCallEntry>()
@@ -186,7 +193,7 @@ object JsClassTranspiler : KtClassTranspiler {
         ) {
             val paramList =
                 ctorParams.joinToString(", ") { param ->
-                    val pName = param.name ?: "_"
+                    val pName = param.name?.let { paramSlots[it] ?: it } ?: "_"
                     // Transpiled like any expression — raw Kotlin text leaked suffixed literals
                     // (`0.03f`) and Kotlin-only call syntax into JS (KTOX-ISSUES #24).
                     val default = param.defaultValue?.let { " = ${expr.asExpression(it, context)}" } ?: ""
@@ -231,6 +238,7 @@ object JsClassTranspiler : KtClassTranspiler {
 
             writer.endBlock()
         }
+        expr.constructorParamSlots = emptyMap()
 
         // Body: properties and methods
         val body = cls.body
@@ -825,10 +833,11 @@ object JsClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer as? JsWriter ?: return
+        val local = (context.expressionTranspiler as? JsExpressionTranspiler)?.constructorParamSlots?.get(paramName) ?: paramName
         if (access.isFunctionCall) {
-            writer.line("this.${access.name}($paramName);")
+            writer.line("this.${access.name}($local);")
         } else {
-            writer.line("this.${access.name} = $paramName;")
+            writer.line("this.${access.name} = $local;")
         }
     }
 }

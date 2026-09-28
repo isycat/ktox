@@ -343,6 +343,23 @@ function ktox_current_module()
     return _ktox_require_stack[#_ktox_require_stack]
 end
 
+-- The public NAMES of vals core initializes on first read (a companion's, an object's or a top-level val that reads
+-- another declaration): each is set to its value once loading settles - when the root ktox_require finishes, every
+-- module there - for a reader outside the program (hand-written lua, the engine) that reads the name, not the getter.
+local _ktox_settle_faces = {}
+
+function ktox_face_at_settle(fn)
+    _ktox_settle_faces[#_ktox_settle_faces + 1] = fn
+end
+
+function ktox_settle_faces()
+    while #_ktox_settle_faces > 0 do
+        local pending = _ktox_settle_faces
+        _ktox_settle_faces = {}
+        for i = 1, #pending do pending[i]() end
+    end
+end
+
 function ktox_require(path)
     local state = _ktox_required[path]
     if state == true then return end
@@ -379,6 +396,7 @@ function ktox_require(path)
                 .. "are missing: " .. table.concat(names, ", "))
         end
     end
+    if #_ktox_require_stack == 0 then ktox_settle_faces() end
     if #_ktox_require_stack == 0 and #_ktox_cycle_names > 0 then
         print("[ktox] " .. #_ktox_cycle_names .. " circular require(s), continuing half-loaded: "
             .. table.concat(_ktox_cycle_names, ", "))

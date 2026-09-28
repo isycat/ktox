@@ -168,7 +168,7 @@ object KtoxDeclarationShapes {
                 shape.append(declaration.receiverTypeReference?.text ?: "").append('|')
                 shape.append(declaration.typeReference?.text ?: "").append('|')
                 shape.append(if (declaration.isVar) "var" else "val").append('|')
-                shape.append(if (declaration.hasDelegate()) "delegated" else "plain").append('|')
+                shape.append(if (declaration.hasDelegate() || declaration.isDeferredLoadTimeVal()) "delegated" else "plain").append('|')
                 // A custom accessor turns a field read into a call.
                 shape.append(declaration.accessors.joinToString(",") { a -> (if (a.isGetter) "get" else "set") + (if (a.hasBody()) "+body" else "") })
                 signature += listOf(declaration.typeParameterList, declaration.receiverTypeReference, declaration.typeReference)

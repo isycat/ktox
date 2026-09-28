@@ -1560,6 +1560,39 @@ class LuaExpressionTranspiler(
         return "${bareAccessorReceiver()}${access.name}()"
     }
 
+    /** A companion's or an object's accessor on its table (core's static-owner routing). */
+    override fun transpileStaticPropertyFunctionRead(
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        expression: KtNameReferenceExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String = luaStaticOwnerCall(owner, access.name, "")
+
+    override fun transpileStaticPropertyFunctionAssignment(
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        leftExpr: KtNameReferenceExpression,
+        setter: PropertyAccessInfo,
+        rhsStr: String,
+        context: TranspilerContext,
+    ): String = luaStaticOwnerCall(owner, setter.name, rhsStr)
+
+    /**
+     * The call of [name] on [owner]'s table: a companion's is its class's table, dot-called; an object's is its own, dot-called
+     * unless it is instance-like (one with a supertype, #152), whose members take a colon.
+     */
+    private fun luaStaticOwnerCall(
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        name: String,
+        args: String,
+    ): String {
+        val table = (if (owner.isCompanion()) (owner.parent?.parent as? org.jetbrains.kotlin.psi.KtClass)?.name else owner.name) ?: return "$name($args)"
+        return if (!owner.isCompanion() && owner.superTypeListEntries.isNotEmpty()) {
+            luaMethodCall(table, name, args)
+        } else {
+            "${luaDot(table, name)}($args)"
+        }
+    }
+
     /**
      * The receiver prefix for a bare accessor call on the implicit owner. Inside a CLASS it is
      * `self:` (captured as an upvalue in nested lambdas). Inside a singleton OBJECT there is no

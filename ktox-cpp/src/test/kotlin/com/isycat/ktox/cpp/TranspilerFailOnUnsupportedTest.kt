@@ -47,12 +47,12 @@ class TranspilerFailOnUnsupportedTest {
 
     @Test
     fun `error message contains location and suppress hint`() {
-        // Use a construct that genuinely remains unsupported (collection literal)
+        // A construct that genuinely remains refused: the runtime class of a VALUE (a named class's literal works).
         val ex =
             assertFailsWith<KtoxUnsupportedException> {
                 transpileSource(
                     """
-                    val x = String::class
+                    fun kind(s: String) = s::class
                     """.trimIndent(),
                 )
             }

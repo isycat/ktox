@@ -80,7 +80,11 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
             // compile error — the cpp face of the JS #133 hole.
             if (isStatic && element.isLazyDelegate()) {
                 val name = element.name ?: return
-                val type = element.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                // The value's type core read off the lambda (LAZY_VALUE_TYPE) when none is declared: `std::optional<auto>`
+                // is not C++, and a getter returning `auto` cannot be called before its definition.
+                val type =
+                    (element.typeReference?.text ?: element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.LAZY_VALUE_TYPE))
+                        ?.let { fileTranspiler.mapType(it) } ?: "auto"
                 val lazyBody = element.lazyDelegateBody() as? KtBlockExpression
                 writer.line("static inline std::optional<$type> __${name}_lazy;")
                 writer.beginBlock("static $type get${name.replaceFirstChar { it.uppercaseChar() }}()")
@@ -119,6 +123,9 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         // Top-level `by lazy { }` → static optional + getter function. The memo is EMPLACED,
         // never assigned — see [CppExpressionTranspiler.lazyMemoValue] for both halves of why.
         if (element.isLazyDelegate()) {
+            val type =
+                element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.LAZY_VALUE_TYPE)?.takeIf { element.typeReference == null }
+                    ?.let { fileTranspiler.mapType(it) } ?: type
             val lazyBody = element.lazyDelegateBody() as? KtBlockExpression
             writer.line("static std::optional<$type> __${name}_lazy;")
             writer.beginBlock("$type get${name.replaceFirstChar { it.uppercaseChar() }}()")

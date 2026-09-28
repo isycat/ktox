@@ -4294,6 +4294,100 @@ private fun findBareReference(
  * Asked wherever a property's READ has to become a call: a lazy property has no getter node, so the
  * accessor-body test misses it and the read answers the untouched backing field instead.
  */
+fun KtProperty.isDeferredLoadTimeVal(): Boolean {
+    if (isVar || isLocal || hasDelegate() || getter != null || setter != null || receiverTypeReference != null) return false
+    if (annotationEntries.isNotEmpty()) return false
+    for (modifier in listOf(KtTokens.CONST_KEYWORD, KtTokens.LATEINIT_KEYWORD, KtTokens.OVERRIDE_KEYWORD, KtTokens.ABSTRACT_KEYWORD, KtTokens.EXPECT_KEYWORD)) {
+        if (hasModifier(modifier)) return false
+    }
+    // A companion's or a named object's only. A TOP-LEVEL val is its module's face, read AND written by name (pocket2's
+    // sim harness rawsets the global `activeRuleset` and expects the program to read it), so it keeps its load-time value.
+    val owner = (parent as? org.jetbrains.kotlin.psi.KtClassBody)?.parent as? org.jetbrains.kotlin.psi.KtObjectDeclaration
+    if (owner == null || owner.isObjectLiteral()) return false
+    // An ENUM's companion emits beside the enum's values, on its own path.
+    if (owner.isCompanion() && (owner.parent?.parent as? KtClass)?.isEnum() == true) return false
+    val value = initializer ?: return false
+    return value.isEffectFreeLoadTimeValue() && value.readsAnotherDeclaration()
+}
+
+/**
+ * Whether evaluating [this] at load has no effect but its value (see [isDeferredLoadTimeVal]): a literal, a class literal,
+ * a constant-style name (`MAX`, `Type.FIGHTING`, `Other.SIZES`), the standard library's collection builders and `to` /
+ * Pair / Triple over such values, and arithmetic on them. Anything else - a call of the program's, a constructor, a
+ * lambda, a branch - may do something, and is left to run where it is written.
+ */
+private fun KtExpression.isEffectFreeLoadTimeValue(): Boolean =
+    when (this) {
+        is org.jetbrains.kotlin.psi.KtConstantExpression -> true
+        is org.jetbrains.kotlin.psi.KtStringTemplateExpression ->
+            entries.all { entry ->
+                entry is org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry ||
+                    entry is org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry ||
+                    entry.expression?.isEffectFreeLoadTimeValue() == true
+            }
+        is org.jetbrains.kotlin.psi.KtClassLiteralExpression -> true
+        // A constant (`MAX`), an enum entry imported by name, or an object (`Registry`): a read, nothing more.
+        is KtNameReferenceExpression -> getReferencedName().first().isUpperCase()
+        is KtDotQualifiedExpression -> {
+            val selector = selectorExpression as? KtNameReferenceExpression
+            selector != null && selector.getReferencedName().let { it.isConstantStyleName() || it.first().isUpperCase() } &&
+                receiverExpression.let { it is KtNameReferenceExpression && it.getReferencedName().first().isUpperCase() || it.isEffectFreeLoadTimeValue() }
+        }
+        is org.jetbrains.kotlin.psi.KtParenthesizedExpression -> expression?.isEffectFreeLoadTimeValue() == true
+        is org.jetbrains.kotlin.psi.KtPrefixExpression -> baseExpression?.isEffectFreeLoadTimeValue() == true
+        is KtBinaryExpression ->
+            (operationReference.getReferencedName() == "to" || operationToken in LOAD_TIME_ARITHMETIC) &&
+                left?.isEffectFreeLoadTimeValue() == true && right?.isEffectFreeLoadTimeValue() == true
+        is KtCallExpression -> {
+            val callee = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+            callee in LOAD_TIME_BUILDERS && lambdaArguments.isEmpty() &&
+                valueArguments.all { it.getArgumentExpression()?.isEffectFreeLoadTimeValue() == true && !it.isSpread }
+        }
+        else -> false
+    }
+
+/**
+ * Whether [this] reads another declaration - a class literal, a read through another type (`Type.FIGHTING`), an object
+ * (`Registry`) - whose module may not have loaded when this one does.
+ */
+private fun KtExpression.readsAnotherDeclaration(): Boolean {
+    // Values only: a name in a TYPE (`mutableListOf<String>()`) and a call's callee (`Pair(1, 2)`) read nothing.
+    val all =
+        (listOf(this) + PsiTreeUtil.findChildrenOfType(this, KtExpression::class.java)).filter { e ->
+            PsiTreeUtil.getParentOfType(e, org.jetbrains.kotlin.psi.KtTypeReference::class.java, false) == null &&
+                (e.parent as? KtCallExpression)?.calleeExpression !== e
+        }
+    return all.any { e ->
+        e is org.jetbrains.kotlin.psi.KtClassLiteralExpression ||
+            ((e as? KtDotQualifiedExpression)?.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()?.first()?.isUpperCase() == true ||
+            (e is KtNameReferenceExpression && e.parent !is KtDotQualifiedExpression && e.getReferencedName().let { it.first().isUpperCase() && !it.isConstantStyleName() })
+    }
+}
+
+/** `MAX`, `DRAGON_STAGES`: the spelling constants and enum entries take, which a `var` does not. */
+private fun String.isConstantStyleName(): Boolean = isNotEmpty() && first().isUpperCase() && none { it.isLowerCase() }
+
+private val LOAD_TIME_ARITHMETIC =
+    setOf(KtTokens.PLUS, KtTokens.MINUS, KtTokens.MUL, KtTokens.DIV, KtTokens.PERC)
+
+private val LOAD_TIME_BUILDERS =
+    setOf(
+        "listOf", "setOf", "mapOf", "mutableListOf", "mutableSetOf", "mutableMapOf", "arrayOf", "arrayListOf",
+        "hashSetOf", "hashMapOf", "linkedSetOf", "linkedMapOf", "listOfNotNull", "setOfNotNull", "emptyList", "emptySet",
+        "emptyMap", "intArrayOf", "longArrayOf", "doubleArrayOf", "floatArrayOf", "booleanArrayOf", "charArrayOf",
+        "Pair", "Triple",
+    )
+
+/**
+ * Whether this is a `val` KtoxLoweringPass initializes LAZILY - a companion's or a named object's `val` whose
+ * initializer reads ANOTHER declaration and has no effect but its value (a top-level one is its module's face, which
+ * hand-written code reads and writes by name, and keeps its load-time value). Evaluated at load, such an initializer read
+ * whatever that declaration's module had defined so far: under a tolerated require cycle, a class not loaded yet was nil
+ * (pocket2: `listOf(Focus::class, Cheer::class)` in a companion came out with a nil in it). Kotlin initializes an object
+ * or a companion when it is first used, and a class reference is never null there; waiting for the first read of a value
+ * with no effects is invisible. The test is the SOURCE's, so a read in another file (resolved against the un-lowered
+ * declaration) and the declaration agree.
+ */
 fun KtProperty.isLazyDelegate(): Boolean =
     (delegate?.expression as? KtCallExpression)?.calleeExpression?.text == "lazy"
 

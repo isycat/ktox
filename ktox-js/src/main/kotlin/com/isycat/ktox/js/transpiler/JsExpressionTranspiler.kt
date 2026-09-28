@@ -477,11 +477,19 @@ class JsExpressionTranspiler(
      * class method grafted onto a panel, the receiver is `this`, so a bare member reference must be
      * `this.member` rather than a bare global lookup (which would be a `ReferenceError`).
      */
+    /**
+     * While a CONSTRUCTOR is emitted: the local each `val`/`var` constructor parameter named with a JS reserved word is
+     * spelled with there (`default` -> `default_`). The PROPERTY keeps its name (`this.default`); only the parameter is a
+     * local, and `constructor(default)` does not parse.
+     */
+    var constructorParamSlots: Map<String, String> = emptyMap()
+
     override fun transpileResolvedName(
         expression: KtNameReferenceExpression,
         resolvedName: String,
         context: TranspilerContext,
     ): String {
+        constructorParamSlots[expression.getReferencedName()]?.let { return it }
         if (isBareOwnerMemberReference(expression, expression.getReferencedName())) {
             // The receiver ALIAS where one is bound (an extension body's `self` parameter, an
             // object-expression init block's IIFE local) — a literal `this` there is the enclosing
@@ -6067,6 +6075,26 @@ class JsExpressionTranspiler(
         access: PropertyAccessInfo,
         context: TranspilerContext,
     ): String = "${receiverAlias ?: "this"}.${access.name}()"
+
+    /** A companion's accessor is its class's static, an object's its own (core's static-owner routing). */
+    override fun transpileStaticPropertyFunctionRead(
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        expression: KtNameReferenceExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String = "${jsStaticOwner(owner) ?: (receiverAlias ?: "this")}.${access.name}()"
+
+    override fun transpileStaticPropertyFunctionAssignment(
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        leftExpr: KtNameReferenceExpression,
+        setter: PropertyAccessInfo,
+        rhsStr: String,
+        context: TranspilerContext,
+    ): String = "${jsStaticOwner(owner) ?: (receiverAlias ?: "this")}.${setter.name}($rhsStr)"
+
+    /** The name [owner]'s members are reached through: a companion's class, an object's own. */
+    private fun jsStaticOwner(owner: org.jetbrains.kotlin.psi.KtObjectDeclaration): String? =
+        if (owner.isCompanion()) (owner.parent?.parent as? org.jetbrains.kotlin.psi.KtClass)?.name else owner.name
 
     /**
      * Emits a JS setter call for a bare property assignment with `@set:NativeName`.

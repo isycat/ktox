@@ -165,6 +165,13 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                 writer.endBlock()
                 writer.line("return $memo")
                 writer.endBlock()
+                // A val core deferred keeps its global name, set once loading settles (DEFERRED_LOAD_TIME_VAL): hand-
+                // written lua and the engine read the global.
+                if (element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFERRED_LOAD_TIME_VAL) == true &&
+                    !element.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD)
+                ) {
+                    writer.line("ktox_face_at_settle(function() $kotlinName = $getterName() end)")
+                }
                 writer.line()
                 return
             }
@@ -385,6 +392,13 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             writer.endBlock()
             writer.line("return $backingField")
             writer.endBlock()
+            // A companion's or an object's val core deferred keeps its static NAME, set once loading settles.
+            if (prop.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFERRED_LOAD_TIME_VAL) == true &&
+                (prop.parent?.parent as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isObjectLiteral() == false
+            ) {
+                val call = if (separator == ":") luaMethodCall(className, getterName, "") else "$className.$getterName()"
+                writer.line("ktox_face_at_settle(function() ${luaMemberRef(className, kotlinName)} = $call end)")
+            }
             writer.line()
             return
         }

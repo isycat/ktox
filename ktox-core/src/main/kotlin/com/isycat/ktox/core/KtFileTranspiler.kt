@@ -633,6 +633,13 @@ abstract class KtFileTranspiler(
         get() = KotlinMetadata.RESERVED_LOCAL_NAMES
 
     /**
+     * The words THIS target cannot name a MEMBER with, which a program member declared with one respells for
+     * ([KtoxLoweringPass]'s reservedMemberNames). Empty unless the language names its own.
+     */
+    protected open val reservedMemberNames: Set<String>
+        get() = emptySet()
+
+    /**
      * True when [fqn] has a transpiled artifact in the program (its own module or a classpath
      * jar bundling transpiled output) — such a symbol has runtime identity in the emitted code.
      */
@@ -667,7 +674,7 @@ abstract class KtFileTranspiler(
                     // half-rewritten Kotlin).
                     KtoxAnalysis.prime(file)
                     KtoxTiming.count("KtoxLoweringPass.lower") {
-                        KtoxLoweringPass(resolution, ::hasTranspiledSymbol, reservedTopLevelNames).lower(file)
+                        KtoxLoweringPass(resolution, ::hasTranspiledSymbol, reservedTopLevelNames, reservedMemberNames).lower(file)
                     }
                 }
             }

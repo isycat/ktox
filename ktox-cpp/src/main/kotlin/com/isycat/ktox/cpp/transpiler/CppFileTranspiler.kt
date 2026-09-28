@@ -38,6 +38,10 @@ class CppFileTranspiler(
     override val reservedTopLevelNames: Set<String>
         get() = KotlinMetadata.CPP_RESERVED_NAMES + KotlinMetadata.CPP_LIBRARY_GLOBAL_NAMES
 
+    // C++'s words: a member named with one (`bool not()`, `int32_t new;`) does not compile.
+    override val reservedMemberNames: Set<String>
+        get() = KotlinMetadata.CPP_RESERVED_NAMES
+
     internal val writer = CppWriter()
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
@@ -467,6 +471,7 @@ class CppFileTranspiler(
             if (rawArgs.all { it.trim() == "*" } && isGenericClassInterface(baseName)) {
                 return if (wrapPointer) "std::shared_ptr<${baseName}_Star>" else "${baseName}_Star"
             }
+            ERASED_RUNTIME_TYPES[baseName]?.takeIf { typeModel.kindOf(baseName) == null }?.let { return it }
             val typeArgs = rawArgs.joinToString(", ") { mapType(it) }
             KOTLIN_COLLECTION_TO_CPP[baseName]?.let { return "$it<$typeArgs>" }
             // kotlin.properties' delegate interfaces and kotlin.reflect's KProperty: the runtime's.
@@ -821,6 +826,9 @@ class CppFileTranspiler(
                 "Pair" to "std::pair",
                 "Triple" to "ktox::Triple",
             )
+
+        /** Kotlin's generic types the runtime answers with ONE type, whatever the arguments (a class literal's KClass). */
+        val ERASED_RUNTIME_TYPES: Map<String, String> = mapOf("KClass" to "ktox::KClass")
 
         /**
          * The index of the parenthesis that closes the one at [open], or -1 when nothing does.

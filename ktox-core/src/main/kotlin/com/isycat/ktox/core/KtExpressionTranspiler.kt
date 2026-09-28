@@ -600,6 +600,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 if (resolved.parent is KtFile) {
                     return "${access.name}()"
                 }
+                staticAccessorOwnerOf(resolved)?.let { owner ->
+                    return transpileStaticPropertyFunctionRead(owner, expression, access, context)
+                }
                 return transpileBarePropertyFunctionRead(expression, access, context)
             }
             // For non-function-call case the access name may still differ (simple @NativeName
@@ -1400,6 +1403,37 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String = "${access.name}()"
 
     /**
+     * Renders a bare read of a property [owner] declares - a COMPANION or a named OBJECT - whose read is an accessor call
+     * ([access]: `val x by lazy { }`, a custom getter): the call on the owner, whatever the implicit receiver at the read
+     * is. Inside an instance method that receiver is the instance, which carries no companion member.
+     */
+    fun transpileStaticPropertyFunctionRead(
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        expression: KtNameReferenceExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String = transpileBarePropertyFunctionRead(expression, access, context)
+
+    /** The write twin of [transpileStaticPropertyFunctionRead]: [setter] called on [owner] with [rhsStr]. */
+    fun transpileStaticPropertyFunctionAssignment(
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        leftExpr: KtNameReferenceExpression,
+        setter: PropertyAccessInfo,
+        rhsStr: String,
+        context: TranspilerContext,
+    ): String = transpileBareMemberPropertyFunctionAssignment(leftExpr, setter, rhsStr, context)
+
+    /**
+     * The COMPANION or named OBJECT that declares [declaration] as a member property - the owner a bare accessor call on it
+     * goes to - or null for anything else (a class member, an object EXPRESSION's, which is an instance).
+     */
+    fun staticAccessorOwnerOf(declaration: KtNamedDeclaration): org.jetbrains.kotlin.psi.KtObjectDeclaration? {
+        val property = declaration as? KtProperty ?: return null
+        val owner = (property.parent as? org.jetbrains.kotlin.psi.KtClassBody)?.parent as? org.jetbrains.kotlin.psi.KtObjectDeclaration
+        return owner?.takeUnless { it.isObjectLiteral() }
+    }
+
+    /**
      * Renders a bare (implicit-receiver) property assignment whose setter is a function call
      * due to `@set:NativeName`.
      *
@@ -2188,6 +2222,24 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                                     computeCompoundAssignNewValue(getterExpr, rhs, token, context)
                                 "${setter.name}($newVal)"
                             }
+                        }
+                        // A companion's or an object's property: the accessor on the OWNER.
+                        val staticOwner = staticAccessorOwnerOf(resolved)
+                        if (staticOwner != null) {
+                            val newValue =
+                                if (token == KtTokens.EQ) {
+                                    asExpression(rhs, context)
+                                } else {
+                                    val getter = resolvePropertyAccess(resolved, propName, null, isSetter = false, getSourceFile())
+                                    val getterExpr =
+                                        if (getter.isFunctionCall) {
+                                            transpileStaticPropertyFunctionRead(staticOwner, leftExpr, getter, context)
+                                        } else {
+                                            transpileImplicitReceiverMemberProperty(getter.name, context)
+                                        }
+                                    computeCompoundAssignNewValue(getterExpr, rhs, token, context)
+                                }
+                            return transpileStaticPropertyFunctionAssignment(staticOwner, leftExpr, setter, newValue, context)
                         }
                         return if (token == KtTokens.EQ) {
                             transpileBareMemberPropertyFunctionAssignment(

@@ -2767,6 +2767,8 @@ fun resolvePropertyAccess(
                         // un-lowered twin, so a CROSS-FILE read resolves to a property that still
                         // carries its `by` clause after the transpiled copy grew real accessors.
                         !resolved.hasDelegate() &&
+                        // Nor is a val core initializes lazily (a delegate the lowering writes).
+                        !resolved.isDeferredLoadTimeVal() &&
                         // An ABSTRACT property is not a field either — it is whatever each
                         // implementor backs it with, and only its accessor reads all of them.
                         !resolved.isAbstractMember()
@@ -2835,7 +2837,7 @@ fun resolvePropertyAccess(
                 // KtoxLoweringPass.lowerPropertyDelegation). A read that did not CALL that
                 // accessor answered the untouched backing field — undefined in JS, nil in lua —
                 // for the life of the value, with the delegate never running and nothing raised.
-                resolved.getter?.bodyExpression != null || resolved.hasDelegate() ||
+                resolved.getter?.bodyExpression != null || resolved.hasDelegate() || resolved.isDeferredLoadTimeVal() ||
                     // An ABSTRACT property has no backing HERE; the implementor chooses one, and
                     // only the accessor reads a computed and a stored implementor alike.
                     resolved.isAbstractMember()

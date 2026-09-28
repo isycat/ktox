@@ -93,6 +93,12 @@ class KtoxLoweringPass(
      * names its own set; the union is only a default.
      */
     private val reservedTopLevelNames: Set<String> = KotlinMetadata.RESERVED_LOCAL_NAMES,
+    /**
+     * The words the target reserves for a MEMBER's name - what a program member (a function, a property, a constructor
+     * `val`) declared with one respells for (`name_`). Empty for a target that can name a member anything (lua spells a
+     * reserved one with brackets, JS allows any property name); C++ names its keywords.
+     */
+    private val reservedMemberNames: Set<String> = emptySet(),
 ) {
     companion object {
         /**
@@ -345,6 +351,29 @@ class KtoxLoweringPass(
          * runs outside the constructor, so `class Wrap(n: Int) { val label = "w" + n }` named an undeclared `n`, and
          * so did every `by` delegate built from a parameter.
          */
+        /**
+         * A `by lazy` property with no declared type, on the property: the type of the value its lambda answers
+         * (`List<String>`), which a target that spells a lazy slot's type (C++'s `std::optional<T>`) names it with. A
+         * deduced `auto` there does not compile.
+         */
+        /**
+         * A MEMBER respelled for a word the target reserves ([renameSelfCollisions]), on the declaration: the Kotlin name
+         * it was declared with, which is what the program sees where a name is printed (a data class's toString).
+         */
+        val ORIGINAL_NAME: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.originalName")
+
+        /**
+         * A val core made lazy ([lowerDeferredLoadTimeVals]), on the property. Its NAME is still its module's face - hand-
+         * written code, the engine and KV read a top-level val or a companion's static by name - so a target keeps the
+         * name holding the value (lua once loading settles, JS through an accessor), while the program reads the getter.
+         */
+        val DEFERRED_LOAD_TIME_VAL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.deferredLoadTimeVal")
+
+        val LAZY_VALUE_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lazyValueType")
+
         val INITIALIZER_READS_CONSTRUCTOR_PARAMETER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.initializerReadsCtorParameter")
 
@@ -1644,6 +1673,10 @@ class KtoxLoweringPass(
         // An operator bound to an EXTENSION operator the program declares is the call of that extension - on the pristine
         // tree too, while the frontend can still say which operator function each one is.
         lowerExtensionOperators(file)
+        // A val evaluated at load that reads another declaration waits for its first read, as Kotlin's objects do.
+        lowerDeferredLoadTimeVals(file)
+        // And what each untyped `by lazy` answers, while its value is still a node the frontend typed.
+        stampLazyValueTypes(file)
         // And before anything STAMPS a name: a reserved-word local or top-level declaration is respelled here, so
         // every stamp taken from a declaration or a reference below carries the spelling the emitters write.
         renameSelfCollisions(file)
@@ -4548,6 +4581,39 @@ class KtoxLoweringPass(
         }
     }
 
+    /**
+     * Lowers each val [KtProperty.isDeferredLoadTimeVal] names to `val X by lazy { ... }` IN PLACE: the `= value` goes and
+     * the delegate takes the value node itself (moved, so the frontend still types it), so the property keeps everything
+     * the emitters read off it.
+     */
+    private fun lowerDeferredLoadTimeVals(file: KtFile) {
+        for (property in file.collectDescendantsOfType<KtProperty>()) {
+            if (!property.isValid || !property.isDeferredLoadTimeVal()) continue
+            val value = property.initializer ?: continue
+            val template = factory.createProperty("val __ktox_deferred by lazy { __ktox_value }")
+            val delegate = template.delegate ?: continue
+            val slot = delegate.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_value" }.single()
+            property.equalsToken?.let { eq -> eq.node.treeParent.removeChild(eq.node) }
+            val valueNode = value.node
+            valueNode.treeParent.removeChild(valueNode)
+            slot.node.treeParent.replaceChild(slot.node, valueNode)
+            // After the name (or the type): `val X by lazy { value }`.
+            property.node.addChild(factory.createWhiteSpace().node, null)
+            insertMoved(property, delegate, null)
+            property.putUserData(DEFERRED_LOAD_TIME_VAL, true)
+        }
+    }
+
+    /** Stamps each `by lazy` property with no declared type with the type its value has ([LAZY_VALUE_TYPE]). */
+    private fun stampLazyValueTypes(file: KtFile) {
+        for (property in file.collectDescendantsOfType<KtProperty>()) {
+            if (!property.isValid || property.typeReference != null || !property.isLazyDelegate()) continue
+            val body = property.lazyDelegateBody() ?: continue
+            val value = (body as? org.jetbrains.kotlin.psi.KtBlockExpression)?.statements?.lastOrNull() ?: body
+            KtoxAnalysis.expressionTypeText(value)?.let { property.putUserData(LAZY_VALUE_TYPE, it) }
+        }
+    }
+
     private val EXTENSION_COMPARISONS =
         setOf(
             org.jetbrains.kotlin.lexer.KtTokens.LT,
@@ -5646,7 +5712,10 @@ class KtoxLoweringPass(
     private fun stampResolvedTargets(file: KtFile) {
         KtoxTiming.count("lower.stampResolvedCallParams") {
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
-                KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
+                KtoxAnalysis.resolvedCallee(call)?.let { callee ->
+                    val emission = callee.memberEmission?.let { respelledMemberEmission(it, callee.declaration) }
+                    call.putUserData(RESOLVED_CALLEE, if (emission === callee.memberEmission) callee else callee.copy(memberEmission = emission))
+                }
                 KtoxAnalysis.implicitReceiverBindingOf(call)?.let { call.putUserData(IMPLICIT_RECEIVER_BINDING, it) }
                 if (KtoxAnalysis.resolvesToStandardLibrary(call)) call.putUserData(STANDARD_LIBRARY_CALLEE, true)
                 if (KtoxAnalysis.invokesFunctionValue(call)) call.putUserData(INVOKES_FUNCTION_VALUE, true)
@@ -5683,7 +5752,10 @@ class KtoxLoweringPass(
             file.collectDescendantsOfType<KtBinaryExpression>().forEach { binary ->
                 if (binary.operationReference.operationSignTokenType == null) {
                     KtoxAnalysis.samArgumentsOf(binary)?.let { stampSamArguments(binary, it) }
-                    KtoxAnalysis.resolvedInfixCallee(binary)?.let { binary.putUserData(RESOLVED_CALLEE, it) }
+                    KtoxAnalysis.resolvedInfixCallee(binary)?.let { callee ->
+                        val emission = callee.memberEmission?.let { respelledMemberEmission(it, callee.declaration) }
+                        binary.putUserData(RESOLVED_CALLEE, if (emission === callee.memberEmission) callee else callee.copy(memberEmission = emission))
+                    }
                     if (KtoxAnalysis.infixResolvesToStandardLibrary(binary)) binary.putUserData(STANDARD_LIBRARY_CALLEE, true)
                 }
             }
@@ -7419,6 +7491,7 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
                 .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
                 .filter { decl -> decl.name?.let { isReservedAnywhere(it) && renames(decl, it) } == true }
+        renameReservedMembers(file)
         if (references.isEmpty() && declarations.isEmpty()) return
         // Every name the file spells, before anything is renamed: a declaration's, and a reference's to a declaration
         // in any file.
@@ -7443,6 +7516,80 @@ class KtoxLoweringPass(
             val name = decl.name ?: continue
             decl.nameIdentifier?.replace(factory.createNameIdentifier(respelled(name)))
         }
+    }
+
+    /**
+     * Whether [declaration] is a PROGRAM member named with a word the target reserves for members
+     * ([reservedMemberNames]) - a member function, a member property or a constructor `val`/`var` - that respells: not a
+     * binding (its name is the engine's), not `@NativeName`d.
+     */
+    private fun isReservedMember(declaration: PsiElement?): Boolean {
+        if (reservedMemberNames.isEmpty()) return false
+        val named = declaration as? org.jetbrains.kotlin.psi.KtNamedDeclaration ?: return false
+        val name = named.getUserData(ORIGINAL_NAME) ?: named.name ?: return false
+        if (name !in reservedMemberNames) return false
+        val member =
+            when (named) {
+                is KtNamedFunction -> named.parent is org.jetbrains.kotlin.psi.KtClassBody
+                is KtProperty -> named.parent is org.jetbrains.kotlin.psi.KtClassBody
+                is org.jetbrains.kotlin.psi.KtParameter -> named.hasValOrVar() && named.parent?.parent is org.jetbrains.kotlin.psi.KtPrimaryConstructor
+                else -> false
+            }
+        if (!member) return false
+        val binding =
+            when (named) {
+                is KtNamedFunction -> named.isExternalBinding()
+                is KtProperty -> named.isExternalBinding()
+                else -> false
+            }
+        return !binding && (named as? org.jetbrains.kotlin.psi.KtCallableDeclaration)?.declaredNativeName() == null
+    }
+
+    /**
+     * Respells each member [isReservedMember] names, and every reference the frontend binds to one (a call's callee, a
+     * property read, an infix call's operator), as `name_` - ONE rule, so a file respells a member declared in another
+     * exactly as that file does. The declaration keeps its Kotlin name ([ORIGINAL_NAME]).
+     */
+    private fun renameReservedMembers(file: KtFile) {
+        if (reservedMemberNames.isEmpty()) return
+        val references =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtSimpleNameExpression::class.java)
+                .filter { ref ->
+                    ref.getReferencedName() in reservedMemberNames &&
+                        ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
+                        isReservedMember(
+                            // An infix call's operator is bound through its resolved call, not as a reference target.
+                            (ref.parent as? KtBinaryExpression)?.takeIf { it.operationReference === ref }
+                                ?.let { KtoxAnalysis.resolvedInfixCallee(it)?.declaration }
+                                ?: KtoxAnalysis.declarationOfReference(ref),
+                        )
+                }
+        val declarations =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
+                .filter { isReservedMember(it) }
+        for (ref in references) {
+            val element = ref.getReferencedNameElement()
+            if (element.node.elementType == org.jetbrains.kotlin.lexer.KtTokens.IDENTIFIER) {
+                element.replace(factory.createNameIdentifier(ref.getReferencedName() + "_"))
+            }
+        }
+        for (declaration in declarations) {
+            val name = declaration.name ?: continue
+            declaration.putUserData(ORIGINAL_NAME, name)
+            declaration.nameIdentifier?.replace(factory.createNameIdentifier(name + "_"))
+        }
+    }
+
+    /** [emission] with its name respelled as [renameReservedMembers] respells the member it names (not a native one). */
+    private fun respelledMemberEmission(
+        emission: MemberEmission,
+        declaration: PsiElement?,
+    ): MemberEmission {
+        if (!isReservedMember(declaration)) return emission
+        if (emission.name != emission.kotlinName + emission.suffix) return emission
+        return emission.copy(name = emission.kotlinName + "_" + emission.suffix)
     }
 
     /**
@@ -9141,7 +9288,7 @@ class KtoxLoweringPass(
                 }
                 if (function.parent !is org.jetbrains.kotlin.psi.KtClassBody) continue
                 function.putUserData(OVERRIDES_ANY_MEMBER, KtoxAnalysis.overridesAnyMember(function))
-                val emission = KtoxAnalysis.memberEmission(function) ?: continue
+                val emission = respelledMemberEmission(KtoxAnalysis.memberEmission(function) ?: continue, function)
                 function.putUserData(DECLARED_MEMBER_EMISSION, emission)
                 if (emission.suffix.isEmpty()) continue
                 if (function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD)) {

@@ -161,6 +161,8 @@ object CppClassTranspiler : KtClassTranspiler {
                         decl.typeReference?.text?.let { fileTranspiler.mapType(it) }
                             ?: decl.initializer?.let { KtoxAnalysis.expressionTypeText(it) }
                                 ?.let { fileTranspiler.mapType(it) }
+                            // A `by lazy` member's value type (core's LAZY_VALUE_TYPE): its slot is `std::optional<T>`.
+                            ?: decl.getUserData(KtoxLoweringPass.LAZY_VALUE_TYPE)?.let { fileTranspiler.mapType(it) }
                             ?: "auto"
                     // A lateinit property (core's LATEINIT_PROPERTY) lives in an optional slot, so `::x.isInitialized`
                     // has something to ask and a read before the first assignment (core's LATEINIT_READ) can throw.
@@ -321,12 +323,14 @@ object CppClassTranspiler : KtClassTranspiler {
                 ctorParams
                     .mapIndexed { i, p ->
                         val pName = p.name!!
+                        // Printed under its KOTLIN name, whatever C++ spells the field (`default_`).
+                        val label = p.getUserData(KtoxLoweringPass.ORIGINAL_NAME) ?: pName
                         if (i ==
                             0
                         ) {
-                            "\"$name($pName=\" + ktox::toString($pName)"
+                            "\"$name($label=\" + ktox::toString($pName)"
                         } else {
-                            " + \", $pName=\" + ktox::toString($pName)"
+                            " + \", $label=\" + ktox::toString($pName)"
                         }
                     }.joinToString("") + " + \")\""
             // A data class may write its own toString, and one the LOWERING wrote (a native enum's name is not the
@@ -671,19 +675,21 @@ object CppClassTranspiler : KtClassTranspiler {
                 continue
             }
             val funcName = decl.name ?: continue
+            // The operator is the Kotlin name's (`not`), the call the emitted one (`not_`, respelled for C++'s word).
+            val kotlinName = decl.getUserData(KtoxLoweringPass.ORIGINAL_NAME) ?: funcName
             val params = decl.valueParameters
             val returnType = fileTranspiler.buildReturnType(decl)
 
             if (isPointerKind) {
                 val ref = "const std::shared_ptr<$className>&"
                 when {
-                    UNARY_OPERATOR_MAP.containsKey(funcName) -> {
-                        val op = UNARY_OPERATOR_MAP[funcName]!!
+                    UNARY_OPERATOR_MAP.containsKey(kotlinName) -> {
+                        val op = UNARY_OPERATOR_MAP[kotlinName]!!
                         writer.line("inline $returnType operator$op($ref a) { return a->$funcName(); }")
                     }
 
-                    BINARY_OPERATOR_MAP.containsKey(funcName) -> {
-                        val op = BINARY_OPERATOR_MAP[funcName]!!
+                    BINARY_OPERATOR_MAP.containsKey(kotlinName) -> {
+                        val op = BINARY_OPERATOR_MAP[kotlinName]!!
                         val rhsType =
                             params
                                 .firstOrNull()
@@ -710,8 +716,8 @@ object CppClassTranspiler : KtClassTranspiler {
             }
 
             when {
-                UNARY_OPERATOR_MAP.containsKey(funcName) -> {
-                    val op = UNARY_OPERATOR_MAP[funcName]!!
+                UNARY_OPERATOR_MAP.containsKey(kotlinName) -> {
+                    val op = UNARY_OPERATOR_MAP[kotlinName]!!
                     writer.line("inline $returnType operator$op($className a) { return a.$funcName(); }")
                 }
 
@@ -760,8 +766,8 @@ object CppClassTranspiler : KtClassTranspiler {
                     // valid in C++ for operator() — no additional emission needed here.
                 }
 
-                BINARY_OPERATOR_MAP.containsKey(funcName) -> {
-                    val op = BINARY_OPERATOR_MAP[funcName]!!
+                BINARY_OPERATOR_MAP.containsKey(kotlinName) -> {
+                    val op = BINARY_OPERATOR_MAP[kotlinName]!!
                     val rhsType =
                         params
                             .firstOrNull()

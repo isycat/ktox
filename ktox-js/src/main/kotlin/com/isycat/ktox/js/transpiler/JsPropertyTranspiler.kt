@@ -111,6 +111,11 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
                 writer.endBlock()
                 writer.line("return this.__${pName}_lazy;")
                 writer.endBlock(if (isInObject) "," else "")
+                // A val core deferred keeps its NAME (DEFERRED_LOAD_TIME_VAL): an accessor over the getter, for code that
+                // reads the name.
+                if (element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFERRED_LOAD_TIME_VAL) == true) {
+                    writer.line("${accessorPrefix}get $pName() { return this.get$capName(); }${if (isInObject) "," else ""}")
+                }
                 return
             }
             val getter = element.getter
@@ -210,6 +215,13 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             writer.endBlock()
             writer.line("return __${name}_lazy;")
             writer.endBlock()
+            // A val core deferred keeps its global NAME (DEFERRED_LOAD_TIME_VAL): an accessor over the getter.
+            if (element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFERRED_LOAD_TIME_VAL) == true &&
+                !element.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD)
+            ) {
+                val getterName = "get${name.replaceFirstChar { it.uppercaseChar() }}"
+                writer.line("Object.defineProperty(globalThis, \"$name\", { get: $getterName, configurable: true, enumerable: true });")
+            }
             writer.line()
             return
         }

@@ -331,6 +331,7 @@ class CppExpressionTranspiler(
             is KtLambdaExpression -> transpileLambda(e, context)
             is KtNamedFunction -> transpileAnonymousFunction(e, context)
             is KtCallableReferenceExpression -> transpileCallableReference(e, context)
+            is org.jetbrains.kotlin.psi.KtClassLiteralExpression -> transpileClassLiteral(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
@@ -3838,6 +3839,29 @@ class CppExpressionTranspiler(
         }
     }
 
+    /**
+     * A class literal `Focus::class`: the runtime's KClass of the class, `ktox::classOf<Focus>("Focus", "demo.Focus")` -
+     * a type is not a value in C++. A value's runtime class (`x::class`) names no class here, and is refused.
+     */
+    override fun transpileClassLiteral(
+        e: org.jetbrains.kotlin.psi.KtClassLiteralExpression,
+        context: TranspilerContext,
+    ): String {
+        val receiver = e.receiverExpression ?: return ""
+        val name = receiver.text.substringBefore('<').trim().substringAfterLast('.')
+        val declaration = fileTranspiler.resolveSymbols(name).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
+        // A class the program declares, else a standard type the runtime spells (`String::class` is std::string's).
+        val qualified =
+            declaration?.fqName?.asString()
+                ?: name.takeIf { it in CppFileTranspiler.KOTLIN_TYPE_TO_CPP }?.let { "kotlin.$it" }
+                ?: throw com.isycat.ktox.core.KtoxUnsupportedException.forTarget(
+                    e,
+                    "ktox: the class literal '${e.text}' names no class C++ declares - a value's runtime class (`x::class`) " +
+                        "has no C++ face; test it with `is` instead",
+                )
+        return "ktox::classOf<${fileTranspiler.mapType(name, wrapPointer = false)}>(\"$name\", \"$qualified\")"
+    }
+
     override fun isKnownNonConstructorCall(callee: String?): Boolean = false
 
     override fun transpileConstructorCall(
@@ -4097,6 +4121,32 @@ class CppExpressionTranspiler(
         access: PropertyAccessInfo,
         context: TranspilerContext,
     ): String = "this->${access.name}()"
+
+    /**
+     * A companion's accessor is a static of its class, or of a generic class's own companion struct (`Box_Companion`);
+     * an object's is its own member, reached from inside it (core's static-owner routing).
+     */
+    override fun transpileStaticPropertyFunctionRead(
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        expression: KtNameReferenceExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String = "${cppStaticOwner(owner) ?: "this->"}${access.name}()"
+
+    override fun transpileStaticPropertyFunctionAssignment(
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        leftExpr: KtNameReferenceExpression,
+        setter: PropertyAccessInfo,
+        rhsStr: String,
+        context: TranspilerContext,
+    ): String = "${cppStaticOwner(owner) ?: "this->"}${setter.name}($rhsStr)"
+
+    /** `Owner::` for a companion's member, null (the object's own `this->`) for an object's. */
+    private fun cppStaticOwner(owner: org.jetbrains.kotlin.psi.KtObjectDeclaration): String? {
+        if (!owner.isCompanion()) return null
+        val cls = (owner.parent?.parent as? org.jetbrains.kotlin.psi.KtClass)?.name ?: return null
+        return if (cls in fileTranspiler.genericCompanionClasses) "${cls}_Companion::" else "$cls::"
+    }
 
     /**
      * Emits a C++ setter call for a bare property assignment with `@set:NativeName`.

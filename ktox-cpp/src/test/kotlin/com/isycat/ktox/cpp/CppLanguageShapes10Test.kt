@@ -198,6 +198,41 @@ class CppLanguageShapes10Test {
     }
 
     @Test
+    fun `unary operators - a member not, unaryMinus and unaryPlus, an extension unaryMinus, double negations of a Double, a Long, a Float and an Int, negated mapped calls`() {
+        CppExecutionHarness.assertProbe(
+            """
+            class Box(val n: Int) {
+                operator fun unaryMinus(): Box = Box(-n)
+
+                operator fun unaryPlus(): Box = Box(n + 100)
+
+                operator fun not(): Boolean = n == 0
+            }
+
+            data class Pt(val x: Int, val y: Int)
+
+            operator fun Pt.unaryMinus(): Pt = Pt(-x, -y)
+
+            fun probe(): String {
+                val b = Box(3)
+                val zero = Box(0)
+                val d = 2.5
+                val l = 7L
+                val f = 1.5f
+                val x = 4
+                val m = mapOf("a" to 1)
+                val xs = listOf(3, 1, 2)
+                val objects = listOf<Any>((-b).n, (+b).n, !zero, !b, (-Box(5)).n, !Box(0), -Pt(1, 2))
+                val negations = listOf<Any>(- -d, - -l, - -f, - -x, -(-d), - +d)
+                val mapped = listOf<Any>(!m.containsKey("z"), !m.containsKey("a"), -xs.lastIndex, -xs.maxOf { it }, !xs.isEmpty())
+                return objects.joinToString(",") + "|" + negations.joinToString(",") + "|" + mapped.joinToString(",")
+            }
+            """,
+            unaryOperatorsProbe(),
+        )
+    }
+
+    @Test
     fun `maxOf and minOf - a collection's by a selector and OrNull, beside the comparisons package's over Strings, a Comparable class and numbers`() {
         CppExecutionHarness.assertProbe(
             """
@@ -284,6 +319,120 @@ class CppLanguageShapes10Test {
             }
             """,
             extensionOperatorsProbe(),
+        )
+    }
+
+    @Test
+    fun `lazy statics - a companion's, an object's and a top-level val by lazy, read from methods, from outside and through an instance`() {
+        CppExecutionHarness.assertProbe(
+            """
+            object Counter {
+                var built = 0
+            }
+
+            val TOP by lazy { Counter.built++; listOf("focus", "cheer") }
+
+            class Move(val name: String) {
+                fun kinds(): Int = SHARPENERS.size
+
+                companion object {
+                    val SHARPENERS by lazy { Counter.built++; listOf("focus", "cheer", "focus") }
+
+                    fun count(): Int = SHARPENERS.size
+                }
+            }
+
+            object Registry {
+                val kinds by lazy { Counter.built++; listOf("cheer") }
+
+                fun describe(): String = "" + kinds.size
+            }
+
+            fun probe(): String {
+                val before = Counter.built
+                val a = Move("x").kinds()
+                val b = Move.count()
+                val c = Move.SHARPENERS.size
+                val d = Registry.describe() + Registry.kinds.size
+                val e = TOP.size + TOP.size
+                return "" + before + "|" + a + b + c + "|" + d + "|" + e + "|" + Counter.built
+            }
+            """,
+            lazyStaticsProbe(),
+        )
+    }
+
+    @Test
+    fun `members named with a target's keywords - default, new, delete, and, not, union, register - declared, read, called, infix and as operators`() {
+        CppExecutionHarness.assertProbe(
+            """
+            class Gate(val default: Int) {
+                val new = default + 1
+
+                var register = 0
+
+                fun delete(): Int = new * 2
+
+                infix fun and(other: Gate): Gate = Gate(default + other.default)
+
+                operator fun not(): Boolean = default == 0
+
+                fun union(): String = "u" + default
+            }
+
+            interface Switch {
+                fun or(other: Int): Int
+            }
+
+            class Lever(val base: Int) : Switch {
+                override fun or(other: Int): Int = base + other
+            }
+
+            fun probe(): String {
+                val g = Gate(2)
+                val h = g and Gate(3)
+                g.register = 7
+                g.register += 1
+                val s: Switch = Lever(4)
+                return "" + g.default + g.new + g.delete() + h.default + !g + !Gate(0) + g.not() + g.union() + g.register + s.or(5)
+            }
+            """,
+            keywordMembersProbe(),
+        )
+    }
+
+    @Test
+    fun `class literals - a list of them from a companion, equality, contains, their simple names, a map keyed by them`() {
+        CppExecutionHarness.assertProbe(
+            """
+            import kotlin.reflect.KClass
+
+            open class Condition
+
+            class Focus : Condition()
+
+            class Cheer : Condition()
+
+            class Laser : Condition()
+
+            class PsychUp {
+                fun copies(kind: KClass<*>): Boolean = SHARPENERS.contains(kind)
+
+                companion object {
+                    val SHARPENERS = listOf(Focus::class, Cheer::class, Laser::class)
+                }
+            }
+
+            fun probe(): String {
+                val p = PsychUp()
+                val names = PsychUp.SHARPENERS.map { it.simpleName ?: "?" }
+                val same = Focus::class == Focus::class
+                val differ = Focus::class == Cheer::class
+                val stages = mapOf(Focus::class to 2, Cheer::class to 1)
+                return "" + names + same + differ + p.copies(Cheer::class) + p.copies(Condition::class) + stages[Cheer::class] + stages.size
+            }
+            """,
+            classLiteralsProbe(),
         )
     }
 }
