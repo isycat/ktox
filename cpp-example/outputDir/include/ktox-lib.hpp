@@ -190,6 +190,12 @@ struct Range {
         return static_cast<std::size_t>(span / step) + 1;
     }
 
+    // Kotlin's IntProgression.first: where the walk starts.
+    T first() const { return start; }
+
+    // Kotlin's IntProgression.step, as Kotlin reports it: negative for a walk down.
+    T stepValue() const { return descending ? static_cast<T>(-step) : step; }
+
     // The last value the walk reaches - Kotlin's IntProgression.last - of a non-empty range: the bound, or the
     // step-th value before it.
     T last() const {
@@ -344,9 +350,14 @@ void print(const T& value) {
 // toString helpers
 template<typename T>
 std::string toString(const T& value) {
-    std::ostringstream oss;
-    oss << value;
-    return oss.str();
+    // An enum prints its entry's name: each emitted enum defines ktox_enum_name for itself, found by ADL.
+    if constexpr (std::is_enum_v<T>) {
+        return ktox_enum_name(value);
+    } else {
+        std::ostringstream oss;
+        oss << value;
+        return oss.str();
+    }
 }
 
 // Kotlin's Double.toString, which the stream form is not: C++ writes a whole-valued double without a fraction ("1"
@@ -669,6 +680,13 @@ std::string toString(const std::shared_ptr<T>& p) {
     }
 }
 
+// Kotlin's toString of a range or progression: `1..4`, `1..9 step 4`, `10 downTo 1 step 3` (an IntRange's last is its
+// inclusive bound, so `1 until 5` prints `1..4`).
+template<typename T>
+struct Range;
+template<typename T>
+std::string toString(const Range<T>& r);
+
 template<typename T>
 std::string toString(const std::optional<T>& value) {
     return value.has_value() ? toString(*value) : "null";
@@ -874,6 +892,12 @@ public:
 
     List(std::vector<T> items) : items_(adopt(std::move(items))) {}
 
+    // Kotlin's List is covariant (`List<out E>`): a List of a subtype's references stands where a List of the
+    // supertype's is declared, as a copy of the references.
+    template<typename U>
+        requires(!std::is_same_v<U, T> && std::is_convertible_v<const U&, T>)
+    List(const List<U>& other) : items_(std::make_shared<Store>(other.begin(), other.end())) {}
+
     List(const List&) = default;
     List(List&& other) noexcept : items_(other.items_) {}
     List& operator=(const List&) = default;
@@ -959,10 +983,15 @@ public:
     void reverse() const { std::reverse(items_->begin(), items_->end()); }
     // Kotlin's MutableList.fill: every element the value.
     void fill(const T& value) const { std::fill(items_->begin(), items_->end(), value); }
-    template<typename F>
-    bool removeAll(F predicate) const {
+    // removeAll by a predicate, or by a COLLECTION (Kotlin's removeAll(elements), what `xs -= ys` is).
+    template<typename A>
+    bool removeAll(const A& drop) const {
         const auto before = items_->size();
-        items_->erase(std::remove_if(items_->begin(), items_->end(), predicate), items_->end());
+        if constexpr (std::is_invocable_v<A, T>) {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), drop), items_->end());
+        } else {
+            items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return ktox::contains(drop, v); }), items_->end());
+        }
         return items_->size() != before;
     }
     // retainAll by a predicate, or by a COLLECTION (Kotlin's retainAll(elements): keep what it contains).
@@ -1561,6 +1590,45 @@ int32_t indexOfElement(const C& container, const U& value) {
         ++index;
     }
     return -1;
+}
+
+template<typename T>
+std::string toString(const Range<T>& r) {
+    const T step = r.stepValue();
+    const T last = r.empty() ? (r.inclusive ? r.end_val : static_cast<T>(r.descending ? r.end_val + 1 : r.end_val - 1)) : r.last();
+    if (step == 1) return toString(r.first()) + ".." + toString(last);
+    if (step > 0) return toString(r.first()) + ".." + toString(last) + " step " + toString(step);
+    return toString(r.first()) + " downTo " + toString(last) + " step " + toString(static_cast<T>(-step));
+}
+
+// Kotlin's binarySearch over a sorted list: the key's index, else -(insertion point) - 1; fromIndex / toIndex bound it.
+template<typename C, typename U>
+int32_t binarySearch(const C& container, const U& key, int32_t fromIndex = 0, int32_t toIndex = -1) {
+    int32_t lo = fromIndex;
+    int32_t hi = (toIndex < 0 ? static_cast<int32_t>(container.size()) : toIndex) - 1;
+    while (lo <= hi) {
+        int32_t mid = static_cast<int32_t>((static_cast<uint32_t>(lo) + static_cast<uint32_t>(hi)) >> 1);
+        const auto& v = container[mid];
+        if (v < key) lo = mid + 1;
+        else if (key < v) hi = mid - 1;
+        else return mid;
+    }
+    return -(lo + 1);
+}
+
+// Kotlin's binarySearch { comparison }: the comparison answers each element's order against the sought one.
+template<typename C, typename F>
+int32_t binarySearchBy(const C& container, F comparison, int32_t fromIndex = 0, int32_t toIndex = -1) {
+    int32_t lo = fromIndex;
+    int32_t hi = (toIndex < 0 ? static_cast<int32_t>(container.size()) : toIndex) - 1;
+    while (lo <= hi) {
+        int32_t mid = static_cast<int32_t>((static_cast<uint32_t>(lo) + static_cast<uint32_t>(hi)) >> 1);
+        const int32_t c = comparison(container[mid]);
+        if (c < 0) lo = mid + 1;
+        else if (c > 0) hi = mid - 1;
+        else return mid;
+    }
+    return -(lo + 1);
 }
 
 template<typename C, typename U>
@@ -2698,6 +2766,154 @@ List<ListResult<C>> windowed(const C& container, int32_t size, int32_t step = 1,
 }
 template<typename C>
 List<ListResult<C>> chunked(const C& container, int32_t size) { return windowed(container, size, size, true); }
+// chunked(size) { transform }: each chunk's transform, in order (the transform was dropped).
+template<typename C, typename F>
+auto chunked(const C& container, int32_t size, F transform) {
+    using R = std::decay_t<decltype(transform(std::declval<const ListResult<C>&>()))>;
+    List<R> result;
+    for (const auto& chunk : windowed(container, size, size, true)) result.push_back(transform(chunk));
+    return result;
+}
+
+// Kotlin's Grouping (`xs.groupingBy { key }`): the source and its key selector, answered per key in first-seen order,
+// keys compared as the map compares them (a data class by value).
+// The accumulator a Grouping's aggregate hands its operation: the value as a nullable (an already nullable one as it is).
+template<typename T>
+struct GroupingAccumulator {
+    using type = std::optional<T>;
+};
+template<typename T>
+struct GroupingAccumulator<std::optional<T>> {
+    using type = std::optional<T>;
+};
+
+// A Grouping's elements, read at each operation: a container's own, a sequence's as it answers them then.
+template<typename T>
+class KtoxSequence;
+template<typename C>
+const C& groupingElements(const C& source) { return source; }
+template<typename T>
+List<T> groupingElements(const KtoxSequence<T>& source);
+
+template<typename C, typename F>
+struct Grouping {
+    C source;
+    F key;
+    using E = std::decay_t<decltype(*groupingElements(std::declval<const C&>()).begin())>;
+    using K = std::decay_t<decltype(std::declval<F&>()(std::declval<const E&>()))>;
+
+    // Each element's key found ONCE in dest (a LinkedMap searches linearly): `step(k, e, held)` answers the key's entry,
+    // `held` pointing at its value, or null while the key has none. A new key's entry is appended as it is, so the value
+    // needs no default constructor.
+    template<typename M, typename Step>
+    M eachInto(M dest, Step step) const {
+        using V = typename M::mapped_type;
+        for (const auto& e : groupingElements(source)) {
+            const auto k = key(e);
+            auto it = dest.find(k);
+            if (it == dest.end()) {
+                dest.push_back(typename M::value_type(k, step(k, e, static_cast<const V*>(nullptr))));
+            } else {
+                it->second = step(k, e, static_cast<const V*>(&it->second));
+            }
+        }
+        return dest;
+    }
+
+    LinkedMap<K, int32_t> eachCount() const {
+        LinkedMap<K, int32_t> result;
+        return eachCountTo(result);
+    }
+    template<typename M>
+    M eachCountTo(M dest) const {
+        using V = typename M::mapped_type;
+        return eachInto(dest, [](const K&, const E&, const V* held) -> V { return held ? *held + 1 : 1; });
+    }
+    // fold(initialValue) { acc, e -> } and fold({ key, e -> initial }) { key, acc, e -> }.
+    template<typename I, typename Op>
+    auto fold(I initial, Op op) const {
+        if constexpr (std::is_invocable_v<I, const K&, const E&>) {
+            using R = std::decay_t<decltype(initial(std::declval<const K&>(), std::declval<const E&>()))>;
+            LinkedMap<K, R> result;
+            return foldTo(result, initial, op);
+        } else {
+            using R = std::decay_t<I>;
+            LinkedMap<K, R> result;
+            return foldTo(result, initial, op);
+        }
+    }
+    template<typename M, typename I, typename Op>
+    M foldTo(M dest, I initial, Op op) const {
+        using V = typename M::mapped_type;
+        return eachInto(dest, [&](const K& k, const E& e, const V* held) -> V {
+            if constexpr (std::is_invocable_v<I, const K&, const E&>) {
+                return held ? op(k, *held, e) : op(k, initial(k, e), e);
+            } else {
+                return held ? op(*held, e) : op(initial, e);
+            }
+        });
+    }
+    // reduce { key, acc, e -> }: the first element of each key is its accumulator.
+    template<typename Op>
+    LinkedMap<K, E> reduce(Op op) const {
+        LinkedMap<K, E> result;
+        return reduceTo(result, op);
+    }
+    template<typename M, typename Op>
+    M reduceTo(M dest, Op op) const {
+        using V = typename M::mapped_type;
+        return eachInto(dest, [&](const K& k, const E& e, const V* held) -> V {
+            if (held) return op(k, *held, e);
+            return e;
+        });
+    }
+    // aggregate { key, acc, e, first -> }: M is the map Kotlin answers (core names it), its value the accumulator the
+    // operation gets as a nullable - empty when the key has no entry yet, which is when `first` holds.
+    template<typename M, typename Op>
+    M aggregate(Op op) const {
+        M result;
+        return aggregateTo(result, op);
+    }
+    template<typename M, typename Op>
+    M aggregateTo(M dest, Op op) const {
+        using V = typename M::mapped_type;
+        using A = typename GroupingAccumulator<V>::type;
+        return eachInto(dest, [&](const K& k, const E& e, const V* held) -> V {
+            return op(k, held ? A(*held) : A(), e, held == nullptr);
+        });
+    }
+};
+template<typename C, typename F>
+Grouping<C, F> groupingBy(const C& source, F key) { return Grouping<C, F>{source, key}; }
+
+// Kotlin's associate { Pair }: each element's pair, as a map in first-seen key order (a later value wins).
+template<typename C, typename F>
+auto associate(const C& container, F transform) {
+    using P = std::decay_t<decltype(transform(*container.begin()))>;
+    LinkedMap<std::decay_t<typename P::first_type>, std::decay_t<typename P::second_type>> result;
+    for (const auto& item : container) {
+        auto p = transform(item);
+        result[p.first] = p.second;
+    }
+    return result;
+}
+
+// kotlin.properties' delegate interfaces and kotlin.reflect's KProperty as a delegate sees it (its name). A delegate
+// class is called through its own type, so the interfaces declare nothing to override.
+template<typename T>
+struct KProperty {
+    std::string name;
+    KProperty(const char* n) : name(n) {}
+    KProperty(std::string n) : name(std::move(n)) {}
+};
+template<typename T, typename V>
+struct ReadWriteProperty {
+    virtual ~ReadWriteProperty() = default;
+};
+template<typename T, typename V>
+struct ReadOnlyProperty {
+    virtual ~ReadOnlyProperty() = default;
+};
 
 // drop: skip first n elements
 template<typename C>
@@ -4264,6 +4480,9 @@ template<typename T, typename... Rest>
 KtoxSequence<T> sequenceOf(const T& first, const Rest&... rest) {
     return asSequence(List<T>{first, static_cast<T>(rest)...});
 }
+
+template<typename T>
+List<T> groupingElements(const KtoxSequence<T>& source) { return source.toList(); }
 
 template<typename T>
 KtoxSequence<T> asSequence(const List<T>& v) {

@@ -35,7 +35,7 @@ namespace com {
                 virtual ~Describable() = default;
             };
 
-            class Product : public Describable, public ktox::KtObject {
+            class Product : public virtual Describable, public ktox::KtObject {
             public:
                 std::string name;
                 int32_t price;

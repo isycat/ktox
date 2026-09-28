@@ -24,6 +24,7 @@ namespace com {
                 }
                 return "";
             }
+            inline std::string ktox_enum_name(Color value) { return Color_name(value); }
 
             inline int32_t Color_ordinal(Color value) {
                 switch (value) {

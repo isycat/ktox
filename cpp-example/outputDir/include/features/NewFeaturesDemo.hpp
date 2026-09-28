@@ -126,7 +126,7 @@ namespace com {
                 virtual ~Serializable() = default;
             };
 
-            class Document : public Printable, public Serializable, public ktox::KtObject {
+            class Document : public virtual Printable, public virtual Serializable, public ktox::KtObject {
             public:
                 std::string content;
 
