@@ -3342,6 +3342,19 @@ class JsExpressionTranspiler(
                 }
             }
 
+            // A sorted list's search: the key's index, else -(insertion point) - 1. The key may be a comparison lambda.
+            "binarySearch" -> {
+                val compare = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
+                val key = if (trailingLambda != null) "undefined" else (paramArg("element", 0) ?: "undefined")
+                val from = paramArg("fromIndex", if (trailingLambda != null) 0 else 1) ?: "0"
+                val to = paramArg("toIndex", if (trailingLambda != null) 1 else 2) ?: "__a.length"
+                "((__a, __k, __c) => { let __lo = $from; let __hi = ($to) - 1; " +
+                    "while (__lo <= __hi) { const __m = (__lo + __hi) >>> 1; const __v = __a[__m]; " +
+                    "const __d = __c ? __c(__v) : (__v < __k ? -1 : (__v > __k ? 1 : 0)); " +
+                    "if (__d < 0) __lo = __m + 1; else if (__d > 0) __hi = __m - 1; else return __m; } " +
+                    "return -(__lo + 1); })($listReceiver, $key, $compare)"
+            }
+
             "elementAtOrNull" -> {
                 if (receiverIsSequence) {
                     plainDotCall()
@@ -5342,7 +5355,8 @@ class JsExpressionTranspiler(
             // JS Maps/Sets expose `.size`; arrays and strings expose `.length`.
             "size" -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size" else "$receiver.length"
             "length" -> "$receiver.length"
-            "indices" -> "Array.from({length: $receiver.length}, (_, i) => i)"
+            // A runtime range (it prints `0..2`).
+            "indices" -> "ktox_indices($receiver)"
             // Parenthesized: `out + "|" + xs.lastIndex` rendered `out + "|" + xs.length - 1`, a subtraction from a
             // string - NaN, silently.
             "lastIndex" -> "($receiver.length - 1)"
@@ -6349,4 +6363,7 @@ private val STRING_PRINTED_COLLECTIONS =
         "kotlin.collections.LinkedHashSet", "kotlin.collections.Map", "kotlin.collections.MutableMap",
         "kotlin.collections.HashMap", "kotlin.collections.LinkedHashMap", "kotlin.collections.Collection",
         "kotlin.collections.MutableCollection", "kotlin.collections.Iterable",
+        // A range prints its bounds through the runtime; concatenated raw, its array printed `0,1,2`.
+        "kotlin.ranges.IntRange", "kotlin.ranges.LongRange", "kotlin.ranges.CharRange",
+        "kotlin.ranges.IntProgression", "kotlin.ranges.LongProgression", "kotlin.ranges.CharProgression",
     )

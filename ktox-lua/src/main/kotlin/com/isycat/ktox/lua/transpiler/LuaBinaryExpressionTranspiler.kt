@@ -592,6 +592,20 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.IN_KEYWORD, KtTokens.NOT_IN -> {
+                    // A range of numbers or Chars written in place (core's RANGE_MEMBERSHIP): its two comparisons, the
+                    // value a plain name or a constant.
+                    e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.RANGE_MEMBERSHIP)?.let { kind ->
+                        val range = org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(e.right!!) as KtBinaryExpression
+                        val first = context.expressionTranspiler.asExpression(range.left, context)
+                        val second = context.expressionTranspiler.asExpression(range.right, context)
+                        val test =
+                            when (kind) {
+                                "until" -> "($left >= $first and $left < $second)"
+                                "downTo" -> "($left <= $first and $left >= $second)"
+                                else -> "($left >= $first and $left <= $second)"
+                            }
+                        return if (e.operationToken == KtTokens.NOT_IN) "not $test" else test
+                    }
                     // A range of Comparables that are not numbers (core's COMPARABLE_RANGE_CHECK): ClosedRange.contains
                     // by compareTo, the value evaluated once.
                     if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.COMPARABLE_RANGE_CHECK) == true) {

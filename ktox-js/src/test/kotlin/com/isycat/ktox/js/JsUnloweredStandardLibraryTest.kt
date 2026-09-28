@@ -44,7 +44,7 @@ class JsUnloweredStandardLibraryTest {
             listOf(
                 "\"a,b\".splitToSequence(\",\")" to "splitToSequence",
                 "\"abcd\".windowedSequence(2)" to "windowedSequence",
-                "listOf(1, 2, 3).binarySearch(2)" to "binarySearch",
+                "\"ab\".encodeToByteArray()" to "encodeToByteArray",
                 "arrayOf(1, 2).reversedArray()" to "reversedArray",
                 "sortedMapOf(2 to \"b\", 1 to \"a\")" to "sortedMapOf",
             )

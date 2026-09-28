@@ -985,11 +985,12 @@ class TranspilerInfixAndExtensionTest {
 
     @Test
     fun `list plusAssign listOf emits full ktox_plus assignment (compile-time detected)`() {
+        // A READ-ONLY list in a `var`: `+=` is `list = list + other` (on a mutable one it would be ambiguous Kotlin).
         val lua =
             transpileSource(
                 """
                 fun test() {
-                    var list = mutableListOf(1, 2)
+                    var list = listOf(1, 2)
                     list += listOf(3, 4)
                 }
                 """.trimIndent(),
@@ -1072,11 +1073,12 @@ class TranspilerInfixAndExtensionTest {
      */
     @Test
     fun `map plusAssign pair puts in place on a MutableMap`() {
+        // A MutableMap in a `val` (in a `var` the `+=` would be ambiguous Kotlin): core writes the put it is.
         val lua =
             transpileSource(
                 """
                 fun test() {
-                    var m = mutableMapOf("a" to 1)
+                    val m = mutableMapOf("a" to 1)
                     m += "b" to 2
                 }
                 """.trimIndent(),
@@ -1086,7 +1088,7 @@ class TranspilerInfixAndExtensionTest {
             """
             function test()
                 local m = ktox_mapOf({{"a", 1}})
-                ktox_putPair(m, ktox_pairOf("b", 2))
+                ktox_put(m, "b", 2)
             end
             """.trimIndent(),
         )

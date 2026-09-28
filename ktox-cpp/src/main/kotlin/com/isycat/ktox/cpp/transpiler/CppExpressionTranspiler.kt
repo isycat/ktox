@@ -1916,6 +1916,19 @@ class CppExpressionTranspiler(
             val passed = buildCallArgList(call, context)
             return if (passed.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $passed)"
         }
+        // A Grouping's member (core's GROUPING_MEMBER): the runtime Grouping's own, every argument in its place - a lambda
+        // written in parentheses (`fold({ k, _ -> 0 }, { .. })`) and a seed beside a trailing one (`foldTo(dest, 0) { }`).
+        // `aggregate` names the map it answers: its accumulator is that map's value, which a generic lambda cannot say.
+        call.getUserData(KtoxLoweringPass.GROUPING_MEMBER)?.let { answered ->
+            val every = call.valueArguments.mapNotNull { it.getArgumentExpression()?.let { a -> asExpression(a, context) } }
+            val member =
+                if (funcName == "aggregate" && answered.isNotEmpty()) {
+                    "template $funcName<${fileTranspiler.mapType(answered)}>"
+                } else {
+                    funcName
+                }
+            return "$receiver.$member(${every.joinToString(", ")})"
+        }
         val allRegular =
             call.valueArguments
                 .filter { it.getArgumentExpression() !is KtLambdaExpression }
@@ -2384,6 +2397,17 @@ class CppExpressionTranspiler(
                 "ktox::indexOfElement($receiver, $args)"
             }
 
+            // A sorted list's search: the key's index, else -(insertion point) - 1.
+            "binarySearch" -> {
+                // By a comparison lambda (`binarySearch { it.compareTo(x) }`), fromIndex / toIndex before it.
+                if (call.lambdaArguments.isNotEmpty()) {
+                    val bounds = if (args.isEmpty()) "" else ", $args"
+                    "ktox::binarySearchBy($receiver, ${lambdaStr("auto&& it", implicitReturn = true)}$bounds)"
+                } else {
+                    "ktox::binarySearch($receiver, $args)"
+                }
+            }
+
             "lastIndexOf" -> {
                 "ktox::lastIndexOfElement($receiver, $args)"
             }
@@ -2503,8 +2527,23 @@ class CppExpressionTranspiler(
                 "ktox::windowed($receiver, $args)"
             }
 
+            // With its transform (`chunked(3) { it.sum() }`), which the rendering used to drop.
             "chunked" -> {
-                "ktox::chunked($receiver, $args)"
+                if (call.lambdaArguments.isNotEmpty()) {
+                    "ktox::chunked($receiver, $args, ${lambdaStr("auto&& it", implicitReturn = true)})"
+                } else {
+                    "ktox::chunked($receiver, $args)"
+                }
+            }
+
+            // Kotlin's Grouping: the source and its key selector, answered by its own members.
+            "groupingBy" -> {
+                "ktox::groupingBy($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})"
+            }
+
+            // Kotlin's associate { k to v }: the map of the pairs.
+            "associate" -> {
+                "ktox::associate($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})"
             }
 
             "associateWith" -> {
@@ -3015,6 +3054,10 @@ class CppExpressionTranspiler(
         // gated on core's STDLIB_ELIGIBLE classification (a user member sharing a stdlib-ish name must
         // stay a plain member access).
         if (!stdlibEligible) return "$receiver$sep$propName"
+        // A string LITERAL has no members in C++ (`"z".size()` is a char array's): read it as the std::string it is.
+        if (sep == "." && receiver.length >= 2 && receiver.startsWith("\"") && receiver.endsWith("\"")) {
+            return transpileDotProperty("std::string($receiver)", propName, sep, receiverExpr, stdlibEligible, plainMember)
+        }
         return when (propName) {
             // Kotlin's `length` and `size` are an Int, and C++'s size() is UNSIGNED: subtracting two of them wrapped
             // instead of going negative, so `{ a, b -> b.length - a.length }` sorted by a huge positive number and

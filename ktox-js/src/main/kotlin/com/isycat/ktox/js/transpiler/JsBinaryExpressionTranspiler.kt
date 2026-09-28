@@ -292,6 +292,21 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // `in` / `!in`: membership. A Set uses `.has()` (JS Sets have no `.includes` — it would return
         // undefined, making `!in` always true); a List/Array uses `.includes()`. `e.right` is the collection.
         if (op == "in" || op == "!in") {
+            // A range of numbers or Chars written in place (core's RANGE_MEMBERSHIP): its two comparisons, the value a
+            // plain name or a constant. The range was built as an array and asked `includes`: a Double range held only
+            // its integers, and a Long one asked for ten billion elements.
+            e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.RANGE_MEMBERSHIP)?.let { kind ->
+                val range = org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(e.right!!) as org.jetbrains.kotlin.psi.KtBinaryExpression
+                val first = context.expressionTranspiler.asExpression(range.left, context)
+                val second = context.expressionTranspiler.asExpression(range.right, context)
+                val test =
+                    when (kind) {
+                        "until" -> "($left >= $first && $left < $second)"
+                        "downTo" -> "($left <= $first && $left >= $second)"
+                        else -> "($left >= $first && $left <= $second)"
+                    }
+                return if (op == "!in") "!$test" else test
+            }
             // A range of Comparables that are not numbers (core's COMPARABLE_RANGE_CHECK): ClosedRange.contains by the
             // three-way compare, the value evaluated once (ktox_inRange, ktox_lib.js).
             if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.COMPARABLE_RANGE_CHECK) == true) {

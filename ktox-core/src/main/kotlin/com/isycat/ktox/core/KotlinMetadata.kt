@@ -282,6 +282,7 @@ object KotlinMetadata {
             "elementAtOrElse",
             "elementAtOrNull",
             "getOrNull",
+            "binarySearch",
             "indexOfFirst",
             "indexOfLast",
             "subList",

@@ -744,6 +744,103 @@ class JsLanguageShapes9Test {
     }
 
     @Test
+    fun `strings - nested templates, escapes, split with a limit, lines, chunked and windowed, reversed, filter, count, repeat, format with %x and widths, toCharArray`() {
+        assertEquals(
+            stringsProbe(),
+            probe(
+                """
+                fun initials(name: String): String = name.split(" ").joinToString("") { it.first().uppercase() }
+
+                fun probe(): String {
+                    val who = "ada lovelace"
+                    val t = "Hi ${'$'}{initials(who)}, ${'$'}{who.length} chars, ${'$'}{if (who.startsWith("a")) "a-name" else "other"}"
+                    val esc = "tab\there \"q\" \${'$'}x back\\slash"
+                    val limited = "a,b,c,d".split(",", limit = 2)
+                    val lines = "one\ntwo\n\nfour".lines()
+                    val chunks = "abcdefg".chunked(3)
+                    val windows = "abcd".windowed(2)
+                    val rev = "stressed".reversed()
+                    val vowels = "education".filter { it in "aeiou" }
+                    val count = "banana".count { it == 'a' }
+                    val rep = "ab".repeat(3)
+                    val hex = "%x|%5s|%-4s|%03d".format(255, "r", "l", 7)
+                    val chars = "xyz".toCharArray().joinToString("-")
+                    return t + "|" + esc + "|" + limited + lines + chunks + windows + "|" + rev + vowels + count + rep + "|" + hex + "|" + chars
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `ranges and progressions - downTo with step, until with step, reversed, a Double range, a Char range, sum, a progression's first and last, empty ranges, Long ranges, stepped Char ranges`() {
+        assertEquals(
+            rangesProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val down = (10 downTo 1 step 3).toList()
+                    val up = (0 until 10 step 4).toList()
+                    val rev = (1..4).reversed().toList()
+                    val inD = 1.5 in 1.0..2.0
+                    val outD = 2.5 in 1.0..2.0
+                    val inC = 'q' in 'a'..'z'
+                    val sum = (1..100).sum()
+                    val prog = 1..10 step 4
+                    val firstLast = "" + prog.first + prog.last
+                    val empty = (5..1).isEmpty()
+                    val count = (1..20).count { it % 3 == 0 }
+                    val longIn = 5_000_000_000L in 1L..10_000_000_000L
+                    val charList = ('a'..'e' step 2).joinToString("")
+                    return "" + down + up + rev + "|" + inD + outD + inC + "|" + sum + firstLast + empty + count + longIn + charList
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `collection builders and grouping - buildList, buildMap, groupingBy eachCount, associate, flatMap, zip with a transform, windowed with partial windows, chunked with a transform, getOrPut, removeAll, retainAll, indices, lastIndex, binarySearch`() {
+        assertEquals(
+            buildersProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val built =
+                        buildList {
+                            add(1)
+                            addAll(listOf(2, 3))
+                            add(0, 0)
+                        }
+                    val m =
+                        buildMap {
+                            put("a", 1)
+                            put("b", 2)
+                            putIfAbsent("a", 9)
+                        }
+                    val counts = "mississippi".groupingBy { it }.eachCount()
+                    val assoc = listOf("x" to 1, "y" to 2).associate { (k, v) -> v to k }
+                    val flat = listOf(listOf(1, 2), listOf(3)).flatMap { it.map { n -> n * 10 } }
+                    val zipped = listOf(1, 2, 3).zip(listOf(10, 20)) { a, b -> a + b }
+                    val windows = (1..5).toList().windowed(2, 2, partialWindows = true)
+                    val chunkSums = (1..7).toList().chunked(3) { it.sum() }
+                    val cache = mutableMapOf<String, Int>()
+                    val g1 = cache.getOrPut("k") { 7 }
+                    val g2 = cache.getOrPut("k") { 8 }
+                    val nums = mutableListOf(1, 2, 3, 4, 5, 6)
+                    nums.removeAll { it % 2 == 0 }
+                    val keep = mutableListOf(1, 2, 3, 4)
+                    keep.retainAll(listOf(2, 4, 6))
+                    val idx = listOf("a", "b", "c")
+                    val found = listOf(1, 3, 5, 7, 9).binarySearch(7)
+                    return "" + built + m + counts + assoc + "|" + flat + zipped + windows + chunkSums + "|" + g1 + g2 + nums + keep + idx.indices + idx.lastIndex + found
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `exceptions - a custom exception with a cause, try as an expression, finally, a rethrow from a nested catch, require and check through runCatching, onFailure, a typed catch`() {
         assertEquals(
             exceptionsProbe(),
@@ -1063,6 +1160,180 @@ class JsLanguageShapes9Test {
     }
 
     @Test
+    fun `function values - a constructor reference, a closure over a counter, functions returning functions, currying, a receiver-typed builder, takeIf and takeUnless, let also run chains`() {
+        assertEquals(
+            functionValuesProbe(),
+            probe(
+                """
+                data class Pt(val x: Int, val y: Int)
+
+                fun counter(): () -> Int {
+                    var n = 0
+                    return { ++n }
+                }
+
+                fun adder(a: Int): (Int) -> Int = { b -> a + b }
+
+                fun curry(f: (Int, Int) -> Int): (Int) -> (Int) -> Int = { a -> { b -> f(a, b) } }
+
+                fun build(block: StringBuilder.() -> Unit): String = StringBuilder().apply(block).toString()
+
+                fun probe(): String {
+                    val make = ::Pt
+                    val p = make(1, 2)
+                    val c = counter()
+                    c()
+                    c()
+                    val third = c()
+                    val add5 = adder(5)
+                    val mul = curry { a, b -> a * b }
+                    val s =
+                        build {
+                            append("x")
+                            append(3)
+                        }
+                    val kept = 10.takeIf { it > 5 }
+                    val dropped = 10.takeUnless { it > 5 }
+                    val chain = "abc".let { it.uppercase() }.also { }.run { length }
+                    val pts = listOf(1, 2).map { Pt(it, it * it) }
+                    return "" + p + third + add5(10) + mul(6)(7) + s + kept + dropped + chain + pts
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `nullability - safe-call chains, let with elvis, !! throwing NPE, requireNotNull, checkNotNull, a nullable Boolean against true and false, safe casts, elvis with run`() {
+        assertEquals(
+            nullabilityProbe(),
+            probe(
+                """
+                class Node(val value: Int, val next: Node?)
+
+                fun depth(n: Node?): Int = n?.next?.let { 1 + depth(it) } ?: 0
+
+                fun probe(): String {
+                    val chain = Node(1, Node(2, Node(3, null)))
+                    val third = chain.next?.next?.value
+                    val missing = chain.next?.next?.next?.value
+                    val d = depth(chain)
+                    val npe =
+                        try {
+                            missing!!
+                            "no"
+                        } catch (e: NullPointerException) {
+                            "npe"
+                        }
+                    val req =
+                        try {
+                            requireNotNull(missing) { "needed" }
+                            "no"
+                        } catch (e: IllegalArgumentException) {
+                            e.message
+                        }
+                    val chk =
+                        try {
+                            checkNotNull(missing)
+                            "no"
+                        } catch (e: IllegalStateException) {
+                            "chk"
+                        }
+                    val flag: Boolean? = null
+                    val t = flag == true
+                    val f = flag != false
+                    val any: Any? = "str"
+                    val len = (any as? String)?.length ?: -1
+                    val num = (any as? Int)?.plus(1) ?: -1
+                    val fallback = missing ?: run { "ran" }
+                    return "" + third + missing + d + npe + req + chk + t + f + len + num + fallback
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `loops - a labelled break out of nested fors, do-while, repeat, forEachIndexed, withIndex destructured, map entries destructured, a String's chars, until with step, a compound while condition`() {
+        assertEquals(
+            loopsProbe(),
+            probe(
+                """
+                fun probe(): String {
+                    val found = StringBuilder()
+                    outer@ for (i in 1..4) {
+                        for (j in 1..4) {
+                            if (i * j == 6) {
+                                found.append("" + i + j)
+                                break@outer
+                            }
+                        }
+                    }
+                    var k = 0
+                    do {
+                        k += 3
+                    } while (k < 10)
+                    var reps = 0
+                    repeat(4) { reps += it }
+                    val indexed = StringBuilder()
+                    listOf("a", "b").forEachIndexed { i, s -> indexed.append(s + i) }
+                    val wi = listOf("x", "y").withIndex().joinToString(",") { (i, v) -> v + i }
+                    val entries = StringBuilder()
+                    for ((key, value) in mapOf("p" to 1, "q" to 2)) entries.append(key + value)
+                    val chars = StringBuilder()
+                    for (ch in "hey") chars.append(ch.uppercaseChar())
+                    val stepped = StringBuilder()
+                    for (i in 0 until 10 step 3) stepped.append(i)
+                    var a = 0
+                    var b = 10
+                    while (a < b && b - a > 2) {
+                        a += 2
+                        b -= 1
+                    }
+                    return "" + found + "|" + k + reps + indexed + wi + entries + chars + stepped + "|" + a + b
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `numbers - Int overflow in a product, a Long product, a negative remainder, floorDiv and mod, coerceIn, roundToInt both ways, abs, pow, hypot, toByte and toShort wrapping, Char arithmetic and codes, truncation`() {
+        assertEquals(
+            numbersProbe(),
+            probe(
+                """
+                import kotlin.math.abs
+                import kotlin.math.hypot
+                import kotlin.math.pow
+                import kotlin.math.roundToInt
+
+                fun probe(): String {
+                    val over = 100_000 * 100_000
+                    val longMul = 100_000L * 100_000L
+                    val negMod = -7 % 3
+                    val fdiv = (-7).floorDiv(2)
+                    val m = (-7).mod(3)
+                    val clamp = 15.coerceIn(0, 10)
+                    val r = 2.5.roundToInt()
+                    val r2 = (-2.5).roundToInt()
+                    val a = abs(-9)
+                    val p = 2.0.pow(10).toInt()
+                    val h = hypot(3.0, 4.0)
+                    val b = 300.toByte()
+                    val s = 70000.toShort()
+                    val c = 'A' + 2
+                    val code = 'z'.code
+                    val back = 98.toChar()
+                    val trunc = (-3.9).toInt()
+                    return "" + over + "|" + longMul + "|" + negMod + fdiv + m + clamp + r + r2 + a + p + h + "|" + b + s + c + code + back + trunc
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `objects and companions - an object's state across calls held as its interface, a companion const and private counter, a nested object`() {
         assertEquals(
             objectsCompanionsProbe(),
@@ -1135,6 +1406,53 @@ class JsLanguageShapes9Test {
     }
 
     @Test
+    fun `the ninth batch's edges - an elvis evaluating its right side only when needed, an exception's cause, binarySearch by comparison, enumValues, buildSet, a map's and a list's += and -=, ranges and progressions printed`() {
+        assertEquals(
+            batchEdgesProbe(),
+            probe(
+                """
+                enum class Dir { N, E, S, W }
+
+                var sideCalls = 0
+
+                fun side(): Int {
+                    sideCalls++
+                    return 5
+                }
+
+                fun probe(): String {
+                    val present: Int? = 3
+                    val a = present ?: side()
+                    val absent: Int? = null
+                    val b = absent ?: side()
+                    val cause = IllegalStateException("outer", IllegalArgumentException("inner")).cause?.message
+                    val found = listOf(1, 3, 5, 7).binarySearch { it.compareTo(5) }
+                    val missing = listOf(1, 3, 5, 7).binarySearch(4)
+                    val dirs = enumValues<Dir>().joinToString("")
+                    val set =
+                        buildSet {
+                            add(2)
+                            add(1)
+                            add(2)
+                        }
+                    val m = mutableMapOf("a" to 1)
+                    m += "b" to 2
+                    m += mapOf("c" to 3)
+                    m -= "a"
+                    val xs = mutableListOf(1, 2, 3, 4)
+                    xs -= 2
+                    xs -= listOf(3)
+                    xs += listOf(9, 8)
+                    val ranges = "" + (1..4) + " " + (10 downTo 1 step 3) + " " + (0 until 3) + " " + ('a'..'c') + " " + (1..10 step 4)
+                    val empty = (5..1).toString()
+                    return "" + a + b + sideCalls + "|" + cause + found + missing + dirs + set + "|" + m + xs + "|" + ranges + "|" + empty
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
     fun `sealed classes - data classes and an object under a sealed class, exhaustive when as an expression, recursion over the tree, copy with a named argument, destructuring, equality in a set`() {
         assertEquals(
             sealedClassesProbe(),
@@ -1172,6 +1490,47 @@ class JsLanguageShapes9Test {
                     val (left, right) = e
                     val set = setOf(Expr.Num(1), Expr.Num(1), Expr.Num(2)).size
                     return "" + eval(e) + show(e) + "|" + eval(copy) + show(copy) + "|" + left + (right is Expr.Mul) + set + (Expr.Num(5) == Expr.Num(5))
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `scope functions and builders - apply building an object, with answering a value, run on a null, also, buildString with joinTo, joinTo into a StringBuilder with a prefix`() {
+        assertEquals(
+            scopeBuildersProbe(),
+            probe(
+                """
+                class Config {
+                    var host = "localhost"
+                    var port = 80
+                    val tags = mutableListOf<String>()
+
+                    override fun toString(): String = host + ":" + port + tags
+                }
+
+                fun probe(): String {
+                    val cfg =
+                        Config().apply {
+                            host = "example.org"
+                            port = 8080
+                            tags += "a"
+                        }
+                    val summary = with(cfg) { host.length + port }
+                    val maybe: Config? = null
+                    val r = maybe?.run { port } ?: -1
+                    val seen = mutableListOf<String>()
+                    val v = "value".also { seen.add(it) }.length
+                    val s =
+                        buildString {
+                            append("[")
+                            listOf(1, 2, 3).joinTo(this, separator = ";")
+                            append("]")
+                        }
+                    val sb = StringBuilder("x")
+                    listOf("p", "q").joinTo(sb, prefix = "<", postfix = ">")
+                    return "" + cfg + summary + r + seen + v + s + sb
                 }
                 """,
             ),

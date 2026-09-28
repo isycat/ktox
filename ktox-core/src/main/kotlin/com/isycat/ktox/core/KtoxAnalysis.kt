@@ -804,6 +804,17 @@ object KtoxAnalysis {
      * operation reference is the call's callee, and it resolves like any other. A stdlib callee
      * (`Boolean.or`, `Int.shl`) answers null — those are the operators the emitters own.
      */
+    /**
+     * The name of the single parameter the operator of [binary] resolved to (`element` for `xs += x`'s
+     * `plusAssign(element: T)`, `elements` for its `Iterable` overload), or null when it has not exactly one or analysis
+     * cannot answer. [resolvedInfixCallee] answers named infix calls only.
+     */
+    fun operatorParameterName(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.operatorParameterName") {
+            val context = contextOf(binary) ?: return@count null
+            binary.operationReference.getResolvedCall(context)?.resultingDescriptor?.valueParameters?.singleOrNull()?.name?.asString()
+        }
+
     fun resolvedInfixCallee(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): ResolvedCallee? =
         KtoxTiming.count("KtoxAnalysis.resolvedInfixCallee") {
             val context = contextOf(binary) ?: return@count null
@@ -2435,6 +2446,7 @@ object KtoxAnalysis {
                         staticOwner = staticOwnerOf(unwrapImportedFromObject(descriptor)),
                         owner = ownerOf(unwrapImportedFromObject(descriptor)),
                     ),
+                isConstructor = descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor,
             )
         }
 
@@ -2950,6 +2962,19 @@ object KtoxAnalysis {
         }
 
     private fun shapeOf(type: KotlinType): TypeShape? {
+        // An intersection (`listOf(1, "a", null)` holds `{Comparable<*>? & Serializable?}`) names no classifier: to a
+        // container's reader it is an Any, nullable when every member is (the intersection itself is not marked).
+        // "Unknown" left lua's null in such a list unboxed.
+        if (type.constructor is org.jetbrains.kotlin.types.IntersectionTypeConstructor) {
+            return TypeShape(
+                fqn = "kotlin.Any",
+                nullable = org.jetbrains.kotlin.types.TypeUtils.isNullableType(type),
+                arguments = emptyList(),
+                isTypeParameter = false,
+                isEnum = false,
+                sourceDeclared = false,
+            )
+        }
         val descriptor = type.constructor.declarationDescriptor ?: return null
         if (descriptor.name.isSpecial) return null
         val isTypeParameter = descriptor is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor
@@ -3107,6 +3132,8 @@ data class ReferenceTarget(
     /** The element type of a TRAILING vararg parameter — the type of every slot past the declared ones. */
     val varargElementTypeFqn: String?,
     val callee: ResolvedCallee,
+    /** Whether the reference names a CONSTRUCTOR (`::Pt`): a call of it builds an instance of [targetFqn]'s class. */
+    val isConstructor: Boolean = false,
 )
 
 /**

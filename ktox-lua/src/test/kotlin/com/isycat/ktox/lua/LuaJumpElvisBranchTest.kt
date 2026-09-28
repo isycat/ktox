@@ -1,12 +1,10 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import org.luaj.vm2.lib.jse.JsePlatform
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 
 /**
  * A jump-elvis (`x ?: return`, `?: continue`, `?: return@label v`) where it only SOMETIMES runs, or where its value is
@@ -192,19 +190,39 @@ class LuaJumpElvisBranchTest {
         assertEquals(kotlin, lua)
     }
 
+    private fun safeArg(
+        a: Int?,
+        x: Int?,
+    ): String {
+        val h = a?.plus(f(x) ?: return "ret")
+        return "" + h
+    }
+
+    private fun safeArgExpected(): String {
+        calls = 0
+        val first = safeArg(null, 5) + "/" + calls
+        val second = safeArg(2, null) + "/" + calls
+        val third = safeArg(2, 3) + "/" + calls
+        return first + "|" + second + "|" + third
+    }
+
     @Test
-    fun `a jump-elvis in a safe call's argument is refused rather than lifted out of it`() {
-        // `a?.plus(…)` evaluates its argument only when `a` is not null, so lifting the elvis above the call would run
-        // `f` — and possibly return — when Kotlin does neither. No sound lowering exists here, so the build stops.
-        assertFailsWith<KtoxUnsupportedException> {
-            transpile(
-                """
-                fun safeArg(a: Int?, x: Int?): String {
-                    val h = a?.plus(f(x) ?: return "ret")
-                    return "" + h
-                }
-                """,
-            )
-        }
+    fun `a jump-elvis in a safe call's argument runs only when the receiver is not null`() {
+        assertEquals(safeArgExpected(), runProbe(
+            """
+            fun safeArg(a: Int?, x: Int?): String {
+                val h = a?.plus(f(x) ?: return "ret")
+                return "" + h
+            }
+
+            fun probe(): String {
+                calls = 0
+                val first = safeArg(null, 5) + "/" + calls
+                val second = safeArg(2, null) + "/" + calls
+                val third = safeArg(2, 3) + "/" + calls
+                return first + "|" + second + "|" + third
+            }
+            """,
+        ))
     }
 }

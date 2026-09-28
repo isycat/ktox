@@ -1,11 +1,9 @@
 package com.isycat.ktox.js
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 
 /**
  * A jump-elvis where it only SOMETIMES runs, or where its value is the value of its block, EXECUTED on V8.
@@ -178,17 +176,40 @@ class JsJumpElvisBranchTest {
         )
     }
 
+    private fun safeArg(
+        a: Int?,
+        x: Int?,
+    ): String {
+        val h = a?.plus(f(x) ?: return "ret")
+        return "" + h
+    }
+
+    private fun safeArgExpected(): String {
+        calls = 0
+        val first = safeArg(null, 5) + "/" + calls
+        val second = safeArg(2, null) + "/" + calls
+        val third = safeArg(2, 3) + "/" + calls
+        return first + "|" + second + "|" + third
+    }
+
     @Test
-    fun `a jump-elvis in a safe call's argument is refused rather than lifted out of it`() {
-        assertFailsWith<KtoxUnsupportedException> {
-            transpile(
-                """
-                fun safeArg(a: Int?, x: Int?): String {
-                    val h = a?.plus(f(x) ?: return "ret")
-                    return "" + h
-                }
-                """,
-            )
-        }
+    fun `a jump-elvis in a safe call's argument runs only when the receiver is not null`() {
+        assertProbe(
+            """
+            fun safeArg(a: Int?, x: Int?): String {
+                val h = a?.plus(f(x) ?: return "ret")
+                return "" + h
+            }
+
+            fun probe(): String {
+                calls = 0
+                val first = safeArg(null, 5) + "/" + calls
+                val second = safeArg(2, null) + "/" + calls
+                val third = safeArg(2, 3) + "/" + calls
+                return first + "|" + second + "|" + third
+            }
+            """,
+            safeArgExpected(),
+        )
     }
 }

@@ -10,10 +10,28 @@
 // has no module system, where the declaration alone is already a global and the assignment is a
 // harmless re-statement of it.
 
+// A range's own bounds, beside the array of its elements: Kotlin prints `1..4` and `10 downTo 1 step 3`, which the
+// elements alone cannot say (an empty range has none). A WeakMap, so the array itself is exactly the list it was.
+var _ktoxRanges = new WeakMap();
+
+function ktox_markRange(a, first, last, step) {
+    _ktoxRanges.set(a, { first: first, last: last, step: step });
+    return a;
+}
+
+// Kotlin's toString of a range or progression, or null when [a] is none.
+function ktox_rangeText(a) {
+    var r = _ktoxRanges.get(a);
+    if (r === undefined) return null;
+    if (r.step === 1) return r.first + ".." + r.last;
+    if (r.step > 0) return r.first + ".." + r.last + " step " + r.step;
+    return r.first + " downTo " + r.last + " step " + (-r.step);
+}
+
 function ktox_rangeTo(from, to) {
     var r = [];
     for (var i = from; i <= to; i++) r.push(i);
-    return r;
+    return ktox_markRange(r, from, to, 1);
 }
 
 // Kotlin's `'a'..'e'`: the characters from a to b inclusive (a CharRange), which the numeric range cannot build
@@ -21,13 +39,14 @@ function ktox_rangeTo(from, to) {
 function ktox_charRange(from, to) {
     var r = [];
     for (var i = from.charCodeAt(0); i <= to.charCodeAt(0); i++) r.push(String.fromCharCode(i));
-    return r;
+    return ktox_markRange(r, from, to, 1);
 }
 
+// Kotlin's `from until to`: the IntRange from..to-1.
 function ktox_rangeUntil(from, to) {
     var r = [];
     for (var i = from; i < to; i++) r.push(i);
-    return r;
+    return ktox_markRange(r, from, to - 1, 1);
 }
 
 // `range step n` as a VALUE: every n-th value of the range's array (a `for` over one is the counted loop).
@@ -35,13 +54,24 @@ function ktox_rangeStep(a, step) {
     if (step <= 0) throw ktox_exception("IllegalArgumentException", "Step must be positive, was: " + step + ".", { IllegalArgumentException: true, RuntimeException: true, Exception: true, Throwable: true });
     var r = [];
     for (var i = 0; i < a.length; i += step) r.push(a[i]);
+    var source = _ktoxRanges.get(a);
+    // Kotlin's progression keeps its first, walks the source's way, and ends on the last value it reaches.
+    if (source !== undefined) ktox_markRange(r, source.first, r.length ? r[r.length - 1] : source.last, source.step > 0 ? step : -step);
     return r;
 }
 
 function ktox_rangeDownTo(from, to) {
     var r = [];
     for (var i = from; i >= to; i--) r.push(i);
-    return r;
+    return ktox_markRange(r, from, to, -1);
+}
+
+// Kotlin's `indices`: the IntRange 0..size-1 of a collection.
+function ktox_indices(a) {
+    var n = a.length !== undefined ? a.length : a.size;
+    var r = [];
+    for (var i = 0; i < n; i++) r.push(i);
+    return ktox_markRange(r, 0, n - 1, 1);
 }
 
 // ─── Wire-boolean normalization ────────────────────────────────────────────────────────────
@@ -550,8 +580,8 @@ function ktox_grouping_aggregateTo(g, dest, op, eq) {
     for (var e of g.source) {
         var k = g.keyOf(e);
         var entry = eq ? ktox_entryBy(dest, k, eq) : (dest.has(k) ? [k, dest.get(k)] : undefined);
-        if (entry !== undefined) k = entry[0];
-        dest.set(k, op(k, entry === undefined ? null : entry[1], e, entry === undefined));
+        // Stored under the key already there (a Kotlin map keeps it); the operation gets the element's own.
+        dest.set(entry === undefined ? k : entry[0], op(k, entry === undefined ? null : entry[1], e, entry === undefined));
     }
     return dest;
 }
@@ -899,7 +929,12 @@ function ktox_tostring_float(v) {
 function ktox_toString(v) {
     if (v === null || v === undefined) return "null";
     if (v instanceof ktox_Pair || v instanceof ktox_Triple) return v.toString();
-    if (Array.isArray(v)) return "[" + v.map(ktox_toString).join(", ") + "]";
+    if (Array.isArray(v)) {
+        // A range prints its bounds (`0..2`), not its elements.
+        var range = ktox_rangeText(v);
+        if (range !== null) return range;
+        return "[" + v.map(ktox_toString).join(", ") + "]";
+    }
     if (v instanceof Set) return "[" + Array.from(v, ktox_toString).join(", ") + "]";
     if (v instanceof Map) {
         return "{" + Array.from(v, function (e) { return ktox_toString(e[0]) + "=" + ktox_toString(e[1]); }).join(", ") + "}";
@@ -1438,6 +1473,9 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_divisionByZero = ktox_divisionByZero;
     globalThis.ktox_idiv = ktox_idiv;
     globalThis.ktox_irem = ktox_irem;
+    globalThis.ktox_markRange = ktox_markRange;
+    globalThis.ktox_rangeText = ktox_rangeText;
+    globalThis.ktox_indices = ktox_indices;
     globalThis.ktox_isKind = ktox_isKind;
     globalThis.ktox_isOfType = ktox_isOfType;
     globalThis.ktox_long_words = ktox_long_words;

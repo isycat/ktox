@@ -305,6 +305,17 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 if (e.getUserData(KtoxLoweringPass.ELVIS_NULLABLE_FALLBACK) == true) {
                     return "ktox::elvis($left, $right)"
                 }
+                // Kotlin types the whole as an Any (core's ELVIS_TO_ANY): both sides into the runtime's box, the right one
+                // evaluated only when the left is null.
+                if (e.getUserData(KtoxLoweringPass.ELVIS_TO_ANY) == true) {
+                    return "[&]() -> ktox::Any { auto&& __ktox_e = $left; if (__ktox_e.has_value()) return ktox::Any(*__ktox_e); " +
+                        "return ktox::Any($right); }()"
+                }
+                // A right side that calls anything (core's ELVIS_LAZY_FALLBACK) runs only when the left is null, as Kotlin
+                // runs it: value_or evaluated it every time.
+                if (e.getUserData(KtoxLoweringPass.ELVIS_LAZY_FALLBACK) == true) {
+                    return "[&]() { auto&& __ktox_e = $left; return __ktox_e.has_value() ? *__ktox_e : $right; }()"
+                }
                 // Elvis operator: a ?: b → value_or() for std::optional (the C++ representation
                 // of Kotlin nullable types). Non-optional pointer handling is not implemented.
                 "$left.value_or($right)"

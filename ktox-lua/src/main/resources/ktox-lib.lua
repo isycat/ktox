@@ -876,20 +876,39 @@ end
 -- Range constructors
 -- -------------------------------------------------------------------------
 
+-- A range's own bounds, beside the array of its elements: Kotlin prints `1..4` and `10 downTo 1 step 3`, which the
+-- elements alone cannot say (an empty range has none). Weak-keyed, so a dropped range leaves nothing behind, and the
+-- array itself is exactly the list it always was.
+local _ktox_ranges = setmetatable({}, {__mode = "k"})
+
+local function ktox_markRange(t, first, last, step)
+    _ktox_ranges[t] = {first = first, last = last, step = step}
+    return t
+end
+
+-- Kotlin's toString of a range or progression, or nil when [t] is none.
+function ktox_rangeText(t)
+    local r = _ktox_ranges[t]
+    if r == nil then return nil end
+    if r.step == 1 then return tostring(r.first) .. ".." .. tostring(r.last) end
+    if r.step > 0 then return tostring(r.first) .. ".." .. tostring(r.last) .. " step " .. tostring(r.step) end
+    return tostring(r.first) .. " downTo " .. tostring(r.last) .. " step " .. tostring(-r.step)
+end
+
 -- ktox_range: builds an array of integers [start, stop] (inclusive both ends).
 -- Equivalent to Kotlin's `start..stop` in expression position.
 function ktox_range(start, stop)
     local t, n = {}, 0
     for i = start, stop do n = n + 1; t[n] = i end
-    return t
+    return ktox_markRange(t, start, stop, 1)
 end
 
 -- ktox_rangeUntil: builds an array of integers [start, stop) (exclusive upper bound).
--- Equivalent to Kotlin's `start until stop`.
+-- Equivalent to Kotlin's `start until stop`, the IntRange start..stop-1.
 function ktox_rangeUntil(start, stop)
     local t, n = {}, 0
     for i = start, stop - 1 do n = n + 1; t[n] = i end
-    return t
+    return ktox_markRange(t, start, stop - 1, 1)
 end
 
 -- `range step n` as a VALUE: every n-th value of the range's array (a `for` over one is the counted loop).
@@ -897,6 +916,13 @@ function ktox_rangeStep(t, step)
     if step <= 0 then ktox_throw("IllegalArgumentException", "Step must be positive, was: " .. tostring(step) .. ".") end
     local r, n = {}, 0
     for i = 1, #t, step do n = n + 1; r[n] = t[i] end
+    local source = _ktox_ranges[t]
+    if source ~= nil then
+        -- Kotlin's progression keeps its first, walks the source's way, and ends on the last value it reaches.
+        local last = source.last
+        if n > 0 then last = r[n] end
+        ktox_markRange(r, source.first, last, source.step > 0 and step or -step)
+    end
     return r
 end
 
@@ -905,7 +931,7 @@ end
 function ktox_rangeDownTo(start, stop)
     local t, n = {}, 0
     for i = start, stop, -1 do n = n + 1; t[n] = i end
-    return t
+    return ktox_markRange(t, start, stop, -1)
 end
 
 -- -------------------------------------------------------------------------
@@ -2044,7 +2070,7 @@ end
 function ktox_indices(t)
     local r = {}
     for i = 1, #t do r[i] = i - 1 end
-    return r
+    return ktox_markRange(r, 0, #t - 1, 1)
 end
 
 -- asReversed / asList: Kotlin VIEWS over the receiver. Neither shape exists in lua, so both answer a
@@ -2482,6 +2508,26 @@ end
 -- elementAtOrNull: returns the element at 0-based index, or nil if out of bounds.
 function ktox_elementAtOrNull(t, index)
     return unbox(t[index + 1])
+end
+
+-- binarySearch over a sorted list: the key's index, else -(insertion point) - 1, as Kotlin answers. The key may be a
+-- comparison function instead (Kotlin's `binarySearch { it.compareTo(x) }`); fromIndex / toIndex bound the search.
+function ktox_binarySearch(t, key, fromIndex, toIndex)
+    local compare
+    if type(key) == "function" then
+        compare = key
+        key, fromIndex, toIndex = nil, fromIndex, toIndex
+    end
+    local lo = fromIndex or 0
+    local hi = (toIndex or #t) - 1
+    while lo <= hi do
+        local mid = math.floor((lo + hi) / 2)
+        local v = unbox(t[mid + 1])
+        local c
+        if compare ~= nil then c = compare(v) elseif v < key then c = -1 elseif v > key then c = 1 else c = 0 end
+        if c < 0 then lo = mid + 1 elseif c > 0 then hi = mid - 1 else return mid end
+    end
+    return -(lo + 1)
 end
 
 -- getOrNull: returns the element at 0-based index, or nil if out of bounds.
@@ -3212,16 +3258,18 @@ function ktox_groupingBy(t, keyOf)
 end
 
 -- aggregateTo: each element in order hands the operation (key, accumulator, element, first), and its answer becomes the
--- key's entry in dest; `first` is whether dest held no entry for the key (a map never holds nil). `eq` is the KEY
--- comparer for a key that compares structurally.
+-- key's entry in dest; `first` is whether dest held no entry for the key. Keys and values are boxed as a map's are: a
+-- null key is a key, and a null accumulator is an entry (the next element is not `first`). `eq` is the KEY comparer for
+-- a key that compares structurally; the operation gets the element's own key, as Kotlin hands it.
 function ktox_grouping_aggregateTo(g, dest, op, eq)
     local src, keyOf = g.__ktox_grouping_source, g.__ktox_grouping_keyOf
     for i = 1, #src do
-        local e = src[i]
+        local e = unbox(src[i])
         local k = keyOf(e)
-        if eq ~= nil then k = ktox_entryBy(dest, k, eq) or k end
-        local acc = dest[k]
-        dest[k] = op(k, acc, e, acc == nil)
+        local slot = box(k)
+        if eq ~= nil then slot = ktox_entryBy(dest, slot, eq) or slot end
+        local held = dest[slot]
+        dest[slot] = box(op(k, unbox(held), e, held == nil))
     end
     return dest
 end
@@ -4376,7 +4424,7 @@ end
 function ktox_charRange(a, b)
     local t, n = {}, 0
     for i = string.byte(a), string.byte(b) do n = n + 1; t[n] = string.char(i) end
-    return t
+    return ktox_markRange(t, a, b, 1)
 end
 
 function ktox_orEmptyString(s)
@@ -6181,6 +6229,9 @@ function ktox_tostring(v)
     -- Only a table with no __tostring of its own: a transpiled class has one, and its own toString
     -- is what Kotlin would print.
     if type(v) == "table" then
+        -- A range prints its bounds (`0..2`), not its elements.
+        local range = ktox_rangeText(v)
+        if range ~= nil then return range end
         local meta = getmetatable(v)
         if meta == nil or meta.__tostring == nil then
             -- An ordered map IS a map, whatever its keys: an integer-keyed one has an array

@@ -1,10 +1,6 @@
 package com.isycat.ktox.cpp
 
-import com.isycat.ktox.core.KtoxUnsupportedException
-import java.io.File
-import java.nio.file.Files
 import kotlin.test.Test
-import kotlin.test.assertFailsWith
 
 /**
  * A jump-elvis where it only SOMETIMES runs, or where its value is the value of its block, EXECUTED under zig c++.
@@ -163,27 +159,42 @@ class CppJumpElvisBranchTest {
         )
     }
 
+    private fun safeArg(
+        a: Int?,
+        x: Int?,
+    ): String {
+        val h = a?.plus(f(x) ?: return "ret")
+        return "" + h
+    }
+
+    private fun safeArgExpected(): String {
+        calls = 0
+        val first = safeArg(null, 5) + "/" + calls
+        val second = safeArg(2, null) + "/" + calls
+        val third = safeArg(2, 3) + "/" + calls
+        return first + "|" + second + "|" + third
+    }
+
     @Test
-    fun `a jump-elvis in a safe call's argument is refused rather than lifted out of it`() {
-        val dir = Files.createTempDirectory("ktox-cpp-jump-elvis-refusal").toFile()
-        val file =
-            File(dir, "Test.kt").apply {
-                writeText(
-                    probe(
-                        """
-                        fun safeArg(a: Int?, x: Int?): String {
-                            val h = a?.plus(f(x) ?: return "ret")
-                            return "" + h
-                        }
-                        """,
-                    ),
-                )
-            }
-        val transpiler = KotlinToCppTranspiler()
-        try {
-            assertFailsWith<KtoxUnsupportedException> { transpiler.transpile(file, allSourceFiles = listOf(file)) }
-        } finally {
-            transpiler.close()
-        }
+    fun `a jump-elvis in a safe call's argument runs only when the receiver is not null`() {
+        CppExecutionHarness.assertProbe(
+            probe(
+                """
+                fun safeArg(a: Int?, x: Int?): String {
+                    val h = a?.plus(f(x) ?: return "ret")
+                    return "" + h
+                }
+
+                fun probe(): String {
+                    calls = 0
+                    val first = safeArg(null, 5) + "/" + calls
+                    val second = safeArg(2, null) + "/" + calls
+                    val third = safeArg(2, 3) + "/" + calls
+                    return first + "|" + second + "|" + third
+                }
+                """,
+            ),
+            safeArgExpected(),
+        )
     }
 }
