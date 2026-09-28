@@ -365,6 +365,22 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   `super.method(...)`; C++ scopes members by class and answers both. Give the base property a getter,
   or read the field directly.
 
+### C++: an extension on a companion object
+
+```kotlin
+class Counter { companion object { var created = 0 } }
+fun Counter.Companion.bump(): Int { created++; return created }   // refused in C++
+```
+
+A C++ companion is its class's static members; there is no companion VALUE to hand an extension as its receiver.
+The transpile is refused with the extension's name and site rather than emitting a function nothing can call.
+lua and panorama run it: their companion is the class's own table.
+
+- **Backends:** C++.
+- **Workaround:** declare the function inside the companion itself.
+
+---
+
 ### C++ reference-model gaps that surface as loud compile errors (not rejections)
 
 The reference model changes emission only on a POSITIVE user-class classification; everything it
@@ -377,6 +393,9 @@ there today, tracked as follow-ons:
 - **A singleton `object` with no reference supertype used as a typed value** (`val x: Any = Registry`) stays
   the value emission (rare; loud today). One extending a reference class or implementing a reference
   interface is a reference like any instance.
+- **A `List<Derived>` where a `List<Base>` is declared** is a COPY of its references (Kotlin's List is covariant,
+  a C++ template is not): the two share their elements, but an element added to the original afterwards is not in
+  the copy, where Kotlin's is one list seen twice.
 - **Container equality helpers** (`contains`, `indexOf`, `remove`, `distinct`, `minus`) compare
   reference ELEMENTS by identity until the data-class stage lands deref-aware overloads — for
   plain classes without `equals` this already matches Kotlin.
