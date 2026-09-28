@@ -27,6 +27,8 @@ namespace com {
                     return count;
                 }
 
+                std::string toString() override { return "com.example.features.Counter"; }
+
             };
 
             class Describable {
@@ -46,6 +48,8 @@ namespace com {
                     return "" + ktox::toString(name) + ": " + ktox::toString(price) + "";
                 }
 
+                std::string toString() override { return "com.example.features.Product"; }
+
             };
 
             template <typename T>
@@ -58,6 +62,8 @@ namespace com {
                 T get() {
                     return value;
                 }
+
+                std::string toString() override { return "com.example.features.Box"; }
 
             };
 
@@ -77,6 +83,8 @@ namespace com {
                 static std::shared_ptr<Config> custom(std::string host, int32_t port) {
                     return std::make_shared<Config>(host, port);
                 }
+
+                std::string toString() override { return "com.example.features.Config"; }
 
             };
 

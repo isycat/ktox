@@ -29,6 +29,8 @@ namespace com {
                     return n > 0;
                 }
 
+                std::string toString() override { return "com.example.math.Calculator"; }
+
             };
 
         } // namespace math

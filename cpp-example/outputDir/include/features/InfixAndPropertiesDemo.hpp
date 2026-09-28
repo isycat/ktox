@@ -27,6 +27,8 @@ namespace com {
                     return ktox::add32(dx, dy);
                 }
 
+                std::string toString() override { return "com.example.features.Vector2"; }
+
             };
 
             std::string surroundWith(std::string self, std::string delimiter) {
@@ -65,6 +67,8 @@ namespace com {
                 void setLabel(std::string value) {
                     __label_field = ktox::trim(value);
                 }
+
+                std::string toString() override { return "com.example.features.Rectangle"; }
 
             };
 

@@ -140,6 +140,8 @@ namespace com {
                     return "doc:" + ktox::toString(content) + "";
                 }
 
+                std::string toString() override { return "com.example.features.Document"; }
+
             };
 
             std::string demoMultiInterface() {
@@ -157,6 +159,8 @@ namespace com {
                     return "Vehicle:" + ktox::toString(brand) + "";
                 }
 
+                std::string toString() override { return "com.example.features.Vehicle"; }
+
                 virtual ~Vehicle() = default;
 
             };
@@ -170,6 +174,8 @@ namespace com {
                 virtual std::string describe() {
                     return Vehicle::describe() + ":" + ktox::toString(model) + "";
                 }
+
+                std::string toString() override { return "com.example.features.Car"; }
 
             };
 
@@ -187,6 +193,8 @@ namespace com {
                 int32_t operator()(int32_t x) {
                     return ktox::mul32(x, factor);
                 }
+
+                std::string toString() override { return "com.example.features.Multiplier"; }
 
             };
 

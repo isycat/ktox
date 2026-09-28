@@ -24,6 +24,8 @@ namespace com {
                     return "...";
                 }
 
+                std::string toString() override { return "com.example.features.Animal"; }
+
                 virtual ~Animal() = default;
 
             };
@@ -41,6 +43,8 @@ namespace com {
                     return ktox::concat({ktox::toString(name), " says: ", ktox::toString(sound())});
                 }
 
+                std::string toString() override { return "com.example.features.Dog"; }
+
             };
 
             class Cat : public Animal {
@@ -51,6 +55,8 @@ namespace com {
                 virtual std::string sound() {
                     return "Meow!";
                 }
+
+                std::string toString() override { return "com.example.features.Cat"; }
 
             };
 
