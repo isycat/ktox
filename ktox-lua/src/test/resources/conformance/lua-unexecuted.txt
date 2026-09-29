@@ -138,7 +138,6 @@ ktox_removeSurrounding
 ktox_replaceAll
 ktox_requireNoNulls
 ktox_sam_fn
-ktox_set
 ktox_settle_faces
 ktox_shuffle
 ktox_shuffled

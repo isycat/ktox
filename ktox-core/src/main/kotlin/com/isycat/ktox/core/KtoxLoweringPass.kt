@@ -352,6 +352,16 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.structuralEqualityClass")
 
         /**
+         * On an `==`/`!=` whose operands' types do not say what the values are - `Any`, a type parameter, a
+         * collection read through `Collection` or `Iterable` ([resolveComparesValuesOfNoSayingType]), stamped in the
+         * same pre-pass as [STRUCTURAL_EQUALITY_CLASS]. The value's own `equals` decides, so the target asks the
+         * values: two lists are equal by their elements, two sets by their members, two instances by their class's
+         * comparer.
+         */
+        val EQUALITY_OF_ANY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.equalityOfAny")
+
+        /**
          * Whether an `==`/`!=` compares operands that may be NULL, stamped in the same pre-pass as
          * [STRUCTURAL_EQUALITY_CLASS] and for the same reason — see [comparesNullableOperands] for the
          * rule and for what a language without a Kotlin-shaped `==` has to render instead.
@@ -409,6 +419,15 @@ class KtoxLoweringPass(
          */
         val NULLABLE_STRING_FORM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nullableStringForm")
+
+        /**
+         * A value whose TYPE does not say what it is - an `Any`, a type parameter, a collection read through
+         * `Collection` or `Iterable` - at a string form's site ([FLOATING_STRING_FORM]'s sites). Kotlin prints it with
+         * the value's own `toString`: a list held as `Any` prints `[1, 2]`. A target whose own conversion of a value
+         * is not Kotlin's (JS writes an array `1,2` and a Set `[object Set]`) prints it through its runtime's printer.
+         */
+        val ANY_STRING_FORM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.anyStringForm")
 
         /**
          * On the call a property READ was rewritten to (`o.move` → `o.getMove()`, the member's custom getter): it is that
@@ -1560,6 +1579,48 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.setTypedValue")
 
         /**
+         * On an expression the standard library READS as a collection - the receiver of `size`, `contains` or `map`,
+         * the argument of `containsAll` - whose type is `Iterable`, `Collection` or a mutable twin and so does not say
+         * whether the value is a list or a set. What reads it walks a list, so a target whose list and set are two
+         * shapes hands over the list of its elements ([KtExpressionTranspiler.eitherCollectionAsList]); one whose are
+         * the same shape hands over the value.
+         */
+        val EITHER_COLLECTION_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.eitherCollectionValue")
+
+        /**
+         * On the receiver of a member that CHANGES a collection - `add`, `addAll`, `remove`, `removeAll`, `retainAll`,
+         * `clear`, and `iterator`, whose answer removes - reached through a type that does not say whether the value
+         * is a list or a set. The member is the value's own class's, so the target asks the value which it is.
+         */
+        val EITHER_COLLECTION_TARGET: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.eitherCollectionTarget")
+
+        /**
+         * On the receiver of a standard library extension that walks the collection and ANSWERS IT BACK (`onEach`,
+         * `ifEmpty`), where its type does not say whether it is a list or a set: walked as the list of its elements,
+         * and answered as the value it is.
+         */
+        val EITHER_COLLECTION_WALKED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.eitherCollectionWalked")
+
+        /**
+         * On a call, an operator or a read of the standard library's that answers a SET (`setOf(1)`, `xs.toSet()`,
+         * `a union b`, `s - 1`, `map.keys`), and on a call of the program's own that does: the value is a set by its
+         * type. A target whose set is the array its list is cannot tell by the value, and marks what is answered here
+         * ([KtExpressionTranspiler.answeredSet]), so that a value held as `Any` or as a `Collection` still says which
+         * it is.
+         */
+        val SET_ANSWERED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.setAnswered")
+
+        /** The members of a collection interface that change the collection, or answer what does. */
+        private val COLLECTION_MUTATORS = setOf("add", "addAll", "remove", "removeAll", "retainAll", "clear")
+
+        /** The members of the collection interfaces, which [stampEitherCollections] asks the frontend about. */
+        private val COLLECTION_MEMBERS = COLLECTION_MUTATORS + setOf("size", "isEmpty", "contains", "containsAll", "iterator")
+
+        /**
          * The receiver of a stdlib member call is a MAP - on the receiver expression. What `m.iterator()` walks (the
          * entries) and what its `remove` reaches (the map) are the type's, which the frontend names.
          */
@@ -1855,6 +1916,8 @@ class KtoxLoweringPass(
         // And before anything resolves a callee by name: a SECONDARY constructor is a factory function from here on,
         // and every call that reached the constructor reaches the factory.
         lowerSecondaryConstructors(file)
+        // And before anything reads a receiver: a container that is no list is read by the receiver it shows.
+        writeImplicitContainerReceivers(file)
         // A member extension is the member taking its extension receiver as its first argument.
         lowerMemberExtensions(file)
         // An object expression's member reads and writes an enclosing class's member through the captured outer instance.
@@ -1916,6 +1979,8 @@ class KtoxLoweringPass(
         // And the checks against an enum, and the receivers that may hold an entry of one.
         stampEnumTypeChecks(file)
         stampEnumEntryReceivers(file)
+        stampEitherCollections(file)
+        stampSetsAnswered(file)
         stampGroupingMembers(file)
         stampMemberEmissions(file)
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
@@ -1975,6 +2040,7 @@ class KtoxLoweringPass(
         lowerNamedPlusAndTo(file)
         // And a text's line sequence the sequence of its lines.
         lowerLineSequence(file)
+        lowerCharSequenceIterator(file)
         // Alongside it, and for the same reason: what `Int.MAX_VALUE` and `Double.NaN` ARE is core's to say.
         stampNumericTypeConstants(file)
         // And which values print as FLOATING ones, which only the static type says.
@@ -2522,6 +2588,11 @@ class KtoxLoweringPass(
             if (written.endsWith("?")) {
                 target.putUserData(NULLABLE_STRING_FORM, true)
                 org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(target).putUserData(NULLABLE_STRING_FORM, true)
+            }
+            // A value whose type does not say what it is prints as what it is: a list held as Any prints as a list.
+            if (KtoxAnalysis.isOfNoSayingType(target)) {
+                target.putUserData(ANY_STRING_FORM, true)
+                org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(target).putUserData(ANY_STRING_FORM, true)
             }
             val fqn = written.removeSuffix("?")
             if (fqn == "kotlin.Long") {
@@ -4362,6 +4433,128 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Stamps what is read and what is changed through a collection interface that does not say whether the value is a
+     * list or a set ([EITHER_COLLECTION_VALUE], [EITHER_COLLECTION_TARGET]): the receiver of a member of `Collection`
+     * or `MutableCollection`, written where it was implicit, and everything the standard library is handed to read as
+     * one. `x in items` is the member `contains`.
+     *
+     * No target asked: each read the value as the list its type did not say it was, so a set handed to a
+     * `MutableCollection<T>` parameter took every `add` in lua, and had no `push`, `includes` or `length` in JS.
+     */
+    private fun stampEitherCollections(file: KtFile) {
+        val selectors =
+            file.collectDescendantsOfType<KtExpression> {
+                (it is KtCallExpression) ||
+                    (it is KtNameReferenceExpression && it.getReferencedName() == "size" && it.parent !is KtCallExpression) ||
+                    (it is org.jetbrains.kotlin.psi.KtOperationReferenceExpression && it.parent is KtBinaryExpression)
+            }
+        for (selector in selectors) {
+            if (!selector.isValid) continue
+            for (read in KtoxAnalysis.eitherCollectionsReadBy(selector)) read.putUserData(EITHER_COLLECTION_VALUE, true)
+            if (selector is org.jetbrains.kotlin.psi.KtOperationReferenceExpression) {
+                // `x in items` is the member `contains` of what stands on the right.
+                val tested = (selector.parent as KtBinaryExpression).right ?: continue
+                if (KtoxAnalysis.eitherCollectionMemberOf(selector) == "contains") tested.putUserData(EITHER_COLLECTION_VALUE, true)
+                continue
+            }
+            KtoxAnalysis.eitherCollectionChangedBy(selector)?.putUserData(EITHER_COLLECTION_TARGET, true)
+            KtoxAnalysis.eitherCollectionWalkedBy(selector)?.putUserData(EITHER_COLLECTION_WALKED, true)
+            // A receiver that was implicit is the `this` written for it ([writeImplicitContainerReceivers]).
+            (selector.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === selector }?.receiverExpression?.let { written ->
+                when (KtoxAnalysis.eitherImplicitReceiverOf(selector)) {
+                    "read" -> written.putUserData(EITHER_COLLECTION_VALUE, true)
+                    "walked" -> written.putUserData(EITHER_COLLECTION_WALKED, true)
+                    "changed" -> written.putUserData(EITHER_COLLECTION_TARGET, true)
+                }
+            }
+            val name = (selector as? KtCallExpression)?.let { (it.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() } ?: "size"
+            if (name !in COLLECTION_MEMBERS) continue
+            val member = KtoxAnalysis.eitherCollectionMemberOf(selector) ?: continue
+            val qualified = (selector.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === selector }
+            val receiver =
+                qualified?.receiverExpression
+                    ?: run {
+                        val (owner, innermost) = KtoxAnalysis.implicitDispatchReceiverOf(selector) ?: return@run null
+                        val written =
+                            when {
+                                innermost -> "this"
+                                owner is KtNamedDeclaration && owner.name != null -> "this@${owner.name}"
+                                else -> return@run null
+                            }
+                        val type = KtoxAnalysis.implicitReceiverTypeFqnOf(selector)
+                        qualifyMoved(selector, written).receiverExpression.also { receiver ->
+                            type?.let { receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+                        }
+                    }
+                    ?: continue
+            // A MutableCollection's `iterator()` answers what removes from it; a Collection's only reads.
+            val changes = member in COLLECTION_MUTATORS || (member == "iterator" && KtoxAnalysis.isMutableCollection(receiver))
+            receiver.putUserData(if (changes) EITHER_COLLECTION_TARGET else EITHER_COLLECTION_VALUE, true)
+        }
+    }
+
+    /**
+     * Writes the `this` a bare call or read of the standard library's takes implicitly, where it is a container that
+     * is no list ([KtoxAnalysis.implicitContainerReceiverTypeOf]): `map { }` in `fun Set<Int>.doubled()` is
+     * `this.map { }`. The call moves, so the frontend's bindings stay on it, and the `this` written carries the type
+     * the frontend gave the receiver.
+     */
+    private fun writeImplicitContainerReceivers(file: KtFile) {
+        val bare =
+            file.collectDescendantsOfType<KtExpression> { expression ->
+                val selected = (expression.parent as? KtQualifiedExpression)?.selectorExpression === expression
+                when (expression) {
+                    is KtCallExpression -> !selected
+                    is KtNameReferenceExpression ->
+                        !selected && (expression.parent as? KtCallExpression)?.calleeExpression !== expression &&
+                            expression.parent !is org.jetbrains.kotlin.psi.KtInstanceExpressionWithLabel
+                    else -> false
+                }
+            }
+        for (expression in bare) {
+            if (!expression.isValid) continue
+            val type = KtoxAnalysis.implicitContainerReceiverTypeOf(expression) ?: continue
+            qualifyMoved(expression, "this").receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, type)
+        }
+    }
+
+    /**
+     * Stamps every value a call, an operator or a standard read ANSWERS as a set ([SET_ANSWERED]): the outermost node
+     * of each (`xs.toSet()` whole, not its call). A read of the program's own property is what was stored there, and
+     * a call of a function the program wrote answers what its body made: both were marked where they were made. A
+     * function with no body here (an `external` one, an interface's) answers what something else made, and is stamped.
+     */
+    private fun stampSetsAnswered(file: KtFile) {
+        val answered =
+            file.collectDescendantsOfType<KtExpression> {
+                it is KtCallExpression || it is KtBinaryExpression || (it is KtNameReferenceExpression && it.parent is KtQualifiedExpression)
+            }
+        for (expression in answered) {
+            if (!expression.isValid) continue
+            if (expression is KtBinaryExpression) {
+                val token = expression.operationToken
+                if (token != org.jetbrains.kotlin.lexer.KtTokens.PLUS && token != org.jetbrains.kotlin.lexer.KtTokens.MINUS &&
+                    token != org.jetbrains.kotlin.lexer.KtTokens.IDENTIFIER
+                ) {
+                    continue
+                }
+            }
+            val qualified = (expression.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === expression }
+            if (expression is KtNameReferenceExpression) {
+                if (qualified == null) continue
+                if (KtoxAnalysis.resolvedCallableFqn(expression)?.startsWith("kotlin.") != true) continue
+            }
+            if (expression is KtCallExpression) {
+                val written = (expression.calleeExpression as? KtNameReferenceExpression)?.let { KtoxAnalysis.declarationOfReference(it) }
+                if (written != null && !(written is KtNamedFunction && !written.hasBody())) continue
+            }
+            val whole: KtExpression = qualified ?: expression
+            if (!KtoxAnalysis.isSetTyped(whole)) continue
+            whole.putUserData(SET_ANSWERED, true)
+        }
+    }
+
+    /**
      * Stamps the receiver of each member call or read that may hold an enum's ENTRY ([ENUM_ENTRY_RECEIVER]): one typed
      * as an interface that program enums implement. Nothing is stamped in a program whose enums implement nothing.
      */
@@ -4494,19 +4687,11 @@ class KtoxLoweringPass(
         val simple = argument.simpleName ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, call.calleeExpression?.text ?: "call")
         if (argument.typeParameter) return ReifiedDescriptor("param", simple)
         primitiveRuntimeKind(simple)?.let { return ReifiedDescriptor(it) }
-        REIFIED_CONTAINER_KINDS[simple]?.let { return ReifiedDescriptor(it) }
+        KotlinMetadata.CONTAINER_RUNTIME_KINDS[simple]?.let { return ReifiedDescriptor(it) }
         if (simple == "Char") return ReifiedDescriptor("string")
         val cls = resolution.resolveSymbols(simple).filterIsInstance<KtClass>().firstOrNull()
         return ReifiedDescriptor(if (cls?.isInterface() == true) "interface" else "class", cls?.nativeName() ?: simple)
     }
-
-    private val REIFIED_CONTAINER_KINDS: Map<String, String> =
-        mapOf(
-            "List" to "list", "MutableList" to "list", "ArrayList" to "list", "Collection" to "list", "Iterable" to "list",
-            "Map" to "map", "MutableMap" to "map", "HashMap" to "map", "LinkedHashMap" to "map",
-            "Set" to "set", "MutableSet" to "set", "HashSet" to "set", "LinkedHashSet" to "set",
-            "Pair" to "pair", "Triple" to "triple",
-        )
 
     /** Stamps every `data object` declaring no toString with the name its generated one prints ([DATA_OBJECT_NAME]). */
     private fun stampDataObjects(file: KtFile) {
@@ -5343,6 +5528,9 @@ class KtoxLoweringPass(
                 node.treeParent.removeChild(node)
                 slot.node.treeParent.replaceChild(slot.node, node)
             }
+            // Through a type that does not say whether the collection is a list or a set, the member is the value's.
+            if (KtoxAnalysis.isEitherCollection(left)) left.putUserData(EITHER_COLLECTION_TARGET, true)
+            if (parameter == "elements" && KtoxAnalysis.isEitherCollection(right)) right.putUserData(EITHER_COLLECTION_VALUE, true)
             moveInto("__ktox_l", left)
             if (text.contains("__ktox_k")) {
                 moveInto("__ktox_k", pair!!.left!!)
@@ -6004,6 +6192,10 @@ class KtoxLoweringPass(
         leftSlot.node.treeParent.replaceChild(leftSlot.node, leftNode)
         rightSlot.node.treeParent.replaceChild(rightSlot.node, rightNode)
         rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answeredType)
+        // What core said of the value the expression answers is said of what is written in its place.
+        for (stamp in listOf(SET_ANSWERED, EITHER_COLLECTION_VALUE, EITHER_COLLECTION_TARGET, EITHER_COLLECTION_WALKED, ANY_STRING_FORM, NULLABLE_STRING_FORM)) {
+            if (target.getUserData(stamp) == true) rewritten.putUserData(stamp, true)
+        }
         target.node.treeParent.replaceChild(target.node, rewritten.node)
     }
 
@@ -6032,17 +6224,30 @@ class KtoxLoweringPass(
             if (!qualified.isValid) continue
             val call = qualified.selectorExpression as? KtCallExpression ?: continue
             val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val named = KtoxAnalysis.resolvedCallableFqn(callee) ?: call.getUserData(REFERENCE_TARGET_FQN)
             val operator =
-                when (KtoxAnalysis.resolvedCallableFqn(callee) ?: call.getUserData(REFERENCE_TARGET_FQN)) {
+                when (named) {
                     "kotlin.String.plus" -> "+"
                     "kotlin.to" -> "to"
+                    // A collection's, a set's and a map's `plus` and `minus` are the `+` and the `-` every target
+                    // renders for them; `plusElement` and `minusElement` are those of one element.
+                    "kotlin.collections.plus", "kotlin.collections.plusElement" -> "+"
+                    "kotlin.collections.minus", "kotlin.collections.minusElement" -> "-"
                     else -> continue
                 }
             if (call.lambdaArguments.isNotEmpty()) continue
             val argument = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: continue
+            if (named.startsWith("kotlin.collections.")) {
+                // The operator says nothing of which overload it is, and the targets read it off the operand: one
+                // ELEMENT that is itself a container (a list of lists takes a list) is what they would take apart.
+                val oneElement = named.endsWith("Element") || KtoxAnalysis.singleParameterName(call) == "element"
+                if (oneElement && KtoxAnalysis.isContainerTyped(argument)) continue
+            }
             val receiver = qualified.receiverExpression
             val answered = (KtoxAnalysis.typeFqnOf(qualified) ?: if (operator == "+") "kotlin.String" else "kotlin.Pair")
-            if (operator == "+" && KtoxAnalysis.typeFqnOf(receiver) == null) receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.String")
+            if (named == "kotlin.String.plus" && KtoxAnalysis.typeFqnOf(receiver) == null) {
+                receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.String")
+            }
             if (qualified !is KtSafeQualifiedExpression) {
                 replaceWithMovedOperands(qualified, "(__ktox_l $operator __ktox_r)", receiver, argument, answered)
                 continue
@@ -6050,7 +6255,9 @@ class KtoxLoweringPass(
             val rewritten = factory.createExpression("__ktox_recv?.let { __ktox_l -> (__ktox_l $operator __ktox_r) }") as KtSafeQualifiedExpression
             fun slot(name: String) = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == name }
             val receiverType = KtoxAnalysis.typeFqnOf(receiver)?.removeSuffix("?")
-            slot("__ktox_l").forEach { read -> (receiverType ?: "kotlin.String".takeIf { operator == "+" })?.let { read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) } }
+            slot("__ktox_l").forEach { read ->
+                (receiverType ?: "kotlin.String".takeIf { named == "kotlin.String.plus" })?.let { read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            }
             val receiverNode = receiver.node
             receiverNode.treeParent.removeChild(receiverNode)
             slot("__ktox_recv").single().let { it.node.treeParent.replaceChild(it.node, receiverNode) }
@@ -6084,6 +6291,29 @@ class KtoxLoweringPass(
             val receiverNode = qualified.receiverExpression.node
             receiverNode.treeParent.removeChild(receiverNode)
             lines.node.replaceChild(lines.receiverExpression.node, receiverNode)
+            qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
+        }
+    }
+
+    /**
+     * `text.iterator()`, bound to Kotlin's own for a CharSequence, is `text.toList().iterator()`: the characters every
+     * target lists, walked by the iterator every target has for a list. No target had an iterator of a string, and
+     * each refused its `next()`.
+     */
+    private fun lowerCharSequenceIterator(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "iterator" || call.valueArguments.isNotEmpty()) continue
+            if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.text.iterator") continue
+            val rewritten = factory.createExpression("__ktox_text.toList().iterator()") as KtDotQualifiedExpression
+            val characters = rewritten.receiverExpression as KtDotQualifiedExpression
+            characters.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.collections.List<kotlin.Char>")
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.collections.Iterator<kotlin.Char>")
+            val receiverNode = qualified.receiverExpression.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            characters.node.replaceChild(characters.receiverExpression.node, receiverNode)
             qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
         }
     }
@@ -7538,6 +7768,7 @@ class KtoxLoweringPass(
                     binary.putUserData(STRUCTURAL_EQUALITY_CLASS, it)
                 }
                 if (binary.resolveComparesNullableOperands()) binary.putUserData(NULLABLE_EQUALITY, true)
+                if (binary.resolveComparesValuesOfNoSayingType(resolution)) binary.putUserData(EQUALITY_OF_ANY, true)
                 binary.resolveCharArithmetic()?.let { binary.putUserData(CHAR_ARITHMETIC, it) }
             }
             file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>().forEach { unary ->

@@ -2104,11 +2104,24 @@ private fun collectionTypeBase(
     e: KtExpression,
     context: KtExpression,
 ): String? =
-    (inferExpressionType(e, context) ?: KtoxAnalysis.typeFqnOf(e))
+    (KtoxAnalysis.typeFqnOf(e) ?: inferExpressionType(e, context)?.takeUnless { it.namesATypeParameterAt(context) })
         ?.substringBefore('<')
         ?.substringAfterLast('.')
         ?.trimEnd('?')
         ?.trim()
+
+/**
+ * Whether this type, as it is WRITTEN, is a type parameter of a declaration around [element] (`C` in
+ * `fun <T, C : MutableCollection<in T>> Iterable<T>.toCollection(destination: C)`). The name says nothing of what the
+ * value is; the frontend answers with the container the parameter is bounded by.
+ */
+internal fun String.namesATypeParameterAt(element: org.jetbrains.kotlin.com.intellij.psi.PsiElement): Boolean {
+    val name = trim().removeSuffix("?")
+    if (name.isEmpty() || !name.all { it.isLetterOrDigit() || it == '_' }) return false
+    return generateSequence(element) { it.parent }
+        .filterIsInstance<org.jetbrains.kotlin.psi.KtTypeParameterListOwner>()
+        .any { owner -> owner.typeParameters.any { it.name == name } }
+}
 
 private val MAP_FACTORY_NAMES =
     setOf("mapOf", "mutableMapOf", "hashMapOf", "linkedMapOf", "sortedMapOf", "emptyMap")
@@ -2381,6 +2394,22 @@ fun whenSubjectComparer(
     resolution?.structuralEqualityClassName(KtoxAnalysis.typeFqnOf(e))?.let { return "$it.__ktox_eq" }
     if (!e.isCollectionValued()) return null
     return if (e.resolvesToSetType()) "ktox_deepEqualsUnordered" else "ktox_deepEquals"
+}
+
+/**
+ * Whether this `==`/`!=` compares values whose TYPE does not say what they are - `Any`, a type parameter, a
+ * collection read through `Collection` or `Iterable` - the [KtoxLoweringPass.EQUALITY_OF_ANY] stamp's rule. Kotlin's
+ * `==` is the value's own `equals`: a list's or a set's contents, a map's entries, a data class's properties. Where
+ * the type names a class or a collection, [structuralEqualityClassName] and [comparesCollections] have answered
+ * already; where it names nothing, every target compared identities, and two lists held as `Any` were never equal.
+ */
+fun KtBinaryExpression.resolveComparesValuesOfNoSayingType(resolution: KtoxResolution?): Boolean {
+    if (operationToken != KtTokens.EQEQ && operationToken != KtTokens.EXCLEQ) return false
+    val l = left ?: return false
+    val r = right ?: return false
+    if (l.text == "null" || r.text == "null") return false
+    if (resolveStructuralEqualityClassName(resolution) != null || comparesCollections()) return false
+    return KtoxAnalysis.isOfNoSayingType(l) || KtoxAnalysis.isOfNoSayingType(r)
 }
 
 /** Whether [this] is statically known to be a List, Set or Map. */
@@ -3229,7 +3258,28 @@ fun KtCallableDeclaration.extensionFreeReceiverPrefix(
     // carry the extension - lua installed `function T:orDefault` onto a nil global, and the module did not load. (`Any`
     // itself keeps each language's own naming.)
     if (typeParameters.any { it.name == originalBase }) return "Any"
-    return null
+    // Any other type of the STANDARD LIBRARY (a Sequence, a CharSequence, an IntArray, a Map.Entry, a function): no
+    // target has a table of that name to install a member on - lua emitted `function Sequence:second()` onto a nil
+    // global, and `function (() -> Int):twice()`, which does not parse.
+    return standardReceiverPrefix()
+}
+
+/**
+ * The free-call prefix of an extension whose receiver is a type of the standard library that no target names itself
+ * ([KotlinMetadata.KOTLIN_BUILTIN_TYPES] are each language's own): the type's simple name, `Map_Entry` for a nested
+ * one, and `Function` for a function type. Null for any other receiver.
+ */
+private fun KtCallableDeclaration.standardReceiverPrefix(): String? {
+    val reference = receiverTypeReference ?: return null
+    var element = reference.typeElement
+    while (element is org.jetbrains.kotlin.psi.KtNullableType) element = element.innerType
+    if (element is org.jetbrains.kotlin.psi.KtFunctionType) return "Function"
+    val written = (element as? org.jetbrains.kotlin.psi.KtUserType)?.text?.substringBefore('<')?.trim() ?: return null
+    if (written.substringAfterLast('.') in KotlinMetadata.KOTLIN_BUILTIN_TYPES) return null
+    if (KtoxAnalysis.isRuntimeOwnedType(reference) != true) return null
+    val fqn = KtoxAnalysis.typeFqnOfTypeReference(reference)?.substringBefore('<')?.removeSuffix("?") ?: return null
+    // The classifier's own name, its outer classes before it: `kotlin.collections.Map.Entry` is `Map_Entry`.
+    return fqn.split('.').dropWhile { it.firstOrNull()?.isLowerCase() == true }.joinToString("_").takeIf { it.isNotEmpty() }
 }
 
 /**

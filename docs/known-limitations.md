@@ -122,22 +122,25 @@ units: every ASCII string agrees, a non-ASCII one does not.
 
 ---
 
-### A lua Set is an array — `is Set` and `is List` on an `Any`
+### A lua Set is an array — one that came over the wire is a list to an `Any`
 
 ```kotlin
 fun kind(x: Any) = when (x) { is Set<*> -> "set"; is List<*> -> "list"; else -> "other" }
-kind(listOf(1))      // JVM and panorama: "list"; lua: "set"
-kind(setOf(1))       // "set" everywhere
+kind(listOf(1))            // "list" everywhere
+kind(setOf(1))             // "set" everywhere
+kind(arrayFromANetTable)   // lua: "list", whatever the sender held
 ```
 
-A lua `Set` is the same array a `List` is (its elements kept distinct, in insertion order), so on a
-value typed `Any` the two shapes cannot be told apart: `is Set<*>` and `is List<*>` both answer true
-for either, and a reified `T` given `Set` or `List` does the same. A map, a `Pair`, a `Triple` and a
-class instance are each still recognised. Everything typed as what it is (a `Set<Int>` variable, a
-parameter) behaves as Kotlin's.
+A lua `Set` is the same array a `List` is (its elements kept distinct, in insertion order). The runtime
+remembers which arrays are sets - every call, operator and read that answers a `Set` marks what it
+answers, beside the array and not in it - so a set held as `Any`, as a `Collection` or as a
+`MutableCollection` is still a set: `is Set<*>`, `==`, `hashCode()` and `add` answer as Kotlin's. The
+array itself carries nothing, and crosses the wire as it always did; what arrives on the other side is
+an array nothing marked. Typed as a `Set`, it is read as one. Held as `Any`, it is a list.
 
 - **Backends:** Lua. JS/panorama's sets are `Set`s and C++'s are their own type.
-- **Workaround:** test for the one the code needs first, or keep such values typed.
+- **Workaround:** give a value that comes from the engine its type where it enters the program
+  (`val picked: Set<Int> = payload.picked.toSet()`), before anything holds it as `Any`.
 
 ---
 

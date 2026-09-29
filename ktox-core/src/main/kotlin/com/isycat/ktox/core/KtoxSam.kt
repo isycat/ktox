@@ -100,7 +100,11 @@ fun KtExpressionTranspiler.withValueStamps(
     val opened = if (e.getUserData(KtoxLoweringPass.NULL_SLOT_READ) == true) readFromASlot(handed, e, context) else handed
     val held = if (e.getUserData(KtoxLoweringPass.NULL_SLOT_WRITE) == true) heldInASlot(opened, e, context) else opened
     // And a member's receiver that may be an enum's entry is what answers for the entry.
-    return e.getUserData(KtoxLoweringPass.ENUM_ENTRY_RECEIVER)?.let { enumEntrySelf(held, it, e, context) } ?: held
+    val answering = e.getUserData(KtoxLoweringPass.ENUM_ENTRY_RECEIVER)?.let { enumEntrySelf(held, it, e, context) } ?: held
+    // A set a call or an operator answers is a set by its type, which a target that cannot tell by the value marks.
+    val marked = if (e.getUserData(KtoxLoweringPass.SET_ANSWERED) == true) answeredSet(answering, e, context) else answering
+    // A collection read through a type that does not say whether it is a list or a set is read as a list.
+    return if (e.getUserData(KtoxLoweringPass.EITHER_COLLECTION_VALUE) == true) eitherCollectionAsList(marked, e, context) else marked
 }
 
 /** The SAM conversions and native handoffs among one call's arguments — see [KtoxAnalysis.samArgumentsOf]. */

@@ -230,6 +230,11 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             return if (op == "!=") "!$test" else test
         }
 
+        // Values whose type does not say what they are (core's EQUALITY_OF_ANY): the runtime asks them.
+        if (e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.EQUALITY_OF_ANY) == true) {
+            return if (op == "!=") "!ktox_anyEquals($left, $right)" else "ktox_anyEquals($left, $right)"
+        }
+
         // A NULLABLE `==` (the tail of #252). The comparer above keeps precedence — it is already
         // null-tolerant — so what reaches here is every operand pair that names no comparer at all: a
         // scalar, an enum, `Any?`, a classpath type.

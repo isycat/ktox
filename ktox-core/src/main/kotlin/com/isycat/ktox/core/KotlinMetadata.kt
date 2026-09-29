@@ -488,6 +488,21 @@ object KotlinMetadata {
      * a user class with its own `add` is a normal method call. A receiver of one of these types always
      * routes through the helper; anything else that resolves to a class declaring the method does not.
      */
+    /**
+     * The runtime KIND of each standard container, by its simple name: what a check against the type asks of a
+     * value - `x is List<*>`, a reified `T` given `Set` - in a target whose containers are not classes. A `Collection`
+     * and an `Iterable` are a list or a set.
+     */
+    val CONTAINER_RUNTIME_KINDS: Map<String, String> =
+        mapOf(
+            "List" to "list", "MutableList" to "list", "ArrayList" to "list",
+            "Collection" to "collection", "MutableCollection" to "collection",
+            "Iterable" to "collection", "MutableIterable" to "collection",
+            "Map" to "map", "MutableMap" to "map", "HashMap" to "map", "LinkedHashMap" to "map",
+            "Set" to "set", "MutableSet" to "set", "HashSet" to "set", "LinkedHashSet" to "set",
+            "Pair" to "pair", "Triple" to "triple",
+        )
+
     val STDLIB_DISPATCH_TYPES: Set<String> =
         setOf(
             "String", "CharSequence", "Char",
@@ -756,7 +771,7 @@ object KotlinMetadata {
      * not a bare two-argument function.
      */
     val COMPARATOR_MEMBERS: Set<String> =
-        setOf("thenBy", "thenByDescending", "thenComparator", "reversed")
+        setOf("thenBy", "thenByDescending", "thenComparator", "reversed", "compare")
 
     /**
      * Kotlin list factories that DROP nulls. Kept OUT of [LIST_CONSTRUCTORS]: those render as a

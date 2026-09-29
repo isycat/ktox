@@ -138,11 +138,12 @@ function ktox_cast(v, kind, nullable) {
 }
 
 // A value's runtime KIND test: a typeof name, "int" (a whole number - an Int, a Long; a Double is a number too), or a
-// container kind ("list", "map", "set", "pair", "triple").
+// container kind ("list", "map", "set", "pair", "triple", and "collection" for a list or a set).
 function ktox_isKind(v, kind) {
     switch (kind) {
         case "int": return Number.isInteger(v);
         case "list": return ktox_isListValue(v);
+        case "collection": return ktox_isListValue(v) || v instanceof Set;
         case "map": return v instanceof Map;
         case "set": return v instanceof Set;
         case "pair": return v instanceof ktox_Pair;
@@ -438,6 +439,26 @@ function ktox_deepEquals(a, b) {
 }
 
 /**
+ * Kotlin's `==` between two values whose TYPE does not say what they are (an Any, a type parameter, a Collection):
+ * the value's own equals. A list's is its elements in order, a set's its members, a map's its entries; an instance's
+ * is the comparer its class declares; anything else is itself alone.
+ *
+ * @param {*} a
+ * @param {*} b
+ * @returns {boolean}
+ */
+function ktox_anyEquals(a, b) {
+    if (a === b) return true;
+    if (a == null || b == null) return a == null && b == null;
+    if (typeof a !== "object" || typeof b !== "object") return false;
+    if (Array.isArray(a) || a instanceof Map || a instanceof Set) return ktox_deepEquals(a, b);
+    if (Array.isArray(b) || b instanceof Map || b instanceof Set) return false;
+    var owner = a.constructor != null && typeof a.constructor.__ktox_eq === "function" ? a.constructor : b.constructor;
+    if (owner != null && typeof owner.__ktox_eq === "function") return owner.__ktox_eq(a, b) === true;
+    return false;
+}
+
+/**
  * Kotlin's `==` between two SETS: their MEMBERS, in any order.
  *
  * A `setOf(...)` lowers to an ARRAY here, so ktox_deepEquals compares it position by position and
@@ -530,6 +551,90 @@ function ktox_indexOfBy(a, v, eq) {
         if (eq(a[i], v)) return i;
     }
     return -1;
+}
+
+// A collection read through a type that does not say whether it is a list or a set (an Iterable, a Collection), as
+// the list of its elements: the array itself where it is one, else its elements in the order it answers them.
+function ktox_asList(c) {
+    return c == null || Array.isArray(c) ? c : Array.from(c);
+}
+
+// The members that CHANGE a collection, reached through a type that does not say whether it is a list or a set (a
+// MutableCollection): the value's own, so a set keeps one of each and a list takes every one. `eq` is the elements'
+// structural comparer, where they have one.
+function ktox_coll_add(c, v, eq) {
+    if (c instanceof Set) {
+        if (eq !== undefined ? ktox_hasBy(c, v, eq) : c.has(v)) return false;
+        c.add(v);
+        return true;
+    }
+    c.push(v);
+    return true;
+}
+
+function ktox_coll_addAll(c, xs, eq) {
+    let changed = false;
+    for (const v of xs) {
+        if (ktox_coll_add(c, v, eq)) changed = true;
+    }
+    return changed;
+}
+
+function ktox_coll_remove(c, v, eq) {
+    if (c instanceof Set) {
+        if (eq === undefined) return c.delete(v);
+        for (const e of c) {
+            if (eq(e, v)) return c.delete(e);
+        }
+        return false;
+    }
+    const i = eq !== undefined ? c.findIndex((e) => eq(e, v)) : c.indexOf(v);
+    if (i < 0) return false;
+    c.splice(i, 1);
+    return true;
+}
+
+// Takes out of `c` every element `drops` names, and answers whether any went.
+function ktox_coll_removeWhere(c, drops) {
+    if (c instanceof Set) {
+        let changed = false;
+        for (const e of Array.from(c)) {
+            if (drops(e)) {
+                c.delete(e);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+    const n = c.length;
+    let kept = 0;
+    for (let i = 0; i < n; i++) {
+        if (!drops(c[i])) c[kept++] = c[i];
+    }
+    c.length = kept;
+    return kept !== n;
+}
+
+function ktox_coll_holds(xs, eq) {
+    if (eq !== undefined) return (e) => ktox_hasBy(xs, e, eq);
+    if (xs instanceof Set) return (e) => xs.has(e);
+    const list = ktox_asList(xs);
+    return (e) => list.includes(e);
+}
+
+// removeAll and retainAll take the elements, or the predicate that names them.
+function ktox_coll_removeAll(c, xs, eq) {
+    return ktox_coll_removeWhere(c, typeof xs === "function" ? xs : ktox_coll_holds(xs, eq));
+}
+
+function ktox_coll_retainAll(c, xs, eq) {
+    const keeps = typeof xs === "function" ? xs : ktox_coll_holds(xs, eq);
+    return ktox_coll_removeWhere(c, (e) => !keeps(e));
+}
+
+function ktox_coll_clear(c) {
+    if (c instanceof Set) c.clear();
+    else c.length = 0;
 }
 
 function ktox_hasBy(c, v, eq) {
@@ -964,6 +1069,8 @@ function ktox_toString(v) {
         // A range prints its bounds (`0..2`), not its elements.
         var range = ktox_rangeText(v);
         if (range !== null) return range;
+        // A map's entry is the array [key, value] that carries both by name too, and prints `key=value`.
+        if (v.length === 2 && "key" in v && "value" in v) return ktox_toString(v.key) + "=" + ktox_toString(v.value);
         return "[" + v.map(ktox_toString).join(", ") + "]";
     }
     if (v instanceof Set) return "[" + Array.from(v, ktox_toString).join(", ") + "]";
@@ -1539,8 +1646,18 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_exception = ktox_exception;
     globalThis.ktox_exception_matches = ktox_exception_matches;
     globalThis.ktox_deepEquals = ktox_deepEquals;
+    globalThis.ktox_anyEquals = ktox_anyEquals;
     globalThis.ktox_deepEqualsUnordered = ktox_deepEqualsUnordered;
     globalThis.ktox_hasBy = ktox_hasBy;
+    globalThis.ktox_asList = ktox_asList;
+    globalThis.ktox_coll_add = ktox_coll_add;
+    globalThis.ktox_coll_addAll = ktox_coll_addAll;
+    globalThis.ktox_coll_remove = ktox_coll_remove;
+    globalThis.ktox_coll_removeAll = ktox_coll_removeAll;
+    globalThis.ktox_coll_retainAll = ktox_coll_retainAll;
+    globalThis.ktox_coll_clear = ktox_coll_clear;
+    globalThis.ktox_coll_removeWhere = ktox_coll_removeWhere;
+    globalThis.ktox_coll_holds = ktox_coll_holds;
     globalThis.ktox_indexOfBy = ktox_indexOfBy;
     globalThis.ktox_entryBy = ktox_entryBy;
     globalThis.ktox_dedupeBy = ktox_dedupeBy;

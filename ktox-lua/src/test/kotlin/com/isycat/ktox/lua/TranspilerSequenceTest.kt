@@ -420,7 +420,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_asSequence(t):toSet()
+                return ktox_markSet(ktox_asSequence(t):toSet())
             end
             """.trimIndent().trim()
         )

@@ -7,6 +7,16 @@ callablereferencescope/AnObjectSOwnMemberWinsOverAnotherObjectSMemberOfTheSameNa
 calls/ALocalReadsTheMemberItIsNamedLike  # does not compile: a member read is written by its bare name, which the local declared on that line takes (`auto tag = tag + ...`)
 classsimplename/APlainClassAndItsSubclassEachAnswerTheirOwnName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
+collectioninterfaces/ACollectionAnswersItsSizeWhateverItIs  # does not compile: no template named 'Collection'
+collectioninterfaces/AListIsReadAndWrittenWhateverItIs  # answers [3, 2, 3] where Kotlin answers [3, 2, 1]: `val held = items[i]` of a type parameter's value is a reference to the slot, which the next write changes
+collectioninterfaces/AMapIsReadWhateverItIs  # answers 5 where Kotlin answers 1: `map.put(key, value)` answers the value it put, not the one it replaced, and `remove` the same
+collectioninterfaces/AMutableCollectionIsChangedInBulk  # does not compile: no template named 'MutableCollection'
+collectioninterfaces/AMutableCollectionTakesWhateverItIs  # does not compile: no template named 'MutableCollection'
+collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
+collectioninterfaces/AnExtensionOfAnIterable  # does not compile: no template named 'Iterable'
+collectioninterfaces/AnImplicitReceiverIsASetAMapOrASequence  # does not compile: no template named 'Sequence'
+collectioninterfaces/AnIterableIsWalkedWhateverItIs  # does not compile: no template named 'Iterable'
+collectioninterfaces/AnIteratorIsSteppedByHand  # does not compile: no template named 'Iterable'
 controlflowruntime/ATryUsedAsAValueRunsItsFinally  # does not compile: variable has incomplete type 'const void'
 elementequality/MapMemberContractsAnswerThePreviousValueForAStructuralKey  # answers 2/2/2/2/0 where Kotlin answers 1/2/2/2/0
 elementequality/SetPlusAndMinusOperatorsCompareByValue  # answers 1/2/0 where Kotlin answers 1/1/0

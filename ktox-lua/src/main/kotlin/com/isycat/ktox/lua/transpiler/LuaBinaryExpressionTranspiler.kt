@@ -328,6 +328,8 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     // tables is identity — so every comparison of two separately-built lists, sets
                     // or maps answered false, silently.
                     if (e.comparesCollections()) return "${e.collectionEqualityHelper()}($left, $right)"
+                    // Values whose type does not say what they are (core's EQUALITY_OF_ANY): the runtime asks them.
+                    if (e.getUserData(KtoxLoweringPass.EQUALITY_OF_ANY) == true) return "ktox_anyEquals($left, $right)"
                     return comparison(left, "==", right)
                 }
 
@@ -347,6 +349,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         return "not $it($left, $right)"
                     }
                     if (e.comparesCollections()) return "not ${e.collectionEqualityHelper()}($left, $right)"
+                    if (e.getUserData(KtoxLoweringPass.EQUALITY_OF_ANY) == true) return "not ktox_anyEquals($left, $right)"
                     return comparison(left, "~=", right)
                 }
 

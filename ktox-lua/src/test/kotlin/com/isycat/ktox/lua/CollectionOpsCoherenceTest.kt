@@ -164,7 +164,7 @@ class CollectionOpsCoherenceTest {
         // the value are the SLOTS opened (a null in a map is the sentinel, and an entry hands the
         // Kotlin value over), which is what rk/rv are.
         assertTrue(
-            lib.contains("return {key = rk, value = rv, rk, rv}"),
+            lib.contains("return setmetatable({key = rk, value = rv, rk, rv}, KtoxEntry)"),
             "ktox_entryRecord must carry key/value AND positional faces:\n" +
                 lib.lines().filter { "entryRecord" in it }.joinToString("\n"),
         )

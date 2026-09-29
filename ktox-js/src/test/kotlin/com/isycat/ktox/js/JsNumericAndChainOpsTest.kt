@@ -58,7 +58,8 @@ class JsNumericAndChainOpsTest {
                 """.trimIndent(),
             )
         assertContains(js, ".forEach(")
-        assertContains(js, "return __arr;")
+        // The receiver itself: a set walked as a list is still answered as the set it is.
+        assertContains(js, "return __c;")
     }
 
     @Test

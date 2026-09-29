@@ -837,6 +837,50 @@ object KtoxAnalysis {
      * `plusAssign(element: T)`, `elements` for its `Iterable` overload), or null when it has not exactly one or analysis
      * cannot answer. [resolvedInfixCallee] answers named infix calls only.
      */
+    /**
+     * The type of the receiver a bare call or read [expression] takes IMPLICITLY from the innermost `this`, where what
+     * it reaches is the standard library's and the receiver is a container that is no list: a set, a map, a sequence,
+     * or a collection read through `Iterable` or `Collection`. Null for anything else - a written receiver, a `this`
+     * further out, a list or an array (which every target reads as it reads an unqualified call), a program's own
+     * function.
+     *
+     * A target chooses how to read such a container by the receiver it is shown, and an implicit one shows nothing:
+     * `fun Set<Int>.doubled() = map { it * 2 }` called an array's `map` on a JS Set.
+     */
+    fun implicitContainerReceiverTypeOf(expression: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.implicitContainerReceiverTypeOf") {
+            val context = contextOf(expression) ?: return@count null
+            val resolved = expression.getResolvedCall(context) ?: return@count null
+            if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count null
+            if (!resolved.resultingDescriptor.original.fqNameSafe.asString().startsWith("kotlin.")) return@count null
+            val receiver =
+                resolved.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
+                    ?: resolved.dispatchReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
+                    ?: return@count null
+            if (thisOwnerDeclarationOf(receiver) !== innermostThisOwnerOf(expression, context)) return@count null
+            val fqn = fqnOf(receiver.type)?.removeSuffix("?") ?: return@count null
+            val container =
+                fqn == "kotlin.sequences.Sequence" ||
+                    (fqn.startsWith("kotlin.collections.") && !fqn.endsWith("List") && !fqn.endsWith("Iterator")) ||
+                    (fqn.startsWith("java.util.") && (fqn.endsWith("Set") || fqn.endsWith("Map")))
+            fqn.takeIf { container }
+        }
+
+    /** [operatorParameterName] for the NAMED spelling of an operator: the one parameter `xs.plus(4)` resolved to. */
+    fun singleParameterName(call: KtCallExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.singleParameterName") {
+            val context = contextOf(call) ?: return@count null
+            call.getResolvedCall(context)?.resultingDescriptor?.valueParameters?.singleOrNull()?.name?.asString()
+        }
+
+    /** Whether the frontend types [expr] as a container of the standard library: a collection, a map, an array, a sequence. */
+    fun isContainerTyped(expr: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isContainerTyped") {
+            val fqn = typeOf(expr)?.let { fqnOf(it) }?.removeSuffix("?") ?: return@count false
+            fqn.startsWith("kotlin.collections.") || fqn == "kotlin.sequences.Sequence" || fqn == "kotlin.Array" ||
+                (fqn.startsWith("kotlin.") && fqn.endsWith("Array")) || fqn.startsWith("java.util.")
+        }
+
     fun operatorParameterName(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): String? =
         KtoxTiming.count("KtoxAnalysis.operatorParameterName") {
             val context = contextOf(binary) ?: return@count null
@@ -2715,6 +2759,211 @@ object KtoxAnalysis {
             enumsBeneath(type, enums, receiver.project)
         }
 
+    /** The interfaces a collection is read through that do not say whether it is a list or a set. */
+    private val EITHER_COLLECTIONS =
+        setOf(
+            "kotlin.collections.Iterable",
+            "kotlin.collections.MutableIterable",
+            "kotlin.collections.Collection",
+            "kotlin.collections.MutableCollection",
+        )
+
+    /**
+     * Whether a value of [type] is a collection that may be a list or a set for all the type says: `Iterable`,
+     * `Collection` and their mutable twins, and a type parameter bounded by one of them and by nothing that says more.
+     */
+    private fun isEitherCollection(type: KotlinType): Boolean =
+        when (val classifier = type.constructor.declarationDescriptor) {
+            is ClassDescriptor -> classifier.fqNameSafe.asString() in EITHER_COLLECTIONS
+            is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor ->
+                classifier.upperBounds.any { isEitherCollection(it) } &&
+                    classifier.upperBounds.all { bound ->
+                        isEitherCollection(bound) || bound.constructor.declarationDescriptor?.let { !isCollectionInterface(it) } != false
+                    }
+            else -> false
+        }
+
+    private fun isCollectionInterface(descriptor: org.jetbrains.kotlin.descriptors.ClassifierDescriptor): Boolean =
+        (descriptor as? ClassDescriptor)?.let { owner ->
+            (listOf(owner.defaultType) + org.jetbrains.kotlin.types.TypeUtils.getAllSupertypes(owner.defaultType)).any {
+                (it.constructor.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString() == "kotlin.collections.Iterable"
+            }
+        } ?: false
+
+    /**
+     * The MEMBER of a collection interface that [selector] - a call, a name read after a dot or alone, or the `in` of
+     * a containment test - reaches through a receiver that may be a list or a set for all its type says
+     * ([isEitherCollection]): `add` on a `MutableCollection<T>`, `size` on a `Collection<T>`. Null for a member reached
+     * through a type that says which it is, for a program's own class, and for an extension, which takes its receiver
+     * as an argument and dispatches on nothing.
+     *
+     * A member is what the value's own class answers, so the call is dispatched where it runs; a target whose list and
+     * set are one shape writes the list's, and one whose are two asks the value.
+     */
+    fun eitherCollectionMemberOf(selector: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.eitherCollectionMemberOf") {
+            val context = contextOf(selector) ?: return@count null
+            val resolved = selector.getResolvedCall(context) ?: return@count null
+            if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count null
+            val descriptor = resolved.resultingDescriptor as? CallableMemberDescriptor ?: return@count null
+            if (descriptor.extensionReceiverParameter != null || descriptor.dispatchReceiverParameter == null) return@count null
+            val declaredIn =
+                org.jetbrains.kotlin.resolve.DescriptorUtils.unwrapFakeOverride(descriptor).containingDeclaration as? ClassDescriptor
+                    ?: return@count null
+            if (declaredIn.fqNameSafe.asString() !in EITHER_COLLECTIONS) return@count null
+            val receiver = resolved.dispatchReceiver?.type ?: return@count null
+            if (!isEitherCollection(receiver)) return@count null
+            descriptor.name.asString()
+        }
+
+    /**
+     * Whether [expression]'s type does not say what the value is, so that only the value can say what it is equal
+     * to: `Any`, a type parameter, or a collection read through an interface that is neither a list's nor a set's
+     * ([isEitherCollection]). A list held as `Any` is equal to a list of the same elements, and nothing in the type
+     * says it is a list.
+     */
+    fun isOfNoSayingType(expression: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isOfNoSayingType") {
+            val type = typeOf(expression) ?: return@count false
+            when (val classifier = type.constructor.declarationDescriptor) {
+                is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor -> true
+                is ClassDescriptor -> KotlinBuiltIns.isAny(classifier) || isEitherCollection(type)
+                else -> false
+            }
+        }
+
+    /** Whether [expression]'s type is a SET's: `Set`, `MutableSet`, or a class that is one (`HashSet`, `LinkedHashSet`). */
+    fun isSetTyped(expression: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isSetTyped") {
+            val type = typeOf(expression) ?: return@count false
+            (listOf(type) + org.jetbrains.kotlin.types.TypeUtils.getAllSupertypes(type)).any {
+                (it.constructor.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString() == "kotlin.collections.Set"
+            }
+        }
+
+    /** Whether [expression]'s type is one a collection is CHANGED through: `MutableIterable`, `MutableCollection`. */
+    fun isMutableCollection(expression: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isMutableCollection") {
+            val type = typeOf(expression) ?: return@count false
+            (listOf(type) + org.jetbrains.kotlin.types.TypeUtils.getAllSupertypes(type)).any {
+                (it.constructor.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString() == "kotlin.collections.MutableIterable"
+            }
+        }
+
+    /** Whether [expression]'s type says a collection and not whether it is a list or a set ([isEitherCollection]). */
+    fun isEitherCollection(expression: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isEitherCollection") { typeOf(expression)?.let { isEitherCollection(it) } ?: false }
+
+    /**
+     * The expressions [selector]'s call hands to the STANDARD LIBRARY to READ as a collection - its extension receiver
+     * and its arguments, where the callee declares the position `Iterable` or `Collection` - whose own type does not
+     * say whether they are a list or a set. The callee walks what it is given, so each is handed over as the list of
+     * its elements, in the order it answers them.
+     *
+     * A position the callee declares mutable, or as a type parameter, is one it writes to or answers back
+     * (`toCollection`'s destination, `also`'s receiver), and keeps the value it was given.
+     */
+    fun eitherCollectionsReadBy(selector: KtExpression): List<KtExpression> =
+        KtoxTiming.count("KtoxAnalysis.eitherCollectionsReadBy") {
+            val context = contextOf(selector) ?: return@count emptyList()
+            val resolved = selector.getResolvedCall(context) ?: return@count emptyList()
+            val descriptor = resolved.resultingDescriptor.original
+            if (!descriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count emptyList()
+
+            fun reads(declared: KotlinType?): Boolean =
+                (declared?.constructor?.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString().let {
+                    it == "kotlin.collections.Iterable" || it == "kotlin.collections.Collection"
+                }
+
+            fun either(expression: KtExpression?): KtExpression? = expression?.takeIf { e -> typeOf(e)?.let { isEitherCollection(it) } == true }
+            val read = mutableListOf<KtExpression>()
+            if (reads(descriptor.extensionReceiverParameter?.type)) {
+                val receiver = resolved.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ExpressionReceiver
+                either(receiver?.expression)?.let { read += it }
+            }
+            for ((parameter, argument) in resolved.valueArguments) {
+                if (!reads(parameter.original.type)) continue
+                for (given in argument.arguments) either(given.getArgumentExpression())?.let { read += it }
+            }
+            read
+        }
+
+    /**
+     * How an extension of the STANDARD LIBRARY that [selector] calls takes a receiver it was given IMPLICITLY, where
+     * that receiver's type does not say whether it is a list or a set: "read" ([eitherCollectionsReadBy]), "walked"
+     * ([eitherCollectionWalkedBy]) or "changed" ([eitherCollectionChangedBy]); null for any other call. The `this` a
+     * lowering wrote for it is what takes the stamp.
+     */
+    fun eitherImplicitReceiverOf(selector: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.eitherImplicitReceiverOf") {
+            val context = contextOf(selector) ?: return@count null
+            val resolved = selector.getResolvedCall(context) ?: return@count null
+            val descriptor = resolved.resultingDescriptor.original
+            if (!descriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count null
+            val given =
+                resolved.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver ?: return@count null
+            if (!isEitherCollection(given.type)) return@count null
+            val declared = descriptor.extensionReceiverParameter?.type?.constructor?.declarationDescriptor ?: return@count null
+            when (declared) {
+                is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor -> {
+                    val bounds = declared.upperBounds.mapNotNull { (it.constructor.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString() }
+                    "walked".takeIf { bounds.any { it == "kotlin.collections.Iterable" || it == "kotlin.collections.Collection" } }
+                }
+                is ClassDescriptor ->
+                    when (declared.fqNameSafe.asString()) {
+                        "kotlin.collections.Iterable", "kotlin.collections.Collection" -> "read"
+                        "kotlin.collections.MutableIterable", "kotlin.collections.MutableCollection" -> "changed"
+                        else -> null
+                    }
+                else -> null
+            }
+        }
+
+    /**
+     * The receiver [selector]'s call hands to an extension of the STANDARD LIBRARY that walks it and ANSWERS IT BACK -
+     * one declared on a type parameter bounded by `Iterable` or `Collection`: `onEach`, `onEachIndexed`, `ifEmpty` -
+     * where the receiver's own type does not say whether it is a list or a set. Null for any other call.
+     */
+    fun eitherCollectionWalkedBy(selector: KtExpression): KtExpression? =
+        KtoxTiming.count("KtoxAnalysis.eitherCollectionWalkedBy") {
+            val context = contextOf(selector) ?: return@count null
+            val resolved = selector.getResolvedCall(context) ?: return@count null
+            val descriptor = resolved.resultingDescriptor.original
+            if (!descriptor.fqNameSafe.asString().startsWith("kotlin.collections.")) return@count null
+            val declared =
+                descriptor.extensionReceiverParameter?.type?.constructor?.declarationDescriptor
+                    as? org.jetbrains.kotlin.descriptors.TypeParameterDescriptor
+                    ?: return@count null
+            val bounds = declared.upperBounds.mapNotNull { (it.constructor.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString() }
+            if (bounds.none { it == "kotlin.collections.Iterable" || it == "kotlin.collections.Collection" }) return@count null
+            val receiver =
+                (resolved.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ExpressionReceiver)?.expression
+                    ?: return@count null
+            receiver.takeIf { typeOf(it)?.let { type -> isEitherCollection(type) } == true }
+        }
+
+    /**
+     * The receiver [selector]'s call hands to an extension of the STANDARD LIBRARY that CHANGES it - one declared on
+     * `MutableCollection` or `MutableIterable`: `addAll(elements)`, `removeAll { }`, `retainAll { }` - where the
+     * receiver's own type does not say whether it is a list or a set. Null for any other call.
+     */
+    fun eitherCollectionChangedBy(selector: KtExpression): KtExpression? =
+        KtoxTiming.count("KtoxAnalysis.eitherCollectionChangedBy") {
+            val context = contextOf(selector) ?: return@count null
+            val resolved = selector.getResolvedCall(context) ?: return@count null
+            val descriptor = resolved.resultingDescriptor.original
+            if (!descriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count null
+            val declared =
+                (descriptor.extensionReceiverParameter?.type?.constructor?.declarationDescriptor as? ClassDescriptor)
+                    ?.fqNameSafe
+                    ?.asString()
+            if (declared != "kotlin.collections.MutableCollection" && declared != "kotlin.collections.MutableIterable") return@count null
+            val receiver =
+                (resolved.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ExpressionReceiver)?.expression
+                    ?: return@count null
+            receiver.takeIf { typeOf(it)?.let { type -> isEitherCollection(type) } == true }
+        }
+
     private fun sourceOf(descriptor: org.jetbrains.kotlin.descriptors.DeclarationDescriptor): org.jetbrains.kotlin.psi.KtAnnotated? {
         val declaration = org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor.original)
         return when (descriptor) {
@@ -3408,6 +3657,19 @@ object KtoxAnalysis {
     private fun fqnOf(type: KotlinType): String? {
         val descriptor = type.constructor.declarationDescriptor ?: return null
         if (descriptor.name.isSpecial) return null
+        // A type parameter bounded by a standard CONTAINER (`C : MutableCollection<in T>`) names values that are one:
+        // what is read of them and done to them is the container's, and the bound is the type every decision asks for.
+        // Any other type parameter answers its own name, since erasure leaves nothing else.
+        if (descriptor is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor) {
+            val container =
+                descriptor.upperBounds.firstNotNullOfOrNull { bound ->
+                    (bound.constructor.declarationDescriptor as? ClassDescriptor)
+                        ?.fqNameSafe
+                        ?.asString()
+                        ?.takeIf { it.startsWith("kotlin.collections.") || it == "kotlin.sequences.Sequence" || it == "kotlin.Array" }
+                }
+            if (container != null) return if (type.isMarkedNullable) "$container?" else container
+        }
         val fqn = descriptor.fqNameSafe.asString()
         if (fqn.isEmpty() || fqn.contains('<')) return null
         return if (type.isMarkedNullable) "$fqn?" else fqn

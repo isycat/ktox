@@ -516,7 +516,7 @@ class TranspilerAdvancedCollectionsTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `plus on collections maps to ktox-concat`() {
+    fun `plus on collections is the operator's ktox-plus`() {
         val cpp = transpileSource(
             """
             fun merge(a: List<Int>, b: List<Int>): List<Int> {
@@ -528,7 +528,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             ktox::List<int32_t> merge(ktox::List<int32_t> a, ktox::List<int32_t> b) {
-                return ktox::concat(a, b);
+                return (ktox::plus(a, b));
             }
             """.trimIndent(),
         )

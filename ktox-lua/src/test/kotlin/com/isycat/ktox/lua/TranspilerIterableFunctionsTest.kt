@@ -1448,7 +1448,7 @@ class TranspilerIterableFunctionsTest {
     }
 
     @Test
-    fun `plusElement emits ktox_plusElement`() {
+    fun `plusElement is the operator's append`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.plusElement(99)
@@ -1457,14 +1457,14 @@ class TranspilerIterableFunctionsTest {
         assertContains(
             lua, """
             function test(t)
-                return ktox_plusElement(t, 99)
+                return (ktox_listAppend(t, 99))
             end
             """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `minusElement emits ktox_minusElement`() {
+    fun `minusElement is the operator's minus`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.minusElement(1)
@@ -1473,7 +1473,7 @@ class TranspilerIterableFunctionsTest {
         assertContains(
             lua, """
             function test(t)
-                return ktox_minusElement(t, 1)
+                return (ktox_minus(t, 1))
             end
             """.trimIndent().trim()
         )

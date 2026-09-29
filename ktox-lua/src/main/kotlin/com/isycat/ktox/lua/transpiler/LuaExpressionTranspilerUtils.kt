@@ -221,6 +221,10 @@ fun setAwareHelperName(
     receiver: org.jetbrains.kotlin.psi.KtExpression?,
 ): String =
     when {
+        // Through a type that does not say whether the collection is a list or a set, the value says
+        // (core's EITHER_COLLECTION_TARGET).
+        funcName == "add" && receiver?.getUserData(KtoxLoweringPass.EITHER_COLLECTION_TARGET) == true -> "addEither"
+        funcName == "addAll" && receiver?.getUserData(KtoxLoweringPass.EITHER_COLLECTION_TARGET) == true -> "addAllEither"
         funcName == "add" && receiver?.resolvesToSetType() == true -> "addUnique"
         // A set is an array table at run time, so its hash (the SUM of its members, Kotlin's) cannot be told from a
         // list's (a 31-polynomial) by the value: the receiver's type decides.
@@ -257,7 +261,7 @@ fun setAwareHelperName(
 private val ELEMENT_COMPARER_HELPERS =
     setOf(
         "hasBy", "containsAll", "indexOf", "lastIndexOf", "distinct", "toSet", "toHashSet",
-        "toMutableSet", "union", "intersect", "subtract", "addUnique", "addAllUnique",
+        "toMutableSet", "union", "intersect", "subtract", "addUnique", "addAllUnique", "addEither", "addAllEither",
         "plusUnique", "remove", "removeAll", "retainAll", "minusElement", "minusAll",
     )
 

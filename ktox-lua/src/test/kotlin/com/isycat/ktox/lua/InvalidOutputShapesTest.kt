@@ -77,8 +77,8 @@ class InvalidOutputShapesTest {
                 """,
             )
         // A list and a map are told apart by their shapes (`type(x) == "table"` answered true for both, and for any
-        // class instance).
-        assertContains(lua, "ktox_isListValue(x)")
+        // class instance), and a list from a set by the mark a set's array carries.
+        assertContains(lua, "ktox_isKind(x, \"list\")")
         assertContains(lua, "ktox_isMapValue(x)")
         assertFalse(lua.contains("<"), "no generic arguments in lua output:\n$lua")
     }

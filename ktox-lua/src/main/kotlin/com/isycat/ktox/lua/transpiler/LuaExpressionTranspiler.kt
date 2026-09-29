@@ -77,6 +77,11 @@ import com.isycat.ktox.core.findDeclaringProperty
 import com.isycat.ktox.core.stripNotNullAssertions
 import com.isycat.ktox.core.declaredNativeName
 
+
+/** The runtime's own makers of a set, each of which marks the array it answers (ktox_markSet). */
+private val MARKED_WHERE_MADE =
+    Regex("""^ktox_(setOf|toSet|toMutableSet|toHashSet|toSortedSet|union|intersect|subtract|plusUnique|keys|entries)\(""")
+
 /**
  * Converts Kotlin PSI expressions and statements to their Lua equivalents.
  *
@@ -3472,6 +3477,14 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String = "ktox_unbox($rendered)"
 
+    // A set is the array a list is, and the runtime remembers which arrays are sets: what a set's own functions
+    // answer is marked where it is made, and anything else that answers a set is marked here.
+    override fun answeredSet(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = if (MARKED_WHERE_MADE.containsMatchIn(rendered)) rendered else "ktox_markSet($rendered)"
+
     // A table answers its own members; an entry of one of the enums is answered by what the enum declared for it.
     override fun enumEntrySelf(
         rendered: String,
@@ -4666,11 +4679,15 @@ class LuaExpressionTranspiler(
         if (calleeRef != null && resolvedCallee in KotlinMetadata.SET_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
         ) {
-            if (args.isEmpty()) return "{}"
+            // An empty set is a set: the runtime marks the array it answers, which `add` through a
+            // MutableCollection and `is Set` on an Any ask for.
+            if (args.isEmpty()) return "ktox_setOf({})"
             // The construction face of the element comparer gates: the call's own RESULT type is
             // the one place a builder names the element it dedupes. Null for scalars and classpath
             // element types, so the common factory stays byte-identical.
             val eq = elementComparerExpression(callResultNode(e), fileTranspiler?.resolution)
+            // A sorted set keeps its elements in their order, whatever order they were written in.
+            if (resolvedCallee in KotlinMetadata.SORTED_SET_CONSTRUCTORS) return "ktox_toSortedSet({$args})"
             return if (eq != null) "ktox_setOf({$args}, $eq)" else "ktox_setOf({$args})"
         }
 
@@ -4698,7 +4715,7 @@ class LuaExpressionTranspiler(
         if (calleeRef != null && resolvedCallee in KotlinMetadata.NOT_NULL_SET_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
         ) {
-            if (args.isEmpty()) return "{}"
+            if (args.isEmpty()) return "ktox_setOf({})"
             val eq = elementComparerExpression(callResultNode(e), fileTranspiler?.resolution)
             return if (eq != null) {
                 "ktox_setOf(ktox_listOfNotNull($args), $eq)"
@@ -5100,7 +5117,13 @@ class LuaExpressionTranspiler(
         if (collectionKind != null && e.isStdlibEligibleCall()) {
             // The empty MAP forms construct the ordered map, like mutableMapOf() — a plain `{}`
             // would iterate in pairs() order forever.
-            val empty = if (collectionKind == "mutableMapOf") "ktox_mapOf()" else "{}"
+            // And the empty SET forms the array the runtime marks as a set, like mutableSetOf().
+            val empty =
+                when (collectionKind) {
+                    "mutableMapOf" -> "ktox_mapOf()"
+                    "mutableSetOf" -> "ktox_setOf({})"
+                    else -> "{}"
+                }
             val singleArg = e.valueArguments.singleOrNull()?.getArgumentExpression()
             // The runtime's StringBuilder, with its initial text when one is given (a capacity is not text).
             if (collectionKind == KotlinMetadata.STRING_BUILDER_KIND) {
@@ -5660,11 +5683,13 @@ class LuaExpressionTranspiler(
             typeName in INTEGRAL_IS_TYPES -> integralCheck(operand)
             luaType != null -> "type($operand) == \"$luaType\""
             // The standard library's containers by their runtime shapes: an ordered map carries its key sidecar, a
-            // Pair and a Triple their own metatables, and an array is a list (or a set - one array shape here,
-            // documented). `type(x) == "table"` answered true for every one of them and for any class instance.
+            // Pair and a Triple their own metatables, and an array is a list, or the set a set's function marked it
+            // as. `type(x) == "table"` answered true for every one of them and for any class instance.
             typeName in LUA_MAP_TYPES -> "ktox_isMapValue($operand)"
             typeName == "Pair" -> "ktox_isPairValue($operand)"
             typeName == "Triple" -> "ktox_isTripleValue($operand)"
+            KotlinMetadata.CONTAINER_RUNTIME_KINDS[typeName] == "list" -> "ktox_isKind($operand, \"list\")"
+            KotlinMetadata.CONTAINER_RUNTIME_KINDS[typeName] == "set" -> "ktox_isKind($operand, \"set\")"
             typeName in KotlinMetadata.STDLIB_DISPATCH_TYPES -> "ktox_isListValue($operand)"
             // A VALUE CLASS erases to its underlying value, so `is` discriminates by the
             // UNDERLYING runtime type — the sealed-union pattern (`Item("item") | Number(n)`

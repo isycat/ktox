@@ -278,6 +278,29 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         )
 
     /**
+     * Hook for a set a call, an operator or a standard read answers ([KtoxLoweringPass.SET_ANSWERED]): [rendered] as
+     * a value that says it is a set. The default hands over the value, which is right for a target whose set is a
+     * shape of its own; a target whose set is the array its list is marks it.
+     */
+    fun answeredSet(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = rendered
+
+    /**
+     * Hook for a collection the standard library reads where its type does not say whether it is a list or a set
+     * ([KtoxLoweringPass.EITHER_COLLECTION_VALUE]): [rendered] as the list of its elements, in the order it answers
+     * them. The default hands over the value itself, which is right for a target whose list and set are one shape; a
+     * target whose are two hands over the list where the value is not one.
+     */
+    fun eitherCollectionAsList(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = rendered
+
+    /**
      * Hook for a SAM conversion ([SamConversion]): renders [function], the converted function value as the language
      * renders it, as the `fun interface` object Kotlin makes of it. The default refuses, so a language that has not
      * decided how says so rather than handing out a bare function whose method calls fail.
@@ -1204,6 +1227,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             funcName in KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS ||
                 funcName == "get" || funcName == "put"
         if (!ambiguous) return true
+        // A collection read or changed through an interface of the standard library is one, whatever its type is
+        // written as (core's stamps; `destination: C` where `C : MutableCollection<in T>`).
+        if (receiver?.getUserData(KtoxLoweringPass.EITHER_COLLECTION_TARGET) == true ||
+            receiver?.getUserData(KtoxLoweringPass.EITHER_COLLECTION_VALUE) == true
+        ) {
+            return true
+        }
         // Resolve the receiver's TYPE, not getReceiverFqn — for a bare name receiver getReceiverFqn
         // falls back to the variable NAME when the type is unknown, which would misread an inferred-type
         // collection (`val xs = mutableListOf<…>()`, a class property, …) as a user type and emit
@@ -1211,7 +1241,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val typeName =
             when (receiver) {
                 is org.jetbrains.kotlin.psi.KtNameReferenceExpression ->
-                    receiver.resolveLocalVariableType(receiver.getReferencedName())
+                    receiver
+                        .resolveLocalVariableType(receiver.getReferencedName())
+                        // A type parameter's name says nothing; the frontend answers with what bounds it.
+                        ?.let { written -> if (written.namesATypeParameterAt(receiver)) KtoxAnalysis.typeFqnOf(receiver) ?: written else written }
                 else -> getReceiverFqn(receiver)
             }
         val simple =
@@ -1228,9 +1261,18 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 (simple in MAP_RECEIVER_TYPE_NAMES || simple in LIST_RECEIVER_TYPE_NAMES)
         }
         if (simple == null) return true
+        // The name written for the type may be a type parameter's: the frontend answers with the container it is
+        // bounded by (`M : MutableMap<in K, in V>` is a map).
+        val bound =
+            receiver
+                ?.let { KtoxAnalysis.typeFqnOf(it) }
+                ?.substringAfterLast('.')
+                ?.trimEnd('?')
+                ?.takeIf { it != simple && it in KotlinMetadata.STDLIB_DISPATCH_TYPES }
         if (funcName == "put") {
-            return simple in MAP_RECEIVER_TYPE_NAMES
+            return simple in MAP_RECEIVER_TYPE_NAMES || bound in MAP_RECEIVER_TYPE_NAMES
         }
+        if (bound != null) return true
         // A collection type name, OR a collection-factory function name: resolveTypeFromProperty reports
         // a `val xs = mutableListOf<…>()` property's "type" as the callee `mutableListOf`, so treat the
         // collection constructors as collections too. A real non-collection type name (a user class) is

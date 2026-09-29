@@ -311,6 +311,9 @@ private const val JS_THREE_WAY: String =
  */
 private val REPEATABLE_RECEIVER = Regex("""^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*$""")
 
+/** The members that change a collection, which the runtime answers for a value that may be a list or a set. */
+private val EITHER_COLLECTION_CHANGES = setOf("add", "addAll", "remove", "removeAll", "retainAll", "clear")
+
 /**
  * Renders a null-guarded expression with its RECEIVER EVALUATED ONCE.
  *
@@ -332,7 +335,8 @@ private fun jsComparator(body: String): String =
         "__c.thenBy = (__s) => __mk((a, b) => __c(a, b) || __t(__s(a), __s(b))); " +
         "__c.thenByDescending = (__s) => __mk((a, b) => __c(a, b) || -__t(__s(a), __s(b))); " +
         "__c.thenComparator = (__o) => __mk((a, b) => __c(a, b) || __o(a, b)); " +
-        "__c.reversed = () => __mk((a, b) => -__c(a, b)); return __c; })($body)"
+        "__c.reversed = () => __mk((a, b) => -__c(a, b)); " +
+        "__c.compare = (a, b) => __c(a, b); return __c; })($body)"
 
 /**
  * The VALUE a Kotlin exception of [type] is, carrying the supertype chain core keeps so a catch clause can
@@ -795,6 +799,41 @@ class JsExpressionTranspiler(
         element: KtExpression,
         context: TranspilerContext,
     ): String = "ktox_fround($rendered)"
+
+    // A Set has none of an array's methods, so what is read as a list is handed over as one. What was written as an
+    // array here - the whole of an `Array.from(...)`, a literal - is one already.
+    override fun eitherCollectionAsList(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = if (isWrittenAsAnArray(rendered)) rendered else "ktox_asList($rendered)"
+
+    private fun isWrittenAsAnArray(rendered: String): Boolean {
+        val open =
+            when {
+                rendered.startsWith("Array.from(") -> "Array.from(".length - 1
+                rendered.startsWith("[") -> 0
+                else -> return false
+            }
+        // The bracket that opens it must be the one that closes the whole text.
+        var depth = 0
+        var quote: Char? = null
+        var index = open
+        while (index < rendered.length) {
+            val c = rendered[index]
+            when {
+                quote != null -> if (c == '\\') index++ else if (c == quote) quote = null
+                c == '"' || c == '\'' || c == '`' -> quote = c
+                c == '(' || c == '[' || c == '{' -> depth++
+                c == ')' || c == ']' || c == '}' -> {
+                    depth--
+                    if (depth == 0) return index == rendered.length - 1
+                }
+            }
+            index++
+        }
+        return false
+    }
 
     // An object answers its own members; an entry of one of the enums is answered by what the enum declared for it.
     override fun enumEntrySelf(
@@ -1440,6 +1479,8 @@ class JsExpressionTranspiler(
         // "undefined" (core's NULLABLE_STRING_FORM).
         printedCollection(expression, rendered)?.let { return it }
         if (expression.getUserData(KtoxLoweringPass.NULLABLE_STRING_FORM) == true) return "ktox_toString($rendered)"
+        // And a value whose type does not say what it is prints as what it is (core's ANY_STRING_FORM).
+        if (expression.getUserData(KtoxLoweringPass.ANY_STRING_FORM) == true) return "ktox_toString($rendered)"
         return rendered
     }
 
@@ -3008,6 +3049,14 @@ class JsExpressionTranspiler(
         // build instead — the idiom is rare and always rewritable as a direct map mutation.
         rejectMapViewMutation(call, funcName, receiverExpr)
 
+        // A member that CHANGES a collection, reached through a type that does not say whether it is a list or a set
+        // (core's EITHER_COLLECTION_TARGET), is the value's own: the runtime asks the value which it is.
+        if (receiverExpr?.getUserData(KtoxLoweringPass.EITHER_COLLECTION_TARGET) == true && funcName in EITHER_COLLECTION_CHANGES) {
+            val given = listOfNotNull(args.takeIf { it.isNotEmpty() }, trailingLambda?.let { funcExpr() })
+            val eq = elementComparer(receiverExpr)?.takeIf { funcName != "clear" && trailingLambda == null }?.let { "$it.__ktox_eq" }
+            return "ktox_coll_$funcName(${(listOf(receiver) + given + listOfNotNull(eq)).joinToString(", ")})"
+        }
+
         // A JS Set is a real Set, not an Array: the list-shaped lowerings below would call
         // missing Array methods (`set.filter` is undefined — a TypeError) or read missing
         // properties (`set.length` is undefined, so a length comparison is ALWAYS-false).
@@ -3037,13 +3086,20 @@ class JsExpressionTranspiler(
         //
         // The receiver appears exactly ONCE in either materialization, so a call-valued receiver is
         // evaluated once.
-        val listReceiver =
+        val receiverIsSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()
+        val receiverIsEither = receiverExpr?.getUserData(KtoxLoweringPass.EITHER_COLLECTION_WALKED) == true
+
+        // The list a collection is walked as, where [collection] is the collection as it is rendered.
+        fun listViewOf(collection: String): String =
             when {
-                receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead() ->
-                    "Array.from($receiver)"
-                receiverIsMap -> mapEntries
-                else -> receiver
+                // A collection whose type does not say which it is, walked and answered back (core's
+                // EITHER_COLLECTION_WALKED): walked as the list of its elements.
+                receiverIsEither -> "ktox_asList($collection)"
+                receiverIsSet -> "Array.from($collection)"
+                receiverIsMap -> "Array.from($collection.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
+                else -> collection
             }
+        val listReceiver = listViewOf(receiver)
 
         // A Sequence is a KtoxSequence object with its own prototype; everything else list-shaped
         // is a bare JS array. The two carry DIFFERENT methods, so which one this is decides both
@@ -3140,11 +3196,12 @@ class JsExpressionTranspiler(
             }
 
             "onEachIndexed" -> {
-                // forEach + return the receiver, so the chain continues (Kotlin onEachIndexed).
+                // Walked as a list, and the RECEIVER answered - the set or the map it is, not the list it was walked
+                // as - so the chain continues on what Kotlin's onEachIndexed answers.
                 if (receiverIsSequence) {
                     "$receiver.onEachIndexed(${funcExpr(implicitReturn = false)})"
                 } else {
-                    "((__arr) => { __arr.forEach(${indexedFuncExpr(implicitReturn = false)}); return __arr; })($listReceiver)"
+                    "((__c) => { ${listViewOf("__c")}.forEach(${indexedFuncExpr(implicitReturn = false)}); return __c; })($receiver)"
                 }
             }
 
@@ -3152,8 +3209,8 @@ class JsExpressionTranspiler(
                 if (receiverIsSequence) {
                     "$receiver.onEach(${funcExpr("it", implicitReturn = false)})"
                 } else {
-                    "((__a, __f) => { __a.forEach(__f); return __a; })" +
-                        "($listReceiver, ${funcExpr("it", implicitReturn = false)})"
+                    "((__c, __f) => { ${listViewOf("__c")}.forEach(__f); return __c; })" +
+                        "($receiver, ${funcExpr("it", implicitReturn = false)})"
                 }
             }
 
@@ -4284,6 +4341,19 @@ class JsExpressionTranspiler(
             // target. A range renders as a materialized index array here, so ONE lowering serves both.
             "slice" ->
                 "((__a, __ix) => Array.from(__ix, (__k) => __a[__k]))($listReceiver, $args)"
+
+            // A list's `set` by name is the indexed write, which answers the element it replaced and checks the
+            // bound as `get` does. A JS array has no `set`, and a Map's is its own.
+            "set" ->
+                if (receiverIsMap || regularArgs.size != 2) {
+                    "$receiver.set($args)"
+                } else {
+                    "((__a, __i, __v) => { if (__i < 0 || __i >= __a.length) throw " +
+                        ktoxExceptionValue(
+                            "IndexOutOfBoundsException",
+                            "\"Index \" + __i + \" out of bounds for length \" + __a.length",
+                        ) + "; const __o = __a[__i]; __a[__i] = __v; return __o; })($receiver, $args)"
+                }
 
             // Kotlin's `get` is the same read as indexing, PLUS the bound check that separates it from
             // getOrNull. Registered only for maps, a list receiver reached no lowering at all.
@@ -6470,6 +6540,9 @@ private val STRING_PRINTED_COLLECTIONS =
         "kotlin.collections.LinkedHashSet", "kotlin.collections.Map", "kotlin.collections.MutableMap",
         "kotlin.collections.HashMap", "kotlin.collections.LinkedHashMap", "kotlin.collections.Collection",
         "kotlin.collections.MutableCollection", "kotlin.collections.Iterable",
+        // The classes behind Kotlin's own aliases, which is what the frontend names where a type argument is one
+        // (`toCollection(ArrayList())` answers the `java.util.ArrayList` it was given).
+        "java.util.ArrayList", "java.util.HashSet", "java.util.LinkedHashSet", "java.util.HashMap", "java.util.LinkedHashMap",
         // A range prints its bounds through the runtime; concatenated raw, its array printed `0,1,2`.
         "kotlin.ranges.IntRange", "kotlin.ranges.LongRange", "kotlin.ranges.CharRange",
         "kotlin.ranges.IntProgression", "kotlin.ranges.LongProgression", "kotlin.ranges.CharProgression",

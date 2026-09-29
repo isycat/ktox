@@ -280,14 +280,30 @@ Exception.__tostring = function(e) return e:toString() end
 Throwable = Exception
 RuntimeException = Exception
 
+-- Which arrays are SETS. A set is the array a list is, its elements kept distinct in insertion order, so the value
+-- alone cannot say which of the two it is: every function that answers a set marks the table it answers. Weak-keyed,
+-- so a dropped set leaves nothing behind; the array carries nothing, and crosses the wire as it always did. An array
+-- that comes back OVER the wire is not marked: what is typed as a set is still read as one, and an `is Set` on a
+-- value typed Any answers for the arrays this VM made.
+local _ktox_sets = setmetatable({}, {__mode = "k"})
+
+function ktox_markSet(t)
+    -- A set that may be null is marked where there is one.
+    if t ~= nil then _ktox_sets[t] = true end
+    return t
+end
+
 -- Kotlin `as?` safe-cast guards (KTOX-ISSUES #10). ktox_as_type checks the lua primitive
 -- type; ktox_as_instance checks class identity via ktox_isinstance. Both yield nil on
 -- mismatch, matching Kotlin's safe-cast semantics.
 -- A value's runtime KIND test: a lua type name, "int" (a whole number - an Int, a Long; a Double is a number too),
--- or a container kind ("list", "map", "set" - a set is an array here, documented -, "pair", "triple").
+-- or a container kind ("list", "map", "set" - a set is an array that a set's function answered, ktox_markSet -,
+-- "pair", "triple", and "collection" for a list or a set).
 function ktox_isKind(v, kind)
     if kind == "int" then return type(v) == "number" and v == math.floor(v) end
-    if kind == "list" or kind == "set" then return ktox_isListValue(v) end
+    if kind == "list" then return ktox_isListValue(v) and not _ktox_sets[v] end
+    if kind == "set" then return _ktox_sets[v] == true end
+    if kind == "collection" then return ktox_isListValue(v) end
     if kind == "map" then return ktox_isMapValue(v) end
     if kind == "pair" then return ktox_isPairValue(v) end
     if kind == "triple" then return ktox_isTripleValue(v) end
@@ -1064,10 +1080,22 @@ function ktox_plusUnique(t, elem, eq)
     local v = box(elem)
     for i = 1, n do r[i] = t[i] end
     for i = 1, n do
-        if slotEq(r[i], v, eq) then return r end
+        if slotEq(r[i], v, eq) then return ktox_markSet(r) end
     end
     r[n + 1] = v
-    return r
+    return ktox_markSet(r)
+end
+
+-- add / addAll through a type that does not say whether the collection is a list or a set (a MutableCollection): the
+-- member is the value's own, so a set keeps one of each and a list takes every one.
+function ktox_addEither(t, value, eq)
+    if _ktox_sets[t] then return ktox_addUnique(t, value, eq) end
+    return ktox_add(t, value)
+end
+
+function ktox_addAllEither(t, other, eq)
+    if _ktox_sets[t] then return ktox_addAllUnique(t, other, eq) end
+    return ktox_addAll(t, other)
 end
 
 -- setOf/mutableSetOf: builds an insertion-ordered array WITHOUT duplicates (Set semantics).
@@ -1084,7 +1112,7 @@ function ktox_setOf(input, eq)
         end
         if not seen then n = n + 1; r[n] = v end
     end
-    return r
+    return ktox_markSet(r)
 end
 
 -- hasBy: membership under an explicit COMPARER — Kotlin's `contains` for elements that compare
@@ -1119,7 +1147,7 @@ function ktox_union(a, b, eq)
             local v = b[i]
             if not ktox_hasBy(r, v, eq) then n = n + 1; r[n] = v end
         end
-        return r
+        return ktox_markSet(r)
     end
     local r, n = {}, 0
     local seen = {}
@@ -1131,7 +1159,7 @@ function ktox_union(a, b, eq)
         local v = b[i]
         if not seen[v] then seen[v] = true; n = n + 1; r[n] = v end
     end
-    return r
+    return ktox_markSet(r)
 end
 
 function ktox_intersect(a, b, eq)
@@ -1141,7 +1169,7 @@ function ktox_intersect(a, b, eq)
             local v = a[i]
             if ktox_hasBy(b, v, eq) and not ktox_hasBy(r, v, eq) then n = n + 1; r[n] = v end
         end
-        return r
+        return ktox_markSet(r)
     end
     local keep = {}
     for i = 1, #b do keep[b[i]] = true end
@@ -1151,7 +1179,7 @@ function ktox_intersect(a, b, eq)
         local v = a[i]
         if keep[v] and not seen[v] then seen[v] = true; n = n + 1; r[n] = v end
     end
-    return r
+    return ktox_markSet(r)
 end
 
 function ktox_subtract(a, b, eq)
@@ -1161,7 +1189,7 @@ function ktox_subtract(a, b, eq)
             local v = a[i]
             if not ktox_hasBy(b, v, eq) and not ktox_hasBy(r, v, eq) then n = n + 1; r[n] = v end
         end
-        return r
+        return ktox_markSet(r)
     end
     local drop = {}
     for i = 1, #b do drop[b[i]] = true end
@@ -1171,7 +1199,7 @@ function ktox_subtract(a, b, eq)
         local v = a[i]
         if not drop[v] and not seen[v] then seen[v] = true; n = n + 1; r[n] = v end
     end
-    return r
+    return ktox_markSet(r)
 end
 
 -- containsAll: true when every element of `other` is present in `t`.
@@ -2651,6 +2679,7 @@ end
 -- The whole set a string `cls` may name — lua's own type() answers.
 local _KTOX_RUNTIME_KINDS = {
     string = true, number = true, boolean = true, int = true, list = true, map = true, set = true, pair = true, triple = true,
+    collection = true,
 }
 
 -- The per-element `is T` test filterIsInstance needs, where `cls` is either a CLASS RECORD (a class or
@@ -3148,6 +3177,11 @@ function ktox_comparator(cmp)
     return _comparator(cmp)
 end
 
+-- Comparator.compare, called by name: what the comparator answers when it is called.
+function KtoxComparator:compare(a, b)
+    return self.__cmp(a, b)
+end
+
 function KtoxComparator:thenBy(selector)
     local first = self.__cmp
     return _comparator(function(a, b)
@@ -3582,8 +3616,12 @@ function ktox_minusElement(t, elem, eq)
     return r
 end
 
--- toCollection: appends all elements to dst and returns dst.
-function ktox_toCollection(t, dst)
+-- toCollection: adds all elements to dst, which keeps one of each when it is a set, and returns dst.
+function ktox_toCollection(t, dst, eq)
+    if _ktox_sets[dst] then
+        for i = 1, #t do ktox_addUnique(dst, t[i], eq) end
+        return dst
+    end
     local n = #dst
     for i = 1, #t do n = n + 1; dst[n] = t[i] end
     return dst
@@ -3591,12 +3629,12 @@ end
 
 -- toSet: returns an array-table of distinct elements (set semantics).
 function ktox_toSet(t, eq)
-    return ktox_distinct(t, eq)
+    return ktox_markSet(ktox_distinct(t, eq))
 end
 
 -- toHashSet: returns a set (same as toSet in Lua).
 function ktox_toHashSet(t, eq)
-    return ktox_distinct(t, eq)
+    return ktox_markSet(ktox_distinct(t, eq))
 end
 
 -- toMutableList: returns a mutable copy (same as toList in Lua).
@@ -3606,12 +3644,12 @@ end
 
 -- toMutableSet: returns a mutable set (same as toSet in Lua).
 function ktox_toMutableSet(t, eq)
-    return ktox_distinct(t, eq)
+    return ktox_markSet(ktox_distinct(t, eq))
 end
 
 -- toSortedSet: returns a sorted array of distinct elements.
 function ktox_toSortedSet(t)
-    return ktox_sorted(ktox_distinct(t))
+    return ktox_markSet(ktox_sorted(ktox_distinct(t)))
 end
 
 -- requireNoNulls: asserts that no element is nil and returns the collection unchanged.
@@ -3860,9 +3898,19 @@ end
 -- destructuring must work on the same object. This record carries BOTH faces — the named fields
 -- and [1]/[2] — so either destructuring stamp resolves against it. Built per entry inside the
 -- helper, so there is no double-evaluation exposure.
+-- An entry is no list: it prints `key=value`, and is equal to an entry of the same key and value.
+local KtoxEntry = {}
+KtoxEntry.__tostring = function(e) return ktox_tostring(e.key) .. "=" .. ktox_tostring(e.value) end
+KtoxEntry.__ktox_eq = function(a, b)
+    if rawequal(a, b) then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    return ktox_anyEquals(a.key, b.key) and ktox_anyEquals(a.value, b.value)
+end
+KtoxEntry.__eq = KtoxEntry.__ktox_eq
+
 function ktox_entryRecord(k, v)
     local rk, rv = unbox(k), unbox(v)
-    return {key = rk, value = rv, rk, rv}
+    return setmetatable({key = rk, value = rv, rk, rv}, KtoxEntry)
 end
 
 -- mapValues: creates a new map with the same keys but fn(entry) as values.
@@ -4011,7 +4059,7 @@ ktox_toMutableMap = ktox_toMap
 function ktox_keys(m)
     local r, n = {}, 0
     for k in ktox_mpairs(m) do n = n + 1; r[n] = k end
-    return r
+    return ktox_markSet(r)
 end
 
 -- values: returns an array of the map's values.
@@ -4034,7 +4082,7 @@ end
 function ktox_entries(m)
     local r, n = {}, 0
     for k, v in ktox_mpairs(m) do n = n + 1; r[n] = ktox_entryRecord(k, v) end
-    return r
+    return ktox_markSet(r)
 end
 
 -- -------------------------------------------------------------------------
@@ -6031,6 +6079,13 @@ function KtoxRegex:toString() return self.pattern end
 function ktox_deepEquals(a, b)
     if a == b then return true end
     if type(a) ~= "table" or type(b) ~= "table" then return false end
+    -- Two SETS are equal by their members, in any order, and a set is equal to no list: the arrays say which they
+    -- are (ktox_markSet). An array no set's function answered is compared as the list it is.
+    local aIsSet, bIsSet = _ktox_sets[a] == true, _ktox_sets[b] == true
+    if aIsSet or bIsSet then
+        if not (aIsSet and bIsSet) then return false end
+        return ktox_deepEqualsUnordered(a, b)
+    end
     local aCount = 0
     for k, v in pairs(a) do
         aCount = aCount + 1
@@ -6097,6 +6152,22 @@ ktox_Triple.__tostring = function(t)
 end
 function ktox_tripleOf(a, b, c)
     return setmetatable({a, b, c}, ktox_Triple)
+end
+
+-- Kotlin's `==` between two values whose TYPE does not say what they are (an Any, a type parameter, a Collection): the
+-- value's own equals. A list's is its elements in order, a set's its members, a map's its entries; an instance's is
+-- its class's comparer, which a value that came over the wire answers to as well; anything else is itself alone.
+function ktox_anyEquals(a, b)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    local ma, mb = getmetatable(a), getmetatable(b)
+    if ma == nil and mb == nil then return ktox_deepEquals(a, b) end
+    if ktox_isMapValue(a) or ktox_isMapValue(b) then
+        return ktox_isMapValue(a) and ktox_isMapValue(b) and ktox_deepEquals(a, b)
+    end
+    local eq = (type(ma) == "table" and ma.__ktox_eq) or (type(mb) == "table" and mb.__ktox_eq)
+    if type(eq) == "function" then return eq(a, b) == true end
+    return false
 end
 
 function ktox_deepEqualsUnordered(a, b)
@@ -6472,6 +6543,7 @@ function ktox_hashCode(v)
             for k, val in ktox_mpairs(v) do h = ktox_wrap32(h + bit.bxor(ktox_hashCode(ktox_unbox(k)), ktox_hashCode(ktox_unbox(val)))) end
             return h
         end
+        if _ktox_sets[v] then return ktox_hashCodeSet(v) end
         if mt == nil or mt.__index == nil then
             local h = 1
             for i = 1, #v do h = ktox_wrap32(ktox_imul(h, 31) + ktox_hashCode(ktox_unbox(v[i]))) end
