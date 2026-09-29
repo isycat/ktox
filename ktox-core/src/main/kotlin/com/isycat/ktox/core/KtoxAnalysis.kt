@@ -3273,6 +3273,20 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether [reference] - the `in` of `key in map`, or the name in `map.contains(key)` - is bound to the standard
+     * library's `contains` of a MAP, which asks for a KEY (`operator fun <K, V> Map<out K, V>.contains(key: K)`). A
+     * collection's `contains` has the same name and asks for an element.
+     */
+    fun isMapKeyTest(reference: org.jetbrains.kotlin.psi.KtSimpleNameExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isMapKeyTest") {
+            val context = contextOf(reference) ?: return@count false
+            val resolved = reference.getResolvedCall(context) ?: return@count false
+            val descriptor = resolved.resultingDescriptor.original
+            if (descriptor.fqNameSafe.asString() != "kotlin.collections.contains") return@count false
+            descriptor.extensionReceiverParameter?.type?.let { isMapType(it) } == true
+        }
+
+    /**
      * Whether [type] is a `kotlin.collections.Map` — the built-in itself, any class under it (a
      * `MutableMap`, the JDK's `HashMap` behind its alias, a program class implementing it), or a
      * type parameter bounded by one — by the built-in's own descriptor and the subclass relation,

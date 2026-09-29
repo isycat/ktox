@@ -1870,6 +1870,8 @@ class KtoxLoweringPass(
         // A mutable collection's `+=` / `-=` is the mutation it is - on the pristine tree, before any pass rebuilds the
         // assignment and leaves an operator the frontend never saw.
         lowerCollectionCompoundAssignments(file)
+        // And `key in map` is the map's test of a KEY, which the frontend can still say here.
+        lowerMapKeyTests(file)
         // An operator bound to an EXTENSION operator the program declares is the call of that extension - on the pristine
         // tree too, while the frontend can still say which operator function each one is.
         stampDefaultToStrings(file)
@@ -5219,6 +5221,88 @@ class KtoxLoweringPass(
             answered?.let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
             val target: KtExpression = call
             target.node.treeParent.replaceChild(target.node, rewritten.node)
+        }
+    }
+
+    /**
+     * `key in map`, `key !in map` and `map.contains(key)` are `map.containsKey(key)`: the standard library's `contains`
+     * of a Map asks for a KEY, and the frontend says which `contains` an `in` is bound to.
+     *
+     * The targets read the operator as a collection's membership test. Lua's asks the table, and a table whose keys
+     * count from one is a list to it: once a `MutableMap<Int, Float>` held the keys 1 to 7, `0 in countdowns` compared
+     * 0 with the seven VALUES and answered false for a key that was there (pocket2's auto-ready never saw a player
+     * counted down). `containsKey` is a call every target renders for a map.
+     *
+     * Kotlin evaluates the key before the map, and the call names the map first: where neither is a plain read, the
+     * key is held by a `let`.
+     */
+    private fun lowerMapKeyTests(file: KtFile) {
+        fun written(
+            target: KtExpression,
+            text: String,
+            key: KtExpression,
+            map: KtExpression,
+            answers: String = "kotlin.Boolean",
+        ) {
+            val rewritten = factory.createExpression(text)
+            val keySlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_l" }.single()
+            val mapSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_r" }.single()
+            // What the template wrote is typed before the operands go in: they bring the frontend's types with them.
+            for (call in rewritten.collectDescendantsOfType<KtCallExpression>()) {
+                call.putUserData(STDLIB_ELIGIBLE, true)
+                call.putUserData(STANDARD_LIBRARY_CALLEE, true)
+            }
+            val composed =
+                rewritten.collectDescendantsOfType<KtExpression> {
+                    it is KtQualifiedExpression || it is org.jetbrains.kotlin.psi.KtParenthesizedExpression || it is org.jetbrains.kotlin.psi.KtPrefixExpression
+                }
+            for (node in composed + rewritten) node.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answers)
+            val keyNode = key.node
+            val mapNode = map.node
+            keyNode.treeParent.removeChild(keyNode)
+            mapNode.treeParent.removeChild(mapNode)
+            keySlot.node.treeParent.replaceChild(keySlot.node, keyNode)
+            mapSlot.node.treeParent.replaceChild(mapSlot.node, mapNode)
+            target.node.treeParent.replaceChild(target.node, rewritten.node)
+        }
+
+        fun plainRead(expression: KtExpression?): Boolean =
+            when (expression) {
+                is KtNameReferenceExpression, is KtThisExpression, is org.jetbrains.kotlin.psi.KtConstantExpression -> true
+                is org.jetbrains.kotlin.psi.KtParenthesizedExpression -> plainRead(expression.expression)
+                is KtDotQualifiedExpression -> plainRead(expression.receiverExpression) && expression.selectorExpression is KtNameReferenceExpression
+                else -> false
+            }
+
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid) continue
+            val token = binary.operationToken
+            if (token != org.jetbrains.kotlin.lexer.KtTokens.IN_KEYWORD && token != org.jetbrains.kotlin.lexer.KtTokens.NOT_IN) continue
+            if (!KtoxAnalysis.isMapKeyTest(binary.operationReference)) continue
+            val key = binary.left ?: continue
+            val map = binary.right ?: continue
+            val test =
+                if (plainRead(key) || plainRead(map)) {
+                    "__ktox_r.containsKey(__ktox_l)"
+                } else {
+                    "__ktox_l.let { __ktox_key -> __ktox_r.containsKey(__ktox_key) }"
+                }
+            written(binary, if (token == org.jetbrains.kotlin.lexer.KtTokens.NOT_IN) "!$test" else test, key, map)
+        }
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "contains" || !KtoxAnalysis.isMapKeyTest(callee)) continue
+            val key = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: continue
+            val safe = qualified is KtSafeQualifiedExpression
+            written(
+                qualified,
+                "__ktox_r${if (safe) "?." else "."}containsKey(__ktox_l)",
+                key,
+                qualified.receiverExpression,
+                if (safe) "kotlin.Boolean?" else "kotlin.Boolean",
+            )
         }
     }
 

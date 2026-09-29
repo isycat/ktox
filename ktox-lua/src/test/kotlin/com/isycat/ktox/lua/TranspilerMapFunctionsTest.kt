@@ -533,23 +533,23 @@ class TranspilerMapFunctionsTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `in operator on map emits ktox_contains`() {
+    fun `in operator on map asks the map for the key`() {
         val lua = transpileSource(
             """
             fun test(m: Map<String, Int>): Boolean = "alice" in m
             """.trimIndent()
         )
-        assertContains(lua, """ktox_contains(m, "alice")""")
+        assertContains(lua, """return ktox_containsKey(m, "alice")""")
     }
 
     @Test
-    fun `not-in operator on map emits not ktox_contains`() {
+    fun `not-in operator on map asks the map for the key`() {
         val lua = transpileSource(
             """
             fun test(m: Map<String, Int>): Boolean = "alice" !in m
             """.trimIndent()
         )
-        assertContains(lua, """not ktox_contains(m, "alice")""")
+        assertContains(lua, """return not ktox_containsKey(m, "alice")""")
     }
 
     // -------------------------------------------------------------------------

@@ -17,7 +17,6 @@ ktox_associateTo
 ktox_associateWithTo
 ktox_commonSuffixWith
 ktox_constrainOnce
-ktox_containsValue
 ktox_current_module
 ktox_datetime.date_dayOfMonth
 ktox_datetime.date_dayOfWeek
@@ -67,14 +66,12 @@ ktox_mapAll
 ktox_mapAny
 ktox_mapCount
 ktox_mapFilter
-ktox_mapFilterEntry
 ktox_mapFilterNotEntry
 ktox_mapFlatMap
 ktox_mapForEach
 ktox_mapIndexed
 ktox_mapIndexedNotNullTo
 ktox_mapIndexedTo
-ktox_mapMinus
 ktox_mapNone
 ktox_mapNotNullTo
 ktox_mapPlusPairs

@@ -1459,8 +1459,11 @@ function ktox_contains(t, value, ignoreCase)
         if ignoreCase then return string.lower(t):find(string.lower(value), 1, true) ~= nil end
         return t:find(value, 1, true) ~= nil
     end
-    local n = #t
     local bv = box(value)
+    -- A map the runtime made is asked for the KEY, whatever its keys are: keys that count from one fill the table's
+    -- array part, and it was read as a list of its values.
+    if ktox_isMapValue(t) then return t[bv] ~= nil end
+    local n = #t
     if n > 0 then
         for i = 1, n do if t[i] == bv then return true end end
         return false
@@ -1879,14 +1882,17 @@ function ktox_plus(t1, t2)
         r[n + 1] = box(t2)
         return r
     end
-    local t1_is_map = #t1 == 0 and next(t1) ~= nil
-    local t2_is_map = #t2 == 0 and next(t2) ~= nil
+    -- A map the runtime made says it is one (ktox_isMapValue), whatever its keys are; any other table is a map where
+    -- it holds entries and nothing in its array part.
+    local t2_made_map = ktox_isMapValue(t2)
+    local t1_is_map = ktox_isMapValue(t1) or (#t1 == 0 and next(t1) ~= nil)
+    local t2_is_map = t2_made_map or (#t2 == 0 and next(t2) ~= nil)
     if t1_is_map or t2_is_map then
         -- At least one operand is a string-keyed map: perform map merge.
         -- This also covers the edge case of an empty map + a map (e.g. {} + mapOf("a" to 1)).
         local r = ktox_mapOf()
         for k, v in ktox_mpairs(t1) do r[k] = v end
-        if #t2 > 0 then
+        if #t2 > 0 and not t2_made_map then
             -- t2 is a Pair represented as {key, value}.
             r[box(t2[1])] = box(t2[2])
         else
@@ -1911,8 +1917,8 @@ end
 function ktox_mapPlus(m1, m2, eq)
     local r = ktox_mapOf()
     for k, v in ktox_mpairs(m1) do r[k] = v end
-    if #m2 > 0 then
-        -- m2 is a Pair represented as {key, value}.
+    if #m2 > 0 and not ktox_isMapValue(m2) then
+        -- m2 is a Pair represented as {key, value}. A map keyed from one has an array part too, and says it is a map.
         ktox_put(r, m2[1], m2[2], eq)
     else
         -- m2 is another map.
@@ -1927,7 +1933,7 @@ end
 -- The optional trailing `eq` is the structural comparer gated sites pass: the KEY comparer for a
 -- map receiver, the ELEMENT comparer for a list/set one — the emitter picks from the static type.
 function ktox_minus(t, elem, eq)
-    if #t == 0 then
+    if #t == 0 or ktox_isMapValue(t) then
         -- Map: remove key.
         local r = ktox_mapOf()
         local be = box(elem)
@@ -1957,7 +1963,8 @@ function ktox_plusAssign(left, right)
     if type(left) ~= "table" then
         return left + right
     end
-    -- left is a table (list or map). Determine table kind using # and next().
+    -- left is a table (list or map). A map the runtime made says so; any other is told by # and next().
+    if ktox_isMapValue(left) then return ktox_mapPlus(left, right) end
     if #left > 0 then
         -- Non-empty sequence: list += element or list += list
         return ktox_plus(left, right)

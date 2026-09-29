@@ -2434,11 +2434,25 @@ M mapPlus(const M& a, const std::pair<K, V>& entry) {
     return result;
 }
 
-// mapMinus: Kotlin's `-` on a Map, dropping the given key (or every key in the container).
+// mapMinus: Kotlin's `-` on a Map, dropping the given key, or every key a list or a set of keys holds.
 template<typename M, typename K>
 M mapMinus(const M& a, const K& key) {
     M result(a.begin(), a.end());
     result.erase(key);
+    return result;
+}
+
+template<typename M, typename K>
+M mapMinus(const M& a, const List<K>& keys) {
+    M result(a.begin(), a.end());
+    for (const auto& key : keys) result.erase(key);
+    return result;
+}
+
+template<typename M, typename K>
+M mapMinus(const M& a, const LinkedSet<K>& keys) {
+    M result(a.begin(), a.end());
+    for (const auto& key : keys) result.erase(key);
     return result;
 }
 
