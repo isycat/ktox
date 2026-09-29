@@ -2460,6 +2460,10 @@ object KtoxAnalysis {
         if (descriptor.dispatchReceiverParameter == null) return null
         if (descriptor.isExternal || isRuntimeOwned(owner, project) || isDefinitionSuppressedClass(owner)) return null
         if (nativeNameOf(descriptor) != null) return null
+        // A class on the classpath that ktox emitted nothing for - a DSL a build evaluates, a host's binding - declares
+        // what something else gives a meaning to, and its uses stay as they are written (ktox-dota's layout DSL reads
+        // `Label() bind ::title` itself).
+        if (sourceOf(owner) == null && !isEmittedByKtox(owner, project)) return null
         val root = generateSequence(descriptor.original) { it.overriddenDescriptors.firstOrNull()?.original }.last()
         fun classifierOf(type: KotlinType): String =
             type.constructor.declarationDescriptor?.name?.asString()?.filter { it.isLetterOrDigit() || it == '_' }.orEmpty()
