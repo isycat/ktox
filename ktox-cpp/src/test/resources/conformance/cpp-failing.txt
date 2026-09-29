@@ -18,6 +18,7 @@ collectioninterfaces/AnExtensionOfAnIterable  # does not compile: no template na
 collectioninterfaces/AnImplicitReceiverIsASetAMapOrASequence  # does not compile: no template named 'Sequence'
 collectioninterfaces/AnIterableIsWalkedWhateverItIs  # does not compile: no template named 'Iterable'
 collectioninterfaces/AnIteratorIsSteppedByHand  # does not compile: no template named 'Iterable'
+comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no template named 'Comparable'
 controlflowruntime/ATryUsedAsAValueRunsItsFinally  # does not compile: variable has incomplete type 'const void'
 elementequality/MapMemberContractsAnswerThePreviousValueForAStructuralKey  # answers 2/2/2/2/0 where Kotlin answers 1/2/2/2/0
 elementequality/SetPlusAndMinusOperatorsCompareByValue  # answers 1/2/0 where Kotlin answers 1/1/0

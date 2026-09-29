@@ -5279,6 +5279,13 @@ class KtoxLoweringPass(
                 }
             val left = binary.left ?: continue
             val right = binary.right ?: continue
+            // An ordering `Comparable` itself answers - of two values of a type parameter, or read through the
+            // interface - is Kotlin's `compareValues` of them against zero: the values may be numbers, strings or a
+            // program's own class, and a target's `<` orders only the first two.
+            if (KtoxAnalysis.resolvedCallableFqn(binary.operationReference) == "kotlin.Comparable.compareTo") {
+                writeCompareValues(binary, left, right, " $op 0", "kotlin.Boolean")
+                continue
+            }
             if (KtoxAnalysis.typeFqnOf(left)?.removeSuffix("?") != "kotlin.Boolean") continue
             if (KtoxAnalysis.typeFqnOf(right)?.removeSuffix("?") != "kotlin.Boolean") continue
             replaceWithMovedOperands(binary, "(${rules.require(COMPARE_BOOLEANS)}(__ktox_l, __ktox_r) $op 0)", left, right, "kotlin.Boolean")
@@ -5290,6 +5297,12 @@ class KtoxLoweringPass(
             if (callee.getReferencedName() != "compareTo") continue
             val other = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: continue
             val member = KtoxAnalysis.resolvedCallableFqn(callee) ?: continue
+            // `Comparable`'s own, where the type says no more than that: a target that routed the name took it for a
+            // String's, and JS answered NaN for two numbers.
+            if (member == "kotlin.Comparable.compareTo" && qualified !is KtSafeQualifiedExpression) {
+                writeCompareValues(qualified, qualified.receiverExpression, other, "", "kotlin.Int")
+                continue
+            }
             // A Char's compareTo counts -1/0/1 as a number's does; the targets' `<` on its one-character string orders only.
             val rule =
                 when (member.substringBeforeLast('.')) {
@@ -5318,6 +5331,33 @@ class KtoxLoweringPass(
             val node = qualified.node
             node.treeParent.replaceChild(node, rewritten.node)
         }
+    }
+
+    /**
+     * Replaces [target] with `compareValues(left, right)` and what [tail] makes of it (` < 0`), the operands moved in
+     * by node and the call stamped as the standard library's, which no frontend saw.
+     */
+    private fun writeCompareValues(
+        target: KtExpression,
+        left: KtExpression,
+        right: KtExpression,
+        tail: String,
+        answeredType: String,
+    ) {
+        val rewritten = factory.createExpression("(compareValues(__ktox_l, __ktox_r)$tail)")
+        val call = rewritten.collectDescendantsOfType<KtCallExpression>().single()
+        val leftSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_l" }.single()
+        val rightSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_r" }.single()
+        val leftNode = left.node
+        val rightNode = right.node
+        leftNode.treeParent.removeChild(leftNode)
+        rightNode.treeParent.removeChild(rightNode)
+        leftSlot.node.treeParent.replaceChild(leftSlot.node, leftNode)
+        rightSlot.node.treeParent.replaceChild(rightSlot.node, rightNode)
+        call.putUserData(STDLIB_ELIGIBLE, true)
+        call.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Int")
+        rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answeredType)
+        target.node.treeParent.replaceChild(target.node, rewritten.node)
     }
 
     /**
