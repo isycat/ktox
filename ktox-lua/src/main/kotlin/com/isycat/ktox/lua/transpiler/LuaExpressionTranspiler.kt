@@ -638,6 +638,7 @@ class LuaExpressionTranspiler(
             "subSequence" to listOf("startIndex", "endIndex"),
             "replaceRange" to listOf("startIndex", "endIndex", "replacement"),
             "removeRange" to listOf("startIndex", "endIndex"),
+            "replaceIndentByMargin" to listOf("newIndent", "marginPrefix"),
             "indexOfAny" to listOf("*chars|strings", "startIndex", "ignoreCase"),
             "lastIndexOfAny" to listOf("*chars|strings", "startIndex", "ignoreCase"),
             // The Char overloads of the replace family name their delimiter `delimiter` too.
@@ -684,9 +685,12 @@ class LuaExpressionTranspiler(
     /** The number types whose `toInt()` keeps the low 32 bits rather than saturating. */
     private val INTEGRAL_SOURCES = setOf("Int", "Long", "Short", "Byte", "Char")
 
-    /** Names whose STRING-receiver meaning is a different helper from the collection one. */
+    /**
+     * Names whose STRING-receiver meaning is a different helper from the collection one. (`plus` is none of them: core
+     * writes a String's named `plus` as the `+` it is, through a safe call and a member reference too.)
+     */
     private val STRING_RECEIVER_HELPERS =
-        mapOf("plus" to "stringPlus", "get" to "charAt", "orEmpty" to "orEmptyString")
+        mapOf("get" to "charAt", "orEmpty" to "orEmptyString")
 
     /** The PATTERN-based helper for each String member that takes a Regex. */
     /** The options a Regex was built with (core's REGEX_VALUE), as the runtime's flags argument, or nothing. */

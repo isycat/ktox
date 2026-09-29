@@ -1889,10 +1889,10 @@ class PocketIssueMatrixTest {
         // The loud half. Each of these used to emit clean JS that throws the first time it runs —
         // which in panorama abandons the rest of the script, taking the panel and its caller with it.
         // (`s.replace(Regex(...), "#")` was here while no target had a Regex object; the runtime's Regex answers it now -
-        // see the executing twin below.)
+        // see the executing twin below. `s.substring(1..2)` was here while nothing lowered the range; core writes the
+        // two-Int overload it is, and the conformance corpus runs it.)
         for (source in
             listOf(
-                """fun f(s: String) = s.substring(1..2)""",
                 """fun f(c: Char) = c.category""",
             )
         ) {

@@ -1187,6 +1187,7 @@ object KotlinMetadata {
             "replaceRange",
             "removeRange",
             "replaceIndent",
+            "replaceIndentByMargin",
             // Registered so the surface classifier SEES it and refuses it. `toRegex` was in no set, so
             // `"a.c".toRegex()` was never classified: lua emitted a colon call on a string literal that
             // does not even LOAD, JS a `new Regex(...)` ReferenceError.
@@ -1500,6 +1501,9 @@ object KotlinMetadata {
             "trimEnd" to "String",
             "trimIndent" to "String",
             "trimMargin" to "String",
+            "replaceIndent" to "String",
+            "replaceIndentByMargin" to "String",
+            "prependIndent" to "String",
             "replace" to "String",
             "replaceFirst" to "String",
             "substring" to "String",

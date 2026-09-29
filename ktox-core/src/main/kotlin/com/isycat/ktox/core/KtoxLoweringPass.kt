@@ -573,6 +573,14 @@ class KtoxLoweringPass(
         val GROUPING_MEMBER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.groupingMember")
 
+        /**
+         * On the call in the lambda a member reference is lowered to (`String::plus` is `{ r, a -> r.plus(a) }`): the
+         * callable the reference named, as the frontend bound it. The lambda was never analyzed, so a lowering that asks
+         * what a call is bound to ([KtoxAnalysis.resolvedCallableFqn]) reads it here.
+         */
+        val REFERENCE_TARGET_FQN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.referenceTargetFqn")
+
         /** An enum getter property moved out as an extension ([lowerEnumGetterProperties]), on the property: its enum. */
         val ENUM_GETTER_PROPERTY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<KtClass> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumGetterProperty")
@@ -1751,6 +1759,8 @@ class KtoxLoweringPass(
         renameLocalsDeclaredAfterAUseOfTheirName(file)
         // `String.format(f, a)` is `f.format(a)`: one spelling for the member every target renders.
         lowerStringCompanionFormat(file)
+        // And a String member's IntRange overload its two-Int one: `s.substring(1..2)` is `s.substring(1, 3)`.
+        lowerStringRangeOverloads(file)
         // A `for` over a program's own `operator fun iterator()` is a while over hasNext/next.
         lowerProgramIteratorLoops(file)
         // A `tailrec` function is the loop Kotlin compiles it to.
@@ -1819,6 +1829,10 @@ class KtoxLoweringPass(
         lowerNamedNumericOperators(file)
         // `(a until b).step(n)` is `a until b step n`: one spelling for the targets to render.
         lowerNamedStep(file)
+        // And `s.plus(x)` on a String and `a.to(b)`, Kotlin's own, the `+` and the `to` they name.
+        lowerNamedPlusAndTo(file)
+        // And a text's line sequence the sequence of its lines.
+        lowerLineSequence(file)
         // Alongside it, and for the same reason: what `Int.MAX_VALUE` and `Double.NaN` ARE is core's to say.
         stampNumericTypeConstants(file)
         // And which values print as FLOATING ones, which only the static type says.
@@ -4197,6 +4211,125 @@ class KtoxLoweringPass(
      * form rendered its receiver, `String`, as a VALUE - a nil global in lua, a refusal in JS, an undeclared name in
      * C++. The format string and the arguments move by node, bindings with them.
      */
+    /**
+     * A String member's IntRange overload is its two-Int overload: `s.substring(1..2)` is `s.substring(1, 3)`,
+     * `s.slice(a until b)` is `s.substring(a, b)`, `s.replaceRange(r, x)` is `s.replaceRange(r.first, r.last + 1, x)`
+     * and `s.removeRange(r)` is `s.removeRange(r.first, r.last + 1)`. No target carries an IntRange into a string
+     * operation, every target renders the two-Int spelling, and Kotlin defines the one as the other.
+     *
+     * A range written at the call gives its bounds by node. A range VALUE is read twice (`r.first`, `r.last`), so
+     * anything but a plain name is bound to a name of its own first, through `let`; the receiver is bound before it
+     * when it is not a plain name or a literal either, so the two are still evaluated in the order they are written.
+     */
+    private fun lowerStringRangeOverloads(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>().reversed()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: continue
+            val twoInt = STRING_RANGE_OVERLOADS[name] ?: continue
+            if (qualified is KtSafeQualifiedExpression) continue
+            val arguments = call.valueArguments
+            if (arguments.isEmpty() || call.lambdaArguments.isNotEmpty()) continue
+            val rangeArgument = arguments.first().getArgumentExpression() ?: continue
+            if (KtoxAnalysis.typeFqnOf(rangeArgument)?.removeSuffix("?") != "kotlin.ranges.IntRange") continue
+            val receiverType = KtoxAnalysis.typeFqnOf(qualified.receiverExpression)?.removeSuffix("?") ?: continue
+            if (receiverType != "kotlin.String" && receiverType != "kotlin.CharSequence") continue
+            val rest = arguments.drop(1).map { it.getArgumentExpression() ?: continue }
+            val receiver = qualified.receiverExpression
+
+            var range: KtExpression = rangeArgument
+            while (range is org.jetbrains.kotlin.psi.KtParenthesizedExpression) range = range.expression ?: break
+            val written = range as? KtBinaryExpression
+            val operator = written?.operationReference?.text
+            val bounds = if (operator == ".." || operator == "..<" || operator == "until") written else null
+            val left = bounds?.left
+            val right = bounds?.right
+            val restSlots = rest.indices.joinToString("") { ", __ktox_a$it" }
+            val bindsRange = bounds == null && range !is KtNameReferenceExpression
+            val bindsReceiver =
+                bindsRange && receiver !is KtNameReferenceExpression && receiver !is KtThisExpression &&
+                    receiver !is org.jetbrains.kotlin.psi.KtConstantExpression &&
+                    receiver !is org.jetbrains.kotlin.psi.KtStringTemplateExpression
+            val from = if (bounds != null) "__ktox_from" else "__ktox_range.first"
+            val until =
+                when {
+                    bounds == null -> "(__ktox_range.last + 1)"
+                    operator == ".." -> "(__ktox_to + 1)"
+                    else -> "__ktox_to"
+                }
+            val target = if (bindsReceiver) "__ktox_string" else "__ktox_recv"
+            val inner = "$target.$twoInt($from, $until$restSlots)"
+            val text =
+                when {
+                    bindsReceiver -> "__ktox_recv.let { __ktox_string -> __ktox_bound.let { __ktox_range -> $inner } }"
+                    bindsRange -> "__ktox_bound.let { __ktox_range -> $inner }"
+                    else -> inner
+                }
+            val template = factory.createExpression(text)
+
+            fun slot(placeholder: String): KtNameReferenceExpression? =
+                template.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == placeholder }.firstOrNull()
+
+            fun move(
+                expression: KtExpression,
+                placeholder: String,
+            ) {
+                val into = slot(placeholder) ?: return
+                expression.node.treeParent.removeChild(expression.node)
+                into.node.treeParent.replaceChild(into.node, expression.node)
+            }
+
+            // What the synthesized reads answer, which the frontend never saw.
+            template.collectDescendantsOfType<KtExpression>().forEach { node ->
+                when {
+                    node is KtNameReferenceExpression && node.getReferencedName() == "__ktox_range" ->
+                        node.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.ranges.IntRange")
+                    node is KtNameReferenceExpression && node.getReferencedName() == "__ktox_string" ->
+                        node.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, receiverType)
+                    node is KtDotQualifiedExpression && (node.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() == "__ktox_range" -> {
+                        node.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Int")
+                        node.putUserData(RANGE_BOUND_READ, true)
+                    }
+                    node is org.jetbrains.kotlin.psi.KtParenthesizedExpression -> node.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Int")
+                    node is KtBinaryExpression && node.operationReference.text == "+" -> node.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Int")
+                }
+            }
+            (template as? KtExpression)?.let { whole ->
+                val answers = if (bindsRange) whole else (whole as? KtQualifiedExpression)
+                answers?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.String")
+            }
+            template.collectDescendantsOfType<KtQualifiedExpression> { (it.selectorExpression as? KtCallExpression)?.calleeExpression?.text == twoInt }
+                .forEach { written ->
+                    written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.String")
+                    // Which parameter each argument fills, which the frontend says of a call it analyzed.
+                    val parameters = listOf("startIndex", "endIndex") + if (twoInt == "replaceRange") listOf("replacement") else emptyList()
+                    (written.selectorExpression as KtCallExpression).putUserData(
+                        KtoxStringSurface.ARGUMENT_SLOTS,
+                        parameters.mapIndexed { index, parameter -> KtoxStringSurface.ArgumentSlot(parameter, listOf(index)) },
+                    )
+                }
+
+            rest.forEachIndexed { index, expression -> move(expression, "__ktox_a$index") }
+            if (bounds != null) {
+                move(left ?: continue, "__ktox_from")
+                move(right ?: continue, "__ktox_to")
+            } else if (bindsRange) {
+                move(range, "__ktox_bound")
+            } else {
+                // A plain name: each read of it is the name again.
+                template.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_range" }.forEach { read ->
+                    read.getReferencedNameElement().replace(factory.createNameIdentifier((range as KtNameReferenceExpression).getReferencedName()))
+                }
+            }
+            move(receiver, "__ktox_recv")
+            qualified.node.treeParent.replaceChild(qualified.node, template.node)
+        }
+    }
+
+    /** The String members with an IntRange overload, each with the member whose two Ints it is. */
+    private val STRING_RANGE_OVERLOADS: Map<String, String> =
+        mapOf("substring" to "substring", "slice" to "substring", "subSequence" to "substring", "replaceRange" to "replaceRange", "removeRange" to "removeRange")
+
     private fun lowerStringCompanionFormat(file: KtFile) {
         for (qualified in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtDotQualifiedExpression>()) {
             if (!qualified.isValid) continue
@@ -5377,6 +5510,75 @@ class KtoxLoweringPass(
      * infix binary `(0 until n) step 2`, which is the one spelling the targets render (a stepped range as a value, or
      * the counted loop). The named form used to be a nil method in lua and a missing member in JS.
      */
+    /**
+     * Rewrites the NAMED spelling of two operators Kotlin's own types declare to the operator every target renders:
+     * `"abc".plus(1)`, bound to `kotlin.String.plus`, to `("abc" + 1)`, and `5.to(6)`, bound to `kotlin.to`, to
+     * `(5 to 6)`. JS refused the first (a string has no `plus`) and wrote the second as `5.to(6)`, which it does not
+     * parse. A program's own `plus` or `to` is the program's, and stays the call it is.
+     */
+    private fun lowerNamedPlusAndTo(file: KtFile) {
+        // Through a safe call too (`s?.plus(1)`): the operator on the value, inside `s?.let { }`. And in the lambda a
+        // member reference is (`String::plus`), whose call carries what the reference named ([REFERENCE_TARGET_FQN]).
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val operator =
+                when (KtoxAnalysis.resolvedCallableFqn(callee) ?: call.getUserData(REFERENCE_TARGET_FQN)) {
+                    "kotlin.String.plus" -> "+"
+                    "kotlin.to" -> "to"
+                    else -> continue
+                }
+            if (call.lambdaArguments.isNotEmpty()) continue
+            val argument = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: continue
+            val receiver = qualified.receiverExpression
+            val answered = (KtoxAnalysis.typeFqnOf(qualified) ?: if (operator == "+") "kotlin.String" else "kotlin.Pair")
+            if (operator == "+" && KtoxAnalysis.typeFqnOf(receiver) == null) receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.String")
+            if (qualified !is KtSafeQualifiedExpression) {
+                replaceWithMovedOperands(qualified, "(__ktox_l $operator __ktox_r)", receiver, argument, answered)
+                continue
+            }
+            val rewritten = factory.createExpression("__ktox_recv?.let { __ktox_l -> (__ktox_l $operator __ktox_r) }") as KtSafeQualifiedExpression
+            fun slot(name: String) = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == name }
+            val receiverType = KtoxAnalysis.typeFqnOf(receiver)?.removeSuffix("?")
+            slot("__ktox_l").forEach { read -> (receiverType ?: "kotlin.String".takeIf { operator == "+" })?.let { read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) } }
+            val receiverNode = receiver.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            slot("__ktox_recv").single().let { it.node.treeParent.replaceChild(it.node, receiverNode) }
+            val argumentNode = argument.node
+            argumentNode.treeParent.removeChild(argumentNode)
+            slot("__ktox_r").single().let { it.node.treeParent.replaceChild(it.node, argumentNode) }
+            (rewritten.selectorExpression as? KtCallExpression)?.putUserData(STDLIB_ELIGIBLE, true)
+            val body = rewritten.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtLambdaExpression>().single().bodyExpression?.statements?.singleOrNull()
+            body?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answered.removeSuffix("?"))
+            (body as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answered.removeSuffix("?"))
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answered.removeSuffix("?") + "?")
+            qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
+        }
+    }
+
+    /**
+     * `text.lineSequence()`, bound to Kotlin's own, is `text.lines().asSequence()`: the lines every target splits a
+     * text into, as the sequence every target has. No target had a `lineSequence` of its own, and each refused it.
+     */
+    private fun lowerLineSequence(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "lineSequence" || call.valueArguments.isNotEmpty()) continue
+            if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.text.lineSequence") continue
+            val rewritten = factory.createExpression("__ktox_text.lines().asSequence()") as KtDotQualifiedExpression
+            val lines = rewritten.receiverExpression as KtDotQualifiedExpression
+            lines.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.collections.List<kotlin.String>")
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, KtoxAnalysis.typeFqnOf(qualified) ?: "kotlin.sequences.Sequence<kotlin.String>")
+            val receiverNode = qualified.receiverExpression.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            lines.node.replaceChild(lines.receiverExpression.node, receiverNode)
+            qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
+        }
+    }
+
     private fun lowerNamedStep(file: KtFile) {
         for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
             if (!qualified.isValid) continue
@@ -6238,6 +6440,7 @@ class KtoxLoweringPass(
                 call?.valueArguments?.forEachIndexed { i, arg ->
                     argTypeFqns.getOrNull(i)?.let { arg.getArgumentExpression()?.putUserData(RETURN_TYPE_FQN, it) }
                 }
+                call?.putUserData(REFERENCE_TARGET_FQN, target.targetFqn)
                 if (!target.standardLibrary) {
                     // The same carve-out [KtoxAnalysis.resolvedCallee] makes, and for its reason: a
                     // stdlib callable is emitted as the runtime's own helper, whose face is not the

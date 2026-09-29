@@ -12,7 +12,6 @@ elementequality/SetPlusAndMinusOperatorsCompareByValue  # answers 1/2/0 where Ko
 elementequality/SetPlusKeepsSetSemanticsForScalars  # does not compile: no viable conversion from 'const ktox::List<int>' to 'const int'
 elementequality/SetRemovalsFindTheEqualMember  # answers true/false/true/0 where Kotlin answers true/true/true/0
 emittercalleerule/ACallBoundToTheStandardLibrarySScopeFunctionIsNeverClaimedBy  # does not compile: no matching function for call to 'let'
-emittercalleerule/ADottedCallToAProgramMemberNamedToIsTheMemberNeverThePairLow  # does not compile: invalid suffix 'to' on floating constant
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordIsThe  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordisthe::Handler') do
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordRides  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordrides::Handler') do
 enumextensionread/ABareConstructorPropertyInAnExtension  # does not compile: member reference base type 'Tier' is not a structure or union
@@ -90,6 +89,11 @@ stdlibthrowtype/TheEmptyCollectionAndNegativeCountThrowsCarryTheTypesKotlinT  # 
 stdlibthrowtype/TheParsingSizeAndLookupThrowsCarryTheTypesKotlinThrows  # does not compile: invalid suffix 'digitToChar' on floating constant
 stringequalsnull/EqualsWithANullOperandAnswersWhatKotlinAnswers  # does not compile: no viable conversion from 'const std::optional<std::string>' (aka 'const optional<basic_string<char>>') to 'const std::string' (aka
 stringignorecaseflag/AnIgnoreCaseHeldInAVariableAnswersWhatKotlinAnswers  # does not compile: no matching function for call to 'contains'
+stringindent/AMarginIsCutLineByLine  # does not compile: no member named 'replaceIndentByMargin' in 'std::string'
+stringindent/ATextIsItsLinesBreakByBreak  # does not compile: no member named 'size' in 'ktox::KtoxSequence<std::string>'
+stringindent/AnIndentIsCutAndReplacedLineByLine  # does not compile: no member named 'replaceIndent' in 'std::string'
+stringranges/AStringIsEditedByARange  # does not compile: no member named 'replaceRange' in 'std::string'
+stringranges/AStringMemberTakesARange  # does not compile: unknown type name 'IntRange' (a function answering a range)
 stringreplaceedge/ReplaceAndReplaceFirstAnswerWhatKotlinAnswersAtTheEdges  # does not compile: no matching function for call to 'replace_all'
 stringreplacefind/TheReplaceFamilyRegionMatchesAndFindAnyOfAnswerWhatKotlinAns  # does not compile: no member named 'replaceAfter' in 'std::string'
 stringsearchedge/IndexOfAnyAndLastIndexOfAnyTakeIgnoreCase  # does not compile: no matching function for call to 'lastIndexOfElement'
@@ -121,14 +125,11 @@ stringsurface/S064ToShortOrNull  # does not compile: no member named 'toShortOrN
 stringsurface/S065TrueToBooleanStrict  # does not compile: no member named 'toBooleanStrict' in 'std::string'
 stringsurface/S066YesToBooleanStrictOrNull  # does not compile: no member named 'toBooleanStrictOrNull' in 'std::string'
 stringsurface/S067AbcToCharArrayConcatToString  # does not compile: no member named 'concatToString' in 'ktox::List<char>'
-stringsurface/S071AbcPlus  # does not compile: no matching function for call to 'concat'
 stringsurface/S080ABFilterNotItIsDigit  # does not compile: no member named 'filterNot' in 'std::string'
 stringsurface/S095AbcdefDropLast  # does not compile: no member named 'dropLast' in 'std::string'
 stringsurface/S097AbcdefDropLast  # does not compile: no member named 'dropLast' in 'std::string'
 stringsurface/S100ABTakeLastWhileItIsLetter  # does not compile: no member named 'takeLastWhile' in 'std::string'
 stringsurface/S101ABDropLastWhileItIsLetter  # does not compile: no member named 'dropLastWhile' in 'std::string'
-stringsurface/S104AbcdSubstring  # does not compile: no matching function for call to 'substring'
-stringsurface/S105AbcdSlice  # does not compile: no member named 'slice' in 'std::string'
 stringsurface/S113AbcGetOrElseZToString  # does not compile: no matching function for call to 'getOrElse'
 stringsurface/S114AbZipCdSize  # does not compile: type 'char3' cannot be used prior to '::' because it has no members
 stringsurface/S127DigitToCharToString  # does not compile: invalid suffix 'digitToChar' on floating constant

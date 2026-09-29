@@ -171,8 +171,6 @@ ktox_toShortArray
 ktox_toSortedSet
 ktox_toUpperCase
 ktox_traceback_message  # the sourcemap traceback's; no Kotlin program asks for a traceback
-ktox_trimIndent
-ktox_trimMargin
 ktox_uuid.parse
 ktox_uuid.parseOrNull
 ktox_uuid.random

@@ -12,6 +12,4 @@ propertydelegation/ADelegatedLocalIsRejectedLoudly  # refused: ktox: cannot lowe
 propertydelegation/ALocalDelegatesObservableStillRejectsAsLOCAL  # refused: ktox: cannot lower a delegated LOCAL 'watched' ( line 6) — a local has no accessor to route its reads through, so the delegate would be the v
 runtimenamespaceshadow/LocalsNamedAfterTheNamespacesTheEmittedCodeQualifiesWith  # answers error in error handling where Kotlin answers s,a-b,2
 setteronlycompoundassign/ATopLevelSetterOnlyVarRejectsTheBuild  # refused: ktox: a top-level `var` with a custom setter and no custom getter ('total',  line 5) has no sound emission — the setter function is not gener
-stringsurface/S104AbcdSubstring  # refused: ktox: 'substring(… range = …)' has no lowering — `substring(1..2)` at  line 7. an IntRange is not a value either target carries. The two-Int
-stringsurface/S105AbcdSlice  # refused: ktox: 'slice(… indices = …)' has no lowering — `slice(1..2)` at  line 7. an IntRange is not a value either target carries. The two-Int spelli
-stringtonumber/ALongKeepsIts64Bits  # answers error in error handling where Kotlin answers 9007199254740993,-9007199254740993,null
+stringtonumber/ALongKeepsIts64Bits  # throws NumberFormatException: a Long is a double in lua 5.1, which holds no integer beyond 2^53

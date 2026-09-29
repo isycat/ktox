@@ -332,11 +332,12 @@ class TranspilerInfixAndExtensionTest {
                 fun test(a: Int, b: Int) = a.to(b)
                 """.trimIndent(),
             )
+        // The named form is the infix one written out, `(a to b)`, which keeps its parentheses.
         assertContains(
             lua,
             """
             function test(a, b)
-                return ktox_pairOf(a, b)
+                return (ktox_pairOf(a, b))
             end
             """.trimIndent(),
         )

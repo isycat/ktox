@@ -4671,14 +4671,16 @@ class JsExpressionTranspiler(
 
             // trimMargin cuts each line at its margin prefix (default "|") and — per Kotlin — leaves
             // a line WITHOUT the prefix untouched rather than dropping it.
-            "trimMargin" -> {
-                val prefix = paramArg("marginPrefix", 0) ?: "\"|\""
-                "((__s, __p) => { const __l = __s.split(/\\r\\n|\\n|\\r/); const __o = []; " +
+            // replaceIndentByMargin is that with a new indent in front of each line it cut.
+            "trimMargin", "replaceIndentByMargin" -> {
+                val indent = if (funcName == "trimMargin") "\"\"" else paramArg("newIndent", 0) ?: "\"\""
+                val prefix = paramArg("marginPrefix", if (funcName == "trimMargin") 0 else 1) ?: "\"|\""
+                "((__s, __n, __p) => { const __l = __s.split(/\\r\\n|\\n|\\r/); const __o = []; " +
                     "for (let __i = 0; __i < __l.length; __i++) { const __x = __l[__i]; " +
                     "if ((__i === 0 || __i === __l.length - 1) && __x.trim().length === 0) continue; " +
                     "const __f = __x.search(/\\S/); " +
-                    "__o.push(__f >= 0 && __x.startsWith(__p, __f) ? __x.substring(__f + __p.length) : __x); } " +
-                    "return __o.join(\"\\n\"); })($receiver, $prefix)"
+                    "__o.push(__f >= 0 && __x.startsWith(__p, __f) ? __n + __x.substring(__f + __p.length) : __x); } " +
+                    "return __o.join(\"\\n\"); })($receiver, $indent, $prefix)"
             }
 
             // `ignoreCase = true` USED TO BE RENDERED POSITIONALLY, which is JS's search-POSITION
@@ -4974,12 +4976,25 @@ class JsExpressionTranspiler(
                 "$receiver.substring($start, $end)"
             }
 
-            // Kotlin prepends the indent to EVERY line, and leaves a blank line that is shorter than
-            // the indent as the indent itself rather than as trailing whitespace.
+            // replaceIndent is trimIndent with the new indent in front of every line it keeps: the indent common to
+            // the lines that are not blank is cut, and a blank first or last line is dropped.
+            "replaceIndent" -> {
+                val indent = call.stdlibArgument("newIndent")?.let { asExpression(it, context) } ?: "\"\""
+                "((__s, __p) => { const __l = __s.split(/\\r\\n|\\n|\\r/); let __n = -1; " +
+                    "for (const __x of __l) { if (__x.trim().length === 0) continue; " +
+                    "const __w = __x.search(/\\S/); if (__n < 0 || __w < __n) __n = __w; } " +
+                    "if (__n < 0) __n = 0; const __o = []; " +
+                    "for (let __i = 0; __i < __l.length; __i++) { " +
+                    "if ((__i === 0 || __i === __l.length - 1) && __l[__i].trim().length === 0) continue; " +
+                    "__o.push(__p + __l[__i].substring(__n)); } return __o.join(\"\\n\"); })($receiver, $indent)"
+            }
+
+            // Kotlin prepends the indent to every line that is not blank; a blank line shorter than the indent is the
+            // indent, and any other blank line is left as it is.
             "prependIndent" -> {
                 val indent = call.stdlibArgument("indent")?.let { asExpression(it, context) } ?: "\"    \""
                 "((__s, __i) => __s.split(/\\r\\n|\\n|\\r/).map((__l) => " +
-                    "__l.trim().length === 0 ? (__l.length < __i.length ? __i : __i + __l) : __i + __l" +
+                    "__l.trim().length === 0 ? (__l.length < __i.length ? __i : __l) : __i + __l" +
                     ").join(\"\\n\"))($receiver, $indent)"
             }
 

@@ -4164,73 +4164,41 @@ function ktox_trimEnd(s, chars, predicate)
     return _ktox_trim(s, chars, predicate, false, true)
 end
 
--- trimIndent: removes common leading whitespace from all non-blank lines,
--- and strips leading/trailing blank lines.
--- Corresponds to Kotlin's String.trimIndent().
+-- trimIndent: Kotlin's String.trimIndent(), which is replaceIndent(""): the indent common to the lines that are not
+-- blank is cut from every line, and the FIRST and the LAST line are dropped when blank. Those two only: every blank
+-- line at either end used to be dropped, where Kotlin keeps the second.
 function ktox_trimIndent(s)
-    local raw_lines = {}
-    for line in (s .. "\n"):gmatch("([^\n]*)\n") do
-        raw_lines[#raw_lines + 1] = line
-    end
-    -- Find the minimum indentation among non-blank lines.
-    local min_indent = math.huge
-    for _, line in ipairs(raw_lines) do
-        if line:match("%S") then
-            local indent = #(line:match("^(%s*)"))
-            if indent < min_indent then min_indent = indent end
-        end
-    end
-    if min_indent == math.huge then min_indent = 0 end
-    -- Strip leading blank lines.
-    local start_i = 1
-    while start_i <= #raw_lines and not raw_lines[start_i]:match("%S") do
-        start_i = start_i + 1
-    end
-    -- Strip trailing blank lines.
-    local end_i = #raw_lines
-    while end_i >= 1 and not raw_lines[end_i]:match("%S") do
-        end_i = end_i - 1
-    end
-    local result = {}
-    for i = start_i, end_i do
-        result[#result + 1] = raw_lines[i]:sub(min_indent + 1)
-    end
-    return table.concat(result, "\n")
+    return ktox_replaceIndent(s, "")
 end
 
--- trimMargin: removes leading whitespace up to and including a margin prefix
--- from each line, and strips leading/trailing blank lines.
--- Corresponds to Kotlin's String.trimMargin(marginPrefix = "|").
-function ktox_trimMargin(s, marginPrefix)
+-- replaceIndentByMargin: Kotlin's. A line whose first character that is not whitespace starts the margin prefix is
+-- cut after the prefix and given the new indent; any other line is left as it is; the first and the last line are
+-- dropped when blank.
+function ktox_replaceIndentByMargin(s, newIndent, marginPrefix)
+    if newIndent == nil then newIndent = "" end
     if marginPrefix == nil then marginPrefix = "|" end
-    local raw_lines = {}
-    for line in (s .. "\n"):gmatch("([^\n]*)\n") do
-        raw_lines[#raw_lines + 1] = line
+    if marginPrefix:match("%S") == nil then
+        error(ktox_exception("IllegalArgumentException", "marginPrefix must be non-blank string.", { IllegalArgumentException = true, RuntimeException = true, Exception = true, Throwable = true }))
     end
-    local result_lines = {}
-    for _, line in ipairs(raw_lines) do
-        local pos = line:find(marginPrefix, 1, true)
-        if pos then
-            result_lines[#result_lines + 1] = line:sub(pos + #marginPrefix)
-        else
-            result_lines[#result_lines + 1] = line
+    local lines = ktox_lines(s)
+    local out = {}
+    local last = #lines
+    for index, line in ipairs(lines) do
+        if not ((index == 1 or index == last) and line:match("%S") == nil) then
+            local first = line:find("%S")
+            if first ~= nil and line:sub(first, first + #marginPrefix - 1) == marginPrefix then
+                out[#out + 1] = newIndent .. line:sub(first + #marginPrefix)
+            else
+                out[#out + 1] = line
+            end
         end
     end
-    -- Strip leading blank lines.
-    local start_i = 1
-    while start_i <= #result_lines and not result_lines[start_i]:match("%S") do
-        start_i = start_i + 1
-    end
-    -- Strip trailing blank lines.
-    local end_i = #result_lines
-    while end_i >= 1 and not result_lines[end_i]:match("%S") do
-        end_i = end_i - 1
-    end
-    local result = {}
-    for i = start_i, end_i do
-        result[#result + 1] = result_lines[i]
-    end
-    return table.concat(result, "\n")
+    return table.concat(out, "\n")
+end
+
+-- trimMargin: Kotlin's String.trimMargin(marginPrefix = "|"), which is replaceIndentByMargin("", marginPrefix).
+function ktox_trimMargin(s, marginPrefix)
+    return ktox_replaceIndentByMargin(s, "", marginPrefix)
 end
 
 -- substring: returns a substring using 0-based start (inclusive) and optional
@@ -4509,17 +4477,22 @@ function ktox_split(s, delimiters, ignoreCase, limit)
     end
 end
 
--- lines: splits s into a list of lines (splitting on \n).
--- Corresponds to Kotlin's String.lines().
+-- lines: Kotlin's String.lines(), the text between line breaks (\r\n, \n or \r). A text that ENDS with a break has
+-- an empty last line, and the empty text has one empty line: both used to lose it.
 function ktox_lines(s)
     local r, n = {}, 0
-    for line in (s .. "\n"):gmatch("([^\n]*)\n") do
-        n = n + 1; r[n] = line
+    local from, length = 1, #s
+    while true do
+        local at = string.find(s, "[\r\n]", from)
+        if at == nil then
+            n = n + 1; r[n] = string.sub(s, from)
+            return r
+        end
+        n = n + 1; r[n] = string.sub(s, from, at - 1)
+        if string.sub(s, at, at + 1) == "\r\n" then at = at + 1 end
+        from = at + 1
+        if from > length + 1 then return r end
     end
-    -- Remove the trailing empty entry added by our sentinel "\n" if the
-    -- original string already ended with a newline.
-    if n > 0 and r[n] == "" then r[n] = nil end
-    return r
 end
 
 -- repeat: repeats the string n times.
@@ -5364,28 +5337,28 @@ function ktox_subSequence(s, startIndex, endIndex)
     return s:sub(startIndex + 1, endIndex)
 end
 
--- prependIndent: the indent in front of EVERY line, and a blank line shorter than the indent becomes
--- the indent itself rather than trailing whitespace.
+-- prependIndent: the indent in front of every line that is not blank. A blank line shorter than the indent is the
+-- indent, and any other blank line is left as it is.
 function ktox_prependIndent(s, indent)
     if indent == nil then indent = "    " end
     local out = {}
     for _, line in ipairs(ktox_lines(s)) do
-        if line:match("%S") == nil and #line < #indent then
+        if line:match("%S") ~= nil then
+            out[#out + 1] = indent .. line
+        elseif #line < #indent then
             out[#out + 1] = indent
         else
-            out[#out + 1] = indent .. line
+            out[#out + 1] = line
         end
     end
     return table.concat(out, "\n")
 end
 
--- replaceIndent: strip the indent COMMON to the non-blank lines, then apply the new one. Blank
--- first/last lines are dropped, as in trimIndent.
+-- replaceIndent: the indent common to the lines that are not blank is cut from EVERY line, the new indent goes in
+-- front of each, and the first and the last line are dropped when blank (those two only).
 function ktox_replaceIndent(s, newIndent)
     if newIndent == nil then newIndent = "" end
     local lines = ktox_lines(s)
-    while #lines > 0 and lines[1]:match("%S") == nil do table.remove(lines, 1) end
-    while #lines > 0 and lines[#lines]:match("%S") == nil do table.remove(lines) end
     local common = nil
     for _, line in ipairs(lines) do
         if line:match("%S") then
@@ -5395,10 +5368,9 @@ function ktox_replaceIndent(s, newIndent)
     end
     common = common or 0
     local out = {}
-    for _, line in ipairs(lines) do
-        if line:match("%S") == nil then
-            out[#out + 1] = ""
-        else
+    local last = #lines
+    for index, line in ipairs(lines) do
+        if not ((index == 1 or index == last) and line:match("%S") == nil) then
             out[#out + 1] = newIndent .. line:sub(common + 1)
         end
     end
@@ -5483,12 +5455,6 @@ end
 function ktox_concatToString(chars)
     if type(chars) == "string" then return chars end
     return table.concat(chars)
-end
-
--- plus: Kotlin's `String.plus(other: Any?)` is CONCATENATION. Routed to the list-append `ktox_plus`
--- it answered a two-element TABLE, printed as `table: 0x…` wherever the string was used.
-function ktox_stringPlus(s, other)
-    return s .. tostring(other)
 end
 
 -- The pattern-based twins of replaceFirst / split / contains.

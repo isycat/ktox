@@ -1,7 +1,6 @@
 # Conformance programs js does not answer as the JVM does yet, each with its first symptom. Only shrinks:
 # JsConformanceTest fails for an unlisted program that fails and for a listed one that passes.
 comparatorops/SortWithOrdersTheListInPlace  # refused: ktox: 'sortWith' has no JS lowering and a JS array has no such method — `sortWith { a, b -> a - b }` at  line 5. Emitting it would parse fine
-emittercalleerule/ADottedCallToAProgramMemberNamedToIsTheMemberNeverThePairLow  # does not compile: ?
 enummemberfunction/AnOverrideAndABoundReferenceToAMemberAreRefusedNotDropped  # refused: enum 'Kind' declares member function 'title()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
 funinterfaceshapes/AFunInterfaceMethodWhoseVarargIsNotLastIsRefused  # refused: fun interface conversion: conformance.funinterfaceshapes.afuninterfacemethodwhosevarargisnotlastisrefused.Joiner.join's vararg parameter is n
 languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # refused: enum 'Suit' declares member function 'label()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
@@ -11,8 +10,4 @@ propertydelegation/ACompiledClasspathDelegateIsRejectedLoudly  # refused: ktox: 
 propertydelegation/ADelegatedLocalIsRejectedLoudly  # refused: ktox: cannot lower a delegated LOCAL 'v' ( line 10) — a local has no accessor to route its reads through, so the delegate would be the value
 propertydelegation/ALocalDelegatesObservableStillRejectsAsLOCAL  # refused: ktox: cannot lower a delegated LOCAL 'watched' ( line 6) — a local has no accessor to route its reads through, so the delegate would be the v
 setteronlycompoundassign/ATopLevelSetterOnlyVarRejectsTheBuild  # refused: ktox: a top-level `var` with a custom setter and no custom getter ('total',  line 5) has no sound emission — the setter function is not gener
-stringsurface/S054ANBReplaceIndent  # refused: ktox: 'replaceIndent' has no JS lowering and a JS string has no such method — `replaceIndent("--")` at  line 7. Emitting it would parse fine
-stringsurface/S071AbcPlus  # refused: ktox: 'plus' has no JS lowering and a JS string has no such method — `plus(1)` at  line 7. Emitting it would parse fine and be a TypeError th
-stringsurface/S104AbcdSubstring  # refused: ktox: 'substring(… range = …)' has no lowering — `substring(1..2)` at  line 7. an IntRange is not a value either target carries. The two-Int
-stringsurface/S105AbcdSlice  # refused: ktox: 'slice(… indices = …)' has no lowering — `slice(1..2)` at  line 7. an IntRange is not a value either target carries. The two-Int spelli
-stringtonumber/ALongKeepsIts64Bits  # throws: Error: For input string: "9007199254740993"
+stringtonumber/ALongKeepsIts64Bits  # throws NumberFormatException: a Long is a JS number, which holds no integer beyond 2^53
