@@ -921,7 +921,7 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `list minus element using binary operator routes to ktox_minus`() {
+    fun `list minus element using binary operator routes to ktox_minusElement`() {
         val lua =
             transpileSource(
                 """
@@ -933,7 +933,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test()
-                return ktox_minus({1, 2, 3}, 2)
+                return ktox_minusElement({1, 2, 3}, 2)
             end
             """.trimIndent(),
         )
@@ -941,7 +941,7 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `map plus pair using binary operator routes to ktox_mapPlus`() {
+    fun `map plus pair using binary operator routes to ktox_mapPlusPair`() {
         val lua =
             transpileSource(
                 """
@@ -953,7 +953,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test()
-                return ktox_mapPlus(ktox_mapOf({{"a", 1}}), (ktox_pairOf("b", 2)))
+                return ktox_mapPlusPair(ktox_mapOf({{"a", 1}}), (ktox_pairOf("b", 2)))
             end
             """.trimIndent(),
         )
@@ -961,7 +961,7 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `map minus key using binary operator routes to ktox_minus`() {
+    fun `map minus key using binary operator routes to ktox_mapMinusKey`() {
         val lua =
             transpileSource(
                 """
@@ -973,7 +973,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test()
-                return ktox_minus(ktox_mapOf({{"a", 1}, {"b", 2}}), "a")
+                return ktox_mapMinusKey(ktox_mapOf({{"a", 1}, {"b", 2}}), "a")
             end
             """.trimIndent(),
         )
@@ -1157,7 +1157,7 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, """m = ktox_mapPlus(m, ktox_pairOf("b", 2))""")
+        assertContains(lua, """m = ktox_mapPlusPair(m, ktox_pairOf("b", 2))""")
     }
 
     @Test

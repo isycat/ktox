@@ -190,9 +190,10 @@ class LuaMapMemberSurfaceTest {
 
     @Test
     fun `map plus and minus select the overload the operand's TYPE names`() {
-        assertTrue("ktox_mapPlus(ro" in transpile("""val r = ro + ("z" to 9)"""))
+        assertTrue("ktox_mapPlusPair(ro" in transpile("""val r = ro + ("z" to 9)"""))
+        assertTrue("ktox_mapPlusMap(ro" in transpile("""val r = ro + ro"""))
         assertTrue("ktox_mapPlusPairs(ro" in transpile("""val r = ro + listOf("y" to 8, "z" to 9)"""))
-        assertTrue("ktox_minus(ro" in transpile("""val r = ro - "a""""))
+        assertTrue("ktox_mapMinusKey(ro" in transpile("""val r = ro - "a""""))
         assertTrue("ktox_mapMinus(ro" in transpile("""val r = ro - listOf("a", "b")"""))
     }
 

@@ -18,6 +18,8 @@ import com.isycat.ktox.core.resolvesToMutableListType
 import com.isycat.ktox.core.resolvesToMutableMapType
 import com.isycat.ktox.core.resolvesToMutableSetType
 import com.isycat.ktox.core.resolvesToSetType
+import com.isycat.ktox.core.takesElements
+import com.isycat.ktox.core.takesKeys
 import com.isycat.ktox.core.collectionEqualityHelper
 import com.isycat.ktox.core.comparesCollections
 import com.isycat.ktox.core.structuralEqualityClassName
@@ -432,10 +434,19 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // A `+` with a String on either side is a string concatenation, whatever the other operand is — a list on the
         // right (`"" + xs`) went down the collection path below as `"".concat(xs)`. The other operand prints as
         // Kotlin prints it ([JsExpressionTranspiler.stringPart]).
-        if (e.operationToken == KtTokens.PLUS && (isString(e.left) || isString(e.right))) {
+        // Not where the frontend bound the `+` to a collection's (core's OPERATOR_RECEIVER): `names + name` adds a String
+        // to a list, and read as a concatenation it joined the list's text to the name.
+        val declaredOn = e.getUserData(KtoxLoweringPass.OPERATOR_RECEIVER)
+        if (declaredOn == null && e.operationToken == KtTokens.PLUS && (isString(e.left) || isString(e.right))) {
             val l = e.left?.let { expr.stringPart(it, left) } ?: left
             val r = e.right?.let { expr.stringPart(it, right) } ?: right
             return "$l + $r"
+        }
+        // A String's `+=` joins what it is given as Kotlin prints it: a list as `[a, b]`, where JS's own `+=` writes
+        // `a,b`.
+        if (declaredOn == null && e.operationToken == KtTokens.PLUSEQ && isString(e.left)) {
+            val joined = e.right?.let { expr.stringPart(it, right) } ?: right
+            if (joined != right) return "$left += $joined"
         }
         collectionOperator(e, left, right, expr)?.let { return it }
 
@@ -486,18 +497,33 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         right: String,
         expr: JsExpressionTranspiler,
     ): String? {
-        val leftIsMap = e.left.isMapConstructor || e.left?.resolvesToMapType() == true
-        val leftIsList = e.left.isListConstructor || e.left?.resolvesToListType() == true
-        val rightIsList = e.right.isListConstructor || e.right?.resolvesToListType() == true
-        val leftIsSet = e.left?.resolvesToSetType() == true
-        if (!leftIsMap && !leftIsList && !rightIsList && !leftIsSet) return null
+        // What the left operand is, is what the overload the frontend bound is declared on, where core says
+        // (OPERATOR_RECEIVER); where it does not, what the operand looks like.
+        val declaredOn = e.getUserData(KtoxLoweringPass.OPERATOR_RECEIVER)
+        val leftIsMap = if (declaredOn != null) declaredOn == "Map" else e.left.isMapConstructor || e.left?.resolvesToMapType() == true
+        val leftIsList =
+            if (declaredOn != null) {
+                declaredOn != "Map" && declaredOn != "Set" && declaredOn != "Sequence"
+            } else {
+                e.left.isListConstructor || e.left?.resolvesToListType() == true
+            }
+        // The overload is the one the frontend bound, where core says (OPERATOR_OPERAND, read by takesElements and
+        // takesKeys): `xs + setOf(3)` adds three, `listOfSets + setOf(3)` adds the set. The operand's look decides
+        // where core said nothing.
+        val boundToAnElement = e.takesElements() == false
+        // `concat` takes an array apart, which ONE element that may be a collection is not to be.
+        val oneElement = boundToAnElement && e.getUserData(KtoxLoweringPass.OPERAND_MAY_BE_COLLECTION) == true
+        val rightIsList = e.takesElements() ?: e.takesKeys() ?: (e.right.isListConstructor || e.right?.resolvesToListType() == true)
+        val leftIsSet = if (declaredOn != null) declaredOn == "Set" else e.left?.resolvesToSetType() == true
+        if (!leftIsMap && !leftIsList && !rightIsList && !leftIsSet && !boundToAnElement) return null
 
         // A `k to v` right operand is a single Pair — already rendered as one `[k, v]` entry, so
         // it drops in as-is. Any other Map-side operand is itself a sequence of entries and must
         // be spread. Parentheses are common here (`m + ("a" to 1)`), hence the deparenthesize.
         val deparenthesizedRight = KtPsiUtil.deparenthesize(e.right)
         val rightIsPair =
-            deparenthesizedRight is KtBinaryExpression && deparenthesizedRight.operationReference.text == "to"
+            e.getUserData(KtoxLoweringPass.OPERATOR_OPERAND) == "pair" ||
+                (deparenthesizedRight is KtBinaryExpression && deparenthesizedRight.operationReference.text == "to")
         val mapRight = if (rightIsPair) right else "...$right"
 
         // On a MUTABLE receiver Kotlin resolves `+=`/`-=` to plusAssign/minusAssign — put/add and
@@ -585,19 +611,21 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // `+` must dedupe and `-` must drop EVERY equal element (the list `minus` drops only the
         // first, which is right for a List and merely coincidental for a set-shaped array).
         if (leftIsSet && !leftIsMap) {
-            val operandIsCollection = e.right?.resolvesToCollectionType() == true
+            val operandIsCollection = e.takesElements() ?: (e.right?.resolvesToCollectionType() == true)
             val eq = e.left?.resolveElementComparerClass(expr.resolution())
+            // A read-only set's `+=` and `-=` assign what the operator answers.
+            val assigned = if (e.operationToken == KtTokens.PLUSEQ || e.operationToken == KtTokens.MINUSEQ) "$left = " else ""
             when (e.operationToken) {
-                KtTokens.PLUS ->
-                    return when {
+                KtTokens.PLUS, KtTokens.PLUSEQ ->
+                    return assigned + when {
                         eq != null && operandIsCollection ->
                             "new Set(ktox_dedupeBy([...$left, ...$right], $eq.__ktox_eq))"
                         eq != null -> "new Set(ktox_dedupeBy([...$left, $right], $eq.__ktox_eq))"
                         operandIsCollection -> "new Set([...$left, ...$right])"
                         else -> "new Set([...$left, $right])"
                     }
-                KtTokens.MINUS ->
-                    return when {
+                KtTokens.MINUS, KtTokens.MINUSEQ ->
+                    return assigned + when {
                         eq != null && operandIsCollection ->
                             "((__s, __b) => new Set([...__s].filter((__v) => " +
                                 "!ktox_hasBy(__b, __v, $eq.__ktox_eq))))($left, $right)"
@@ -616,10 +644,18 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
         return when (e.operationToken) {
             KtTokens.PLUS ->
-                if (leftIsMap) "new Map([...$left, $mapRight])" else "$left.concat($right)"
+                when {
+                    leftIsMap -> "new Map([...$left, $mapRight])"
+                    oneElement -> "[...$left, $right]"
+                    else -> "$left.concat($right)"
+                }
 
             KtTokens.PLUSEQ ->
-                if (leftIsMap) "$left = new Map([...$left, $mapRight])" else "$left = $left.concat($right)"
+                when {
+                    leftIsMap -> "$left = new Map([...$left, $mapRight])"
+                    oneElement -> "$left = [...$left, $right]"
+                    else -> "$left = $left.concat($right)"
+                }
 
             KtTokens.MINUS -> minusExpr(left, right, leftIsMap, rightIsList, minusComparer(e, expr, leftIsMap))
 

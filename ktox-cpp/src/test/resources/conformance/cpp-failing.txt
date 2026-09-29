@@ -22,6 +22,9 @@ collectioninterfaces/AnExtensionOfAnIterable  # does not compile: no template na
 collectioninterfaces/AnImplicitReceiverIsASetAMapOrASequence  # does not compile: no template named 'Sequence'
 collectioninterfaces/AnIterableIsWalkedWhateverItIs  # does not compile: no template named 'Iterable'
 collectioninterfaces/AnIteratorIsSteppedByHand  # does not compile: no template named 'Iterable'
+collectionoperators/AMapSOperatorTakesTheOperandItWasBoundTo  # does not compile: no matching function for call to 'mapPlus'
+collectionoperators/ASetIsHandedToAListSMember  # does not compile: no matching member function for call to 'addAll'
+collectionoperators/AnOperatorTakesTheOperandItWasBoundTo  # does not compile: no viable conversion from 'const ktox::LinkedSet<int>' to 'const int'
 comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no template named 'Comparable'
 controlflowruntime/ATryUsedAsAValueRunsItsFinally  # does not compile: variable has incomplete type 'const void'
 elementequality/MapMemberContractsAnswerThePreviousValueForAStructuralKey  # answers 2/2/2/2/0 where Kotlin answers 1/2/2/2/0

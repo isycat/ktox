@@ -557,13 +557,13 @@ class TranspilerMapFunctionsTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `minus on map emits ktox_minus`() {
+    fun `minus on map emits ktox_mapMinusKey`() {
         val lua = transpileSource(
             """
             fun test(m: Map<String, Int>): Map<String, Int> = m.minus("alice")
             """.trimIndent()
         )
-        assertContains(lua, """ktox_minus(m, "alice")""")
+        assertContains(lua, """ktox_mapMinusKey(m, "alice")""")
     }
     // -------------------------------------------------------------------------
     // Keyed mutators on map (KTOX-ISSUES #54)

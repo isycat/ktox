@@ -1995,7 +1995,8 @@ end
 -- Intended usage: `left = ktox_plusAssign(left, right)`
 function ktox_plusAssign(left, right)
     if type(left) == "string" or type(right) == "string" then
-        return tostring(left) .. tostring(right)
+        -- What joins a String prints as Kotlin prints it: a list as `[a, b]`, null as `null`.
+        return ktox_tostring(left) .. ktox_tostring(right)
     end
     if type(left) ~= "table" then
         return left + right
@@ -4002,6 +4003,32 @@ function ktox_mapMinus(m, keys, eq)
     for k, v in ktox_mpairs(m) do
         if not drop[k] then r[k] = v end
     end
+    return r
+end
+
+-- The map's operators by the overload the frontend bound, which core names (OPERATOR_OPERAND): one key, one pair, a
+-- map. None of them asks the table what it is - a map the engine handed over, or one decoded from JSON, carries no
+-- mark, and with keys that count from one it is a list to anything that counts it.
+function ktox_mapMinusKey(m, key, eq)
+    local r = ktox_mapOf()
+    local bk = box(key)
+    for k, v in ktox_mpairs(m) do
+        if not slotEq(k, bk, eq) then r[k] = v end
+    end
+    return r
+end
+
+function ktox_mapPlusPair(m, pair, eq)
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do r[k] = v end
+    ktox_put(r, pair[1], pair[2], eq)
+    return r
+end
+
+function ktox_mapPlusMap(m, other, eq)
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do r[k] = v end
+    for k, v in ktox_mpairs(other) do ktox_put(r, k, v, eq) end
     return r
 end
 

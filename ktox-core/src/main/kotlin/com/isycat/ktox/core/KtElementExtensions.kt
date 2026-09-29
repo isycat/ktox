@@ -4584,3 +4584,24 @@ fun KtCallableDeclaration.extensionReceiverBaseName(): String? {
  */
 fun org.jetbrains.kotlin.psi.KtNamedFunction.declaredExtensionOverloadSuffix(): String =
     getUserData(KtoxLoweringPass.DECLARED_EXTENSION_OVERLOAD_SUFFIX).orEmpty()
+
+/**
+ * Whether this `+`, `-`, `+=` or `-=` of a list, a set or an array takes its right operand as the ELEMENTS it adds or
+ * removes (true) or as ONE of them (false), by the parameter the frontend bound it to
+ * ([KtoxLoweringPass.OPERATOR_OPERAND]); null where core said nothing, which leaves a target to what the operand
+ * looks like, and for a map's operator.
+ */
+fun KtBinaryExpression.takesElements(): Boolean? =
+    when (getUserData(KtoxLoweringPass.OPERATOR_OPERAND)) {
+        "elements" -> true
+        "element" -> false
+        else -> null
+    }
+
+/** [takesElements] for a map's `-` and `-=`: the KEYS it removes (true), or ONE key (false). */
+fun KtBinaryExpression.takesKeys(): Boolean? =
+    when (getUserData(KtoxLoweringPass.OPERATOR_OPERAND)) {
+        "keys" -> true
+        "key" -> false
+        else -> null
+    }

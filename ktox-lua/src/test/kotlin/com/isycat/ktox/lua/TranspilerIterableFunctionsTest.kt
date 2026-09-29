@@ -662,13 +662,13 @@ class TranspilerIterableFunctionsTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `minus on list emits ktox_minus`() {
+    fun `minus on list emits ktox_minusElement`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): List<Int> = t.minus(3)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_minus(t, 3)")
+        assertContains(lua, "ktox_minusElement(t, 3)")
     }
 
     // -------------------------------------------------------------------------
@@ -1473,7 +1473,7 @@ class TranspilerIterableFunctionsTest {
         assertContains(
             lua, """
             function test(t)
-                return (ktox_minus(t, 1))
+                return (ktox_minusElement(t, 1))
             end
             """.trimIndent().trim()
         )

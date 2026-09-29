@@ -74,7 +74,7 @@ ktox_mapIndexedNotNullTo
 ktox_mapIndexedTo
 ktox_mapNone
 ktox_mapNotNullTo
-ktox_mapPlusPairs
+ktox_mapPlus
 ktox_mapTo
 ktox_math.IEEErem
 ktox_math.acos
@@ -114,6 +114,7 @@ ktox_maxOfWith
 ktox_maxOfWithOrNull
 ktox_minOfWith
 ktox_minOfWithOrNull
+ktox_minus
 ktox_mod
 ktox_onEach
 ktox_onEachIndexed

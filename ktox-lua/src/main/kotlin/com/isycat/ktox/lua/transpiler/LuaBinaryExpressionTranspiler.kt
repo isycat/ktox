@@ -83,6 +83,14 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         context: TranspilerContext,
     ): String {
         val expressionTranspiler = context.expressionTranspiler
+        // The comparer a map's keys, and a collection's elements, are compared by, as a helper's trailing argument:
+        // empty where they compare as they are.
+        val keyEqOf = { of: org.jetbrains.kotlin.psi.KtExpression? ->
+            keyComparerExpression(of, expressionTranspiler.resolution())?.let { ", $it" } ?: ""
+        }
+        val elementEqOf = { of: org.jetbrains.kotlin.psi.KtExpression? ->
+            elementComparerExpression(of, expressionTranspiler.resolution())?.let { ", $it" } ?: ""
+        }
         val luaTranspiler = expressionTranspiler as? LuaExpressionTranspiler
         val operatorOverloadClasses = luaTranspiler?.operatorOverloadClasses ?: emptyMap()
         val primitiveExtensionFunctions = luaTranspiler?.primitiveExtensionFunctions ?: emptyMap()
@@ -148,6 +156,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             when (e.operationToken) {
                 KtTokens.PLUS -> {
                     charArithmetic(e, context)?.let { return it }
+                    // A collection's `+` is the collection's, whatever it adds: `names + name` adds a String to a
+                    // list, and read as a concatenation it joined the list's text to the name.
+                    collectionOperatorByOverload(e, left, right, keyEqOf, elementEqOf)?.let { return it }
                     // Kotlin uses `+` for both numeric addition and string concatenation, but
                     // Lua uses `..` for concatenation.  An operand is a string concatenation when
                     // it *produces* a String — not only a literal/template, but also a nested
@@ -184,9 +195,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             // and a list of Pairs are indistinguishable, so the discriminator has to
                             // come from the operand's TYPE here (pocket2 KTOX-ISSUES #202's shape,
                             // map edition).
-                            val keyEq =
-                                keyComparerExpression(e.left, expressionTranspiler.resolution())
-                                    ?.let { ", $it" } ?: ""
+                            val keyEq = keyEqOf(e.left)
                             if (e.right.isRightOperandPairCollection()) {
                                 return "ktox_mapPlusPairs($left, $right$keyEq)"
                             }
@@ -198,9 +207,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         // as 2. Checked BEFORE the list leg — LIST_CONSTRUCTORS contains the set
                         // factories, so `setOf(...) + x` used to take the concat route.
                         e.left?.resolvesToSetType() == true -> {
-                            val eq =
-                                elementComparerExpression(e.left, expressionTranspiler.resolution())
-                                    ?.let { ", $it" } ?: ""
+                            val eq = elementEqOf(e.left)
                             val rightIsCollection =
                                 e.right.isListConstructor || e.right?.resolvesToCollectionType() == true
                             return if (rightIsCollection) {
@@ -232,15 +239,14 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
                 KtTokens.MINUS -> {
                     charArithmetic(e, context)?.let { return it }
+                    collectionOperatorByOverload(e, left, right, keyEqOf, elementEqOf)?.let { return it }
                     // `map - Iterable<K>` needs the keyed-drop helper: ktox_minus's map branch
                     // compares `k ~= elem` with elem a TABLE, so nothing ever matched and the whole
                     // map came back as a "filtered" copy. The scalar `map - key` form stays.
                     if ((e.left.isMapConstructor || e.left?.resolvesToMapType() == true) &&
                         e.right?.resolvesToCollectionType() == true
                     ) {
-                        return keyComparerExpression(e.left, expressionTranspiler.resolution())
-                            ?.let { "ktox_mapMinus($left, $right, $it)" }
-                            ?: "ktox_mapMinus($left, $right)"
+                        return "ktox_mapMinus($left, $right${keyEqOf(e.left)})"
                     }
                     // `list - Iterable` is a different overload from `list - element`, told apart
                     // the same way `+` tells its two apart and for the same reason: ktox_minus
@@ -258,9 +264,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                                 e.right?.resolvesToCollectionType() == true
                         )
                     ) {
-                        return elementComparerExpression(e.left, expressionTranspiler.resolution())
-                            ?.let { "ktox_minusAll($left, $right, $it)" }
-                            ?: "ktox_minusAll($left, $right)"
+                        return "ktox_minusAll($left, $right${elementEqOf(e.left)})"
                     }
                     if (e.left.isListConstructor || e.left.isMapConstructor ||
                         e.left?.resolvesToListType() == true || e.left?.resolvesToMapType() == true ||
@@ -403,6 +407,8 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             ?: KotlinInfix.PLUS_ASSIGN
                     resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                         ?.let { return it }
+                    // A read-only collection is assigned what its `+` answers, by the overload the frontend bound.
+                    collectionOperatorByOverload(e, left, right, keyEqOf, elementEqOf)?.let { return "$left = $it" }
                     // An Int's `+=` is a number's, wrapped at 32 bits - AFTER the overload and setter resolution,
                     // which a property with an accessor of its own still goes through.
                     wrappedIntStore(e, left, right)?.let { return it }
@@ -499,6 +505,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     if (methodName != null) {
                         resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                             ?.let { return it }
+                    }
+                    if (e.operationToken == KtTokens.MINUSEQ) {
+                        collectionOperatorByOverload(e, left, right, keyEqOf, elementEqOf)?.let { return "$left = $it" }
                     }
                     // A MUTABLE map's/set's `-=` is `remove` — IN PLACE, same as `+=` above. The
                     // rebinding form is correct only for a read-only `var`, where Kotlin resolves
@@ -788,6 +797,56 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
             }
         return wrappedInt(e, "$left $op $right")
+    }
+
+    /**
+     * A collection's `+` or `-` (and the `+=` or `-=` that assigns what one answers) by the OVERLOAD the frontend bound,
+     * which core names: the receiver it was declared on ([KtoxLoweringPass.OPERATOR_RECEIVER]) and the parameter its
+     * operand went to ([KtoxLoweringPass.OPERATOR_OPERAND]). Each pair has the one helper that takes exactly that
+     * receiver and that operand, and none of them asks a table what it is. Null where core said nothing, and for a
+     * sequence, whose own rendering follows.
+     */
+    private fun collectionOperatorByOverload(
+        e: KtBinaryExpression,
+        left: String,
+        right: String,
+        keyEqOf: (org.jetbrains.kotlin.psi.KtExpression?) -> String,
+        elementEqOf: (org.jetbrains.kotlin.psi.KtExpression?) -> String,
+    ): String? {
+        val receiver = e.getUserData(KtoxLoweringPass.OPERATOR_RECEIVER) ?: return null
+        val operand = e.getUserData(KtoxLoweringPass.OPERATOR_OPERAND) ?: return null
+        val adding = e.operationToken == KtTokens.PLUS || e.operationToken == KtTokens.PLUSEQ
+        return when (receiver) {
+            "Sequence" -> null
+            "Map" -> {
+                val eq = keyEqOf(e.left)
+                when (operand) {
+                    "pair" -> "ktox_mapPlusPair($left, $right$eq)"
+                    "pairs" -> "ktox_mapPlusPairs($left, $right$eq)"
+                    "map" -> "ktox_mapPlusMap($left, $right$eq)"
+                    "key" -> "ktox_mapMinusKey($left, $right$eq)"
+                    "keys" -> "ktox_mapMinus($left, $right$eq)"
+                    else -> null
+                }
+            }
+            "Set" ->
+                when {
+                    adding && operand == "elements" -> "ktox_union($left, $right${elementEqOf(e.left)})"
+                    adding && operand == "element" -> "ktox_plusUnique($left, $right${elementEqOf(e.left)})"
+                    operand == "elements" -> "ktox_minusAll($left, $right${elementEqOf(e.left)})"
+                    operand == "element" -> "ktox_minusElement($left, $right${elementEqOf(e.left)})"
+                    else -> null
+                }
+            // A list, an array, and a collection read through Iterable or Collection: Kotlin answers a List.
+            else ->
+                when {
+                    adding && operand == "elements" -> "ktox_plus($left, $right)"
+                    adding && operand == "element" -> "ktox_listAppend($left, $right)"
+                    operand == "elements" -> "ktox_minusAll($left, $right${elementEqOf(e.left)})"
+                    operand == "element" -> "ktox_minusElement($left, $right${elementEqOf(e.left)})"
+                    else -> null
+                }
+        }
     }
 
     /**

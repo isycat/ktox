@@ -362,6 +362,35 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.equalityOfAny")
 
         /**
+         * On a `+`, `-`, `+=` or `-=` of a collection of the standard library: the PARAMETER the frontend bound the
+         * right operand to - `element`, `elements`, `key`, `keys`, `pair`, `pairs`, `map` - which names the overload.
+         * The operator does not: `listOfSets + setOf(3)` adds ONE element that is a set, `xs + setOf(3)` adds the
+         * elements of one, and a target that read the overload off the operand's type took the first apart
+         * ([takesElements] reads it). Carried over by a lowering that writes the operator for a named call.
+         */
+        val OPERATOR_OPERAND: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.operatorOperand")
+
+        /**
+         * Beside [OPERATOR_OPERAND] where the operand is ONE element: whether that element may be a collection or an
+         * array when the program runs - its type names one, or rules none out (`Any`, a type parameter). A target
+         * whose own way of adding an element takes a collection apart (JS's `concat`) keeps that way for the elements
+         * that cannot be one.
+         */
+        val OPERAND_MAY_BE_COLLECTION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.operandMayBeCollection")
+
+        /**
+         * Beside [OPERATOR_OPERAND]: the RECEIVER the operator's overload is declared on, by its simple name - `Set`
+         * (whose `+` answers a set), `Map`, `Sequence`, and `Iterable`, `Collection`, `Array` and the primitive
+         * arrays (whose `+` answers a list or an array). With it a target needs no opinion of its own about what the
+         * left operand is, nor about whether a String on either side makes the `+` a concatenation:
+         * `names + name` adds a String to a list.
+         */
+        val OPERATOR_RECEIVER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.operatorReceiver")
+
+        /**
          * Whether an `==`/`!=` compares operands that may be NULL, stamped in the same pre-pass as
          * [STRUCTURAL_EQUALITY_CLASS] and for the same reason — see [comparesNullableOperands] for the
          * rule and for what a language without a Kotlin-shaped `==` has to render instead.
@@ -4456,6 +4485,13 @@ class KtoxLoweringPass(
                 // `x in items` is the member `contains` of what stands on the right.
                 val tested = (selector.parent as KtBinaryExpression).right ?: continue
                 if (KtoxAnalysis.eitherCollectionMemberOf(selector) == "contains") tested.putUserData(EITHER_COLLECTION_VALUE, true)
+                // A set a list's `+` or `-` takes as its elements is walked as the list of them.
+                if (KtoxAnalysis.takesSetAsElements(selector.parent as KtBinaryExpression)) tested.putUserData(EITHER_COLLECTION_VALUE, true)
+                KtoxAnalysis.collectionOperatorOperand(selector.parent as KtBinaryExpression)?.let {
+                    selector.parent.putUserData(OPERATOR_OPERAND, it)
+                    KtoxAnalysis.extensionReceiverName(selector)?.let { on -> selector.parent.putUserData(OPERATOR_RECEIVER, on) }
+                    if (it == "element" && KtoxAnalysis.mayBeACollection(tested)) selector.parent.putUserData(OPERAND_MAY_BE_COLLECTION, true)
+                }
                 continue
             }
             KtoxAnalysis.eitherCollectionChangedBy(selector)?.putUserData(EITHER_COLLECTION_TARGET, true)
@@ -5598,7 +5634,10 @@ class KtoxLoweringPass(
             }
             // Through a type that does not say whether the collection is a list or a set, the member is the value's.
             if (KtoxAnalysis.isEitherCollection(left)) left.putUserData(EITHER_COLLECTION_TARGET, true)
-            if (parameter == "elements" && KtoxAnalysis.isEitherCollection(right)) right.putUserData(EITHER_COLLECTION_VALUE, true)
+            if (parameter == "elements" || parameter == "keys") {
+                val walkedAsAList = KtoxAnalysis.isEitherCollection(right) || (KtoxAnalysis.isSetTyped(right) && !KtoxAnalysis.isSetTyped(left))
+                if (walkedAsAList) right.putUserData(EITHER_COLLECTION_VALUE, true)
+            }
             moveInto("__ktox_l", left)
             if (text.contains("__ktox_k")) {
                 moveInto("__ktox_k", pair!!.left!!)
@@ -6242,6 +6281,7 @@ class KtoxLoweringPass(
     /**
      * Replaces [target] with [text], whose `__ktox_l` and `__ktox_r` slots take [left] and [right] BY NODE (a PSI copy
      * would carry none of the frontend's types), and records [answeredType] as the rewritten expression's type.
+     * Answers what it wrote.
      */
     private fun replaceWithMovedOperands(
         target: KtExpression,
@@ -6249,7 +6289,7 @@ class KtoxLoweringPass(
         left: KtExpression,
         right: KtExpression,
         answeredType: String,
-    ) {
+    ): KtExpression {
         val rewritten = factory.createExpression(text)
         val leftSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_l" }.single()
         val rightSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_r" }.single()
@@ -6260,11 +6300,14 @@ class KtoxLoweringPass(
         leftSlot.node.treeParent.replaceChild(leftSlot.node, leftNode)
         rightSlot.node.treeParent.replaceChild(rightSlot.node, rightNode)
         rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answeredType)
+        // And of what the parentheses hold, which is what a target reads once it has looked through them.
+        (rewritten as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answeredType)
         // What core said of the value the expression answers is said of what is written in its place.
         for (stamp in listOf(SET_ANSWERED, EITHER_COLLECTION_VALUE, EITHER_COLLECTION_TARGET, EITHER_COLLECTION_WALKED, ANY_STRING_FORM, NULLABLE_STRING_FORM)) {
             if (target.getUserData(stamp) == true) rewritten.putUserData(stamp, true)
         }
         target.node.treeParent.replaceChild(target.node, rewritten.node)
+        return rewritten
     }
 
     /**
@@ -6305,19 +6348,32 @@ class KtoxLoweringPass(
                 }
             if (call.lambdaArguments.isNotEmpty()) continue
             val argument = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: continue
-            if (named.startsWith("kotlin.collections.")) {
-                // The operator says nothing of which overload it is, and the targets read it off the operand: one
-                // ELEMENT that is itself a container (a list of lists takes a list) is what they would take apart.
-                val oneElement = named.endsWith("Element") || KtoxAnalysis.singleParameterName(call) == "element"
-                if (oneElement && KtoxAnalysis.isContainerTyped(argument)) continue
-            }
+            // The operator says nothing of which overload it is: the parameter the call was bound to does, and
+            // goes over with it ([OPERATOR_OPERAND]).
+            val operand =
+                if (named.startsWith("kotlin.collections.")) {
+                    if (named.endsWith("Element")) "element" else KtoxAnalysis.singleParameterName(call)
+                } else {
+                    null
+                }
             val receiver = qualified.receiverExpression
+            val declaredOn = if (operand != null) KtoxAnalysis.extensionReceiverName(callee) else null
+            val mayBeACollection = operand == "element" && KtoxAnalysis.mayBeACollection(argument)
+            // A set handed over as the elements is walked as the list of them, as the operator's own is.
+            if (operand == "elements" && KtoxAnalysis.isSetTyped(argument) && !KtoxAnalysis.isSetTyped(receiver)) {
+                argument.putUserData(EITHER_COLLECTION_VALUE, true)
+            }
             val answered = (KtoxAnalysis.typeFqnOf(qualified) ?: if (operator == "+") "kotlin.String" else "kotlin.Pair")
             if (named == "kotlin.String.plus" && KtoxAnalysis.typeFqnOf(receiver) == null) {
                 receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.String")
             }
             if (qualified !is KtSafeQualifiedExpression) {
-                replaceWithMovedOperands(qualified, "(__ktox_l $operator __ktox_r)", receiver, argument, answered)
+                val written = replaceWithMovedOperands(qualified, "(__ktox_l $operator __ktox_r)", receiver, argument, answered)
+                (written as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression?.let { binary ->
+                    if (operand != null) binary.putUserData(OPERATOR_OPERAND, operand)
+                    if (declaredOn != null) binary.putUserData(OPERATOR_RECEIVER, declaredOn)
+                    if (mayBeACollection) binary.putUserData(OPERAND_MAY_BE_COLLECTION, true)
+                }
                 continue
             }
             val rewritten = factory.createExpression("__ktox_recv?.let { __ktox_l -> (__ktox_l $operator __ktox_r) }") as KtSafeQualifiedExpression
@@ -6336,6 +6392,11 @@ class KtoxLoweringPass(
             val body = rewritten.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtLambdaExpression>().single().bodyExpression?.statements?.singleOrNull()
             body?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answered.removeSuffix("?"))
             (body as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answered.removeSuffix("?"))
+            (body as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression?.let { binary ->
+                if (operand != null) binary.putUserData(OPERATOR_OPERAND, operand)
+                if (declaredOn != null) binary.putUserData(OPERATOR_RECEIVER, declaredOn)
+                if (mayBeACollection) binary.putUserData(OPERAND_MAY_BE_COLLECTION, true)
+            }
             rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answered.removeSuffix("?") + "?")
             qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
         }

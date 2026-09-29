@@ -128,7 +128,7 @@ class LuaCollectionPlusChainTest {
                 """,
             )
         val chained = lua.substringAfter("function chained").substringBefore("\nend")
-        assertTrue(chained.contains("ktox_mapPlus(ktox_mapPlus("), "the outer + must nest the inner:\n$lua")
+        assertTrue(chained.contains("ktox_mapPlusMap(ktox_mapPlusMap("), "the outer + must nest the inner:\n$lua")
         assertFalse(chained.contains(") + "), "no map operand may reach a lua addition:\n$lua")
         val counted = lua.substringAfter("function counted").substringBefore("\nend")
         assertTrue(counted.contains("return ktox_wrap32(ktox_wrap32(a + b) + c)"), "numeric addition must stay `+`:\n$lua")

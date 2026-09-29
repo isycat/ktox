@@ -881,6 +881,72 @@ object KtoxAnalysis {
                 (fqn.startsWith("kotlin.") && fqn.endsWith("Array")) || fqn.startsWith("java.util.")
         }
 
+    /**
+     * Whether [binary] is a `+` or a `-` (or their assignments) of a list, a map or a sequence that takes a SET as the
+     * elements it adds or removes: `xs - setOf(3)`. The operator walks what it is handed, and a target whose set is no
+     * list walks it as the list of its elements. A set that is one ELEMENT (`listOfSets + setOf(1)`, which the
+     * frontend bound to the parameter `element`) is not walked.
+     */
+    fun takesSetAsElements(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.takesSetAsElements") {
+            val token = binary.operationToken
+            val walks =
+                token == org.jetbrains.kotlin.lexer.KtTokens.PLUS || token == org.jetbrains.kotlin.lexer.KtTokens.MINUS ||
+                    token == org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ || token == org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ
+            if (!walks) return@count false
+            val left = binary.left ?: return@count false
+            val right = binary.right ?: return@count false
+            if (!isSetTyped(right) || isSetTyped(left) || !isContainerTyped(left)) return@count false
+            operatorParameterName(binary)?.let { it == "elements" || it == "keys" } ?: true
+        }
+
+    /**
+     * The parameter the frontend bound the right operand of [binary] to, where [binary] is a `+` or a `-` of the
+     * standard library's collections, or the `+=` or `-=` that assigns what one answers (`element`, `elements`, `key`,
+     * `keys`, `pair`, `pairs`, `map`); null for any other operator, and for one the frontend did not bind.
+     */
+    fun collectionOperatorOperand(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.collectionOperatorOperand") {
+            val token = binary.operationToken
+            val walks =
+                token == org.jetbrains.kotlin.lexer.KtTokens.PLUS || token == org.jetbrains.kotlin.lexer.KtTokens.MINUS ||
+                    token == org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ || token == org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ
+            if (!walks) return@count null
+            val fqn = resolvedCallableFqn(binary.operationReference) ?: return@count null
+            // `plusAssign` and `minusAssign` change the collection they are called on: they are the mutation core lowers.
+            if (fqn != "kotlin.collections.plus" && fqn != "kotlin.collections.minus") return@count null
+            operatorParameterName(binary)
+        }
+
+    /**
+     * The simple name of the type the extension [reference] is bound to is declared ON - `Set` for
+     * `operator fun <T> Set<T>.plus(element: T)`, `Iterable`, `Map` - or null for what is no extension, or is bound
+     * to nothing. It names the overload's family where the value's own type says more (a `MutableList` is handed to
+     * `Collection<T>.plus`) or less (an elvis in parentheses).
+     */
+    fun extensionReceiverName(reference: org.jetbrains.kotlin.psi.KtSimpleNameExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.extensionReceiverName") {
+            val context = contextOf(reference) ?: return@count null
+            val resolved = reference.getResolvedCall(context) ?: return@count null
+            resolved.resultingDescriptor.original.extensionReceiverParameter
+                ?.type
+                ?.constructor
+                ?.declarationDescriptor
+                ?.name
+                ?.asString()
+        }
+
+    /**
+     * Whether the value of [expr] may be a collection or an array when the program runs: its type names one, or
+     * rules none out (`Any`, a type parameter, a type the frontend did not give).
+     */
+    fun mayBeACollection(expr: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.mayBeACollection") {
+            val type = typeOf(expr) ?: return@count true
+            val named = type.constructor.declarationDescriptor as? ClassDescriptor ?: return@count true
+            named.fqNameSafe.asString() == "kotlin.Any" || isContainerTyped(expr)
+        }
+
     fun operatorParameterName(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): String? =
         KtoxTiming.count("KtoxAnalysis.operatorParameterName") {
             val context = contextOf(binary) ?: return@count null
@@ -2849,11 +2915,11 @@ object KtoxAnalysis {
 
     /** Whether [expression]'s type is a SET's: `Set`, `MutableSet`, or a class that is one (`HashSet`, `LinkedHashSet`). */
     fun isSetTyped(expression: KtExpression): Boolean =
-        KtoxTiming.count("KtoxAnalysis.isSetTyped") {
-            val type = typeOf(expression) ?: return@count false
-            (listOf(type) + org.jetbrains.kotlin.types.TypeUtils.getAllSupertypes(type)).any {
-                (it.constructor.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString() == "kotlin.collections.Set"
-            }
+        KtoxTiming.count("KtoxAnalysis.isSetTyped") { typeOf(expression)?.let { isSetType(it) } ?: false }
+
+    private fun isSetType(type: KotlinType): Boolean =
+        (listOf(type) + org.jetbrains.kotlin.types.TypeUtils.getAllSupertypes(type)).any {
+            (it.constructor.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString() == "kotlin.collections.Set"
         }
 
     /** Whether [expression]'s type is a `Map`: the built-in, a class under it, or a type parameter bounded by one. */
@@ -2881,6 +2947,9 @@ object KtoxAnalysis {
      *
      * A position the callee declares mutable, or as a type parameter, is one it writes to or answers back
      * (`toCollection`'s destination, `also`'s receiver), and keeps the value it was given.
+     *
+     * A SET handed as an argument to a call on what is no set is walked the same way: `list.removeAll(setOf(1))`
+     * asks the list's own question of each element, and a target whose set is no list has no such question to ask.
      */
     fun eitherCollectionsReadBy(selector: KtExpression): List<KtExpression> =
         KtoxTiming.count("KtoxAnalysis.eitherCollectionsReadBy") {
@@ -2895,6 +2964,10 @@ object KtoxAnalysis {
                 }
 
             fun either(expression: KtExpression?): KtExpression? = expression?.takeIf { e -> typeOf(e)?.let { isEitherCollection(it) } == true }
+            val onASet = (resolved.dispatchReceiver ?: resolved.extensionReceiver)?.type?.let { isSetType(it) } == true
+
+            fun setGiven(expression: KtExpression?): KtExpression? =
+                expression?.takeIf { e -> !onASet && typeOf(e)?.let { isSetType(it) } == true }
             val read = mutableListOf<KtExpression>()
             if (reads(descriptor.extensionReceiverParameter?.type)) {
                 val receiver = resolved.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ExpressionReceiver
@@ -2902,7 +2975,10 @@ object KtoxAnalysis {
             }
             for ((parameter, argument) in resolved.valueArguments) {
                 if (!reads(parameter.original.type)) continue
-                for (given in argument.arguments) either(given.getArgumentExpression())?.let { read += it }
+                for (given in argument.arguments) {
+                    val expression = given.getArgumentExpression()
+                    (either(expression) ?: setGiven(expression))?.let { read += it }
+                }
             }
             read
         }
