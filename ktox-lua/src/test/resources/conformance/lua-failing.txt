@@ -1,6 +1,5 @@
 # Conformance programs lua does not answer as the JVM does yet, each with its first symptom. Only shrinks:
 # LuaConformanceTest fails for an unlisted program that fails and for a listed one that passes.
-booleanlist/ABooleanListLoopsWritesAndSortsOverRealValues  # answers error in error handling where Kotlin answers 2,true,false,true
 enummemberfunction/AnOverrideAndABoundReferenceToAMemberAreRefusedNotDropped  # refused: enum 'Kind' declares member function 'title()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
 funinterfaceshapes/AFunInterfaceMethodWhoseVarargIsNotLastIsRefused  # refused: fun interface conversion: conformance.funinterfaceshapes.afuninterfacemethodwhosevarargisnotlastisrefused.Joiner.join's vararg parameter is n
 languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # refused: enum 'Suit' declares member function 'label()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu

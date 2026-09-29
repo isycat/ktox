@@ -4727,6 +4727,23 @@ class KtoxLoweringPass(
      */
     private fun lowerNumericCompareTo(file: KtFile) {
         val rules = KtoxSharedRules(file, factory)
+        // An ORDERING of two Booleans (`<`, `>`, `<=`, `>=`) is the ordering of that comparison with zero.
+        for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
+            if (!binary.isValid) continue
+            val op =
+                when (binary.operationToken) {
+                    org.jetbrains.kotlin.lexer.KtTokens.LT -> "<"
+                    org.jetbrains.kotlin.lexer.KtTokens.GT -> ">"
+                    org.jetbrains.kotlin.lexer.KtTokens.LTEQ -> "<="
+                    org.jetbrains.kotlin.lexer.KtTokens.GTEQ -> ">="
+                    else -> continue
+                }
+            val left = binary.left ?: continue
+            val right = binary.right ?: continue
+            if (KtoxAnalysis.typeFqnOf(left)?.removeSuffix("?") != "kotlin.Boolean") continue
+            if (KtoxAnalysis.typeFqnOf(right)?.removeSuffix("?") != "kotlin.Boolean") continue
+            replaceWithMovedOperands(binary, "(${rules.require(COMPARE_BOOLEANS)}(__ktox_l, __ktox_r) $op 0)", left, right, "kotlin.Boolean")
+        }
         for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
             if (!qualified.isValid) continue
             val call = qualified.selectorExpression as? KtCallExpression ?: continue
@@ -4739,6 +4756,7 @@ class KtoxLoweringPass(
                 when (member.substringBeforeLast('.')) {
                     in KotlinMetadata.NUMERIC_TYPE_FQNS -> rules.require(COMPARE_NUMBERS)
                     "kotlin.Char" -> rules.require(COMPARE_CHARS)
+                    "kotlin.Boolean" -> rules.require(COMPARE_BOOLEANS)
                     else -> continue
                 }
             // `a?.compareTo(b)`: the receiver decides whether the comparison happens at all, which is what `?.let`

@@ -114,11 +114,8 @@ ktox_math.tan
 ktox_math.tanh
 ktox_math.ulp
 ktox_math.withSign
-ktox_maxBy
 ktox_maxOfWith
 ktox_maxOfWithOrNull
-ktox_min
-ktox_minBy
 ktox_minOfWith
 ktox_minOfWithOrNull
 ktox_mod

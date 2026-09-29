@@ -69,8 +69,10 @@ class JsNumericAndChainOpsTest {
                 fun f(xs: List<Int>): Int? = xs.minByOrNull { it * it }
                 """.trimIndent(),
             )
-        assertContains(js, "__arr.length === 0 ? null")
-        assertContains(js, "__sel(__b) < __sel(__a)")
+        // One walk for the whole min/max family: the selector runs once an element, and the keys are compared as
+        // Kotlin compares them (the conformance corpus runs it).
+        assertContains(js, "if (__a.length === 0) return null")
+        assertContains(js, "__t(__v, __k) < 0")
     }
 
     @Test
@@ -123,6 +125,6 @@ class JsNumericAndChainOpsTest {
                 fun f(xs: List<Int>): Int? = xs.maxByOrNull { it }
                 """.trimIndent(),
             )
-        assertContains(js, "__sel(__b) > __sel(__a)")
+        assertContains(js, "__t(__v, __k) > 0")
     }
 }

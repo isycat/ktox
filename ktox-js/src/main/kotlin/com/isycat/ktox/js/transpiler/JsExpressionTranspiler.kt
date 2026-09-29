@@ -3514,6 +3514,12 @@ class JsExpressionTranspiler(
                 }
             }
 
+            // IN PLACE, by the comparator: a JS array has no `sortWith`, and its own sort takes the same function.
+            "sortWith" -> {
+                val comparator = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else args
+                "$receiver.sort($comparator)"
+            }
+
             "sortedWith" -> {
                 val comparator = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else args
                 if (receiverIsSequence) plainDotCall() else "[...$listReceiver].sort($comparator)"
@@ -3557,44 +3563,23 @@ class JsExpressionTranspiler(
                 }
             }
 
-            "minByOrNull" -> {
-                // Repeated selector evaluation is fine for the UI-scale lists this serves.
-                "((__arr, __sel) => __arr.length === 0 ? null : " +
-                    "__arr.reduce((__a, __b) => (__sel(__b) < __sel(__a) ? __b : __a)))" +
-                    "($listReceiver, ${funcExpr("it")})"
-            }
-
-            "maxByOrNull" -> {
-                "((__arr, __sel) => __arr.length === 0 ? null : " +
-                    "__arr.reduce((__a, __b) => (__sel(__b) > __sel(__a) ? __b : __a)))" +
-                    "($listReceiver, ${funcExpr("it")})"
-            }
-
-            // The ...Of... family answers with the SELECTED VALUE where ...By... answers with the
-            // element. Both existed in core's function list and only the ...By... pair was lowered,
-            // so `minOfOrNull` reached the VM as a nonexistent Array method (#198).
-            "minOfOrNull" -> {
-                "((__arr, __sel) => __arr.length === 0 ? null : Math.min(...__arr.map(__sel)))" +
-                    "($listReceiver, ${funcExpr("it")})"
-            }
-
-            "maxOfOrNull" -> {
-                "((__arr, __sel) => __arr.length === 0 ? null : Math.max(...__arr.map(__sel)))" +
-                    "($listReceiver, ${funcExpr("it")})"
-            }
-
-            // Kotlin THROWS on empty for the non-null forms. Matching that is what stops an empty
-            // collection quietly becoming Infinity and travelling somewhere else to fail.
-            "minOf" -> {
-                val empty = ktoxExceptionValue("NoSuchElementException", "\"minOf on an empty collection\"")
-                "((__arr, __sel) => { if (__arr.length === 0) throw $empty; " +
-                    "return Math.min(...__arr.map(__sel)); })($listReceiver, ${funcExpr("it")})"
-            }
-
-            "maxOf" -> {
-                val empty = ktoxExceptionValue("NoSuchElementException", "\"maxOf on an empty collection\"")
-                "((__arr, __sel) => { if (__arr.length === 0) throw $empty; " +
-                    "return Math.max(...__arr.map(__sel)); })($listReceiver, ${funcExpr("it")})"
+            // The ...By... family answers the ELEMENT whose selected value is the least or the greatest, and the ...Of...
+            // family that VALUE; the forms without OrNull throw on an empty collection, as Kotlin's do. Each selected
+            // value is taken once and compared through the three-way compare: `<` and Math.min order numbers only, so
+            // a String's `minOf` was NaN and a Comparable's was whichever came first. The first of equals is kept.
+            "minByOrNull", "maxByOrNull", "minBy", "maxBy", "minOfOrNull", "maxOfOrNull", "minOf", "maxOf" -> {
+                val keep = if (funcName.startsWith("min")) "<" else ">"
+                val empty =
+                    if (funcName.endsWith("OrNull")) {
+                        "return null;"
+                    } else {
+                        "throw ${ktoxExceptionValue("NoSuchElementException", "\"$funcName on an empty collection\"")};"
+                    }
+                val answer = if (funcName.contains("By")) "__b" else "__k"
+                "((__a, __s, __t) => { if (__a.length === 0) $empty let __b = __a[0]; let __k = __s(__b); " +
+                    "for (let __i = 1; __i < __a.length; __i++) { const __v = __s(__a[__i]); " +
+                    "if (__t(__v, __k) $keep 0) { __b = __a[__i]; __k = __v; } } return $answer; })" +
+                    "($listReceiver, ${funcExpr("it")}, $JS_THREE_WAY)"
             }
 
             // The SELECTOR-LESS family, which reached the VM as nonexistent Array methods: `min`/`max`

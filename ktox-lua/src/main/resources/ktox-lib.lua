@@ -1488,21 +1488,30 @@ function ktox_lastOrNull(t, fn)
     return nil
 end
 
--- minOrNull: smallest element in a numeric sequence, or nil when empty.
+-- Whether a orders before b, in the order Kotlin's own min, max and their kin compare by: a number's or a string's
+-- own `<`, and ktox_compare's for everything else (a Boolean, which lua compares with nothing; a Comparable of the
+-- program's, by its compareTo).
+local function _ktox_less(a, b)
+    local kind = type(a)
+    if kind == "number" or kind == "string" then return a < b end
+    return ktox_compare(a, b) < 0
+end
+
+-- minOrNull: smallest element of a list in its own order, or nil when empty.
 function ktox_minOrNull(t)
     local n = #t
     if n == 0 then return nil end
     local m = t[1]
-    for i = 2, n do if t[i] < m then m = t[i] end end
+    for i = 2, n do if _ktox_less(t[i], m) then m = t[i] end end
     return m
 end
 
--- maxOrNull: largest element in a numeric sequence, or nil when empty.
+-- maxOrNull: largest element of a list in its own order, or nil when empty.
 function ktox_maxOrNull(t)
     local n = #t
     if n == 0 then return nil end
     local m = t[1]
-    for i = 2, n do if t[i] > m then m = t[i] end end
+    for i = 2, n do if _ktox_less(m, t[i]) then m = t[i] end end
     return m
 end
 
@@ -1514,7 +1523,7 @@ function ktox_minByOrNull(t, fn)
     local bestKey = fn(best)
     for i = 2, n do
         local v = unbox(t[i]); local k = fn(v)
-        if k < bestKey then best = v; bestKey = k end
+        if _ktox_less(k, bestKey) then best = v; bestKey = k end
     end
     return best
 end
@@ -1527,7 +1536,7 @@ function ktox_maxByOrNull(t, fn)
     local bestKey = fn(best)
     for i = 2, n do
         local v = unbox(t[i]); local k = fn(v)
-        if k > bestKey then best = v; bestKey = k end
+        if _ktox_less(bestKey, k) then best = v; bestKey = k end
     end
     return best
 end
@@ -1572,10 +1581,12 @@ end
 -- It prefers a user `compareTo` — a `class Card(val cost: Int) : Comparable<Card>` transpiles to a
 -- table with a `compareTo` METHOD, and comparing two of those with `<` raises "attempt to compare
 -- __lt on table and table" (in JS the same comparison is silently FALSE both ways, so the sort became
--- a no-op). Falls back to `<`/`>` for numbers, strings and anything carrying __lt.
+-- a no-op). Falls back to `<`/`>` for numbers, strings and anything carrying __lt. A Boolean orders false before
+-- true, as Kotlin's does, where lua compares no two booleans ("attempt to compare two boolean values").
 function ktox_compare(a, b)
     if type(a) == "table" and type(a.compareTo) == "function" then return a:compareTo(b) end
     if a == b then return 0 end
+    if type(a) == "boolean" then return a and 1 or -1 end
     if a < b then return -1 end
     return 1
 end
@@ -2906,27 +2917,26 @@ function ktox_sumByDouble(t, fn)
     return s
 end
 
--- max: returns the maximum element (natural ordering), or nil if empty.
--- Deprecated in Kotlin in favour of maxOrNull.
+-- max, min, maxBy, minBy: Kotlin's (since 1.7), which THROW NoSuchElementException on an empty collection where
+-- their OrNull forms answer null. They answered nil, the meaning they had before Kotlin 1.4 deprecated it, and the
+-- member read that followed was "attempt to index a nil value" far from the empty list.
 function ktox_max(t)
+    if #t == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     return ktox_maxOrNull(t)
 end
 
--- min: returns the minimum element (natural ordering), or nil if empty.
--- Deprecated in Kotlin in favour of minOrNull.
 function ktox_min(t)
+    if #t == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     return ktox_minOrNull(t)
 end
 
--- maxBy: returns the element with the largest fn(element) key, or nil if empty.
--- Deprecated in Kotlin in favour of maxByOrNull.
 function ktox_maxBy(t, fn)
+    if #t == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     return ktox_maxByOrNull(t, fn)
 end
 
--- minBy: returns the element with the smallest fn(element) key, or nil if empty.
--- Deprecated in Kotlin in favour of minByOrNull.
 function ktox_minBy(t, fn)
+    if #t == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     return ktox_minByOrNull(t, fn)
 end
 
@@ -2935,7 +2945,7 @@ function ktox_maxOf(t, fn)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(unbox(t[i])); if v > m then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if _ktox_less(m, v) then m = v end end
     return m
 end
 
@@ -2944,7 +2954,7 @@ function ktox_maxOfOrNull(t, fn)
     local n = #t
     if n == 0 then return nil end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(unbox(t[i])); if v > m then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if _ktox_less(m, v) then m = v end end
     return m
 end
 
@@ -2953,7 +2963,7 @@ function ktox_minOf(t, fn)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(unbox(t[i])); if v < m then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if _ktox_less(v, m) then m = v end end
     return m
 end
 
@@ -2962,7 +2972,7 @@ function ktox_minOfOrNull(t, fn)
     local n = #t
     if n == 0 then return nil end
     local m = fn(t[1])
-    for i = 2, n do local v = fn(unbox(t[i])); if v < m then m = v end end
+    for i = 2, n do local v = fn(unbox(t[i])); if _ktox_less(v, m) then m = v end end
     return m
 end
 

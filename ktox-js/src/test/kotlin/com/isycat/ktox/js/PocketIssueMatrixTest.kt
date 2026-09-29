@@ -647,7 +647,7 @@ class PocketIssueMatrixTest {
         // It was in core's collection-function list with no JS branch, so it fell through to a
         // plain method call: clean JS, and a TypeError the first time the shop drew a card.
         val js =
-            transpileSource(
+            transpileForNode(
                 """
                 class Unit(val prestige: Int)
 
@@ -655,7 +655,14 @@ class PocketIssueMatrixTest {
                 """,
             )
         assertFalse(js.contains(".minOfOrNull("), "#198: never a bare Array method: " + js)
-        assertContains(js, "Math.min", false, "#198: lowered to a real min over the mapped values: " + js)
+        // Executed: the least of the mapped values, and Kotlin's null for an empty list.
+        runNode(
+            js,
+            """
+            assert.strictEqual(lowest([new Unit(3), new Unit(1), new Unit(2)]), 1, "#198: the least prestige");
+            assert.strictEqual(lowest([]), 0, "#198: an empty list answers null, and the elvis its default");
+            """,
+        )
     }
 
     @Test

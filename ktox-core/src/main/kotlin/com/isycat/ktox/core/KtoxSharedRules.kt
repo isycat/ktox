@@ -101,6 +101,22 @@ internal val COMPARE_CHARS =
     )
 
 /**
+ * Kotlin's comparison of two Booleans: false orders before true, and the answer is -1, 0 or 1. lua compares no two
+ * booleans at all ("attempt to compare two boolean values"), and a call of `compareTo` on one reached the String's.
+ */
+internal val COMPARE_BOOLEANS =
+    SharedRule(
+        "__ktox_compareBooleans",
+        """
+        fun __ktox_compareBooleans(a: Boolean, b: Boolean): Int {
+            if (a == b) return 0
+            if (a) return 1
+            return -1
+        }
+        """.trimIndent(),
+    )
+
+/**
  * Kotlin's `mod`, the remainder that takes the DIVISOR's sign (`(-7).mod(3)` is 2), against `%`, whose result takes
  * the dividend's (-1). One per type the receiver can be, since each is a different function in Kotlin.
  */
