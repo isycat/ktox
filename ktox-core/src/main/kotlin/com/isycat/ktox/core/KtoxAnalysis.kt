@@ -2856,6 +2856,10 @@ object KtoxAnalysis {
             }
         }
 
+    /** Whether [expression]'s type is a `Map`: the built-in, a class under it, or a type parameter bounded by one. */
+    fun isMapTyped(expression: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isMapTyped") { typeOf(expression)?.let { isMapType(it) } ?: false }
+
     /** Whether [expression]'s type is one a collection is CHANGED through: `MutableIterable`, `MutableCollection`. */
     fun isMutableCollection(expression: KtExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.isMutableCollection") {

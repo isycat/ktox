@@ -157,7 +157,6 @@ ktox_toFloatOrNull
 ktox_toHashSet
 ktox_toLongArray
 ktox_toLowerCase
-ktox_toMap
 ktox_toMutableMap
 ktox_toShortArray
 ktox_toSortedSet

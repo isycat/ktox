@@ -1918,6 +1918,7 @@ class KtoxLoweringPass(
         lowerSecondaryConstructors(file)
         // And before anything reads a receiver: a container that is no list is read by the receiver it shows.
         writeImplicitContainerReceivers(file)
+        loopMapsByTheirEntries(file)
         // A member extension is the member taking its extension receiver as its first argument.
         lowerMemberExtensions(file)
         // An object expression's member reads and writes an enclosing class's member through the captured outer instance.
@@ -4515,6 +4516,33 @@ class KtoxLoweringPass(
             if (!expression.isValid) continue
             val type = KtoxAnalysis.implicitContainerReceiverTypeOf(expression) ?: continue
             qualifyMoved(expression, "this").receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, type)
+        }
+    }
+
+    /**
+     * Writes the `entries` a `for` over a map walks: `for (e in m)` is `for (e in m.entries)`. Kotlin's
+     * `Map.iterator()` is its entries' iterator, and a target's own walk of its map is not one - JS hands the loop a
+     * `[key, value]` array, on which `e.key` is undefined. A destructuring loop takes the two components a target's walk
+     * already gives it, and is left as written.
+     */
+    private fun loopMapsByTheirEntries(file: KtFile) {
+        for (loop in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtForExpression>()) {
+            if (loop.destructuringDeclaration != null) continue
+            val range = loop.loopRange ?: continue
+            if (!KtoxAnalysis.isMapTyped(range)) continue
+            val plain =
+                range is KtNameReferenceExpression || range is KtThisExpression || range is KtQualifiedExpression ||
+                    range is KtCallExpression || range is org.jetbrains.kotlin.psi.KtParenthesizedExpression
+            val walked =
+                factory.createExpression(if (plain) "__ktox_map.entries" else "(__ktox_map).entries") as KtDotQualifiedExpression
+            walked.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.collections.Set")
+            val type = KtoxAnalysis.typeFqnOf(range)
+            val node = range.node
+            node.treeParent.replaceChild(node, walked.node)
+            val receiver = walked.receiverExpression
+            val slot = (receiver as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression ?: receiver
+            if (receiver is org.jetbrains.kotlin.psi.KtParenthesizedExpression && type != null) receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, type)
+            slot.node.treeParent.replaceChild(slot.node, node)
         }
     }
 

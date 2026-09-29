@@ -198,6 +198,8 @@ fun mapReceiverIteratesEntries(
 ): Boolean {
     if (receiverExpr?.resolvesToMapType() != true) return false
     if (effectiveName in MAP_NATIVE_HELPERS) return false
+    // A scope function hands its lambda the MAP, and answers it: `m.also { it["c"] = 3 }` wrote to a list of entries.
+    if (effectiveName in KotlinMetadata.SCOPE_FUNCTIONS) return false
     // `count()` no-arg is already correct on a map (the pairs fallback); `count { … }` is not.
     if (effectiveName == "count" && !hasCallback) return false
     // `isEmpty`/`isNotEmpty` test `next(m)`, which is the entry question already.
