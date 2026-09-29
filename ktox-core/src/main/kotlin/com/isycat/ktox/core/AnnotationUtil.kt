@@ -2830,7 +2830,10 @@ fun resolvePropertyAccess(
             if (isSetter) {
                 // A delegated `var`'s WRITE is a setValue call, not a store: without this the
                 // write landed on a phantom field and the delegate's setValue never ran.
-                resolved.setter?.bodyExpression != null || resolved.hasDelegate()
+                resolved.setter?.bodyExpression != null || resolved.hasDelegate() ||
+                    // And an ABSTRACT `var`'s is whatever each implementor makes of it, as its read is: written as a
+                    // field through the interface, an implementor's own setter never ran.
+                    (resolved.isVar && resolved.isAbstractMember())
             } else {
                 // A `by` property has no getter NODE, and every backend emits it as an accessor
                 // (`lazy` hand-rolled by the emitters, everything else synthesized by

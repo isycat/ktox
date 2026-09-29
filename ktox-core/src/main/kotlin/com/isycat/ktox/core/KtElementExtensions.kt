@@ -3646,10 +3646,13 @@ fun KtClassOrObject.fieldBackedAbstractProperties(
     return ownFields.mapNotNull { declaration ->
         val sourceName = declaration.name ?: return@mapNotNull null
         val isMutable = abstract[sourceName] ?: return@mapNotNull null
+        // A setter the class WROTE is the setter: the accessor written for the field took its name after it, and a
+        // write through the supertype stored the value the class's own setter would have changed.
+        val ownSetter = (declaration as? KtProperty)?.setter?.bodyExpression != null
         AbstractPropertyBacking(
             sourceName = sourceName,
             fieldName = resolveNativeName(declaration, sourceName) ?: sourceName,
-            isMutable = isMutable,
+            isMutable = isMutable && !ownSetter,
         )
     }
 }

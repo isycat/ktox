@@ -1,6 +1,5 @@
 # Conformance programs cpp does not answer as the JVM does yet, each with its first symptom. Only shrinks:
 # CppConformanceTest fails for an unlisted program that fails and for a listed one that passes.
-abstractpropertyaccess/AVarAbstractPropertyWritesThroughTheInterface  # does not compile: no member named 'hits' in 'std::shared_ptr<conformance::abstractpropertyaccess::avarabstractpropertywritesthroughtheinterface::Count
 booleanlist/BooleansOrderFalseBeforeTrue  # does not compile: no member named 'maxBy' in 'ktox::List'
 booleanlist/TheLeastAndTheGreatestOfAnyOrder  # does not compile: no member named 'maxBy' in 'ktox::List'
 callablereferencescope/ATopLevelFunctionOfTheSameNameDoesNotCaptureAnObjectSReferen  # does not compile: 'Mode' does not refer to a value
