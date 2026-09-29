@@ -2,5 +2,4 @@
 # LuaConformanceTest fails for an unlisted program that fails and for a listed one that passes.
 enummemberfunction/AnOverrideAndABoundReferenceToAMemberAreRefusedNotDropped  # refused: enum 'Kind' declares member function 'title()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
 languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # refused: enum 'Suit' declares member function 'label()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
-runtimenamespaceshadow/LocalsNamedAfterTheNamespacesTheEmittedCodeQualifiesWith  # answers error in error handling where Kotlin answers s,a-b,2
 stringtonumber/ALongKeepsIts64Bits  # throws NumberFormatException: a Long is a double in lua 5.1, which holds no integer beyond 2^53

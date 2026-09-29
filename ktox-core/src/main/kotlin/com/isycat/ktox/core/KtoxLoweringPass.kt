@@ -8182,6 +8182,21 @@ class KtoxLoweringPass(
     }
 
     /**
+     * The spelling a renamed [name] takes: `name_`, with as many underscores as it takes to be a name the file does not
+     * use ([used]). A name that would still begin `ktox_` begins with the underscore instead (`ktox` is `_ktox`,
+     * `ktox_tostring` is `_ktox_tostring`): that beginning is how a target tells the runtime's own names from a
+     * program's, and lua called `joinToString` ON a local respelled `ktox_` as if it were one of the runtime's tables.
+     */
+    private fun respelling(
+        name: String,
+        used: Set<String>,
+    ): String {
+        var candidate = if ((name + "_").startsWith("ktox_")) "_$name" else name + "_"
+        while (candidate in used) candidate += "_"
+        return candidate
+    }
+
+    /**
      * A local named like something its own block reads BEFORE the local is declared takes a name of its own. A Kotlin
      * local is in scope from its declaration on: in `val made = block(3); val block = { … }` the first line constructs
      * the class `block`, and `val tag = tag` reads the outer `tag`. A target that declares a block's names for the
@@ -8223,8 +8238,7 @@ class KtoxLoweringPass(
                         .mapTo(all) { it.getReferencedName() }
                     used = all
                 }
-            var respelled = name + "_"
-            while (respelled in names) respelled += "_"
+            val respelled = respelling(name, names)
             names.add(respelled)
             // Bound to the local before any of them is respelled: the frontend answers for the pristine nodes.
             val own = named.filter { KtoxAnalysis.declarationOfReference(it) === local }
@@ -8354,12 +8368,7 @@ class KtoxLoweringPass(
             .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtSimpleNameExpression::class.java)
             .mapTo(used) { it.getReferencedName() }
         val spellings = HashMap<String, String>()
-        fun respelled(name: String): String =
-            spellings.getOrPut(name) {
-                var candidate = name + "_"
-                while (candidate in used) candidate += "_"
-                candidate
-            }
+        fun respelled(name: String): String = spellings.getOrPut(name) { respelling(name, used) }
         for (ref in references) {
             ref.getReferencedNameElement().replace(factory.createNameIdentifier(respelled(ref.getReferencedName())))
         }
