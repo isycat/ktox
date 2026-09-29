@@ -1747,6 +1747,8 @@ class KtoxLoweringPass(
         // And before anything STAMPS a name: a reserved-word local or top-level declaration is respelled here, so
         // every stamp taken from a declaration or a reference below carries the spelling the emitters write.
         renameSelfCollisions(file)
+        // And a local its own block reads something else by, before the local is declared.
+        renameLocalsDeclaredAfterAUseOfTheirName(file)
         // `String.format(f, a)` is `f.format(a)`: one spelling for the member every target renders.
         lowerStringCompanionFormat(file)
         // A `for` over a program's own `operator fun iterator()` is a while over hasNext/next.
@@ -7744,6 +7746,90 @@ class KtoxLoweringPass(
             current = current.parent
         }
         return false
+    }
+
+    /**
+     * A local named like something its own block reads BEFORE the local is declared takes a name of its own. A Kotlin
+     * local is in scope from its declaration on: in `val made = block(3); val block = { … }` the first line constructs
+     * the class `block`, and `val tag = tag` reads the outer `tag`. A target that declares a block's names for the
+     * whole block (JavaScript's `const` and `let`, where reading one above its line is a ReferenceError) met the local
+     * where Kotlin meets the outer declaration. The frontend says which declaration each read is bound to; one
+     * that is read through a receiver (a member's `this.tag`) is no name of the block's, and the local keeps its own.
+     */
+    private fun renameLocalsDeclaredAfterAUseOfTheirName(file: KtFile) {
+        val locals =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(file, KtProperty::class.java)
+                .filter { it.isLocal && it.parent is KtBlockExpression }
+        if (locals.isEmpty()) return
+        var used: HashSet<String>? = null
+        for (local in locals) {
+            if (!local.isValid) continue
+            val name = local.name ?: continue
+            val block = local.parent as KtBlockExpression
+            val declaredAt = local.textRange.endOffset
+            val named =
+                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                    .findChildrenOfType(block, KtNameReferenceExpression::class.java)
+                    .filter { it.getReferencedName() == name }
+            val readsAnother =
+                named.any { ref ->
+                    ref.textRange.startOffset < declaredAt &&
+                        ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
+                        (ref.parent as? KtQualifiedExpression)?.selectorExpression !== ref &&
+                        readsABareName(ref, local)
+                }
+            if (!readsAnother) continue
+            val names =
+                used ?: HashSet<String>().also { all ->
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                        .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
+                        .mapNotNullTo(all) { it.name }
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                        .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtSimpleNameExpression::class.java)
+                        .mapTo(all) { it.getReferencedName() }
+                    used = all
+                }
+            var respelled = name + "_"
+            while (respelled in names) respelled += "_"
+            names.add(respelled)
+            // Bound to the local before any of them is respelled: the frontend answers for the pristine nodes.
+            val own = named.filter { KtoxAnalysis.declarationOfReference(it) === local }
+            for (ref in own) {
+                val element = ref.getReferencedNameElement()
+                if (element.node.elementType == org.jetbrains.kotlin.lexer.KtTokens.IDENTIFIER) {
+                    element.replace(factory.createNameIdentifier(respelled))
+                }
+            }
+            local.nameIdentifier?.replace(factory.createNameIdentifier(respelled))
+        }
+    }
+
+    /**
+     * Whether [ref] reads a declaration of the program other than [local] that is written by its bare name where it is
+     * read: a class or an object, a top-level function or property, another local or a parameter. A type is no read,
+     * and a member is read through its receiver.
+     */
+    private fun readsABareName(
+        ref: KtNameReferenceExpression,
+        local: KtProperty,
+    ): Boolean {
+        if (ref.parent is org.jetbrains.kotlin.psi.KtUserType) return false
+        if (org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .getParentOfType(ref, org.jetbrains.kotlin.psi.KtTypeReference::class.java, true) != null
+        ) {
+            return false
+        }
+        return when (val target = KtoxAnalysis.declarationOfReference(ref)) {
+            null, local -> false
+            is KtClassOrObject -> true
+            is org.jetbrains.kotlin.psi.KtConstructor<*> -> true
+            is KtProperty -> target.isLocal || target.parent is KtFile
+            is KtNamedFunction -> target.isLocal || target.parent is KtFile
+            is org.jetbrains.kotlin.psi.KtParameter -> !target.hasValOrVar()
+            is org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry -> true
+            else -> false
+        }
     }
 
     private fun renameSelfCollisions(file: KtFile) {
