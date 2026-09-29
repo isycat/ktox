@@ -1,4 +1,4 @@
-package conformance.objectexpressionsupertype.amemberbodycapturinganenclosingmemberisrejectedloudly
+package conformance.objectexpression.amemberbodywritesitsenclosinginstance
 
 interface Ticker { fun tick() }
 

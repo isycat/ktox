@@ -262,29 +262,4 @@ class JsObjectExpressionSupertypeTest {
         assertProbeAnswers(js, "hi bob1/bob2")
     }
 
-    @Test
-    fun `a member body capturing an enclosing member is rejected loudly`() {
-        val ex =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    interface Ticker { fun tick() }
-
-                    class Holder {
-                        var count = 0
-
-                        fun listener(): Ticker =
-                            object : Ticker {
-                                override fun tick() {
-                                    count = count + 1
-                                }
-                            }
-                    }
-
-                    fun probe(): String = "" + Holder().listener()
-                    """,
-                )
-            }
-        assertContains(ex.message.orEmpty(), "count")
-    }
 }

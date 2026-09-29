@@ -1,4 +1,4 @@
-package conformance.nestedclassifieremission.aninnerclassreachingtwolevelsoutisrejectedloudlyonthejsdispa
+package conformance.innerclass.aninnerclassofaninnerclassreachestheoutermost
 
 val n = 99
 
