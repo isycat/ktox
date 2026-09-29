@@ -869,9 +869,35 @@ object KtoxAnalysis {
                 } ?: return@count null
             val descriptor = resolved.resultingDescriptor
             val declaration = sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction ?: return@count null
-            if (declaration.receiverTypeReference == null || declaration.parent !is org.jetbrains.kotlin.psi.KtFile) return@count null
+            // An ENUM's member operator is a function taking the entry, as an extension is: an entry is a bare value.
+            if (!isProgramEnumMember(declaration) &&
+                (declaration.receiverTypeReference == null || declaration.parent !is org.jetbrains.kotlin.psi.KtFile)
+            ) {
+                return@count null
+            }
             if (!declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD)) return@count null
             calleeOf(descriptor, element.project)
+        }
+
+    /** Whether [declaration] is a member function of an enum the program declares and ktox emits. */
+    private fun isProgramEnumMember(declaration: org.jetbrains.kotlin.psi.KtNamedFunction): Boolean {
+        if (declaration.receiverTypeReference != null) return false
+        val enum = (declaration.parent as? org.jetbrains.kotlin.psi.KtClassBody)?.parent as? org.jetbrains.kotlin.psi.KtClass ?: return false
+        return enum.isEnum() && !enum.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD) && !enum.isDefinitionSuppressed()
+    }
+
+    /**
+     * The callee record of the enum member INFIX function [binary] names - `a beats b` with `infix fun beats` declared
+     * in a program enum - or null for any other binary expression.
+     */
+    fun programEnumInfixCallee(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): ResolvedCallee? =
+        KtoxTiming.count("KtoxAnalysis.programEnumInfixCallee") {
+            if (binary.operationToken != org.jetbrains.kotlin.lexer.KtTokens.IDENTIFIER) return@count null
+            val context = contextOf(binary) ?: return@count null
+            val descriptor = binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val declaration = sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction ?: return@count null
+            if (!isProgramEnumMember(declaration)) return@count null
+            calleeOf(descriptor, binary.project)
         }
 
     /**
@@ -1881,7 +1907,6 @@ object KtoxAnalysis {
      */
     fun memberEmission(function: org.jetbrains.kotlin.psi.KtNamedFunction): MemberEmission? =
         KtoxTiming.count("KtoxAnalysis.memberEmission") {
-            if (function.receiverTypeReference != null) return@count null
             if (function.parent !is org.jetbrains.kotlin.psi.KtClassBody) return@count null
             memberEmissionOf(functionDescriptorOf(function) ?: return@count null, function.project)
         }
@@ -2335,8 +2360,53 @@ object KtoxAnalysis {
     private fun lowersToFactory(constructor: org.jetbrains.kotlin.descriptors.ClassConstructorDescriptor): Boolean {
         if (constructor.isPrimary) return false
         val cls = sourceOf(constructor.constructedClass) as? org.jetbrains.kotlin.psi.KtClass ?: return false
+        // An enum's entries are not constructed by a call: its constructors run for them where the enum is declared.
+        if (cls.isEnum()) return false
         return cls.parent is org.jetbrains.kotlin.psi.KtFile && cls.hasExplicitPrimaryConstructor()
     }
+
+    /**
+     * How an enum's entry is constructed, as the frontend bound its constructor call: the SECONDARY constructor it goes
+     * through ([secondary], null for the primary), and what it gives each parameter of that constructor, in the
+     * parameters' order ([arguments], null where it takes the parameter's default).
+     */
+    class EnumEntryArguments(
+        val secondary: org.jetbrains.kotlin.psi.KtSecondaryConstructor?,
+        val arguments: List<KtExpression?>,
+    )
+
+    /**
+     * [EnumEntryArguments] for [entry]; null when the frontend did not bind its constructor call, or the constructor
+     * takes a vararg (whose arguments are a list, not one expression).
+     */
+    fun enumEntryArgumentsOf(entry: org.jetbrains.kotlin.psi.KtEnumEntry): EnumEntryArguments? {
+        val call =
+            entry.initializerList?.initializers?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()?.firstOrNull()
+                ?: return EnumEntryArguments(null, emptyList())
+        return constructorArgumentsOf(call)
+    }
+
+    /** [EnumEntryArguments] for any call of a constructor: an entry's, or a constructor's delegation to another. */
+    fun constructorArgumentsOf(call: org.jetbrains.kotlin.psi.KtCallElement): EnumEntryArguments? =
+        KtoxTiming.count("KtoxAnalysis.constructorArgumentsOf") {
+            val context = providers[call.project]?.get()?.invoke(call) ?: return@count null
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            val constructor = resolved.resultingDescriptor as? org.jetbrains.kotlin.descriptors.ClassConstructorDescriptor ?: return@count null
+            val arguments =
+                constructor.valueParameters.map { parameter ->
+                    when (val given = resolved.valueArguments[parameter]) {
+                        is org.jetbrains.kotlin.resolve.calls.model.ExpressionValueArgument -> given.valueArgument?.getArgumentExpression()
+                        is org.jetbrains.kotlin.resolve.calls.model.VarargValueArgument -> return@count null
+                        else -> null
+                    }
+                }
+            EnumEntryArguments(
+                secondary =
+                    org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(constructor)
+                        as? org.jetbrains.kotlin.psi.KtSecondaryConstructor,
+                arguments = arguments,
+            )
+        }
 
     /**
      * The factory name of the secondary constructor [call] - a construction, or a `this(...)` delegation - resolves
@@ -2507,6 +2577,138 @@ object KtoxAnalysis {
             if (!inner.isInner) return@count null
             val outer = inner.containingDeclaration as? ClassDescriptor ?: return@count null
             outer.fqNameSafe.asString()
+        }
+
+    /**
+     * What [expr] is an entry of, where its type names no enum: the REIFIED type parameter it is typed as, whose
+     * descriptor is the enum itself (its name), or the empty string where the type says no more than that the value is
+     * an entry (`Enum<*>`, a type parameter bounded by `Enum` that is not reified). Null for every other type, a
+     * concrete enum's among them.
+     */
+    fun erasedEnumOf(expr: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.erasedEnumOf") {
+            val type = typeOf(expr) ?: return@count null
+            val classifier = type.constructor.declarationDescriptor ?: return@count null
+            fun isEnumItself(descriptor: DeclarationDescriptor?): Boolean =
+                (descriptor as? ClassDescriptor)?.fqNameSafe?.asString() == "kotlin.Enum"
+            when (classifier) {
+                is ClassDescriptor -> if (isEnumItself(classifier)) "" else null
+                is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor -> {
+                    if (classifier.upperBounds.none { isEnumItself(it.constructor.declarationDescriptor) }) return@count null
+                    if (classifier.isReified) classifier.name.asString() else ""
+                }
+                else -> null
+            }
+        }
+
+    /**
+     * The emitted name of the ENUM [ref] names, when its entries are ones ktox declares - a program's own enum, or a
+     * library's that ktox emitted - and null for every other type. An engine's enum is not one: its values are the
+     * engine's, and nothing ktox wrote says which they are.
+     */
+    fun emittedEnumOfTypeReference(ref: org.jetbrains.kotlin.psi.KtTypeReference): String? =
+        KtoxTiming.count("KtoxAnalysis.emittedEnumOfTypeReference") {
+            val context = providers[ref.project]?.get()?.invoke(ref) ?: return@count null
+            val type = context[BindingContext.TYPE, ref] ?: return@count null
+            val descriptor = type.constructor.declarationDescriptor as? ClassDescriptor ?: return@count null
+            emittedEnumName(descriptor, ref.project)
+        }
+
+    private fun emittedEnumName(
+        descriptor: ClassDescriptor,
+        project: Project,
+    ): String? {
+        if (descriptor.kind != ClassKind.ENUM_CLASS) return null
+        if (descriptor.isExternal || isDefinitionSuppressedClass(descriptor)) return null
+        if (sourceOf(descriptor) == null && !isEmittedByKtox(descriptor, project)) return null
+        return nativeNameOf(descriptor) ?: descriptor.name.asString().takeUnless { descriptor.name.isSpecial }
+    }
+
+    /**
+     * Which of [enums] a value of [type] can be an entry of: the enums that are subtypes of it, when it is an INTERFACE a
+     * program or a library declares, or a type parameter bounded by one. Every other type answers none - a class has no
+     * enum beneath it, and `Any`, `Comparable` and `Enum` are the runtime's own, whose members the runtime answers.
+     */
+    private fun enumsBeneath(
+        type: KotlinType,
+        enums: List<org.jetbrains.kotlin.psi.KtClass>,
+        project: Project,
+    ): List<org.jetbrains.kotlin.psi.KtClass> {
+        val classifier = type.constructor.declarationDescriptor ?: return emptyList()
+        val faces =
+            when (classifier) {
+                is ClassDescriptor -> listOf(classifier)
+                is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor ->
+                    classifier.upperBounds.mapNotNull { it.constructor.declarationDescriptor as? ClassDescriptor }
+                else -> emptyList()
+            }.filter { it.kind == ClassKind.INTERFACE && !isRuntimeOwned(it, project) }
+        if (faces.isEmpty()) return emptyList()
+        return enums.filter { enum ->
+            val descriptor = classDescriptorOfDeclaration(enum) ?: return@filter false
+            faces.all { face -> org.jetbrains.kotlin.resolve.DescriptorUtils.isSubclass(descriptor, face) }
+        }
+    }
+
+    private fun classDescriptorOfDeclaration(cls: KtClassOrObject): ClassDescriptor? {
+        if (cls.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true) return null
+        val context = contextOf(cls) ?: return null
+        return try {
+            context[BindingContext.CLASS, cls]
+        } catch (e: org.jetbrains.kotlin.resolve.lazy.NoDescriptorForDeclarationException) {
+            null
+        }
+    }
+
+    /** The enums, among [enums], that implement the interface [iface]: whose entries its default bodies run for. */
+    fun enumsBeneathClass(
+        iface: org.jetbrains.kotlin.psi.KtClass,
+        enums: List<org.jetbrains.kotlin.psi.KtClass>,
+    ): List<org.jetbrains.kotlin.psi.KtClass> =
+        KtoxTiming.count("KtoxAnalysis.enumsBeneathClass") {
+            if (enums.isEmpty()) return@count emptyList()
+            val face = classDescriptorOfDeclaration(iface) ?: return@count emptyList()
+            enums.filter { enum ->
+                val descriptor = classDescriptorOfDeclaration(enum) ?: return@filter false
+                org.jetbrains.kotlin.resolve.DescriptorUtils.isSubclass(descriptor, face)
+            }
+        }
+
+    /** [enumsBeneath] the type [ref] names: the enums whose entries a check against it must also answer for. */
+    fun enumsBeneathTypeReference(
+        ref: org.jetbrains.kotlin.psi.KtTypeReference,
+        enums: List<org.jetbrains.kotlin.psi.KtClass>,
+    ): List<org.jetbrains.kotlin.psi.KtClass> =
+        KtoxTiming.count("KtoxAnalysis.enumsBeneathTypeReference") {
+            if (enums.isEmpty()) return@count emptyList()
+            val context = providers[ref.project]?.get()?.invoke(ref) ?: return@count emptyList()
+            val type = context[BindingContext.TYPE, ref] ?: return@count emptyList()
+            enumsBeneath(type, enums, ref.project)
+        }
+
+    /**
+     * The enums, among [enums], whose entry the RECEIVER of [selector] can be, when [selector] - the call or the name
+     * after the dot - reaches a MEMBER the receiver's type declares. An extension takes its receiver as an argument and
+     * dispatches on nothing, and answers none.
+     */
+    fun enumsAMemberReceiverCanBe(
+        receiver: KtExpression,
+        selector: KtExpression,
+        enums: List<org.jetbrains.kotlin.psi.KtClass>,
+    ): List<org.jetbrains.kotlin.psi.KtClass> =
+        KtoxTiming.count("KtoxAnalysis.enumsAMemberReceiverCanBe") {
+            if (enums.isEmpty()) return@count emptyList()
+            val context = contextOf(selector) ?: return@count emptyList()
+            val resolved = selector.getResolvedCall(context) ?: return@count emptyList()
+            // A call through a value the receiver holds (`x.callback(3)`) reads a member before it calls one.
+            val reached =
+                (resolved as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall)?.variableCall
+                    ?: resolved
+            val descriptor = reached.resultingDescriptor
+            if (descriptor.extensionReceiverParameter != null || descriptor.dispatchReceiverParameter == null) {
+                return@count emptyList()
+            }
+            val type = typeOf(receiver) ?: return@count emptyList()
+            enumsBeneath(type, enums, receiver.project)
         }
 
     private fun sourceOf(descriptor: org.jetbrains.kotlin.descriptors.DeclarationDescriptor): org.jetbrains.kotlin.psi.KtAnnotated? {

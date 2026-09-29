@@ -8,6 +8,7 @@ import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.enumEntryArgument
+import com.isycat.ktox.core.enumEntryValue
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
@@ -700,16 +701,7 @@ object JsClassTranspiler : KtClassTranspiler {
             // JS previously always emitted the entry NAME — a string-valued enum crossing
             // the server/client wire compared unequal between the two VMs.
             val nativeName = entry.declaredNativeName() ?: entryName
-            val firstArgExpression =
-                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                    .getChildOfType(entry, org.jetbrains.kotlin.psi.KtInitializerList::class.java)
-                    ?.children
-                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
-                    ?.firstOrNull()
-                    ?.valueArgumentList
-                    ?.arguments
-                    ?.firstOrNull()
-                    ?.getArgumentExpression()
+            val firstArgExpression = enum.enumEntryValue(entry)
             val value =
                 if (firstArgExpression != null) {
                     context.expression(firstArgExpression)
@@ -761,7 +753,11 @@ object JsClassTranspiler : KtClassTranspiler {
                 "$name.__ktox_name = { ${entryNames.joinToString(", ") { "[$name.$it]: \"$it\"" }} };",
             )
         }
-        enum.primaryConstructor?.valueParameters?.forEachIndexed { pIdx, param ->
+        // An enum whose entries are CONSTRUCTED (core's ENUM_CONSTRUCTION) stores every property in a table its
+        // constructors' functions fill, run for each entry below; the others' tables are written out.
+        val construction = enum.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_CONSTRUCTION)
+        construction?.stored?.forEach { writer.line("$name.__ktox_prop_$it = {};") }
+        enum.primaryConstructor?.valueParameters?.takeIf { construction == null }?.forEachIndexed { pIdx, param ->
             if (!param.hasValOrVar()) return@forEachIndexed
             val pName = param.name ?: return@forEachIndexed
             val pairs =
@@ -781,13 +777,66 @@ object JsClassTranspiler : KtClassTranspiler {
                 writer.line("$name.__ktox_prop_$pName = { ${pairs.joinToString(", ")} };")
             }
         }
+        // Each entry's construction, in the order they are declared: the function its constructor is, given the entry
+        // and what the entry gives the constructor (the entry itself where that IS its value, which was evaluated once).
+        construction?.entries?.forEach { entry ->
+            val declared = entries.firstOrNull { it.name == entry.entry }
+            val value = declared?.let { enum.enumEntryValue(it) }
+            val arguments =
+                entry.arguments
+                    .map { argument ->
+                        when {
+                            argument == null -> "undefined"
+                            argument === value -> "$name.${entry.entry}"
+                            else -> context.expression(argument)
+                        }
+                    }.dropLastWhile { it == "undefined" }
+            val function = JsFileTranspiler.declaredExtensionFunctionName(entry.initializer)
+            writer.line("$function(${(listOf("$name.${entry.entry}") + arguments).joinToString(", ")});")
+        }
+        // What answers, for each entry, the members a SUPERTYPE reaches (core's ENUM_ENTRY_MEMBERS): an entry is a bare
+        // value, so a call through the interface finds the enum's own function here. Each is named where it is called.
+        val entryMembers = enum.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_ENTRY_MEMBERS).orEmpty()
+        if (entryMembers.isNotEmpty() && entryNames.isNotEmpty()) {
+            val answers =
+                entryMembers.flatMap { member ->
+                    val answer =
+                        member.constructorProperty?.let {
+                            if (member.writes) "(self, value) => { $name.__ktox_prop_$it[self] = value; }" else "(self) => $name.__ktox_prop_$it[self]"
+                        }
+                            ?: (
+                                member.getter
+                                    ?: member.inherited?.let { inheritedDefaultName(it) }
+                                    ?: member.function?.let { JsFileTranspiler.declaredExtensionFunctionName(it) }
+                            )?.let { "(...args) => $it(...args)" }
+                            ?: return@flatMap emptyList()
+                    member.names.map { "\"$it\": $answer" }
+                }
+            writer.line("$name.__ktox_self = ktox_enum_selves($name.values(), { ${answers.joinToString(", ")} });")
+        }
         enum.enumCompanionProperties().forEach { prop ->
             val pName = prop.declaredNativeName() ?: prop.name ?: return@forEach
             writer.line("$name.$pName = ${context.expression(prop.initializer!!)};")
         }
-        writer.line("Object.freeze($name);")
+        // Frozen, unless its companion holds a `var`: that one is written where the program assigns it.
+        if (enum.enumCompanionProperties().none { it.isVar }) writer.line("Object.freeze($name);")
+        // A default the enum takes is the interface's own, run for the entry.
+        for (default in entryMembers.mapNotNull { it.inherited }) {
+            writer.line(
+                "function ${inheritedDefaultName(default)}(self, ...args) { " +
+                    "return ${default.interfaceName}.prototype.${default.member}.call(self, ...args); }",
+            )
+        }
         writer.line()
     }
+
+    /** The function an enum answers a default it takes with: named as the enum's own members are, a getter as its getters. */
+    private fun inheritedDefaultName(default: com.isycat.ktox.core.EnumInheritedDefault): String =
+        if (default.isGetter) {
+            default.freeName
+        } else {
+            JsFileTranspiler.scopedExtensionFunctionName(default.enumName, default.kotlinName) + default.suffix
+        }
 
     /**
      * The literal runtime value of an `Enum.ENTRY` reference, or null when [arg] is not one.
@@ -813,16 +862,7 @@ object JsClassTranspiler : KtClassTranspiler {
                 as? org.jetbrains.kotlin.psi.KtClass ?: return null
         if (!cls.isEnum()) return null
         val entry = cls.body?.enumEntries?.firstOrNull { it.name == entryName } ?: return null
-        val firstArg =
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .getChildOfType(entry, org.jetbrains.kotlin.psi.KtInitializerList::class.java)
-                ?.children
-                ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
-                ?.firstOrNull()
-                ?.valueArgumentList
-                ?.arguments
-                ?.firstOrNull()
-                ?.getArgumentExpression()
+        val firstArg = cls.enumEntryValue(entry)
         return when (firstArg) {
             null -> "\"${entry.declaredNativeName() ?: entryName}\""
             is org.jetbrains.kotlin.psi.KtConstantExpression -> context.expression(firstArg)

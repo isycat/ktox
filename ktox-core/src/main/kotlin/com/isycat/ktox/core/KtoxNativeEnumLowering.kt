@@ -41,6 +41,12 @@ import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 internal class KtoxNativeEnumLowering(
     private val file: KtFile,
     private val factory: KtPsiFactory,
+    /** The source declaration of the program enum of that fully-qualified name, where the program declares it. */
+    private val programEnum: (String) -> org.jetbrains.kotlin.psi.KtClass? = { null },
+    /** The `toString` a program enum declares for itself, or null. */
+    private val ownToStringOf: (org.jetbrains.kotlin.psi.KtClass) -> org.jetbrains.kotlin.psi.KtNamedFunction? = { null },
+    /** The name of the function that prints an entry of whichever enum of the program has it, written into the file when asked for. */
+    private val erasedEnumString: () -> String? = { null },
 ) {
     private companion object {
         const val ENUM_NAME = "kotlin.Enum.name"
@@ -94,6 +100,9 @@ internal class KtoxNativeEnumLowering(
 
     /** The PROGRAM enum each `<subject>.name` this pass writes reads, by subject text — see [stampNameReads]. */
     private val pendingNames = LinkedHashMap<String, TypeShape>()
+
+    /** The PROGRAM enum, and its own `toString`, each `<subject>.toString()` this pass writes calls — see [stampNameReads]. */
+    private val pendingPrinters = LinkedHashMap<String, Pair<TypeShape, org.jetbrains.kotlin.psi.KtNamedFunction>>()
 
     /** The FLOATING subjects this pass writes a conversion of, by subject text — see [stampNameReads]. */
     private val pendingFloats = LinkedHashMap<String, TypeShape>()
@@ -541,6 +550,17 @@ internal class KtoxNativeEnumLowering(
         expr: KtExpression,
         subjectText: String,
     ): String? {
+        // An entry typed as no enum in particular: through a reified parameter the enum is the parameter's descriptor,
+        // and through anything else it is whichever enum of the program has the value.
+        KtoxAnalysis.erasedEnumOf(expr)?.let { erased ->
+            val nullable = KtoxAnalysis.typeFqnOf(expr)?.endsWith("?") == true
+            if (erased.isNotEmpty()) {
+                pendingNames[subjectText] = TypeShape(erased, nullable = nullable, isEnum = true)
+                return if (nullable) "($subjectText?.name ?: \"null\")" else "$subjectText.name"
+            }
+            val printer = erasedEnumString() ?: return null
+            return if (nullable) "($subjectText?.let { __ktox_entry -> $printer(__ktox_entry) } ?: \"null\")" else "$printer($subjectText)"
+        }
         val shape = KtoxAnalysis.typeShapeOf(expr) ?: return null
         if (!holdsAnEnum(shape)) return null
         return stringFormText(subjectText, shape, expr)
@@ -572,6 +592,16 @@ internal class KtoxNativeEnumLowering(
      */
     private fun isFloating(shape: TypeShape?): Boolean = shape?.fqn == "kotlin.Double" || shape?.fqn == "kotlin.Float"
 
+    /**
+     * The `toString` the program enum [shape] names declares for itself, or null when it declares none (or is not in
+     * the sources: a library's prints by its entry's name here).
+     */
+    private fun ownToStringOf(shape: TypeShape): org.jetbrains.kotlin.psi.KtNamedFunction? {
+        val enum = programEnum(shape.fqn) ?: return null
+        if (!enum.isEnum()) return null
+        return ownToStringOf(enum)
+    }
+
     /** Whether [shape] is an enum the PROGRAM declares rather than the host — the ones [nativeEnumOf] does not claim. */
     private fun isProgramEnum(shape: TypeShape?): Boolean =
         shape != null && shape.isEnum && nativeEnumOf(shape.fqn) == null
@@ -595,6 +625,12 @@ internal class KtoxNativeEnumLowering(
         // A PROGRAM's own enum: Kotlin prints the ENTRY's name, and `.name` is exactly that in every target - the
         // emitted enum already carries it. Writing the Kotlin a person would write keeps every language out of it.
         if (isProgramEnum(shape)) {
+            // Its own `toString`, where the enum declares one: that is what Kotlin prints an entry with.
+            val printer = ownToStringOf(shape)
+            if (printer != null) {
+                pendingPrinters[subjectText] = shape to printer
+                return if (shape.nullable) "($subjectText?.toString() ?: \"null\")" else "$subjectText.toString()"
+            }
             pendingNames[subjectText] = shape
             return if (shape.nullable) "($subjectText?.name ?: \"null\")" else "$subjectText.name"
         }
@@ -748,6 +784,7 @@ internal class KtoxNativeEnumLowering(
         stampNameReads(expression)
         pending.clear()
         pendingNames.clear()
+        pendingPrinters.clear()
         pendingFloats.clear()
         pendingEntryMembers.clear()
         return expression
@@ -774,6 +811,28 @@ internal class KtoxNativeEnumLowering(
                 val shape = pendingFloats[read.text] ?: continue
                 read.putUserData(KtoxLoweringPass.FLOATING_STRING_FORM, shape.fqn.substringAfterLast('.'))
                 read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, shape.fqn)
+            }
+        }
+        if (pendingPrinters.isNotEmpty()) {
+            for (qualified in expression.collectDescendantsOfType<KtQualifiedExpression>()) {
+                val call = qualified.selectorExpression as? KtCallExpression ?: continue
+                if ((call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() != "toString") continue
+                val receiver = qualified.receiverExpression
+                val (shape, printer) = pendingPrinters[receiver.text] ?: continue
+                receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, shape.fqn)
+                qualified.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.String")
+                // The call of the enum's own function, as a call the frontend bound to it is ([KtoxLoweringPass.rewriteEnumMemberCall]).
+                call.putUserData(
+                    KtoxLoweringPass.RESOLVED_CALLEE,
+                    ResolvedCallee(
+                        valueParameters = emptyList(),
+                        isExtension = false,
+                        receiverFqn = shape.fqn,
+                        declaration = printer,
+                        memberEmission = MemberEmission("toString", "toString", "", emptyList(), false),
+                        overridesAnyMember = true,
+                    ),
+                )
             }
         }
         if (pendingNames.isEmpty()) return

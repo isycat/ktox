@@ -15,7 +15,6 @@ ktox_asReversed
 ktox_associateByTo
 ktox_associateTo
 ktox_associateWithTo
-ktox_clear
 ktox_commonSuffixWith
 ktox_constrainOnce
 ktox_containsValue

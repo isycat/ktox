@@ -304,36 +304,4 @@ class JsEnumMemberFunctionTest {
         )
     }
 
-    @Test
-    fun `an override and a bound reference to a member are refused, not dropped`() {
-        val overriding =
-            runCatching {
-                runProbe(
-                    """
-                    interface Named {
-                        fun title(): String
-                    }
-
-                    enum class Kind : Named {
-                        A,
-                        ;
-
-                        override fun title(): String = "a"
-                    }
-
-                    fun probe(): String = Kind.A.title()
-                    """,
-                )
-            }
-        kotlin.test.assertContains(overriding.exceptionOrNull()?.message.orEmpty(), "cannot be lowered")
-        val referenced =
-            runCatching {
-                runProbe(
-                    tier + "\n\n" +
-                        "fun apply1(f: (Int) -> Int): Int = f(3)\n\n" +
-                        "fun probe(): String = \"\" + apply1(Tier.HIGH::scaled)\n",
-                )
-            }
-        kotlin.test.assertContains(referenced.exceptionOrNull()?.message.orEmpty(), "not lowered yet")
-    }
 }

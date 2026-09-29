@@ -1,5 +1,5 @@
 # Conformance programs lua does not answer as the JVM does yet, each with its first symptom. Only shrinks:
 # LuaConformanceTest fails for an unlisted program that fails and for a listed one that passes.
-enummemberfunction/AnOverrideAndABoundReferenceToAMemberAreRefusedNotDropped  # refused: enum 'Kind' declares member function 'title()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
-languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # refused: enum 'Suit' declares member function 'label()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
+enumgeneric/AnEntryHeldAsAnyPrintsItsName  # answers <h>[s, 1, x] where Kotlin answers <HEARTS>[SPADES, 1, x]: an entry is the value that crosses the wire, and held as Any it prints as that value
+enumgeneric/AnEntryIsComparedThroughComparable  # answers HEARTS where Kotlin answers SPADES: through Comparable<T> two entries compare as the values they are, not by their ordinals
 stringtonumber/ALongKeepsIts64Bits  # throws NumberFormatException: a Long is a double in lua 5.1, which holds no integer beyond 2^53

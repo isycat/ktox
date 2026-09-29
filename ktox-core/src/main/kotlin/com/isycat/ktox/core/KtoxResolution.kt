@@ -756,6 +756,14 @@ class KtoxResolution(
      */
     private val symbolIndex by lazy { KtoxSymbolIndex.forFiles(allFiles) }
 
+    /** Every enum the program declares ([KtoxSymbolIndex.programEnums]). */
+    val programEnums: List<KtClass>
+        get() = symbolIndex.programEnums
+
+    /** The program's enums that name a supertype ([KtoxSymbolIndex.enumsWithSupertypes]). */
+    val enumsWithSupertypes: List<KtClass>
+        get() = symbolIndex.enumsWithSupertypes
+
     private fun resolveSymbolUncached(name: String): KtNamedDeclaration? {
         // First pass: exact short-name match in all files (top-level, class members, one level of
         // nested/companion members, primary-ctor params) — an O(1) lookup in the shared project index,
@@ -1973,6 +1981,13 @@ class KtoxResolution(
                 return PropertyAccessInfo(propName, isFunctionCall = false)
             }
         }
+        // A property an ENUM stores for its entries ([KtoxLoweringPass.ENUM_PROPERTY_READ]) is a slot of the enum's
+        // table for it, read and written in place, whatever supertype's property it overrides.
+        qualifiedSelectorOf(receiverExpr, propName)?.let { selector ->
+            if ((selector.parent as? KtQualifiedExpression)?.getUserData(KtoxLoweringPass.ENUM_PROPERTY_READ) != null) {
+                return PropertyAccessInfo(propName, isFunctionCall = false)
+            }
+        }
         boundPropertyAccessor(receiverExpr, propName, isSetter)?.let { return PropertyAccessInfo(it, isFunctionCall = true) }
         // A member of an OBJECT LITERAL, as the frontend bound it (`val g = object : Greeter { .. }`, then `g.who`),
         // decides its own access: the literal's type names no class, so the by-name routes below never find it, and
@@ -2161,13 +2176,32 @@ class KtoxResolution(
         if (isSetter) return null
         val selector = qualifiedSelectorOf(receiverExpr, propName) ?: return null
         val property = KtoxAnalysis.declarationOfReference(selector) as? KtProperty ?: return null
-        val enum = property.enumOfGetterProperty() ?: return null
+        val enum = property.enumOfGetterProperty() ?: enumTakingDefaultGetter(receiverExpr, property) ?: return null
         // The prefix the moved extension's own emission takes (extensionFreeReceiverPrefix of a source receiver).
         val prefix =
             enum.annotationEntries.firstOrNull { it.shortName?.asString() == "NativeName" }?.let { enum.nativeName() }
                 ?: enum.name
                 ?: return null
         return PropertyAccessInfo("${prefix}_${property.declaredNativeName() ?: propName}", isFunctionCall = true, isFreeFunction = true)
+    }
+
+    /**
+     * The enum whose entry [receiverExpr] is, when [property] is an interface's property with a default getter: the enum
+     * takes the default, and its emission declares the function that answers it for an entry
+     * ([KtoxLoweringPass.ENUM_ENTRY_MEMBERS]).
+     */
+    private fun enumTakingDefaultGetter(
+        receiverExpr: KtExpression?,
+        property: KtProperty,
+    ): KtClass? {
+        receiverExpr ?: return null
+        if (property.getter?.bodyExpression == null || property.receiverTypeReference != null) return null
+        if ((property.containingClassOrObject as? KtClass)?.isInterface() != true) return null
+        val enumName =
+            KtoxAnalysis.enumTypeName(receiverExpr)
+                ?: receiverExpr.getUserData(KtoxAnalysis.SYNTHESIZED_TYPE)?.removeSuffix("?")?.substringAfterLast('.')
+                ?: return null
+        return enumsWithSupertypes.firstOrNull { it.name == enumName }
     }
 
     /** The object literal's own property the qualified access `receiverExpr.propName` is bound to, or null. */

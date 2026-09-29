@@ -57,9 +57,10 @@ data class SamHandoff(
  * [rendered], the language's rendering of [e], as the value core decided it is: a native call's one value
  * ([KtoxLoweringPass.NATIVE_CALL_VALUE]), rounded to a Float ([KtoxLoweringPass.FLOAT_PRECISION]), converted to a
  * `fun interface` object ([KtoxLoweringPass.SAM_CONVERSION]), handed to a native as a function
- * ([KtoxLoweringPass.SAM_HANDOFF]), read out of a lateinit property checked ([KtoxLoweringPass.LATEINIT_READ]), and put
+ * ([KtoxLoweringPass.SAM_HANDOFF]), read out of a lateinit property checked ([KtoxLoweringPass.LATEINIT_READ]), put
  * into or taken out of a container slot that can hold a null ([KtoxLoweringPass.NULL_SLOT_WRITE],
- * [KtoxLoweringPass.NULL_SLOT_READ]).
+ * [KtoxLoweringPass.NULL_SLOT_READ]), and asked for a member where it may be an enum's entry
+ * ([KtoxLoweringPass.ENUM_ENTRY_RECEIVER]).
  *
  * Every expression-position rendering goes through this: [KtExpressionTranspiler.asExpression] does, and a language
  * that overrides it must too (LanguageModulesApplyCoreStampsTest holds them to it).
@@ -97,7 +98,9 @@ fun KtExpressionTranspiler.withValueStamps(
     val handed = e.getUserData(KtoxLoweringPass.SAM_HANDOFF)?.let { samHandoff(converted, it, e, context) } ?: converted
     // A slot is the LAST thing a value passes through on its way in, and the first on its way out.
     val opened = if (e.getUserData(KtoxLoweringPass.NULL_SLOT_READ) == true) readFromASlot(handed, e, context) else handed
-    return if (e.getUserData(KtoxLoweringPass.NULL_SLOT_WRITE) == true) heldInASlot(opened, e, context) else opened
+    val held = if (e.getUserData(KtoxLoweringPass.NULL_SLOT_WRITE) == true) heldInASlot(opened, e, context) else opened
+    // And a member's receiver that may be an enum's entry is what answers for the entry.
+    return e.getUserData(KtoxLoweringPass.ENUM_ENTRY_RECEIVER)?.let { enumEntrySelf(held, it, e, context) } ?: held
 }
 
 /** The SAM conversions and native handoffs among one call's arguments — see [KtoxAnalysis.samArgumentsOf]. */

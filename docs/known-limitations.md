@@ -141,6 +141,31 @@ parameter) behaves as Kotlin's.
 
 ---
 
+### 🔴 A lua or panorama enum entry is the value that crosses the wire — as an `Any` it prints and orders as that value
+
+```kotlin
+enum class Suit(val symbol: String) { HEARTS("z"), SPADES("a") }
+
+fun show(value: Any) = "<$value>"
+show(Suit.HEARTS)                     // JVM: "<HEARTS>"; lua and panorama: "<z>"
+fun <T : Comparable<T>> larger(a: T, b: T) = if (a > b) a else b
+larger(Suit.HEARTS, Suit.SPADES)      // JVM: SPADES (by ordinal); lua and panorama: HEARTS ("z" > "a")
+```
+
+An entry is a bare value at runtime: its first constructor argument as written, else its name (and its
+name for every entry where two entries write the same first argument). That is what lets an entry cross
+a net table or an event and compare equal on the other side. Everything typed as the enum, or as a
+supertype the enum implements, behaves as Kotlin's: its name, its ordinal, its properties and state,
+its members and its entries' bodies, `is` / `as?` / `when`, `compareTo`, string templates. Only a value
+whose static type says nothing of the enum (`Any`, an unbounded or `Comparable` type parameter) is read
+as the value it is. An enum with no constructor argument prints as its name there too.
+
+- **Backends:** Lua and JS/panorama. C++'s entries are enumerators.
+- **Workaround:** keep the value typed as the enum where it is printed or ordered (`entry.name`,
+  `compareBy<Suit> { it.ordinal }`), or pass `entry.name` to the code that takes an `Any`.
+
+---
+
 ### Regex: three engines, one syntax's common part
 
 Kotlin's `Regex` is a runtime object in every target: lua runs a backtracking engine of ktox-lib's own
@@ -351,13 +376,14 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   transpile time (conservatively: a lambda declared in an init block counts). Move the escape
   into a method or factory.
 
-- **An enum member that OVERRIDES an interface's (`enum class Suit : Labelled { override fun label() … }`)**
+- **C++: an enum's member reached through a supertype (`val l: Labelled = Suit.SPADES; l.label()`)**
   — an entry is a bare wire value in every target (a string in lua and panorama, an enumerator in C++),
-  so a member function becomes a free function taking the entry, and every call bound to the enum is
-  rewritten to it. A call through the INTERFACE (`val l: Labelled = Suit.SPADES; l.label()`) cannot be:
-  nothing at that site says the value is a Suit. An operator or infix member and a member extension are
-  refused for the same reason. Keep the member a plain function of the enum, or a companion / extension
-  function taking the entry.
+  so a member becomes a free function taking the entry, and every call bound to the enum is rewritten
+  to it. lua and panorama answer a call through the INTERFACE as well: the receiver asks the enums that
+  implement its type which entry it holds. C++ has no value that is both an enumerator and a `Labelled`
+  until the entry is boxed where it is upcast, and refuses the call. An enum's body properties, its
+  `init`, its entries' bodies, its operators and its member extensions are lua's and panorama's too
+  (`ktox-cpp/src/test/resources/conformance/cpp-failing.txt` names what stops each in C++).
 
 - **`super.property` read in lua / JS, of a base property with no getter body** — those targets keep
   fields on the INSTANCE, where an override that stores its own value shares the slot, so the base's

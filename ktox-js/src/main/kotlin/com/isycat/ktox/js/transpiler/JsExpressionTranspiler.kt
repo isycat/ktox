@@ -796,6 +796,14 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String = "ktox_fround($rendered)"
 
+    // An object answers its own members; an entry of one of the enums is answered by what the enum declared for it.
+    override fun enumEntrySelf(
+        rendered: String,
+        enums: List<String>,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_enum_self($rendered, ${enums.joinToString(", ")})"
+
     private fun jsDispatch(
         e: KtExpression,
         context: TranspilerContext,
@@ -1746,11 +1754,16 @@ class JsExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.SAFE_CAST_PRIMITIVE)?.let { kind ->
             return "((__v) => ktox_isKind(__v, \"$kind\") ? __v : null)($left)"
         }
+        // Against an enum (core's ENUM_TYPE_CHECK): the value is one of its entries.
+        e.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { enum ->
+            return "((__v) => ${jsEnumMembership("__v", enum)} ? __v : null)($left)"
+        }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_CLASS)?.let { cls ->
             return "((__v) => __v instanceof $cls ? __v : null)($left)"
         }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_INTERFACE)?.let { iface ->
-            return "((__v) => ${jsInterfaceMembership("__v", iface)} ? __v : null)($left)"
+            val enums = e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty()
+            return "((__v) => ${jsInterfaceMembership("__v", iface, enums)} ? __v : null)($left)"
         }
         // A plain `as` to a built-in kind THROWS on a mismatch (core's CHECKED_CAST_PRIMITIVE): it used to answer the
         // value unchecked. A cast to a class stays the pass-through core leaves it (see KtoxLoweringPass.classifySafeCast).
@@ -1781,8 +1794,29 @@ class JsExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { return "${neg}ktox_isOfType($expr, $it)" }
         // Against a value class (core's VALUE_CLASS_KIND): its underlying value's kind.
         e.getUserData(KtoxLoweringPass.VALUE_CLASS_KIND)?.let { return "${neg}ktox_isKind($expr, \"$it\")" }
-        return "$neg${jsIsCheck(expr, e.typeReference?.text ?: "Object")}"
+        enumCheck(expr, e)?.let { return "$neg$it" }
+        return "$neg${jsIsCheck(expr, e.typeReference?.text ?: "Object", e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())}"
     }
+
+    /** The check against an ENUM core stamped on [check] ([KtoxLoweringPass.ENUM_TYPE_CHECK]): the value is one of its entries. */
+    fun enumCheck(
+        operand: String,
+        check: PsiElement,
+    ): String? =
+        check.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { enum ->
+            // An enum the file never names (core's ENUM_MAY_BE_ABSENT) is asked only where it is loaded.
+            if (check.getUserData(KtoxLoweringPass.ENUM_MAY_BE_ABSENT) == true) {
+                "(typeof $enum !== \"undefined\" && ${jsEnumMembership(operand, enum)})"
+            } else {
+                jsEnumMembership(operand, enum)
+            }
+        }
+
+    /** Whether [operand] is an entry of the enum [name]: one of its values, by identity and by kind. */
+    private fun jsEnumMembership(
+        operand: String,
+        name: String,
+    ): String = "$name.values().includes($operand)"
 
     /**
      * The JS runtime check proving `operand is <rawType>` — ONE implementation for both `is`
@@ -1790,7 +1824,12 @@ class JsExpressionTranspiler(
      * underlying value) discriminate by typeof — `instanceof Int` / `instanceof Item`
      * reference classes with no runtime representation (#132 sealed unions).
      */
-    fun jsIsCheck(operand: String, rawType: String): String {
+    fun jsIsCheck(
+        operand: String,
+        rawType: String,
+        // The enums whose entries are values of the type as well (core's ENUM_IMPLEMENTORS).
+        enums: List<String> = emptyList(),
+    ): String {
         val type = rawType.substringBefore('<').trimEnd('?').trim()
         // An integral type is a WHOLE number: `2.5 is Int` answered true on typeof alone. (A whole Double still
         // passes - one number type; documented.)
@@ -1810,7 +1849,7 @@ class JsExpressionTranspiler(
         if (type == "MutableSet" || type == "HashSet" || type == "LinkedHashSet") return "($operand instanceof Set)"
         // An interface is not a JS value, so `instanceof` it is a ReferenceError on the name that
         // was never declared — an ordinary `x is Marker` took the whole script down (#176).
-        if (isSourceInterface(type)) return "((__v) => ${jsInterfaceMembership("__v", type)})($operand)"
+        if (isSourceInterface(type)) return "((__v) => ${jsInterfaceMembership("__v", type, enums)})($operand)"
         return "($operand instanceof $type)"
     }
 
@@ -1874,9 +1913,12 @@ class JsExpressionTranspiler(
     private fun jsInterfaceMembership(
         operand: String,
         name: String,
+        // The enums that implement the interface: an entry of one is a value of it, and carries no list.
+        enums: List<String> = emptyList(),
     ): String =
         "$operand != null && (($operand.__ktox_interfaces || " +
-            "($operand.constructor || {}).__ktox_interfaces || []).indexOf(\"$name\") >= 0)"
+            "($operand.constructor || {}).__ktox_interfaces || []).indexOf(\"$name\") >= 0" +
+            enums.joinToString("") { " || ${jsEnumMembership(operand, it)}" } + ")"
 
 
     /**
@@ -3194,7 +3236,10 @@ class JsExpressionTranspiler(
                 val check =
                     call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_REIFIED)?.let { "ktox_isOfType(__v, $it)" }
                         ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_KIND)?.let { "ktox_isKind(__v, \"$it\")" }
-                        ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)?.let { jsIsCheck("__v", it) }
+                        ?: enumCheck("__v", call)
+                        ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)?.let {
+                            jsIsCheck("__v", it, call.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())
+                        }
                         ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, "filterIsInstance")
                 "$listReceiver.filter((__v) => $check)"
             }
@@ -5359,6 +5404,11 @@ class JsExpressionTranspiler(
         // access on a primitive is silently undefined (#225; ported from the lua emitter's #131).
         // Before the stdlib gate on purpose: `it.wire` inside a fromWire lambda is not a stdlib
         // read, and it was exactly the site that died.
+        // A property the enum stores for its entries (core's ENUM_PROPERTY_READ, stamped on the read): its table's slot.
+        (receiverExpr?.parent as? KtQualifiedExpression)
+            ?.takeIf { it.receiverExpression === receiverExpr }
+            ?.getUserData(KtoxLoweringPass.ENUM_PROPERTY_READ)
+            ?.let { enumName -> return "$enumName.__ktox_prop_$propName[$receiver]" }
         resolvedEnumClassOf(receiverExpr)?.let { enumName ->
             when {
                 propName == "ordinal" -> return "$enumName.__ktox_ordinal[$receiver]"
@@ -5436,7 +5486,7 @@ class JsExpressionTranspiler(
      */
     private fun resolvedEnumClassOf(receiverExpr: KtExpression?): String? {
         (receiverExpr?.parent as? KtQualifiedExpression)
-            ?.getUserData(KtoxLoweringPass.ENUM_IDENTITY_READ)
+            ?.let { it.getUserData(KtoxLoweringPass.ENUM_IDENTITY_READ) ?: it.getUserData(KtoxLoweringPass.ENUM_PROPERTY_READ) }
             ?.let { return it }
         return resolvedEnumClassOfSource(receiverExpr)
     }

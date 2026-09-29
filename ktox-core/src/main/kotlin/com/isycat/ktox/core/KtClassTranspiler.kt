@@ -66,9 +66,6 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
             }
             element.isEnum() -> {
                 element.checkEnumMembersLowerable()
-                element.checkNoInterfaceDefaultsOnEnum {
-                    context.expressionTranspiler.resolveSourceSymbol(it) as? KtClassOrObject
-                }
                 transpileEnumClassDeclaration(element, name, context)
             }
             else -> {
@@ -380,26 +377,6 @@ fun KtClass.classifiersDeclaredIn(): List<KtClassOrObject> =
         }
 
 /**
- * Rejects an enum that TAKES an interface default, which no target can carry.
- *
- * An entry is a bare wire value at runtime, so a default-bodied interface member has nowhere to
- * materialize — the same reason [checkEnumMembersLowerable] rejects body members. Where a class
- * or object materializes the default, an enum silently shipped a nil / `not a function` at every
- * interface-typed call site.
- */
-fun KtClass.checkNoInterfaceDefaultsOnEnum(resolveClass: (String) -> KtClassOrObject?) {
-    unprovidedInterfaceDefaults(resolveClass).firstOrNull()?.let { member ->
-        throw KtoxUnsupportedException(
-            "enum '${name}' takes default-bodied member '${member.emittedName}' from interface " +
-                "'${member.declaringInterface.name}' (${containingKtFile.name}) — an entry is a bare wire " +
-                "value at runtime, so an interface default has nowhere to materialize — and overriding " +
-                "it is unlowerable too (enum body members). Dispatch in a `when` or an extension " +
-                "function instead.",
-        )
-    }
-}
-
-/**
  * Rejects an `inner` class, whose outer receiver no target captures.
  *
  * Nothing in the suite reads `INNER_KEYWORD`: an inner class emits as a flat sibling like any
@@ -500,37 +477,41 @@ fun KtClass.checkEnumMembersLowerable() {
                     "property holding what differs, or dispatch in a `when`.",
             )
         }
-    checkEnumEntriesDistinguishable()
 }
 
 /**
- * Rejects two entries whose FIRST constructor argument is written the same.
- *
- * An entry with constructor properties IS its first one at runtime — that value is what crosses the
- * wire and what every sidecar table is keyed by — so two entries sharing it are one value. Both
- * collapsed onto the last: `A(1, "a")` and `B(1, "b")` answered "b" for A.label, 1 for both
- * ordinals and "B" for both names, with nothing raised anywhere.
- *
- * Compared as written, never evaluated: two spellings of one constant read as distinct here and
- * collapse at runtime, which is the direction that keeps this check from inventing errors.
+ * The expression an entry IS at runtime: the FIRST argument it writes, which is what crosses the wire and what every
+ * table beside the enum is keyed by - or null when the entry is its NAME, which an entry that writes no argument is, and
+ * every entry of an enum two of whose entries write the same first argument ([enumIsValuedByName]).
  */
-private fun KtClass.checkEnumEntriesDistinguishable() {
-    if (primaryConstructorParameters.isEmpty()) return
-    val firstParameter = primaryConstructorParameters.first()
-    val seen = mutableMapOf<String, String>()
-    for (entry in enumEntries()) {
-        val argument = enumEntryArgument(entry, firstParameter, 0)?.text?.trim() ?: continue
-        val previous = seen.put(argument, entry.name ?: "?")
-        if (previous != null) {
-            throw KtoxUnsupportedException(
-                "enum '${name}' entries '$previous' and '${entry.name}' both pass $argument as " +
-                    "'${firstParameter.name}' (${containingKtFile.name}) — an entry IS its first constructor " +
-                    "value at runtime, so the two are one value and every read of either answers the last. " +
-                    "Give them distinct values, or move the shared one out of the first slot.",
-            )
-        }
-    }
+fun KtClass.enumEntryValue(entry: KtEnumEntry): KtExpression? {
+    if (enumIsValuedByName()) return null
+    return entry.firstArgumentWritten()
 }
+
+/**
+ * Whether this enum's entries are their NAMES whatever they give their constructor: two of them write the same first
+ * argument, so the argument cannot tell them apart. `A(1, "a")` and `B(1, "b")` were one value under it - B's label
+ * answered for A - and the enum was refused for it.
+ *
+ * Compared as written, never evaluated: two spellings of one constant read as distinct here and are one value at
+ * runtime, which the entries' own declaration cannot see.
+ */
+fun KtClass.enumIsValuedByName(): Boolean {
+    val written = enumEntries().mapNotNull { it.firstArgumentWritten()?.text?.trim() }
+    return written.size != written.toSet().size
+}
+
+private fun KtEnumEntry.firstArgumentWritten(): KtExpression? =
+    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+        .getChildOfType(this, KtInitializerList::class.java)
+        ?.children
+        ?.filterIsInstance<KtSuperTypeCallEntry>()
+        ?.firstOrNull()
+        ?.valueArgumentList
+        ?.arguments
+        ?.firstOrNull()
+        ?.getArgumentExpression()
 
 /** This enum's entries, in declaration order. */
 private fun KtClass.enumEntries(): List<KtEnumEntry> =

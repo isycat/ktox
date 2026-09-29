@@ -231,7 +231,12 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                         .let { tr ->
                             cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { "ktox_isinstance_of($target, $it)" }
                                 ?: cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.VALUE_CLASS_KIND)?.let { "ktox_isKind($target, \"$it\")" }
-                                ?: tr.luaIsCheck(target, cond.typeReference?.text ?: "?")
+                                ?: tr.enumCheck(target, cond)
+                                ?: tr.luaIsCheck(
+                                    target,
+                                    cond.typeReference?.text ?: "?",
+                                    cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty(),
+                                )
                         }
                 if (cond.isNegated) "not ($check)" else check
             }

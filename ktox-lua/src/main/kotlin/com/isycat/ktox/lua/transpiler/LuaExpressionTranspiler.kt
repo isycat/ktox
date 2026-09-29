@@ -755,7 +755,10 @@ class LuaExpressionTranspiler(
             val classifier =
                 call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_REIFIED)
                     ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_KIND)?.let { "\"$it\"" }
-                    ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)
+                    // An interface's, with the enums whose entries are values of it too (core's ENUM_IMPLEMENTORS).
+                    ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)?.let { table ->
+                        table + call.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty().joinToString("") { ", $it" }
+                    }
             if (classifier != null) {
                 val existing = transpileArgs(call, context)
                 return if (existing.isEmpty()) classifier else "$existing, $classifier"
@@ -3360,11 +3363,16 @@ class LuaExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.SAFE_CAST_PRIMITIVE)?.let { kind ->
             return "ktox_as_type($left, \"$kind\")"
         }
+        // Against an enum (core's ENUM_TYPE_CHECK), whose entries the runtime's check knows by the enum's own table.
+        e.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { enum ->
+            return "ktox_as_instance($left, $enum)"
+        }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_CLASS)?.let { cls ->
             return "ktox_as_instance($left, $cls)"
         }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_INTERFACE)?.let { iface ->
-            return "ktox_as_instance($left, $iface)"
+            val enums = e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty().joinToString("") { ", $it" }
+            return "ktox_as_instance($left, $iface$enums)"
         }
         // A plain `as` to a built-in kind THROWS on a mismatch (core's CHECKED_CAST_PRIMITIVE): it used to answer the
         // value unchecked. A cast to a class stays the pass-through core leaves it (see KtoxLoweringPass.classifySafeCast).
@@ -3463,6 +3471,14 @@ class LuaExpressionTranspiler(
         element: KtExpression,
         context: TranspilerContext,
     ): String = "ktox_unbox($rendered)"
+
+    // A table answers its own members; an entry of one of the enums is answered by what the enum declared for it.
+    override fun enumEntrySelf(
+        rendered: String,
+        enums: List<String>,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_enum_self($rendered, ${enums.joinToString(", ")})"
 
     /** The boundary expressions already warned about: an expression can be rendered more than once. */
     private val warnedNullBoundaries = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<KtExpression, Boolean>())
@@ -5612,16 +5628,28 @@ class LuaExpressionTranspiler(
         val check =
             e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { "ktox_isinstance_of($operand, $it)" }
                 ?: e.getUserData(KtoxLoweringPass.VALUE_CLASS_KIND)?.let { "ktox_isKind($operand, \"$it\")" }
-                ?: luaIsCheck(operand, e.typeReference?.text ?: "?")
+                ?: enumCheck(operand, e)
+                ?: luaIsCheck(operand, e.typeReference?.text ?: "?", e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())
         return if (e.isNegated) "not ($check)" else check
     }
+
+    /** The check against an ENUM core stamped on [check] ([KtoxLoweringPass.ENUM_TYPE_CHECK]): the value is one of its entries. */
+    fun enumCheck(
+        operand: String,
+        check: org.jetbrains.kotlin.com.intellij.psi.PsiElement,
+    ): String? = check.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { "ktox_isinstance($operand, $it)" }
 
     /**
      * The lua runtime check proving `operand is <rawTypeName>` — ONE implementation for both
      * `is` expressions and `when` is-branches (the when path previously emitted a silent
      * always-true stub for non-primitive targets, #132).
      */
-    fun luaIsCheck(operand: String, rawTypeName: String): String {
+    fun luaIsCheck(
+        operand: String,
+        rawTypeName: String,
+        // The enums whose entries are values of the type as well (core's ENUM_IMPLEMENTORS), which the check names.
+        enums: List<String> = emptyList(),
+    ): String {
         // Generic arguments never survive into lua — `x is List<*>` emitted `List<*>` VERBATIM
         // (a syntax error; KTOX-ISSUES #23). Strip them; stdlib containers are plain tables.
         val typeName = rawTypeName.substringBefore('<').trimEnd('?').trim()
@@ -5645,7 +5673,7 @@ class LuaExpressionTranspiler(
             valueClassUnderlyingLuaType(typeName) != null ->
                 "type($operand) == \"${valueClassUnderlyingLuaType(typeName)}\""
             // User-defined type: use metatable chain check from ktox-lib.lua
-            else -> "ktox_isinstance($operand, $typeName)"
+            else -> "ktox_isinstance($operand, $typeName${enums.joinToString("") { ", $it" }})"
         }
     }
 

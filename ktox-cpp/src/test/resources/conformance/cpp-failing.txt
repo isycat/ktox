@@ -15,10 +15,24 @@ elementequality/SetRemovalsFindTheEqualMember  # answers true/false/true/0 where
 emittercalleerule/ACallBoundToTheStandardLibrarySScopeFunctionIsNeverClaimedBy  # does not compile: no matching function for call to 'let'
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordIsThe  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordisthe::Handler') do
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordRides  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordrides::Handler') do
+enumbody/ACompanionPropertyIsComputed  # does not compile: no member named 'getFirst' in 'Step' - an enum's companion has no accessors in C++
+enumbody/APropertyInTheBodyIsReadPerEntry  # does not compile: unknown type name 'Tier' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
+enumbody/AnEntryBodyDeclaresMembersOfItsOwn  # does not compile: unknown type name 'Shape' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
+enumbody/AnEntryKeepsStateOfItsOwn  # does not compile: unknown type name 'Counter' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
+enumbody/AnEntryOverridesUnderNamesOfItsOwn  # refused: ktox: 'priced' is the receiver of a member call and may hold an entry of the enum Tariff, which implements its type. This target does not reach an enum's members through a supertype yet
+enumbody/AnEntryStepsItsOwnState  # does not compile: unknown type name 'Meter' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
+enumbody/AnEnumRunsItsInitialiser  # does not compile: unknown type name 'Code' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
+enumdispatch/AnEntryBodyAnswersAnInterfaceMember  # refused: ktox: 'operation' is the receiver of a member call and may hold an entry of the enum Op, which implements its type. This target does not reach an enum's members through a supertype yet
+enumdispatch/AnEnumAnswersAnInterfaceProperty  # refused: ktox: 'named' is the receiver of a member call and may hold an entry of the enum Kind, which implements its type. This target does not reach an enum's members through a supertype yet
+enumdispatch/AnEnumInheritsAnInterfaceSDefault  # refused: ktox: 'this' is the receiver of a member call and may hold an entry of the enum Guest, which implements its type. This target does not reach an enum's members through a supertype yet
+enumdispatch/AnEnumOverridesToString  # does not compile: member reference base type 'const Level' is not a structure or union - an entry is an enumerator, and its toString is called on it as a member
+enumdispatch/AnInterfaceIsAnsweredByAClassAndAnEnum  # refused: ktox: 'labelled' is the receiver of a member call and may hold an entry of the enum Suit, which implements its type. This target does not reach an enum's members through a supertype yet
+enumdispatch/TwoEnumsAndAClassAnswerOneInterface  # refused: ktox: 'this' is the receiver of a member call and may hold an entry of the enum Rank or Medal, which implements its type. This target does not reach an enum's members through a supertype yet
 enumextensionread/ABareConstructorPropertyInAnExtension  # does not compile: member reference base type 'Tier' is not a structure or union
 enumextensionread/ABareNameInAnExtension  # does not compile: member reference base type 'Mode' is not a structure or union
 enumextensionread/ABareOrdinalInAnExtension  # does not compile: member reference base type 'Mode' is not a structure or union
-enummemberfunction/AnOverrideAndABoundReferenceToAMemberAreRefusedNotDropped  # refused: enum 'Kind' declares member function 'title()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
+enumgeneric/AReifiedEnumIsListedAndNamed  # does not compile: no member named 'enumValues' in namespace 'ktox'
+enumgeneric/AnEnumIsReadThroughItsSupertype  # does not compile: unknown type name '__ktox_E0' - the type parameter of the function an `Enum<E>` read became
 extensionimplicitreceivermember/AnExtensionReadsItsBuiltinReceiverSMembersWithoutNamingIt  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'int32_t' (aka 'int'))
 extensionthisvalue/AWhenOnThisInAClassExtensionSExpressionBody2  # does not compile: no member named 'side' in 'conformance::extensionthisvalue::awhenonthisinaclassextensionsexpressionbody2::Shape'
 fold/AListFoldsAndReducesInKotlinSParameterOrder  # does not compile: no member named 'foldRightIndexed' in 'ktox::List<std::string>'
@@ -30,7 +44,7 @@ funinterfaceshapes/Probe  # refused: fun interface conversion: C++ builds a conf
 innerclass/AnInnerClassOfAnInnerClassReachesTheOutermost  # does not compile: member access into incomplete type (an inner class is defined before the outer it reads through)
 innerclass/InnerClassesReachEveryOuterInstance  # does not compile: use of undeclared identifier (an inner class is defined before the outer it reads through)
 interfacecompanion/AnInterfacesCompanionHoldsItsMembers  # does not compile: an interface's companion members are declared outside the interface's class
-languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # refused: enum 'Suit' declares member function 'label()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
+languageshapes7/AnEnumOverridingAnInterfaceSMemberAnswersThroughTheInterface  # refused: ktox: 'labelled' is the receiver of a member call and may hold an entry of the enum Suit, which implements its type. This target does not reach an enum's members through a supertype yet
 languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # does not compile: no viable conversion from 'shared_ptr<conformance::languageshapes7::declarationsitevarianceaproducerreadasawidertypeaconsumergiv::Co
 languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v
 loadorder/LoadTimeCodeReadsDeclarationsFurtherDownTheFile  # does not compile: use of undeclared identifier 'Stage'

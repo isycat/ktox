@@ -6,8 +6,10 @@ import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.enumEntryArgument
+import com.isycat.ktox.core.enumEntryValue
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.declaredExtensionFreeName
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.memberOverloadSuffix
 import com.isycat.ktox.core.enumCompanionProperties
@@ -765,16 +767,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             val aliasValues =
                 enum.body?.enumEntries?.mapNotNull { entry ->
                     val nativeName = entry.declaredNativeName() ?: entry.name ?: return@mapNotNull null
-                    val firstArgExpression =
-                        PsiTreeUtil
-                            .getChildOfType(entry, KtInitializerList::class.java)
-                            ?.children
-                            ?.filterIsInstance<KtSuperTypeCallEntry>()
-                            ?.firstOrNull()
-                            ?.valueArgumentList
-                            ?.arguments
-                            ?.firstOrNull()
-                            ?.getArgumentExpression()
+                    val firstArgExpression = enum.enumEntryValue(entry)
                     if (firstArgExpression != null) {
                         // Has a constructor arg — emit the expression as a literal type
                         context.expression(firstArgExpression)
@@ -809,16 +802,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             // Navigate explicitly through KtInitializerList -> KtSuperTypeCallEntry
             // to avoid accidentally picking up a KtValueArgumentList belonging to
             // an annotation like @NativeName("...") on the same entry.
-            val firstArgExpression =
-                PsiTreeUtil
-                    .getChildOfType(entry, KtInitializerList::class.java)
-                    ?.children
-                    ?.filterIsInstance<KtSuperTypeCallEntry>()
-                    ?.firstOrNull()
-                    ?.valueArgumentList
-                    ?.arguments
-                    ?.firstOrNull()
-                    ?.getArgumentExpression()
+            val firstArgExpression = enum.enumEntryValue(entry)
 
             val value =
                 if (firstArgExpression is KtExpression) {
@@ -854,7 +838,11 @@ object LuaClassTranspiler : KtClassTranspiler {
         // `$name.__ktox_prop_wire[stat]` — the entry itself is a raw wire string at
         // runtime, so declared ctor vals live beside ordinal (#131: `it.wire` read nil
         // off the string and fromWire's find never matched).
-        enum.primaryConstructor?.valueParameters?.forEachIndexed { pIdx, param ->
+        // An enum whose entries are CONSTRUCTED (core's ENUM_CONSTRUCTION) stores every property in a table its
+        // constructors' functions fill, run for each entry below; the others' tables are written out.
+        val construction = enum.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_CONSTRUCTION)
+        construction?.stored?.forEach { writer.line("$name.__ktox_prop_$it = {}") }
+        enum.primaryConstructor?.valueParameters?.takeIf { construction == null }?.forEachIndexed { pIdx, param ->
             if (!param.hasValOrVar()) return@forEachIndexed
             val pName = param.name ?: return@forEachIndexed
             val pairs =
@@ -885,6 +873,56 @@ object LuaClassTranspiler : KtClassTranspiler {
                 "function $name.valueOf(name) for _, e in ipairs($name.values()) do if $name.__ktox_name[e] == name then return e end end " +
                     "error(ktox_exception(\"IllegalArgumentException\", \"No enum constant $name.\" .. name, {$supers})) end",
             )
+        }
+
+        // Each entry's construction, in the order they are declared: the function its constructor is, given the entry
+        // and what the entry gives the constructor (the entry itself where that IS its value, which was evaluated once).
+        construction?.entries?.forEach { entry ->
+            val declared = enum.body?.enumEntries?.firstOrNull { it.name == entry.entry }
+            val value = declared?.let { enum.enumEntryValue(it) }
+            val arguments =
+                entry.arguments
+                    .map { argument ->
+                        when {
+                            argument == null -> "nil"
+                            argument === value -> "$name.${entry.entry}"
+                            else -> context.expression(argument)
+                        }
+                    }.dropLastWhile { it == "nil" }
+            val function = entry.initializer.declaredExtensionFreeName() ?: "${name}_${entry.initializer.name}"
+            writer.line("$function(${(listOf("$name.${entry.entry}") + arguments).joinToString(", ")})")
+        }
+        // What answers, for each entry, the members a SUPERTYPE reaches (core's ENUM_ENTRY_MEMBERS): an entry is a bare
+        // value, so a call through the interface finds the enum's own function here. Each is named where it is called,
+        // since the functions are declared after the enum.
+        val entryMembers = enum.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_ENTRY_MEMBERS).orEmpty()
+        if (entryMembers.isNotEmpty() && entryRefs.isNotEmpty()) {
+            val answers =
+                entryMembers.flatMap { member ->
+                    val answer =
+                        member.constructorProperty?.let {
+                            if (member.writes) {
+                                "function(self, value) $name.__ktox_prop_$it[self] = value end"
+                            } else {
+                                "function(self) return $name.__ktox_prop_$it[self] end"
+                            }
+                        }
+                            ?: (
+                                member.getter
+                                    ?: member.inherited?.freeName
+                                    ?: member.function?.let { it.declaredExtensionFreeName() ?: "${name}_${it.name}" }
+                            )?.let { "function(...) return $it(...) end" }
+                            ?: return@flatMap emptyList()
+                    member.names.map { "[\"$it\"] = $answer" }
+                }
+            writer.line("$name.__ktox_self = ktox_enum_selves($name.values(), { ${answers.joinToString(", ")} })")
+            // A default the enum takes is the interface's own, run for the entry.
+            for (default in entryMembers.mapNotNull { it.inherited }) {
+                val parameters = if (default.isGetter) "self" else "self, ..."
+                writer.line(
+                    "function ${default.freeName}($parameters) return ${luaDot(default.interfaceName, default.member)}($parameters) end",
+                )
+            }
         }
 
         // Companion CONSTANTS, after `values()` because a static's initializer routinely reads

@@ -1,11 +1,6 @@
 package com.isycat.ktox.cpp
 
-import com.isycat.ktox.core.KtoxUnsupportedException
-import java.io.File
-import java.nio.file.Files
 import kotlin.test.Test
-import kotlin.test.assertContains
-import kotlin.test.assertFailsWith
 
 /**
  * Member functions declared in an enum's body, EXECUTED under zig c++.
@@ -159,45 +154,6 @@ class CppEnumMemberFunctionTest {
                 "fun applyTo(f: (Dir) -> Int): Int = f(Dir.DOWN)\n\n" +
                 "fun probe(): String = \"\" + applyTo(Dir::sign)\n",
             "" + applyTo(Dir::sign),
-        )
-    }
-
-    private fun refusal(source: String): String {
-        val file = File(Files.createTempDirectory("ktox-cpp-enum-member").toFile(), "Test.kt").apply { writeText(source) }
-        val transpiler = KotlinToCppTranspiler()
-        return try {
-            assertFailsWith<KtoxUnsupportedException> { transpiler.transpile(file, allSourceFiles = listOf(file)) }
-                .message
-                .orEmpty()
-        } finally {
-            transpiler.close()
-        }
-    }
-
-    @Test
-    fun `an override and a bound reference to a member are refused, not dropped`() {
-        assertContains(
-            refusal(
-                """
-                interface Named {
-                    fun title(): String
-                }
-
-                enum class Kind : Named {
-                    A,
-                    ;
-
-                    override fun title(): String = "a"
-                }
-
-                fun probe(): String = Kind.A.title()
-                """.trimIndent(),
-            ),
-            "cannot be lowered",
-        )
-        assertContains(
-            refusal(dir + "\n\nfun apply1(f: () -> Int): Int = f()\n\nfun probe(): String = \"\" + apply1(Dir.UP::sign)\n"),
-            "not lowered yet",
         )
     }
 }

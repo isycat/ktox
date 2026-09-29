@@ -24,6 +24,20 @@ class KtoxSymbolIndex private constructor(
     private val byShortNameDeep: Map<String, KtNamedDeclaration>,
     private val byFqn: Map<String, KtNamedDeclaration>,
     private val supertypeNames: Set<String>,
+    /**
+     * Every program enum that names a supertype - `enum class Suit : Labelled` - in the order the files list them.
+     *
+     * An entry is a bare value at runtime, so a member call through the INTERFACE has nothing to dispatch on: the
+     * lowering asks, of each receiver typed as an interface, which of these enums its value can be, and an enum here
+     * carries what answers for its entries. Empty for a program whose enums implement nothing, which asks no question
+     * at all.
+     */
+    val enumsWithSupertypes: List<org.jetbrains.kotlin.psi.KtClass>,
+    /**
+     * Every enum the program declares and ktox emits, in the order the files list them: what a value typed as no enum
+     * in particular (`Enum<*>`, a type parameter bounded by it) may be an entry of.
+     */
+    val programEnums: List<org.jetbrains.kotlin.psi.KtClass>,
 ) {
     /**
      * Whether any class or object in the program NAMES [name] as a supertype.
@@ -209,7 +223,15 @@ class KtoxSymbolIndex private constructor(
                     }
                 }
             }
-            return KtoxSymbolIndex(short, deep, fqn, supertypes)
+            val enums =
+                allFiles.flatMap { f ->
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                        .collectElementsOfType(f, org.jetbrains.kotlin.psi.KtClass::class.java)
+                        .filter {
+                            it.isEnum() && !it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD) && !it.isDefinitionSuppressed()
+                        }
+                }
+            return KtoxSymbolIndex(short, deep, fqn, supertypes, enums.filter { it.superTypeListEntries.isNotEmpty() }, enums)
         }
     }
 }

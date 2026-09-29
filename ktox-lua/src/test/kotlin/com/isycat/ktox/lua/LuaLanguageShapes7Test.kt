@@ -1263,34 +1263,6 @@ class LuaLanguageShapes7Test {
     }
 
     @Test
-    fun `an enum overriding an interface's member is refused, as documented - an interface call cannot reach a wire value's member`() {
-        // docs/known-limitations.md, "An enum's member function reached through an interface".
-        val answer =
-            probe(
-                """
-                interface Labelled {
-                    fun label(): String
-                }
-
-                enum class Suit(val symbol: String) : Labelled {
-                    HEARTS("h"),
-                    SPADES("s"),
-                    ;
-
-                    override fun label(): String = name.lowercase() + symbol
-                }
-
-                fun probe(): String {
-                    val labelled: Labelled = Suit.SPADES
-                    return labelled.label()
-                }
-                """,
-            )
-        assertTrue(answer.contains("enum 'Suit' declares member function 'label()'"), answer)
-        assertTrue(answer.contains("cannot be lowered to a function taking the entry"), answer)
-    }
-
-    @Test
     fun `declaration-site variance - a producer read as a wider type, a consumer given a narrower one`() {
         // A C++ template is invariant, so this shape is lua's and JS's alone (docs/known-limitations.md).
         assertEquals(

@@ -4209,21 +4209,24 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 195 - an enum property that cannot be lowered is REJECTED, not dropped`() {
-        // An entry is a bare wire string at runtime, so a body property with STORAGE has nowhere to live. (A getter-only
-        // one is an extension on the enum now.) Dropping it silently is what shipped.
-        assertFailsWith<KtoxUnsupportedException> {
+    fun `issue 195 - an enum property in its body or its companion is kept, not dropped`() {
+        // An entry is a bare wire string at runtime, so a body property with STORAGE is a table beside the enum, as a
+        // constructor's is, and a computed property of the companion the accessor every read calls. Dropping either
+        // silently is what shipped; both were refused after that.
+        val stored =
             transpileSource(
                 """
                 enum class Prestige(val wire: String) {
                     DIAMOND("diamond"),
                     ;
-                    val tier: Int = 1
+                    val tier: Int = wire.length
                 }
+
+                fun tierOf(): Int = Prestige.DIAMOND.tier
                 """,
             )
-        }
-        assertFailsWith<KtoxUnsupportedException> {
+        assertEquals("7", evalWith(stored, "tierOf()"), "#195: a stored body property:\n$stored")
+        val computed =
             transpileSource(
                 """
                 enum class Prestige(val wire: String) {
@@ -4233,9 +4236,11 @@ class PocketIssueMatrixTest {
                         val MAX: Int get() = values().size
                     }
                 }
+
+                fun most(): Int = Prestige.MAX
                 """,
             )
-        }
+        assertEquals("1", evalWith(computed, "most()"), "#195: a computed companion property:\n$computed")
     }
 
     @Test

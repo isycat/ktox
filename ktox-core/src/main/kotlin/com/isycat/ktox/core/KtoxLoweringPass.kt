@@ -52,6 +52,63 @@ import kotlin.reflect.jvm.javaField
  * Still ahead (see the design mandate): accessor→call structure rewrite, bare-call/constructor renames,
  * enum/value-class/identity classification tags, stdlib/scope-function tags.
  */
+/**
+ * A member of a supertype that an ENUM answers for its entries ([KtoxLoweringPass.ENUM_ENTRY_MEMBERS]): the [names] a
+ * call through the supertype reaches it under (its emission's, and every alias), and the [function] that answers, which
+ * takes the entry - the enum's own member, moved out of the enum.
+ */
+/**
+ * How an enum whose entries are CONSTRUCTED is built ([KtoxLoweringPass.ENUM_CONSTRUCTION]): the properties it [stored]
+ * for each entry - its constructor's and its body's alike, each a value-keyed table the enum's emission declares empty -
+ * and, for each entry in the order they are declared, the function that constructs it and what the entry gives it.
+ */
+class EnumConstruction(
+    val stored: List<String>,
+    val entries: List<EnumEntryConstruction>,
+)
+
+/**
+ * One entry's construction: the [initializer] - a function taking the entry, then the parameters of the constructor the
+ * entry is built through - and the [arguments] the entry gives those parameters, in their order, null where it takes
+ * the parameter's default.
+ */
+class EnumEntryConstruction(
+    val entry: String,
+    val initializer: KtNamedFunction,
+    val arguments: List<KtExpression?>,
+)
+
+class EnumEntryMember(
+    val names: List<String>,
+    /** The enum's own function, moved out of the enum. */
+    val function: KtNamedFunction? = null,
+    /** A default the enum takes from an interface, which the enum's emission declares a function for. */
+    val inherited: EnumInheritedDefault? = null,
+    /** The function an own getter property is read through (`Kind_weight`), which takes the entry. */
+    val getter: String? = null,
+    /** The property the enum stores that the member reads, out of the enum's value-keyed table of it. */
+    val constructorProperty: String? = null,
+    /** Whether the member WRITES [constructorProperty] - a `var`'s setter, given the value - rather than reads it. */
+    val writes: Boolean = false,
+)
+
+/**
+ * An interface's DEFAULT that an enum takes: the enum answers it with a function of its own taking the entry, which
+ * runs the interface's. [interfaceName] and [member] are the emitted names of the interface and of the member on it;
+ * [enumName], [kotlinName] and [suffix] are what a language composes the function's name from, exactly as it composes
+ * the name of the enum's own members ([freeName] is the composed name for a language that takes core's).
+ */
+class EnumInheritedDefault(
+    val interfaceName: String,
+    val member: String,
+    val enumName: String,
+    val kotlinName: String,
+    val suffix: String,
+    val freeName: String,
+    /** Whether the member is a property's getter, which takes no argument. */
+    val isGetter: Boolean,
+)
+
 /** An enclosing local or parameter an object literal reads: its name, whether it is a `var`, and its type's Kotlin spelling. */
 data class CapturedLocal(
     val name: String,
@@ -60,7 +117,7 @@ data class CapturedLocal(
 )
 
 /**
- * The enum [this] is a getter-only BODY property of - `val gravity: Double get() = ...`, no storage, no override - whether
+ * The enum [this] is a getter-only BODY property of - `val gravity: Double get() = ...`, no storage - whether
  * [KtoxLoweringPass] has moved it out as an extension on the enum yet or not; null for any other property.
  */
 internal fun KtProperty.enumOfGetterProperty(): KtClass? {
@@ -73,7 +130,6 @@ internal fun KtProperty.enumOfGetterProperty(): KtClass? {
             delegate == null &&
             receiverTypeReference == null &&
             getter?.bodyExpression != null &&
-            !hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) &&
             !hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD)
     return enum.takeIf { lowerable }
 }
@@ -574,12 +630,83 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.groupingMember")
 
         /**
+         * A check against an ENUM whose entries ktox declares - an `is`, a `when` branch's `is`, an `as?` - on the check:
+         * the enum's emitted name. An entry is a bare value at runtime, which no class check finds (lua answered false for
+         * every entry, JS threw on an `instanceof` of a plain object): the check is whether the value is one of the
+         * enum's entries.
+         */
+        val ENUM_TYPE_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumTypeCheck")
+
+        /**
+         * A check against an INTERFACE that program enums implement, on the check: those enums' emitted names. An entry
+         * of one is a value of the interface as much as an instance of an implementing class is, and the class check
+         * finds only the second.
+         */
+        val ENUM_IMPLEMENTORS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumImplementors")
+
+        /**
+         * On the RECEIVER of a member call or read, typed as an interface program enums implement: those enums' emitted
+         * names. The value may be an entry, which is a bare value with no member on it, so the receiver is rendered as
+         * what ANSWERS for it ([KtExpressionTranspiler.enumEntrySelf]): an instance as it is, an entry as the enum's
+         * own answer for it ([ENUM_ENTRY_MEMBERS]).
+         */
+        val ENUM_ENTRY_RECEIVER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumEntryReceiver")
+
+        /**
+         * On an ENUM that overrides members of its supertypes: those members ([EnumEntryMember]), each the function that
+         * answers and the names a call through the supertype reaches it under. The enum's emission declares, for each
+         * entry, what answers them for it.
+         */
+        val ENUM_ENTRY_MEMBERS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<EnumEntryMember>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumEntryMembers")
+
+        /**
+         * On an enum whose entries are CONSTRUCTED ([lowerEnumConstruction]): what it stores for them, and the function
+         * that constructs each ([EnumConstruction]). Its emission declares the tables and runs the functions.
+         */
+        val ENUM_CONSTRUCTION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<EnumConstruction> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumConstruction")
+
+        /** The statics every enum has, which no entry dispatches. */
+        private val ENUM_STATICS = setOf("entries", "values", "valueOf")
+
+        /**
          * On the call in the lambda a member reference is lowered to (`String::plus` is `{ r, a -> r.plus(a) }`): the
          * callable the reference named, as the frontend bound it. The lambda was never analyzed, so a lowering that asks
          * what a call is bound to ([KtoxAnalysis.resolvedCallableFqn]) reads it here.
          */
         val REFERENCE_TARGET_FQN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.referenceTargetFqn")
+
+        /** On a file: the functions written into it that read an entry of whichever enum has it ([erasedEnumRead]), by member. */
+        private val ERASED_ENUM_READS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Map<String, String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.erasedEnumReads")
+
+        /**
+         * On a check against an enum ([ENUM_TYPE_CHECK]) that the file itself never names: the enum may not be loaded
+         * where the check runs, and a value is no entry of an enum that is not there.
+         */
+        val ENUM_MAY_BE_ABSENT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumMayBeAbsent")
+
+        /** On a computed property of an enum's companion whose accessors are functions by now ([lowerEnumCompanionAccessors]). */
+        private val ENUM_COMPANION_ACCESSOR: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumCompanionAccessor")
+
+        /** On the call a read of an entry's own getter became ([hoistEnumEntryMembers]): the getter, until its function is made. */
+        private val ENUM_HOISTED_GETTER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<KtProperty> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumHoistedGetter")
+
+        /** On a property moved into an enum's body out of an entry's: the entry, which alone has it. */
+        val ENUM_ENTRY_ONLY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumEntryOnly")
+
+        /** On an enum whose taken defaults are recorded ([stampDefaultsAnEnumTakes]), which is done once. */
+        private val ENUM_DEFAULTS_STAMPED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumDefaultsStamped")
 
         /** An enum getter property moved out as an extension ([lowerEnumGetterProperties]), on the property: its enum. */
         val ENUM_GETTER_PROPERTY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<KtClass> =
@@ -1784,6 +1911,9 @@ class KtoxLoweringPass(
         // A standard library exception's message and cause, and the checks against value classes.
         stampStdlibExceptionConstructions(file)
         stampValueClassChecks(file)
+        // And the checks against an enum, and the receivers that may hold an entry of one.
+        stampEnumTypeChecks(file)
+        stampEnumEntryReceivers(file)
         stampGroupingMembers(file)
         stampMemberEmissions(file)
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
@@ -1793,6 +1923,8 @@ class KtoxLoweringPass(
         // A constructor reference (`::Pt`) is the lambda calling the constructor.
         rewriteConstructorReferences(file)
         rewriteUnboundMemberReferences(file)
+        // And a reference bound to an enum's entry, whose members are functions taking the entry.
+        rewriteBoundEnumMemberReferences(file)
         // After that rewrite, which can leave a lambda where a reference was called: `C::f.invoke(c, 3)`.
         parenthesizeLambdaCallees(file)
         // And `x.inc()` / `x.dec()` on a number - Kotlin's `x + 1` / `x - 1`, which a `Int::inc` reference leaves too -
@@ -1800,8 +1932,14 @@ class KtoxLoweringPass(
         lowerNamedIncDec(file)
         // An enum's getter-only body property is a member function, and each read of it that function's free call.
         lowerEnumGetterProperties(file)
+        // And its companion's, the accessor every read of it calls.
+        lowerEnumCompanionAccessors(file)
         // An enum member the ENTRIES override is one member switching on the entry, before the members leave the enum.
         lowerEnumEntryBodies(file)
+        // What an enum stores for its entries, and what its initializers and constructors do, runs where it is declared.
+        lowerEnumConstruction(file)
+        // A default an enum takes runs for a bare entry: the members its body reaches are reached through `this`.
+        lowerDefaultsEnumsTake(file)
         // After the stamps it reads: which members a body's bare names reach, and each member's emitted name.
         lowerEnumMemberFunctions(file)
         // Before any rewrite moves a call: the receiver's own type is what says a `compareTo` compares numbers.
@@ -1890,6 +2028,8 @@ class KtoxLoweringPass(
         stampDataClassCopies(file)
         // Which enclosing locals each object literal reads, and which of them are boxed for it.
         stampObjectLiteralCaptures(file)
+        // An entry's name and ordinal read where no enum in particular is named: asked of the program's enums.
+        lowerErasedEnumReads(file)
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
         stampEnumIdentityReads(file)
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
@@ -1899,7 +2039,17 @@ class KtoxLoweringPass(
         // order) is decided here, from the declaration on the classpath, while the tree still has the frontend's
         // types — and written as the `when` a person would write, which every target already renders. AFTER the
         // throwing calls, whose message template is a string conversion like any other.
-        KtoxNativeEnumLowering(file, factory).lower()
+        KtoxNativeEnumLowering(
+            file,
+            factory,
+            programEnum = { fqn ->
+                resolution.resolveSymbols(fqn.substringAfterLast('.')).filterIsInstance<KtClass>().firstOrNull {
+                    it.isEnum() && it.fqName?.asString() == fqn
+                }
+            },
+            ownToStringOf = { ownToStringOf(it) },
+            erasedEnumString = { erasedEnumRead(file, "toString") },
+        ).lower()
         // Again, because that pass WRITES `name` reads of its own (an enum prints by its entry's name), and a target
         // that needs the enum named reads the stamp rather than asking.
         stampEnumIdentityReads(file)
@@ -3331,6 +3481,120 @@ class KtoxLoweringPass(
     }
 
     /**
+     * An entry's `name` or `ordinal` read through a type that names no enum - `entry.name` on an `Enum<*>`, on a `T :
+     * Enum<T>` - has no enum to ask: an entry is a bare value, and the read was a member of a string (nil in lua,
+     * undefined in JS). Through a REIFIED `T` the enum is the descriptor the function was given, and the read is
+     * stamped with it ([ENUM_IDENTITY_READ]). Through any other, it is the call of a function this writes into the
+     * file, which asks each enum of the program whether the value is its entry:
+     *
+     *     fun __ktox_enumName(entry: Any?): String { if (entry is Suit) return entry.name; ...; throw ... }
+     *
+     * The first enum that has the value answers, in the order the program declares them: two enums that share a value
+     * (two entries named `NONE`) share a name there, and the ordinal of the first.
+     */
+    private fun lowerErasedEnumReads(file: KtFile) {
+        val written = mutableMapOf<String, String>()
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: continue
+            val member = selector.getReferencedName()
+            if (member != "name" && member != "ordinal") continue
+            if (KtoxAnalysis.resolvedCallableFqn(selector) != "kotlin.Enum.$member") continue
+            val receiver = qualified.receiverExpression
+            val erased = KtoxAnalysis.erasedEnumOf(receiver) ?: continue
+            if (erased.isNotEmpty()) {
+                qualified.putUserData(ENUM_IDENTITY_READ, erased)
+                continue
+            }
+            val function = written.getOrPut(member) { erasedEnumRead(file, member) }
+            if (!qualified.isValid) continue
+            val answers = if (member == "name") "kotlin.String" else "kotlin.Int"
+            val safe = qualified is KtSafeQualifiedExpression
+            val rewritten = factory.createExpression(if (safe) "__ktox_recv?.let { __ktox_entry -> $function(__ktox_entry) }" else "$function(__ktox_recv)")
+            val slot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_recv" }.single()
+            moveInto(slot, receiver)
+            if (safe) ((rewritten as KtQualifiedExpression).selectorExpression as? KtCallExpression)?.putUserData(STDLIB_ELIGIBLE, true)
+            rewritten.collectDescendantsOfType<KtCallExpression> { (it.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == function }
+                .forEach { it.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answers) }
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, if (safe) "$answers?" else answers)
+            qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
+        }
+    }
+
+    /**
+     * Writes into [file] the function that reads [member] - `name`, `ordinal`, or `toString`, its string form - of an
+     * entry of whichever enum of the program has it, and answers the function's name. An enum prints an entry by its
+     * own `toString` where it declares one, and by the entry's name otherwise; a value that is no entry prints as itself.
+     */
+    private fun erasedEnumRead(
+        file: KtFile,
+        member: String,
+    ): String {
+        file.getUserData(ERASED_ENUM_READS)?.get(member)?.let { return it }
+        val name = "__ktox_enum${member.replaceFirstChar { it.uppercaseChar() }}"
+        val enums = resolution.programEnums.filter { it.name != null }
+        val printers = enums.map { enum -> if (member == "toString") ownToStringOf(enum) else null }
+        val checks =
+            enums.indices.joinToString("") { index ->
+                val read = if (member == "toString") (if (printers[index] != null) "toString()" else "name") else member
+                "    if (entry is __ktox_E$index) return (entry as __ktox_E$index).$read\n"
+            }
+        val otherwise =
+            if (member == "toString") "    return entry.toString()\n" else "    throw IllegalStateException(\"not an entry of an enum of this program\")\n"
+        val function = factory.createFunction("fun $name(entry: Any?): ${if (member == "ordinal") "Int" else "String"} {\n$checks$otherwise}")
+        for ((index, enum) in enums.withIndex()) {
+            val emitted = enum.nativeName() ?: enum.name!!
+            val fqn = enum.fqName?.asString() ?: enum.name!!
+            for (check in function.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIsExpression> { it.typeReference?.text == "__ktox_E$index" }) {
+                check.putUserData(ENUM_TYPE_CHECK, emitted)
+                check.putUserData(ENUM_MAY_BE_ABSENT, true)
+                val read = (check.parent.parent as org.jetbrains.kotlin.psi.KtIfExpression).then!!.collectDescendantsOfType<KtDotQualifiedExpression>().single()
+                read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, if (member == "ordinal") "kotlin.Int" else "kotlin.String")
+                val printer = printers[index]
+                if (printer != null) {
+                    (read.selectorExpression as KtCallExpression).putUserData(
+                        RESOLVED_CALLEE,
+                        ResolvedCallee(
+                            valueParameters = emptyList(),
+                            isExtension = false,
+                            receiverFqn = fqn,
+                            declaration = printer,
+                            memberEmission = MemberEmission("toString", "toString", "", emptyList(), false),
+                            overridesAnyMember = true,
+                        ),
+                    )
+                } else {
+                    read.putUserData(ENUM_IDENTITY_READ, enum.name)
+                }
+                // The cast is the value: only its type was ever the question.
+                val cast = read.receiverExpression
+                val value = factory.createExpression("entry")
+                value.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, fqn)
+                cast.node.treeParent.replaceChild(cast.node, value.node)
+            }
+        }
+        val anchor = file.declarations.firstOrNull()
+        if (anchor != null) {
+            insertMoved(file, function, anchor)
+            file.addAfter(factory.createNewLine(2), function)
+        } else {
+            insertMoved(file, function, null)
+        }
+        registerSynthesized(null, function)
+        file.putUserData(ERASED_ENUM_READS, file.getUserData(ERASED_ENUM_READS).orEmpty() + (member to name))
+        return name
+    }
+
+    /** The `toString` the program enum [enum] declares for itself, in its body or moved out of it already; null when it declares none. */
+    private fun ownToStringOf(enum: KtClass): KtNamedFunction? =
+        enum.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>().firstOrNull {
+            it.name == "toString" && it.valueParameters.isEmpty() && it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)
+        }
+            ?: enum.containingKtFile.declarations.filterIsInstance<KtNamedFunction>().firstOrNull {
+                it.name == "toString" && it.valueParameters.isEmpty() && it.getUserData(ENUM_MEMBER_OWNER) === enum
+            }
+
+    /**
      * Stamps every `name` and `ordinal` read on an ENUM value with the enum's simple name ([ENUM_IDENTITY_READ]).
      *
      * A C++ enumerator knows neither, so the enum's emission carries them and the read calls into that - but which
@@ -3342,19 +3606,24 @@ class KtoxLoweringPass(
             val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: continue
             val member = selector.getReferencedName()
             val receiver = qualified.receiverExpression
-            // The frontend's type, or the type a lowering gave a receiver it wrote (the enum member lowering's `this`).
+            // The frontend's type, or the type a lowering gave a receiver it wrote (the enum member lowering's `this`, the
+            // parameter of the lambda a member reference is).
+            // Stamped already, by what knew more than the receiver's type says ([lowerErasedEnumReads]).
+            if (qualified.getUserData(ENUM_IDENTITY_READ) != null) continue
             val enumName =
                 KtoxAnalysis.enumTypeName(receiver)
-                    ?: receiver.getUserData(KtoxAnalysis.SYNTHESIZED_TYPE)?.removeSuffix("?")?.substringAfterLast('.')
+                    ?: (receiver.getUserData(KtoxAnalysis.SYNTHESIZED_TYPE) ?: receiver.getUserData(RETURN_TYPE_FQN))
+                        ?.removeSuffix("?")
+                        ?.substringAfterLast('.')
                         ?.takeIf { simple -> resolution.resolveSymbols(simple).any { (it as? KtClass)?.isEnum() == true } }
                     ?: continue
             if (member == "name" || member == "ordinal") {
                 qualified.putUserData(ENUM_IDENTITY_READ, enumName)
                 continue
             }
-            // A CONSTRUCTOR property of the enum ([ENUM_PROPERTY_READ]).
+            // A CONSTRUCTOR property of the enum, or one its body stores ([ENUM_PROPERTY_READ]).
             val enum = resolution.resolveSymbols(enumName).filterIsInstance<KtClass>().firstOrNull { it.isEnum() } ?: continue
-            if (enum.primaryConstructorParameters.any { it.hasValOrVar() && it.name == member }) {
+            if (enum.primaryConstructorParameters.any { it.hasValOrVar() && it.name == member } || member in storedEnumProperties(enum)) {
                 qualified.putUserData(ENUM_PROPERTY_READ, enumName)
             }
         }
@@ -3396,6 +3665,8 @@ class KtoxLoweringPass(
         for (cls in file.collectDescendantsOfType<KtClass>()) {
             if (!cls.isValid || cls.secondaryConstructors.isEmpty()) continue
             if (cls.parent !is KtFile || !cls.hasExplicitPrimaryConstructor()) continue
+            // An enum's constructors run for its entries where it is declared ([lowerEnumConstruction]).
+            if (cls.isEnum()) continue
             val name = cls.name ?: continue
             val classBody = cls.body ?: continue
             val typeParams = cls.typeParameterList?.text?.let { "$it " }.orEmpty()
@@ -3706,7 +3977,9 @@ class KtoxLoweringPass(
                             (parent as? KtCallExpression)?.calleeExpression !== ref &&
                             parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
                             parent !is org.jetbrains.kotlin.psi.KtUserType &&
-                            parent !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression
+                            parent !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression &&
+                            // The `this` of a `this` expression is no name of the program's.
+                            parent !is org.jetbrains.kotlin.psi.KtInstanceExpressionWithLabel
                     }
                 for (expression in calls + names) {
                     if (!expression.isValid) continue
@@ -3868,7 +4141,9 @@ class KtoxLoweringPass(
                                 (parent as? KtCallExpression)?.calleeExpression !== expression &&
                                 parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
                                 parent !is org.jetbrains.kotlin.psi.KtUserType &&
-                                parent !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression
+                                parent !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression &&
+                                // The `this` of a `this` expression is no name of the program's.
+                                parent !is org.jetbrains.kotlin.psi.KtInstanceExpressionWithLabel
                         }
                         else -> false
                     }
@@ -4053,6 +4328,52 @@ class KtoxLoweringPass(
         }
         for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionIsPattern>()) {
             kindFor(condition.typeReference?.text)?.let { condition.putUserData(VALUE_CLASS_KIND, it) }
+        }
+    }
+
+    /**
+     * Stamps each check against an enum ([ENUM_TYPE_CHECK]) and each check against an interface enums implement
+     * ([ENUM_IMPLEMENTORS]). The frontend's own type answers which a type reference is; a name does not.
+     */
+    private fun stampEnumTypeChecks(file: KtFile) {
+        val implementing = resolution.enumsWithSupertypes
+        fun stamp(
+            check: org.jetbrains.kotlin.com.intellij.psi.PsiElement,
+            type: org.jetbrains.kotlin.psi.KtTypeReference?,
+        ) {
+            type ?: return
+            val enumName = KtoxAnalysis.emittedEnumOfTypeReference(type)
+            if (enumName != null) {
+                check.putUserData(ENUM_TYPE_CHECK, enumName)
+                return
+            }
+            val enums = KtoxAnalysis.enumsBeneathTypeReference(type, implementing).mapNotNull { it.nativeName() ?: it.name }
+            if (enums.isNotEmpty()) check.putUserData(ENUM_IMPLEMENTORS, enums)
+        }
+        for (check in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIsExpression>()) stamp(check, check.typeReference)
+        for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionIsPattern>()) {
+            stamp(condition, condition.typeReference)
+        }
+        for (cast in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS>()) {
+            if (cast.operationReference.text == "as?") stamp(cast, cast.right)
+        }
+    }
+
+    /**
+     * Stamps the receiver of each member call or read that may hold an enum's ENTRY ([ENUM_ENTRY_RECEIVER]): one typed
+     * as an interface that program enums implement. Nothing is stamped in a program whose enums implement nothing.
+     */
+    private fun stampEnumEntryReceivers(file: KtFile) {
+        val implementing = resolution.enumsWithSupertypes
+        if (implementing.isEmpty()) return
+        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
+            val selector = qualified.selectorExpression ?: continue
+            val receiver = qualified.receiverExpression
+            val enums =
+                KtoxAnalysis
+                    .enumsAMemberReceiverCanBe(receiver, selector, implementing)
+                    .mapNotNull { it.nativeName() ?: it.name }
+            if (enums.isNotEmpty()) receiver.putUserData(ENUM_ENTRY_RECEIVER, enums)
         }
     }
 
@@ -4974,7 +5295,11 @@ class KtoxLoweringPass(
         // moves it.
         for (expression in candidates.sortedByDescending { it.depthInTree() }) {
             if (!expression.isValid) continue
-            val callee = KtoxAnalysis.programExtensionOperatorCallee(expression) ?: continue
+            val callee =
+                KtoxAnalysis.programExtensionOperatorCallee(expression)
+                    // An enum's `infix fun` is a function taking the entry too, and `a beats b` the call `a.beats(b)`.
+                    ?: (expression as? KtBinaryExpression)?.let { KtoxAnalysis.programEnumInfixCallee(it) }
+                    ?: continue
             val name = callee.declaration?.name ?: continue
             lowerExtensionOperator(expression, name, callee)
         }
@@ -5181,9 +5506,36 @@ class KtoxLoweringPass(
                 is KtCallExpression -> {
                     // `v(1)` through an extension invoke: the value called is the receiver.
                     val value = expression.calleeExpression ?: return
-                    operands += value
                     val arguments = expression.valueArguments.mapNotNull { it.getArgumentExpression() }
                     if (arguments.size != expression.valueArguments.size) return
+                    // `owner.v(1)`: the value called is `owner.v`, and the call is the whole qualified expression.
+                    val qualified = (expression.parent as? KtDotQualifiedExpression)?.takeIf { it.selectorExpression === expression }
+                    if (qualified != null) {
+                        val called = factory.createExpression("__ktox_r.__ktox_c") as KtDotQualifiedExpression
+                        KtoxAnalysis.typeFqnOf(value)?.let { called.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+                        val typed = KtoxAnalysis.typeFqnOf(qualified)
+                        for ((slot, moved) in listOf(called.receiverExpression to qualified.receiverExpression, called.selectorExpression!! to value)) {
+                            val node = moved.node
+                            node.treeParent.removeChild(node)
+                            slot.node.treeParent.replaceChild(slot.node, node)
+                        }
+                        val holder = factory.createExpression("__ktox_o0.invoke(${arguments.indices.joinToString(", ") { "__ktox_o${it + 1}" }})")
+                        val slot = holder.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_o0" }.single()
+                        slot.node.treeParent.replaceChild(slot.node, called.node)
+                        val rewritten = holder as KtDotQualifiedExpression
+                        for ((i, argument) in arguments.withIndex()) {
+                            val argumentSlot =
+                                rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_o${i + 1}" }.single()
+                            val node = argument.node
+                            node.treeParent.removeChild(node)
+                            argumentSlot.node.treeParent.replaceChild(argumentSlot.node, node)
+                        }
+                        (rewritten.selectorExpression as KtCallExpression).putUserData(RESOLVED_CALLEE, callee)
+                        typed?.let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+                        qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
+                        return
+                    }
+                    operands += value
                     operands += arguments
                     val args = (1 until operands.size).joinToString(", ") { "__ktox_o$it" }
                     "__ktox_o0.invoke($args)"
@@ -5257,6 +5609,17 @@ class KtoxLoweringPass(
             val fqn = KtoxAnalysis.resolvedCallableFqn(callee) ?: continue
             if (fqn != "kotlin.$name" && fqn != "kotlin.enums.$name") continue
             val typeText = call.typeArguments.singleOrNull()?.typeReference?.text ?: continue
+            // Over the enclosing function's own reified parameter, the enum is the descriptor the function was given
+            // for it, which is the enum itself: its statics are called on that.
+            val parameter = reifiedParameterAt(call, typeText)
+            if (parameter != null) {
+                if (name == "enumValueOf" && call.valueArguments.size != 1) continue
+                call.putUserData(SOURCE_CALLEE_NAME, name)
+                call.putUserData(DOTTED_NATIVE_CALLEE, "$parameter.${if (name == "enumValueOf") "valueOf" else "values"}")
+                call.putUserData(DECLARED_MEMBER_CALL, true)
+                call.typeArgumentList?.let { call.node.removeChild(it.node) }
+                continue
+            }
             val enum = resolution.resolveSymbols(typeText.substringAfterLast('.')).filterIsInstance<KtClass>().firstOrNull { it.isEnum() } ?: continue
             val enumName = enum.name ?: continue
             val text =
@@ -5453,6 +5816,33 @@ class KtoxLoweringPass(
         for (enum in file.collectDescendantsOfType<KtClass> { it.isEnum() }) {
             val enumName = enum.name ?: continue
             val enumFqn = enum.fqName?.asString() ?: enumName
+            // While the enum's members are still in it: they are what says which defaults it does not take.
+            stampDefaultsAnEnumTakes(enum)
+            // A constructor property that overrides a supertype's is read through the supertype by its accessor.
+            // So is one the enum's body stores; a `var` is written through its setter.
+            val storedOverrides: List<org.jetbrains.kotlin.psi.KtCallableDeclaration> =
+                enum.primaryConstructorParameters.filter { it.hasValOrVar() } +
+                    enum.body?.declarations.orEmpty().filterIsInstance<KtProperty>().filter { isStoredEnumProperty(it) }
+            val overriding =
+                storedOverrides
+                    .filter { it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) }
+                    .flatMap { property ->
+                        val name = property.name ?: return@flatMap emptyList()
+                        val mutable = (property as? KtProperty)?.isVar ?: (property as KtParameter).isMutable
+                        listOfNotNull(
+                            EnumEntryMember(names = listOf(accessorNameOf(name)), constructorProperty = name),
+                            if (mutable) {
+                                EnumEntryMember(
+                                    names = listOf("set${name.replaceFirstChar { it.uppercaseChar() }}"),
+                                    constructorProperty = name,
+                                    writes = true,
+                                )
+                            } else {
+                                null
+                            },
+                        )
+                    }
+            if (overriding.isNotEmpty()) enum.putUserData(ENUM_ENTRY_MEMBERS, enum.getUserData(ENUM_ENTRY_MEMBERS).orEmpty() + overriding)
             val properties = enum.body?.declarations.orEmpty().filterIsInstance<KtProperty>().filter { it.enumOfGetterProperty() != null }
             if (properties.isEmpty()) continue
             // A bare read of one inside the enum reaches the entry through the implicit receiver: spell it out.
@@ -5481,6 +5871,17 @@ class KtoxLoweringPass(
             for (property in properties) {
                 qualifyImplicitEntryReceiver(property, enum, enumFqn)
                 property.putUserData(ENUM_GETTER_PROPERTY, enum)
+                if (property.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) {
+                    val name = property.name ?: continue
+                    val prefix = enum.annotationEntries.firstOrNull { it.shortName?.asString() == "NativeName" }?.let { enum.nativeName() } ?: enumName
+                    val member =
+                        EnumEntryMember(
+                            names = listOf(property.declaredNativeName() ?: accessorNameOf(name)),
+                            getter = "${prefix}_${property.declaredNativeName() ?: name}",
+                        )
+                    enum.putUserData(ENUM_ENTRY_MEMBERS, enum.getUserData(ENUM_ENTRY_MEMBERS).orEmpty() + member)
+                    property.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)
+                }
                 for (modifier in listOf(
                     org.jetbrains.kotlin.lexer.KtTokens.PROTECTED_KEYWORD,
                     org.jetbrains.kotlin.lexer.KtTokens.OPEN_KEYWORD,
@@ -5494,6 +5895,9 @@ class KtoxLoweringPass(
             }
         }
     }
+
+    /** The accessor a supertype-typed read of the property [name] calls: `title` is read by `getTitle`. */
+    private fun accessorNameOf(name: String): String = "get${name.replaceFirstChar { it.uppercaseChar() }}"
 
     /**
      * Replaces [target] with [text], whose `__ktox_l` and `__ktox_r` slots take [left] and [right] BY NODE (a PSI copy
@@ -5756,12 +6160,23 @@ class KtoxLoweringPass(
      * sits in, with the enum as its receiver type, and is named from the member's own emission
      * ([ENUM_MEMBER_OWNER]); [rewriteEnumMemberCall] names every call to it the same way.
      *
-     * Left in place, and refused by the enum check as before: an `override` (a call through the interface cannot
-     * know the receiver is an enum), an `operator` or `infix` member (their call sites are tokens with no name to
-     * route), a member extension, and a function without a body.
+     * An OVERRIDE of a supertype's member moves out as any other, and a call on the enum's own type reaches it as any
+     * other. A call through the SUPERTYPE has a receiver that may be an entry or an instance of a class
+     * ([ENUM_ENTRY_RECEIVER]), and reaches the function by the names recorded on the enum ([ENUM_ENTRY_MEMBERS]).
+     *
+     * An `operator` or `infix` member moves out as any other: its call sites are the calls they stand for by then
+     * ([lowerExtensionOperators]).
+     *
+     * Its own `toString` moves out as any other, and is what prints an entry wherever the entry's type is known
+     * ([KtoxNativeEnumLowering]). Where it is not - an entry held as `Any` - the value is the bare one, which prints
+     * as itself.
+     *
+     * Left in place, and refused by the enum check as before: a function without a body.
      */
     private fun lowerEnumMemberFunctions(file: KtFile) {
         for (enum in file.collectDescendantsOfType<KtClass> { it.isEnum() }) {
+            // While the enum's members are still in it: they are what says which defaults it does not take.
+            stampDefaultsAnEnumTakes(enum)
             val functions =
                 enum.body
                     ?.declarations
@@ -5778,6 +6193,17 @@ class KtoxLoweringPass(
                 qualifyImplicitEntryReceiver(function, enum, enumFqn)
                 val emission = function.getUserData(DECLARED_MEMBER_EMISSION) ?: KtoxAnalysis.memberEmission(function)
                 val free = enumMemberFreeName(enumName, emission?.name ?: function.name ?: continue)
+                if (function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) {
+                    // One of `Any`'s is called through the runtime's own protocol, never by its name on the value.
+                    if (function.getUserData(OVERRIDES_ANY_MEMBER) != true && !KtoxAnalysis.overridesAnyMember(function)) {
+                        val names = listOf(emission?.name ?: function.name ?: continue) + emission?.aliases.orEmpty()
+                        enum.putUserData(
+                            ENUM_ENTRY_MEMBERS,
+                            enum.getUserData(ENUM_ENTRY_MEMBERS).orEmpty() + EnumEntryMember(names.distinct(), function),
+                        )
+                    }
+                    function.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)
+                }
                 function.putUserData(ENUM_MEMBER_OWNER, enum)
                 function.putUserData(EXTENSION_FREE_NAME, free)
                 function.putUserData(DECLARED_RECEIVER_PREFIX, enumName)
@@ -5800,14 +6226,402 @@ class KtoxLoweringPass(
     }
 
     /**
-     * An enum member the ENTRIES override - `abstract fun apply(a: Int, b: Int)` with `ADD("+") { override fun apply
-     * ... }` - becomes one member switching on the entry:
+     * A property of an enum's COMPANION that is computed - `val first: Step get() = entries.first()` - is the accessor
+     * function every read of it already calls (`Step.getFirst()`), declared in the companion as a function is. An
+     * enum's emission declares its companion's functions and its constants; a property with no value to declare had
+     * nowhere to go, and the enum was refused.
+     */
+    private fun lowerEnumCompanionAccessors(file: KtFile) {
+        // Every read and write of one first, in whichever file the enum is: the call of the accessor on the enum.
+        for (reference in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (!reference.isValid) continue
+            val property = KtoxAnalysis.declarationOfReference(reference) as? KtProperty ?: continue
+            if (property.initializer != null || property.delegate != null || property.receiverTypeReference != null) continue
+            if (property.getter?.bodyExpression == null && property.getUserData(ENUM_COMPANION_ACCESSOR) != true) continue
+            val companion = property.containingClassOrObject as? KtObjectDeclaration ?: continue
+            val enum = companion.containingClassOrObject as? KtClass ?: continue
+            if (!companion.isCompanion() || !enum.isEnum()) continue
+            val enumName = enum.name ?: continue
+            val name = property.name ?: continue
+            val suffix = name.replaceFirstChar { it.uppercaseChar() }
+            val qualified = (reference.parent as? KtDotQualifiedExpression)?.takeIf { it.selectorExpression === reference }
+            val whole: KtExpression = qualified ?: reference
+            val assignment = (whole.parent as? KtBinaryExpression)?.takeIf { it.left === whole && it.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ }
+            val answered = KtoxAnalysis.typeFqnOf(whole)
+            val rewritten =
+                if (assignment != null) {
+                    factory.createExpression("$enumName.${property.declaredNativeName("set") ?: "set$suffix"}(__ktox_v)")
+                } else {
+                    factory.createExpression("$enumName.${property.declaredNativeName("get") ?: property.declaredNativeName() ?: "get$suffix"}()")
+                } as KtDotQualifiedExpression
+            (rewritten.selectorExpression as KtCallExpression).putUserData(DECLARED_MEMBER_CALL, true)
+            if (assignment != null) {
+                val slot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_v" }.single()
+                moveInto(slot, assignment.right ?: continue)
+                assignment.node.treeParent.replaceChild(assignment.node, rewritten.node)
+            } else {
+                answered?.let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+                whole.node.treeParent.replaceChild(whole.node, rewritten.node)
+            }
+        }
+        for (enum in file.collectDescendantsOfType<KtClass> { it.isEnum() }) {
+            val companion = enum.companionObjects.firstOrNull() ?: continue
+            val body = companion.body ?: continue
+            // An entry named bare in the companion (`var chosen = TWO`) is the enum's, which its emission names.
+            val enumName = enum.name ?: continue
+            for (reference in companion.collectDescendantsOfType<KtNameReferenceExpression>()) {
+                if (!reference.isValid) continue
+                val parent = reference.parent
+                if ((parent as? KtQualifiedExpression)?.selectorExpression === reference) continue
+                if ((parent as? KtCallExpression)?.calleeExpression === reference) continue
+                val entry = KtoxAnalysis.declarationOfReference(reference) as? org.jetbrains.kotlin.psi.KtEnumEntry ?: continue
+                if (entry.parent?.parent === enum) qualifyMoved(reference, enumName)
+            }
+            for (property in body.properties) {
+                if (property.initializer != null || property.delegate != null || property.receiverTypeReference != null) continue
+                val getter = property.getter?.bodyExpression ?: continue
+                val name = property.name ?: continue
+                val type = property.typeReference?.text ?: KtoxAnalysis.expressionTypeText(getter)
+                val suffix = name.replaceFirstChar { it.uppercaseChar() }
+                val accessors =
+                    listOfNotNull(
+                        Triple(getter, "fun ${property.declaredNativeName("get") ?: property.declaredNativeName() ?: "get$suffix"}()${type?.let { ": $it" }.orEmpty()}", property.getter!!.hasBlockBody()),
+                        property.setter?.let { setter ->
+                            val value = setter.parameter?.name ?: "value"
+                            Triple(
+                                setter.bodyExpression ?: return@let null,
+                                "fun ${property.declaredNativeName("set") ?: "set$suffix"}($value: ${setter.parameter?.typeReference?.text ?: type ?: "Any?"})",
+                                true,
+                            )
+                        },
+                    )
+                for ((moved, signature, block) in accessors) {
+                    val function = factory.createFunction(signature + if (block) " { __ktox_body }" else " = __ktox_body")
+                    val slot: PsiElement = if (block) function.bodyBlockExpression!! else function.bodyExpression!!
+                    moveInto(slot, moved)
+                    insertMoved(body, function, property)
+                    body.node.addChild(factory.createNewLine(2).node, property.node)
+                    registerSynthesized(companion.fqName?.asString(), function)
+                }
+                property.putUserData(ENUM_COMPANION_ACCESSOR, true)
+                property.node.treeParent.removeChild(property.node)
+            }
+        }
+    }
+
+    /**
+     * Whether [property], in an enum's body, is one the enum STORES for each entry: one with an initializer, or with no
+     * getter of its own (its value is given in an `init`). A getter-only property is a function of the entry
+     * ([lowerEnumGetterProperties]); one that is both, or delegated, stays refused.
+     */
+    private fun isStoredEnumProperty(property: KtProperty): Boolean =
+        property.receiverTypeReference == null &&
+            property.delegate == null &&
+            property.getter?.bodyExpression == null &&
+            property.setter?.bodyExpression == null &&
+            !property.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD)
+
+    /** The names of the properties [enum] stores for its entries in its BODY, lowered already or not. */
+    private fun storedEnumProperties(enum: KtClass): List<String> {
+        val constructed = enum.getUserData(ENUM_CONSTRUCTION)
+        if (constructed != null) return constructed.stored
+        return enum.body?.declarations.orEmpty().filterIsInstance<KtProperty>().filter { isStoredEnumProperty(it) }.mapNotNull { it.name }
+    }
+
+    /**
+     * An enum that STORES something for its entries beside its constructor's `val`s - a body property with an
+     * initializer, one an `init` gives its value, state a member writes - or runs an `init`, or has a secondary
+     * constructor, is CONSTRUCTED where it is declared: each entry by the function its constructor is, which takes the
+     * entry and the constructor's parameters and gives every stored property its value for that entry,
      *
-     *     fun apply(a: Int, b: Int): Int { when (this) { Op.ADD -> return a + b; Op.MUL -> return a * b; else -> throw ... } }
+     *     fun Code.__ktox_init(raw: String, weight: Int = 1) { this.weight = weight; this.text = raw + raw + weight }
      *
-     * The overrides' bodies move by node; the entries lose their bodies, the member its `abstract`/`open`. It is then
-     * an ordinary member for [lowerEnumMemberFunctions]. An entry body declaring anything else stays refused by the
-     * enum checks.
+     * in the order Kotlin runs them. A secondary constructor is a function calling the one it delegates to, then its
+     * body. Every stored property is a value-keyed table beside the enum, as a constructor's `val` always was, read and
+     * written through the entry ([ENUM_PROPERTY_READ]). The initializers, the `init` blocks and the constructors'
+     * bodies move by node; the enum keeps its entries and nothing else of them.
+     *
+     * An entry is a bare value at runtime, so a property in the enum's body had nowhere to live, and the enum was
+     * refused.
+     */
+    private fun lowerEnumConstruction(file: KtFile) {
+        for (enum in file.collectDescendantsOfType<KtClass> { it.isEnum() }) {
+            if (!enum.isValid || enum.getUserData(ENUM_CONSTRUCTION) != null) continue
+            val body = enum.body ?: continue
+            val stored = body.declarations.filterIsInstance<KtProperty>().filter { isStoredEnumProperty(it) }
+            val inits = body.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClassInitializer>()
+            val secondaries = enum.secondaryConstructors
+            if (stored.isEmpty() && inits.isEmpty() && secondaries.isEmpty()) continue
+            val enumName = enum.name ?: continue
+            val enumFqn = enum.fqName?.asString() ?: enumName
+            val entries = body.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtEnumEntry>()
+            // What each entry gives its constructor, and what each constructor gives the one it delegates to: the
+            // frontend's answers, asked before anything moves.
+            val given =
+                entries.associateWith { entry ->
+                    KtoxAnalysis.enumEntryArgumentsOf(entry)
+                        ?: throw KtoxUnsupportedException(
+                            "ktox: enum '$enumName' entry '${entry.name}' (${KtoxUnsupportedException.locationOf(entry)}) is built " +
+                                "through a constructor taking a vararg, whose arguments are not placed one to a parameter yet. " +
+                                "Give the constructor a List.",
+                        )
+                }
+            val delegated =
+                secondaries.associateWith { constructor ->
+                    val delegation = constructor.getDelegationCall()
+                    if (delegation.isImplicit) {
+                        KtoxAnalysis.EnumEntryArguments(null, enum.primaryConstructorParameters.map { null })
+                    } else {
+                        KtoxAnalysis.constructorArgumentsOf(delegation)
+                            ?: throw KtoxUnsupportedException(
+                                "ktox: a constructor of enum '$enumName' (${KtoxUnsupportedException.locationOf(constructor)}) " +
+                                    "delegates to one taking a vararg, whose arguments are not placed one to a parameter yet.",
+                            )
+                    }
+                }
+            for (scope in stored + inits + secondaries) qualifyImplicitEntryReceiver(scope, enum, enumFqn)
+            var topLevel: PsiElement = enum
+            while (topLevel.parent !is KtFile) topLevel = topLevel.parent
+            // The primary constructor's function: its `val`s, then the body's initializers and `init` blocks in order.
+            val moved = mutableListOf<PsiElement>()
+            val statements = StringBuilder()
+            for (parameter in enum.primaryConstructorParameters) {
+                if (parameter.hasValOrVar()) statements.append("    this.${parameter.name} = ${parameter.name}\n")
+            }
+            for (declaration in body.declarations) {
+                when {
+                    declaration is KtProperty && declaration in stored -> {
+                        val initializer = declaration.initializer ?: continue
+                        val only = declaration.getUserData(ENUM_ENTRY_ONLY)
+                        val guard = if (only != null) "if (this == $enumName.$only) " else ""
+                        statements.append("    ${guard}this.${declaration.name} = __ktox_m${moved.size}\n")
+                        moved += initializer
+                    }
+                    declaration is org.jetbrains.kotlin.psi.KtClassInitializer -> {
+                        for (statement in (declaration.body as? KtBlockExpression)?.statements.orEmpty()) {
+                            statements.append("    __ktox_m${moved.size}\n")
+                            moved += statement
+                        }
+                    }
+                }
+            }
+            val primary = enumInitializer(enum, enumName, enumFqn, "__ktox_init", enum.primaryConstructorParameters, statements.toString(), moved)
+            insertMoved(file, primary, topLevel)
+            file.addAfter(factory.createNewLine(2), primary)
+            registerSynthesized(null, primary)
+            val initializers = mutableMapOf<org.jetbrains.kotlin.psi.KtSecondaryConstructor, KtNamedFunction>()
+            // A constructor another delegates to is declared first.
+            val pending = secondaries.toMutableList()
+            var index = 0
+            while (pending.isNotEmpty()) {
+                val constructor = pending.firstOrNull { delegated.getValue(it).secondary.let { target -> target == null || target in initializers } } ?: pending.first()
+                pending.remove(constructor)
+                index += 1
+                val target = delegated.getValue(constructor)
+                val targetName = target.secondary?.let { initializers[it]?.name } ?: "__ktox_init"
+                val targetParameters = target.secondary?.valueParameters ?: enum.primaryConstructorParameters
+                val movedHere = mutableListOf<PsiElement>()
+                val arguments =
+                    target.arguments.mapIndexedNotNull { position, argument ->
+                        argument ?: return@mapIndexedNotNull null
+                        movedHere += argument
+                        "${targetParameters[position].name} = __ktox_m${movedHere.size - 1}"
+                    }
+                val text = StringBuilder("    this.${enumMemberFreeName(enumName, targetName)}(${arguments.joinToString(", ")})\n")
+                for (statement in (constructor.bodyExpression as? KtBlockExpression)?.statements.orEmpty()) {
+                    text.append("    __ktox_m${movedHere.size}\n")
+                    movedHere += statement
+                }
+                val initializer = enumInitializer(enum, enumName, enumFqn, "__ktox_init_$index", constructor.valueParameters, text.toString(), movedHere)
+                // The call of the constructor it delegates to is a call of that constructor's function, which takes the entry.
+                val delegation = (initializer.bodyBlockExpression!!.statements.first() as KtDotQualifiedExpression)
+                val call = delegation.selectorExpression as KtCallExpression
+                call.putUserData(SOURCE_CALLEE_NAME, targetName)
+                call.putUserData(CALL_EXTENSION_RECEIVER_BASE, enumName)
+                call.putUserData(
+                    RESOLVED_CALLEE,
+                    ResolvedCallee(
+                        valueParameters = targetParameters.map { ResolvedParamInfo(it.name, it.hasDefaultValue()) },
+                        isExtension = false,
+                        receiverFqn = enumFqn,
+                        declaration = target.secondary?.let { initializers[it] } ?: primary,
+                    ),
+                )
+                call.putUserData(DECLARED_MEMBER_CALL, true)
+                delegation.putUserData(FREE_FUNCTION_CALL, true)
+                insertMoved(file, initializer, topLevel)
+                file.addAfter(factory.createNewLine(2), initializer)
+                registerSynthesized(null, initializer)
+                initializers[constructor] = initializer
+            }
+            enum.putUserData(
+                ENUM_CONSTRUCTION,
+                EnumConstruction(
+                    stored =
+                        (enum.primaryConstructorParameters.filter { it.hasValOrVar() }.mapNotNull { it.name } + stored.mapNotNull { it.name }).distinct(),
+                    entries =
+                        entries.mapNotNull { entry ->
+                            val arguments = given.getValue(entry)
+                            EnumEntryConstruction(
+                                entry = entry.name ?: return@mapNotNull null,
+                                initializer = arguments.secondary?.let { initializers[it] } ?: primary,
+                                arguments = arguments.arguments,
+                            )
+                        },
+                ),
+            )
+            for (gone in stored + inits + secondaries) gone.node.treeParent.removeChild(gone.node)
+        }
+    }
+
+    /**
+     * The function an enum's constructor is ([lowerEnumConstruction]): `fun Enum.<name>(<parameters>) { <statements> }`,
+     * each parameter's default moved from the constructor's, each `__ktox_m<i>` of [statements] replaced by the node of
+     * [moved] it stands for, each `this` it writes typed as the enum. Named and stamped as a member the enum's
+     * lowering moved out is.
+     */
+    private fun enumInitializer(
+        enum: KtClass,
+        enumName: String,
+        enumFqn: String,
+        name: String,
+        parameters: List<KtParameter>,
+        statements: String,
+        moved: List<PsiElement>,
+    ): KtNamedFunction {
+        val defaults = parameters.mapNotNull { it.defaultValue }
+        var defaulted = 0
+        val signature =
+            parameters.joinToString(", ") { parameter ->
+                val vararg = if (parameter.isVarArg) "vararg " else ""
+                val default = if (parameter.defaultValue != null) " = __ktox_d${defaulted++}" else ""
+                "$vararg${parameter.name}: ${parameter.typeReference?.text ?: "Any?"}$default"
+            }
+        val function = factory.createFunction("fun $enumName.$name($signature) {\n$statements}")
+        for (written in function.collectDescendantsOfType<KtThisExpression>()) {
+            written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, enumFqn)
+        }
+        fun slot(placeholder: String) =
+            function.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == placeholder }.single()
+        defaults.forEachIndexed { i, default -> moveInto(slot("__ktox_d$i"), default) }
+        moved.forEachIndexed { i, node -> moveInto(slot("__ktox_m$i"), node) }
+        val free = enumMemberFreeName(enumName, name)
+        function.putUserData(ENUM_MEMBER_OWNER, enum)
+        function.putUserData(EXTENSION_FREE_NAME, free)
+        function.putUserData(DECLARED_RECEIVER_PREFIX, enumName)
+        function.putUserData(DECLARED_EXTENSION_FREE_NAME, free)
+        return function
+    }
+
+    /**
+     * Records on [enum] every interface DEFAULT it takes ([ENUM_ENTRY_MEMBERS], each an [EnumInheritedDefault]): a
+     * default-bodied function the enum does not override. The enum answers it with a function taking the entry, named
+     * as its own members are, so a call on the enum's type reaches it as it reaches them ([rewriteEnumMemberCall]).
+     */
+    private fun stampDefaultsAnEnumTakes(enum: KtClass) {
+        if (enum.superTypeListEntries.isEmpty() || enum.getUserData(ENUM_DEFAULTS_STAMPED) == true) return
+        enum.putUserData(ENUM_DEFAULTS_STAMPED, true)
+        val enumName = enum.name ?: return
+        val taken =
+            enum.unprovidedInterfaceDefaults { simple ->
+                resolution.resolveSymbols(simple).filterIsInstance<KtClassOrObject>().firstOrNull()
+            }
+        val members =
+            taken.mapNotNull { member ->
+                val interfaceName = member.declaringInterface.nativeName() ?: member.declaringInterface.name ?: return@mapNotNull null
+                val function = member.function
+                val inherited =
+                    if (function != null) {
+                        val emission = function.getUserData(DECLARED_MEMBER_EMISSION) ?: KtoxAnalysis.memberEmission(function)
+                        EnumInheritedDefault(
+                            interfaceName = interfaceName,
+                            member = member.emittedName,
+                            enumName = enumName,
+                            kotlinName = function.name ?: return@mapNotNull null,
+                            suffix = emission?.suffix.orEmpty(),
+                            freeName = enumMemberFreeName(enumName, member.emittedName),
+                            isGetter = false,
+                        )
+                    } else {
+                        // A property's default getter: read on the enum's own type through the function a getter
+                        // property of the enum's own is read through ([KtoxResolution.resolveMemberPropertyAccess]).
+                        val property = member.declaration?.name ?: return@mapNotNull null
+                        EnumInheritedDefault(
+                            interfaceName = interfaceName,
+                            member = member.emittedName,
+                            enumName = enumName,
+                            kotlinName = property,
+                            suffix = "",
+                            freeName = enumMemberFreeName(enumName, property),
+                            isGetter = true,
+                        )
+                    }
+                EnumEntryMember(names = (listOf(member.emittedName) + member.aliases).distinct(), inherited = inherited)
+            }
+        if (members.isNotEmpty()) enum.putUserData(ENUM_ENTRY_MEMBERS, enum.getUserData(ENUM_ENTRY_MEMBERS).orEmpty() + members)
+    }
+
+    /**
+     * An interface's DEFAULT runs for an enum's entry as it runs for an instance of a class, and an entry is a bare
+     * value: a member the body reaches through the implicit `this` - `who()` in `fun greet() = "hi " + who()` - is a
+     * call on nothing. In an interface that program enums implement, each is spelled `this.who()`, the `this` a
+     * receiver that may hold an entry ([ENUM_ENTRY_RECEIVER]).
+     */
+    private fun lowerDefaultsEnumsTake(file: KtFile) {
+        val implementing = resolution.enumsWithSupertypes
+        if (implementing.isEmpty()) return
+        for (iface in file.collectDescendantsOfType<KtClass> { it.isInterface() }) {
+            val enums = KtoxAnalysis.enumsBeneathClass(iface, implementing).mapNotNull { it.nativeName() ?: it.name }
+            if (enums.isEmpty()) continue
+            val ifaceName = iface.name ?: continue
+            val ifaceFqn = iface.fqName?.asString() ?: ifaceName
+            for (member in iface.body?.declarations.orEmpty()) {
+                if (member !is KtNamedFunction && member !is KtProperty) continue
+                val calls =
+                    member.collectDescendantsOfType<KtCallExpression> {
+                        (it.parent as? KtQualifiedExpression)?.selectorExpression !== it
+                    }
+                val names =
+                    member.collectDescendantsOfType<KtNameReferenceExpression> { ref ->
+                        val parent = ref.parent
+                        (parent as? KtQualifiedExpression)?.selectorExpression !== ref &&
+                            (parent as? KtCallExpression)?.calleeExpression !== ref &&
+                            parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
+                            parent !is org.jetbrains.kotlin.psi.KtUserType &&
+                            parent !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression &&
+                            // The `this` of a `this` expression is no name of the program's.
+                            parent !is org.jetbrains.kotlin.psi.KtInstanceExpressionWithLabel
+                    }
+                for (expression in calls + names) {
+                    val (owner, innermost) = KtoxAnalysis.implicitDispatchReceiverOf(expression) ?: continue
+                    if (owner !== iface) continue
+                    val receiver = qualifyMoved(expression, if (innermost) "this" else "this@$ifaceName").receiverExpression
+                    receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, ifaceFqn)
+                    receiver.putUserData(ENUM_ENTRY_RECEIVER, enums)
+                    if (!innermost) (receiver as? KtThisExpression)?.putUserData(THIS_TARGET, iface)
+                }
+            }
+        }
+    }
+
+    /**
+     * An enum's ENTRY with a body of its own - `ADD("+") { override fun apply(a: Int, b: Int) = a + b }` - is lowered
+     * into the enum, which keeps its entries and none of their bodies:
+     *
+     *  - a member the entries OVERRIDE becomes one member switching on the entry,
+     *
+     *        fun apply(a: Int, b: Int): Int { when (this) { Op.ADD -> return a + b; Op.MUL -> return a * b; else -> ... } }
+     *
+     *    the enum's own where it declares one, and the first entry's override where the member is a supertype's (an
+     *    interface's `apply`). Its `else` is the enum's own body, the supertype's default where some entry takes it, and
+     *    a throw where every entry answers;
+     *  - a function the entry declares for itself is a member of the enum under a name of its own
+     *    (`describe__SQUARE`), which only that entry's code calls;
+     *  - a property it declares for itself is one the enum stores, for that entry alone ([ENUM_ENTRY_ONLY]), or - a
+     *    getter - a function as above.
+     *
+     * Every body moves by node. What an entry's code reads through its own `this` it reads through the entry, which is
+     * what the enum's members read through: the moved code is then a member's for [lowerEnumMemberFunctions].
      */
     private fun lowerEnumEntryBodies(file: KtFile) {
         for (enum in file.collectDescendantsOfType<KtClass> { it.isEnum() }) {
@@ -5815,15 +6629,34 @@ class KtoxLoweringPass(
             val entries = enum.body?.declarations.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtEnumEntry>()
             if (entries.none { it.body != null }) continue
             val enumName = enum.name ?: continue
-            val members = enum.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>()
-            for (member in members) {
+            val enumFqn = enum.fqName?.asString() ?: enumName
+            val enumBody = enum.body ?: continue
+            for (entry in entries) hoistEnumEntryMembers(enum, enumName, enumFqn, entry)
+            // An entry's `this` is the entry, in whatever the entry's code became.
+            for (entry in entries) {
+                for (written in entry.collectDescendantsOfType<KtThisExpression>()) {
+                    if (KtoxAnalysis.thisTargetOf(written) === entry) written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, enumFqn)
+                }
+            }
+            fun keyOf(function: KtNamedFunction): String =
+                (function.getUserData(DECLARED_MEMBER_EMISSION) ?: KtoxAnalysis.memberEmission(function))?.name ?: function.name.orEmpty()
+            val overriding =
+                entries.flatMap { entry ->
+                    entry.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>()
+                        .filter { it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) }
+                        .map { entry to it }
+                }
+            val groups = LinkedHashMap<String, MutableList<Pair<org.jetbrains.kotlin.psi.KtEnumEntry, KtNamedFunction>>>()
+            for (pair in overriding) groups.getOrPut(keyOf(pair.second)) { mutableListOf() }.add(pair)
+            val own = enumBody.declarations.filterIsInstance<KtNamedFunction>().associateBy { keyOf(it) }
+            for ((key, overrides) in groups) {
+                val declared = own[key]
+                // A supertype's member has no declaration in the enum: the first entry's override is it, in the enum.
+                val member = declared ?: overrides.first().second
+                val parameters = member.valueParameters.map { it.name.orEmpty() }
+                for ((_, function) in overrides) renameParameterReads(function, parameters)
                 val memberName = member.name ?: continue
-                val overrides =
-                    entries.mapNotNull { entry ->
-                        entry.body?.declarations?.filterIsInstance<KtNamedFunction>()?.firstOrNull { it.name == memberName }?.let { entry to it }
-                    }
-                if (overrides.isEmpty()) continue
-                val returnType = member.typeReference?.text
+                val returnType = member.typeReference?.text ?: KtoxAnalysis.functionReturnTypeText(member)
                 val returns = returnType != null && returnType != "Unit"
                 fun branch(function: KtNamedFunction, index: Int): String {
                     val block = function.bodyExpression is KtBlockExpression
@@ -5833,14 +6666,36 @@ class KtoxLoweringPass(
                 overrides.forEachIndexed { index, (entry, function) ->
                     branches.append("        $enumName.${entry.name} -> ${branch(function, index)}\n")
                 }
-                val base = member.bodyExpression
+                val base = declared?.bodyExpression
+                val inherited = if (declared == null && overrides.size < entries.size) inheritedDefaultBehind(enum, enumName, key, memberName) else null
+                if (declared == null && inherited == null) forgetInheritedDefault(enum, key)
+                val arguments = parameters.joinToString(", ")
                 branches.append(
-                    if (base != null) "        else -> ${branch(member, overrides.size)}\n"
-                    else "        else -> throw IllegalStateException(\"$memberName\")\n",
+                    when {
+                        base != null -> "        else -> ${branch(declared, overrides.size)}\n"
+                        inherited != null -> "        else -> ${if (returns) "return " else ""}this.${inherited.freeName}($arguments)\n"
+                        else -> "        else -> throw IllegalStateException(\"$memberName\")\n"
+                    },
                 )
                 val parameterList = member.valueParameters.joinToString(", ") { it.text }
                 val text = "fun $memberName($parameterList)${returnType?.let { ": $it" }.orEmpty()} {\n    when (this) {\n$branches    }\n}"
                 val template = factory.createFunction(text)
+                for (written in template.collectDescendantsOfType<KtThisExpression>()) {
+                    written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, enumFqn)
+                }
+                if (inherited != null) {
+                    // The default's call is the call of the function the enum answers it with, which takes the entry.
+                    val qualified =
+                        template.collectDescendantsOfType<KtDotQualifiedExpression> {
+                            ((it.selectorExpression as? KtCallExpression)?.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == inherited.freeName
+                        }.single()
+                    val call = qualified.selectorExpression as KtCallExpression
+                    call.putUserData(SOURCE_CALLEE_NAME, inherited.kotlinName)
+                    call.putUserData(CALL_EXTENSION_RECEIVER_BASE, enumName)
+                    inherited.suffix.takeIf { it.isNotEmpty() }?.let { call.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, it) }
+                    call.putUserData(DECLARED_MEMBER_CALL, true)
+                    qualified.putUserData(FREE_FUNCTION_CALL, true)
+                }
                 val placeholders = template.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName().startsWith("__ktox_b") }
                 val bodies = overrides.map { it.second.bodyExpression!! } + listOfNotNull(base)
                 for ((placeholder, bodyExpression) in placeholders.sortedBy { it.getReferencedName().removePrefix("__ktox_b").toInt() }.zip(bodies)) {
@@ -5848,16 +6703,21 @@ class KtoxLoweringPass(
                     node.treeParent.removeChild(node)
                     placeholder.node.treeParent.replaceChild(placeholder.node, node)
                 }
+                if (declared == null) {
+                    insertMoved(enumBody, member, enumBody.rBrace)
+                    enumBody.node.addChild(factory.createNewLine(2).node, member.node)
+                }
                 // The body goes onto the ORIGINAL member, which keeps the frontend's descriptor (a fresh function has
-                // none, and analysis of one is fatal). Its own body, if it had one, moved into the else branch above.
+                // none, and analysis of one is fatal). Its own body, if it had one, moved into a branch above.
                 val body = template.bodyBlockExpression!!.node
                 body.treeParent.removeChild(body)
                 member.equalsToken?.let { member.node.removeChild(it.node) }
+                member.bodyExpression?.let { member.node.removeChild(it.node) }
                 member.node.addChild(factory.createWhiteSpace().node, null)
                 member.node.addChild(body, null)
                 member.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD)
                 member.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.OPEN_KEYWORD)
-                for ((_, function) in overrides) function.delete()
+                for ((_, function) in overrides) if (function !== member) function.delete()
             }
             for (entry in entries) {
                 val body = entry.body ?: continue
@@ -5866,10 +6726,189 @@ class KtoxLoweringPass(
                 } else {
                     throw KtoxUnsupportedException(
                         "enum '$enumName' entry '${entry.name}' declares '${body.declarations.first().text.lineSequence().first()}' in its " +
-                            "body (${file.name}) - only overrides of the enum's own member functions are lowered (into one " +
-                            "member switching on the entry). Make it a member of the enum taking the entry into account.",
+                            "body (${file.name}), which is neither a function nor a property - a class or an `init` of an entry's " +
+                            "own is not lowered yet. Declare it in the enum.",
                     )
                 }
+            }
+        }
+    }
+
+    /**
+     * Names the reads of [function]'s parameters as [names] names them, in the body that is about to move into a
+     * function whose parameters are named so: an override may name a parameter what it likes.
+     */
+    private fun renameParameterReads(
+        function: KtNamedFunction,
+        names: List<String>,
+    ) {
+        val renamed =
+            function.valueParameters.withIndex().mapNotNull { (index, parameter) ->
+                val name = names.getOrNull(index) ?: return@mapNotNull null
+                if (parameter.name == name) null else parameter to name
+            }
+        if (renamed.isEmpty()) return
+        val body = function.bodyExpression ?: return
+        for (reference in body.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (!reference.isValid) continue
+            val target = KtoxAnalysis.declarationOfReference(reference) ?: continue
+            val name = renamed.firstOrNull { it.first === target }?.second ?: continue
+            val answered = KtoxAnalysis.typeFqnOf(reference)
+            val written = factory.createExpression(name)
+            answered?.let { written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            reference.node.treeParent.replaceChild(reference.node, written.node)
+        }
+    }
+
+    /**
+     * The default [enum] takes for the member emitted as [key], which its entries override only in part: it stays the
+     * function the enum declares for it, under a name of its own (`<name>__inherited`), and no longer answers the
+     * supertype's name - the member switching on the entry does. Null when the enum takes no such default.
+     */
+    private fun inheritedDefaultBehind(
+        enum: KtClass,
+        enumName: String,
+        key: String,
+        memberName: String,
+    ): EnumInheritedDefault? {
+        val members = enum.getUserData(ENUM_ENTRY_MEMBERS).orEmpty()
+        val taken = members.firstOrNull { it.inherited != null && !it.inherited.isGetter && key in it.names } ?: return null
+        val default = taken.inherited!!
+        val behind =
+            EnumInheritedDefault(
+                interfaceName = default.interfaceName,
+                member = default.member,
+                enumName = enumName,
+                kotlinName = "${memberName}__inherited",
+                suffix = default.suffix,
+                freeName = enumMemberFreeName(enumName, "${key}__inherited"),
+                isGetter = false,
+            )
+        enum.putUserData(ENUM_ENTRY_MEMBERS, members.map { if (it === taken) EnumEntryMember(names = emptyList(), inherited = behind) else it })
+        return behind
+    }
+
+    /** Takes the default [enum] was recorded to take for the member emitted as [key] off the record: every entry answers it. */
+    private fun forgetInheritedDefault(
+        enum: KtClass,
+        key: String,
+    ) {
+        val members = enum.getUserData(ENUM_ENTRY_MEMBERS) ?: return
+        enum.putUserData(ENUM_ENTRY_MEMBERS, members.filterNot { it.inherited != null && !it.inherited.isGetter && key in it.names })
+    }
+
+    /**
+     * Moves what [entry] declares for itself - a function that overrides nothing, a property - into the enum's body
+     * under a name of its own, `<name>__<ENTRY>`, and names every use of it in the entry's code so, read through the
+     * entry. A property with an initializer is one the enum stores for this entry alone ([ENUM_ENTRY_ONLY]); a getter
+     * is the function it is.
+     */
+    private fun hoistEnumEntryMembers(
+        enum: KtClass,
+        enumName: String,
+        enumFqn: String,
+        entry: org.jetbrains.kotlin.psi.KtEnumEntry,
+    ) {
+        val body = entry.body ?: return
+        val enumBody = enum.body ?: return
+        val entryName = entry.name ?: return
+        val hoisted =
+            body.declarations.filter { declaration ->
+                when (declaration) {
+                    is KtNamedFunction ->
+                        !declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) && declaration.receiverTypeReference == null
+                    is KtProperty ->
+                        !declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) &&
+                            declaration.receiverTypeReference == null && declaration.delegate == null && declaration.setter?.bodyExpression == null
+                    else -> false
+                }
+            }
+        if (hoisted.isEmpty()) return
+        val names = hoisted.associateWith { "${(it as KtNamedDeclaration).name}__$entryName" }
+        // Every use first, while each is where the frontend saw it.
+        for (reference in entry.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (!reference.isValid) continue
+            val target = KtoxAnalysis.declarationOfReference(reference) ?: continue
+            val name = names[target] ?: continue
+            val call = (reference.parent as? KtCallExpression)?.takeIf { it.calleeExpression === reference }
+            val used: KtExpression = call ?: reference
+            val qualified = (used.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === used }
+            val answered = KtoxAnalysis.typeFqnOf(qualified ?: used)
+            val getter = target is KtProperty && target.getter?.bodyExpression != null
+            if (call != null) {
+                call.getUserData(RESOLVED_CALLEE)?.let { callee ->
+                    call.putUserData(
+                        RESOLVED_CALLEE,
+                        callee.copy(
+                            memberEmission =
+                                (callee.memberEmission ?: MemberEmission(name, name, "", emptyList(), false)).copy(kotlinName = name, name = name, suffix = ""),
+                        ),
+                    )
+                }
+            }
+            val whole =
+                qualified ?: qualifyMoved(used, "this").also { it.receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, enumFqn) }
+            answered?.let { whole.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            (whole.receiverExpression as? KtThisExpression)?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, enumFqn)
+            when {
+                call != null -> reference.replace(factory.createSimpleName(name))
+                getter -> {
+                    // The read of a getter is the call of the function it became.
+                    val read = factory.createExpression("$name()") as KtCallExpression
+                    read.putUserData(DECLARED_MEMBER_CALL, true)
+                    read.putUserData(ENUM_HOISTED_GETTER, target as KtProperty)
+                    reference.node.treeParent.replaceChild(reference.node, read.node)
+                }
+                else -> {
+                    reference.replace(factory.createSimpleName(name))
+                    whole.putUserData(ENUM_PROPERTY_READ, enumName)
+                }
+            }
+        }
+        for (declaration in hoisted) {
+            val name = names.getValue(declaration)
+            when (declaration) {
+                is KtNamedFunction -> {
+                    declaration.nameIdentifier?.replace(factory.createNameIdentifier(name))
+                    val emission = declaration.getUserData(DECLARED_MEMBER_EMISSION) ?: MemberEmission(name, name, "", emptyList(), false)
+                    declaration.putUserData(DECLARED_MEMBER_EMISSION, emission.copy(kotlinName = name, name = name, suffix = ""))
+                    declaration.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD)
+                    insertMoved(enumBody, declaration, enumBody.rBrace)
+                    enumBody.node.addChild(factory.createNewLine(2).node, declaration.node)
+                }
+                is KtProperty -> {
+                    val getter = declaration.getter?.bodyExpression
+                    if (getter != null) {
+                        val type = declaration.typeReference?.text ?: KtoxAnalysis.expressionTypeText(getter)
+                        val block = declaration.getter!!.hasBlockBody()
+                        val function = factory.createFunction("fun $name()${type?.let { ": $it" }.orEmpty()}" + if (block) " { __ktox_body }" else " = __ktox_body")
+                        moveInto(if (block) function.bodyBlockExpression!! else function.bodyExpression!!, getter)
+                        function.putUserData(SYNTHESIZED_DECLARATION, true)
+                        function.putUserData(DECLARED_MEMBER_EMISSION, MemberEmission(name, name, "", emptyList(), false))
+                        insertMoved(enumBody, function, enumBody.rBrace)
+                        enumBody.node.addChild(factory.createNewLine(2).node, function.node)
+                        for (read in enum.collectDescendantsOfType<KtCallExpression> { it.getUserData(ENUM_HOISTED_GETTER) === declaration }) {
+                            read.putUserData(
+                                RESOLVED_CALLEE,
+                                ResolvedCallee(
+                                    valueParameters = emptyList(),
+                                    isExtension = false,
+                                    receiverFqn = enumFqn,
+                                    declaration = function,
+                                    memberEmission = MemberEmission(name, name, "", emptyList(), false),
+                                ),
+                            )
+                        }
+                        declaration.node.treeParent.removeChild(declaration.node)
+                    } else {
+                        declaration.nameIdentifier?.replace(factory.createNameIdentifier(name))
+                        declaration.putUserData(ENUM_ENTRY_ONLY, entryName)
+                        declaration.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD)
+                        insertMoved(enumBody, declaration, enumBody.rBrace)
+                        enumBody.node.addChild(factory.createNewLine(2).node, declaration.node)
+                    }
+                }
+                else -> Unit
             }
         }
     }
@@ -5879,12 +6918,7 @@ class KtoxLoweringPass(
         function.bodyExpression != null &&
             function.receiverTypeReference == null &&
             !function.isExternalBinding() &&
-            listOf(
-                org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD,
-                org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD,
-                org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD,
-                org.jetbrains.kotlin.lexer.KtTokens.INFIX_KEYWORD,
-            ).none { function.hasModifier(it) }
+            !function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD)
 
     /**
      * The enum [function] belongs to as a member [lowerEnumMemberFunctions] moves out, whether the move has happened
@@ -5913,7 +6947,7 @@ class KtoxLoweringPass(
      * a bare `this` would name the lambda's.
      */
     private fun qualifyImplicitEntryReceiver(
-        function: org.jetbrains.kotlin.psi.KtCallableDeclaration,
+        function: org.jetbrains.kotlin.psi.KtElement,
         enum: KtClass,
         enumFqn: String,
     ) {
@@ -5928,7 +6962,9 @@ class KtoxLoweringPass(
                     (parent as? KtCallExpression)?.calleeExpression !== ref &&
                     parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
                     parent !is org.jetbrains.kotlin.psi.KtUserType &&
-                    parent !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression
+                    parent !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression &&
+                    // The `this` of a `this` expression is no name of the program's.
+                    parent !is org.jetbrains.kotlin.psi.KtInstanceExpressionWithLabel
             }
         val enumName = enum.name ?: return
         val staticNames =
@@ -5941,15 +6977,28 @@ class KtoxLoweringPass(
                 val owner = KtoxAnalysis.implicitDispatchReceiverOf(expression)?.first
                 owner is KtObjectDeclaration && owner.isCompanion() && owner.containingClassOrObject === enum
             }
-        for (expression in staticNames + companionMembers) qualifyMoved(expression, enumName)
+        // The enum's own statics - `entries`, `values()`, `valueOf(name)` - are the enum's, whatever entry reads them.
+        val statics =
+            (calls + names).filter { expression ->
+                val reference =
+                    (expression as? KtCallExpression)?.calleeExpression as? KtNameReferenceExpression
+                        ?: expression as? KtNameReferenceExpression
+                        ?: return@filter false
+                reference.getReferencedName() in ENUM_STATICS &&
+                    KtoxAnalysis.resolvedCallableFqn(reference) == "$enumFqn.${reference.getReferencedName()}"
+            }
+        for (expression in staticNames + companionMembers + statics) qualifyMoved(expression, enumName)
         val bare =
             (calls + names).mapNotNull { expression ->
-                if (expression in staticNames || expression in companionMembers) return@mapNotNull null
-                val (owner, innermost) = KtoxAnalysis.implicitDispatchReceiverOf(expression) ?: return@mapNotNull null
-                if (owner !== enum) return@mapNotNull null
+                if (expression in staticNames || expression in companionMembers || expression in statics) return@mapNotNull null
+                val (owner, innermostThere) = KtoxAnalysis.implicitDispatchReceiverOf(expression) ?: return@mapNotNull null
+                // An entry's own `this` is the entry: code moved out of an entry's body reads the enum's members through it.
+                val ofAnEntry = owner is org.jetbrains.kotlin.psi.KtEnumEntry && owner.parent?.parent === enum
+                if (owner !== enum && !ofAnEntry) return@mapNotNull null
+                val innermost = if (ofAnEntry) thisOwnerOnceLowered(expression) === enum else innermostThere
                 if (!innermost) {
                     throw KtoxUnsupportedException(
-                        "ktox: enum member function '${function.name}' reads its entry as '${expression.text}' from " +
+                        "ktox: enum member '${(function as? KtNamedDeclaration)?.name ?: "init"}' reads its entry as '${expression.text}' from " +
                             "inside a lambda with a receiver of its own (${function.containingKtFile.name} line " +
                             "${expression.kotlinLine()}). The member is lowered to a function taking the entry, and " +
                             "there a bare `this` names the lambda's receiver. Write `this@${enum.name}` as a local first.",
@@ -6001,7 +7050,7 @@ class KtoxLoweringPass(
         source: String,
     ): Boolean {
         val callee = call.getUserData(RESOLVED_CALLEE) ?: return false
-        val enum = callee.declaration?.let { loweredEnumOf(it) } ?: return false
+        val enum = callee.declaration?.let { loweredEnumOf(it) ?: enumTakingDefault(e.receiverExpression, it) } ?: return false
         val enumName = enum.name ?: return false
         val emission = callee.memberEmission
         // A bare entry as the receiver (`HIGH.scaled(10)` in the companion) resolved in the enum's own scope, which
@@ -6010,12 +7059,89 @@ class KtoxLoweringPass(
             val entry = KtoxAnalysis.declarationOfReference(receiver) as? org.jetbrains.kotlin.psi.KtEnumEntry
             if (entry != null && entry.parent?.parent === enum) qualifyMoved(receiver, enumName)
         }
-        call.putUserData(SOURCE_CALLEE_NAME, source)
+        // A member extension of the enum is declared under the name it was lowered to ([lowerMemberExtensions]).
+        val memberExtension = callee.valueParameters.firstOrNull()?.name == KtoxAnalysis.MEMBER_EXTENSION_RECEIVER
+        call.putUserData(SOURCE_CALLEE_NAME, if (memberExtension) emission?.name ?: source else source)
         call.putUserData(CALL_EXTENSION_RECEIVER_BASE, enumName)
         emission?.suffix?.takeIf { it.isNotEmpty() }?.let { call.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, it) }
         calleeRef.replace(factory.createSimpleName(enumMemberFreeName(enumName, emission?.name ?: source)))
         e.putUserData(FREE_FUNCTION_CALL, true)
         return true
+    }
+
+    /**
+     * The enum whose entry [receiver] is, when [declaration] is an INTERFACE's function: the enum answers it with a
+     * function of its own taking the entry - its override, the member its entries' overrides became
+     * ([lowerEnumEntryBodies]), or the default it takes ([stampDefaultsAnEnumTakes]). Null for a receiver that is no
+     * program enum's, and for any other declaration.
+     */
+    private fun enumTakingDefault(
+        receiver: KtExpression,
+        declaration: KtNamedFunction,
+    ): KtClass? {
+        if (declaration.receiverTypeReference != null) return null
+        if (((declaration.parent as? org.jetbrains.kotlin.psi.KtClassBody)?.parent as? KtClass)?.isInterface() != true) return null
+        val enumName =
+            KtoxAnalysis.enumTypeName(receiver)
+                ?: receiver.getUserData(KtoxAnalysis.SYNTHESIZED_TYPE)?.removeSuffix("?")?.substringAfterLast('.')
+                ?: return null
+        return resolution.enumsWithSupertypes.firstOrNull { it.name == enumName }
+    }
+
+    /**
+     * Replaces a reference BOUND to an enum's entry - `Suit.SPADES::twice`, `entry::name`, and a bare `::twice` in the
+     * enum itself - with the lambda it is: `{ a0 -> Suit.SPADES.twice(a0) }`, the receiver moved into it. An entry is
+     * a bare value with no member on it, so the reference named a method the value does not have; the call in the
+     * lambda is a call like any other, which the enum's lowering routes ([rewriteEnumMemberCall]).
+     */
+    private fun rewriteBoundEnumMemberReferences(file: KtFile) {
+        for (ref in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableReferenceExpression>()) {
+            if (!ref.isValid) continue
+            val receiver = ref.receiverExpression
+            if (receiver != null && referenceLhsIsUnboundType(ref, receiver)) continue
+            val target = KtoxAnalysis.referenceTargetOfReference(ref) ?: continue
+            if (target.isConstructor) continue
+            val enumName =
+                if (receiver != null) {
+                    KtoxAnalysis.enumTypeName(receiver)
+                } else {
+                    target.callee.declaration?.let { loweredEnumOf(it) }?.name
+                } ?: continue
+            val enum = resolution.resolveSymbols(enumName).filterIsInstance<KtClass>().firstOrNull { it.isEnum() } ?: continue
+            if (enum.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD) || enum.isDefinitionSuppressed()) continue
+            val argCount = target.callArity
+            if (argCount > target.callee.valueParameters.size && target.varargElementTypeFqn == null) continue
+            val argTypeFqns =
+                (0 until argCount).map {
+                    (target.valueParameterTypeFqns.getOrNull(it) ?: target.varargElementTypeFqn)?.trimEnd('?')
+                }
+            val member = ref.callableReference.getReferencedName()
+            val params =
+                argTypeFqns
+                    .mapIndexed { i, fqn -> if (fqn == null) "$UNBOUND_ARG$i" else "$UNBOUND_ARG$i: ${fqn.substringAfterLast('.')}" }
+                    .joinToString(", ")
+            val args = (0 until argCount).joinToString(", ") { "$UNBOUND_ARG$it" }
+            val bound = if (receiver != null) UNBOUND_RECEIVER else "this"
+            val access = if (target.isProperty) "$bound.$member" else "$bound.$member($args)"
+            val lambda =
+                factory.createExpression(if (params.isEmpty()) "{ $access }" else "{ $params -> $access }")
+                    as? org.jetbrains.kotlin.psi.KtLambdaExpression ?: continue
+            val body = lambda.bodyExpression?.statements?.singleOrNull() as? KtQualifiedExpression ?: continue
+            val call = body.selectorExpression as? KtCallExpression
+            call?.valueArguments?.forEachIndexed { i, arg ->
+                argTypeFqns.getOrNull(i)?.let { arg.getArgumentExpression()?.putUserData(RETURN_TYPE_FQN, it) }
+            }
+            if (!target.standardLibrary) call?.putUserData(RESOLVED_CALLEE, target.callee)
+            if (receiver != null) {
+                val slot = body.receiverExpression
+                val receiverNode = receiver.node
+                receiverNode.treeParent.removeChild(receiverNode)
+                slot.node.treeParent.replaceChild(slot.node, receiverNode)
+            } else {
+                body.receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, enum.fqName?.asString() ?: enumName)
+            }
+            ref.node.treeParent.replaceChild(ref.node, lambda.node)
+        }
     }
 
     /** Gives [loop] a braced body holding the single statement it had, moved. */
@@ -9809,6 +10935,8 @@ class KtoxLoweringPass(
         val readPart = if (getter.isFunctionCall) "__ktox_g.${getter.name}()" else "__ktox_g.${getter.name}"
         val writeOp = if (safe) "?." else "."
         val receiverCopy = effectiveReceiver.copy()
+        // A copy carries none of what the lowering stamped on the original: what the receiver may hold goes with it.
+        effectiveReceiver.getUserData(ENUM_ENTRY_RECEIVER)?.let { receiverCopy.putUserData(ENUM_ENTRY_RECEIVER, it) }
         val receiverNode = effectiveReceiver.node
         val rhsNode = rhs.node
         if (setter.isFunctionCall) {
@@ -12347,6 +13475,20 @@ class KtoxLoweringPass(
         // defines still answers. The runtime refuses when the name resolves to nothing, so an
         // unhonourable check fails LOUDLY instead of matching nothing.
         call.putUserData(INSTANCE_FILTER_TABLE, cls?.nativeName() ?: simple)
+        // An enum's entries are bare values, and so are those of the enums that implement an interface: the filter
+        // asks as a check against the type does ([ENUM_TYPE_CHECK], [ENUM_IMPLEMENTORS]).
+        call.typeArguments.singleOrNull()?.typeReference?.let { type ->
+            val enum = KtoxAnalysis.emittedEnumOfTypeReference(type)
+            if (enum != null) {
+                call.putUserData(ENUM_TYPE_CHECK, enum)
+            } else {
+                KtoxAnalysis
+                    .enumsBeneathTypeReference(type, resolution.enumsWithSupertypes)
+                    .mapNotNull { it.nativeName() ?: it.name }
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { call.putUserData(ENUM_IMPLEMENTORS, it) }
+            }
+        }
     }
 
     /**

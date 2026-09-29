@@ -1208,8 +1208,9 @@ class CppLanguageShapes7Test {
     }
 
     @Test
-    fun `an enum overriding an interface's member is refused, as documented - an interface call cannot reach a wire value's member`() {
-        // docs/known-limitations.md, "An enum's member function reached through an interface".
+    fun `an enum's member called through an interface is refused in C++, as documented - nothing boxes the entry yet`() {
+        // docs/known-limitations.md, "C++: an enum's member reached through a supertype". lua and panorama answer it
+        // (conformance/enumdispatch); C++ says so rather than calling a member on an enumerator.
         val dir = java.nio.file.Files.createTempDirectory("ktox-cpp-shapes7").toFile()
         val file = java.io.File(dir, "Test.kt").apply {
             writeText(
@@ -1243,6 +1244,6 @@ class CppLanguageShapes7Test {
                 }
             }
         dir.deleteRecursively()
-        kotlin.test.assertContains(thrown.message.orEmpty(), "cannot be lowered to a function taking the entry")
+        kotlin.test.assertContains(thrown.message.orEmpty(), "does not reach an enum's members through a supertype yet")
     }
 }

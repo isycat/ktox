@@ -1,4 +1,4 @@
-package conformance.languageshapes7.anenumoverridinganinterfacesmemberisrefusedasdocumentedanint
+package conformance.languageshapes7.anenumoverridinganinterfacesmemberanswersthroughtheinterface
 
 interface Labelled {
     fun label(): String

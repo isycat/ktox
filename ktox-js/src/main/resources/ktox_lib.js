@@ -155,11 +155,41 @@ function ktox_isKind(v, kind) {
 // which an implementor records by name).
 function ktox_isOfType(v, d) {
     if (typeof d === "function") return v instanceof d;
+    // An enum: its entries are bare values, and the value is one of them or is not.
+    if (d !== null && typeof d === "object" && typeof d.values === "function") return d.values().includes(v);
     if (typeof d === "string" && d.charAt(0) === "#") {
         const name = d.substring(1);
         return v != null && ((v.__ktox_interfaces || (v.constructor || {}).__ktox_interfaces || []).indexOf(name) >= 0);
     }
     return ktox_isKind(v, d);
+}
+
+// An enum's ENTRY is a bare value (the string or the number that crosses the wire), so it has no member on it. For
+// each entry, the enum declares what answers the members a supertype reaches (`interface Labelled { fun label() }`
+// with `enum class Suit : Labelled`): an object of those members, each calling the enum's own function with the
+// entry. Keyed by the entry itself, kind and all, which a plain object's keys are not.
+function ktox_enum_selves(entries, members) {
+    const selves = new Map();
+    for (const entry of entries) {
+        const self = {};
+        for (const name of Object.keys(members)) {
+            const member = members[name];
+            self[name] = function(...args) { return member(entry, ...args); };
+        }
+        selves.set(entry, self);
+    }
+    return selves;
+}
+
+// What answers a member call for `value`, which is typed as an interface the enums after it implement: an instance
+// of a class is an object and answers for itself; an entry is answered by its enum (ktox_enum_selves).
+function ktox_enum_self(value, ...enums) {
+    if (value === null || value === undefined || typeof value === "object" || typeof value === "function") return value;
+    for (const e of enums) {
+        const self = e.__ktox_self && e.__ktox_self.get(value);
+        if (self !== undefined) return self;
+    }
+    return value;
 }
 
 // Kotlin's Result: what `runCatching { }` answers - the value, or the exception the block threw. A runtime class:
@@ -1479,6 +1509,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_indices = ktox_indices;
     globalThis.ktox_isKind = ktox_isKind;
     globalThis.ktox_isOfType = ktox_isOfType;
+    globalThis.ktox_enum_selves = ktox_enum_selves;
+    globalThis.ktox_enum_self = ktox_enum_self;
     globalThis.ktox_long_words = ktox_long_words;
     globalThis.ktox_long_join = ktox_long_join;
     globalThis.ktox_long_and = ktox_long_and;

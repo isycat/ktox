@@ -305,9 +305,39 @@ function ktox_as_reified(v, cls)
     return nil
 end
 
-function ktox_as_instance(v, cls)
-    if cls ~= nil and ktox_isinstance(v, cls) then return v end
+function ktox_as_instance(v, cls, ...)
+    if cls ~= nil and ktox_isinstance(v, cls, ...) then return v end
     return nil
+end
+
+-- An enum's ENTRY is a bare value (the string or the number that crosses the wire), so it has no member on it. For
+-- each entry, the enum declares what answers the members a supertype reaches (`interface Labelled { fun label() }`
+-- with `enum class Suit : Labelled`): a table of those members, each calling the enum's own function with the entry.
+-- `members` names each function; it is called with the entry first, where a method call passes the table it is on.
+function ktox_enum_selves(entries, members)
+    local selves = {}
+    for i = 1, #entries do
+        local entry = entries[i]
+        local self = {}
+        for name, member in pairs(members) do
+            self[name] = function(_, ...) return member(entry, ...) end
+        end
+        selves[entry] = self
+    end
+    return selves
+end
+
+-- What answers a member call for `value`, which is typed as an interface the enums after it implement: an instance
+-- of a class is a table and answers for itself; an entry is answered by its enum (ktox_enum_selves).
+function ktox_enum_self(value, ...)
+    local kind = type(value)
+    if kind == "table" or kind == "nil" or kind == "userdata" then return value end
+    for i = 1, select("#", ...) do
+        local selves = rawget((select(i, ...)), "__ktox_self")
+        local self = selves and selves[value]
+        if self ~= nil then return self end
+    end
+    return value
 end
 
 -- A plain `as` to a built-in kind: the value when it is of the kind, Kotlin's ClassCastException when it is not, and
@@ -739,8 +769,18 @@ end
 --                       getmetatable → {__index = AnimalClass}
 --   AnimalClass      = setmetatable({}, …) or plain {}
 --                       getmetatable → {__index = …} or nil (no further parent)
-function ktox_isinstance(obj, cls)
+function ktox_isinstance(obj, cls, ...)
     if obj == nil or cls == nil then return false end
+    -- An ENUM's entry is a bare value: it is one of the enum's when the enum names it. And a value of an interface
+    -- may be an entry of an enum that implements it, which the check lists after the interface.
+    if type(obj) ~= "table" then
+        local names = rawget(cls, "__ktox_name")
+        if names ~= nil then return names[obj] ~= nil end
+        for i = 1, select("#", ...) do
+            local entries = rawget((select(i, ...)), "__ktox_name")
+            if entries ~= nil and entries[obj] ~= nil then return true end
+        end
+    end
     -- An OBJECT declaration is the instance and the declaration at once, so the interfaces it
     -- satisfies are recorded on the singleton itself; the class chain above it never carries them,
     -- and an interface-only object has no metatable to walk at all.
@@ -2617,7 +2657,7 @@ local _KTOX_RUNTIME_KINDS = {
 -- an extern type (registering no name at all) matched nothing whatsoever. Every unit in a consumer's
 -- battle reported zero moves for a play session, silently (KTOX-ISSUES #237). A check that CANNOT be
 -- honoured must not answer false, so both unanswerable shapes throw.
-function ktox_isinstance_of(v, cls)
+function ktox_isinstance_of(v, cls, ...)
     if cls == nil then
         ktox_throw(
             "IllegalArgumentException",
@@ -2625,7 +2665,7 @@ function ktox_isinstance_of(v, cls)
                 "so the instance check cannot be honoured"
         )
     end
-    if type(cls) ~= "string" then return ktox_isinstance(v, cls) end
+    if type(cls) ~= "string" then return ktox_isinstance(v, cls, ...) end
     if not _KTOX_RUNTIME_KINDS[cls] then
         ktox_throw(
             "IllegalArgumentException",
@@ -2637,11 +2677,11 @@ function ktox_isinstance_of(v, cls)
 end
 
 -- filterIsInstance: returns the elements `is cls` accepts (see ktox_isinstance_of).
-function ktox_filterIsInstance(t, cls)
+function ktox_filterIsInstance(t, cls, ...)
     local r, n = {}, 0
     for i = 1, #t do
         local v = t[i]
-        if ktox_isinstance_of(v, cls) then n = n + 1; r[n] = v end
+        if ktox_isinstance_of(v, cls, ...) then n = n + 1; r[n] = v end
     end
     return r
 end
@@ -2722,10 +2762,10 @@ end
 -- Its reified R is inferred from the DESTINATION (`filterIsInstanceTo(mutableListOf<Move>())`), so the
 -- classifier was missing from every call site — and the `cls == nil` arm below copied EVERYTHING, the
 -- exact silent-wrong #237 is about. The shared test decides, kinds included.
-function ktox_filterIsInstanceTo(t, dst, cls)
+function ktox_filterIsInstanceTo(t, dst, cls, ...)
     local n = #dst
     for i = 1, #t do
-        if ktox_isinstance_of(t[i], cls) then n = n + 1; dst[n] = t[i] end
+        if ktox_isinstance_of(t[i], cls, ...) then n = n + 1; dst[n] = t[i] end
     end
     return dst
 end

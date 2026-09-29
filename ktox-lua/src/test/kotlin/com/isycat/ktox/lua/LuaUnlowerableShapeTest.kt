@@ -29,23 +29,6 @@ class LuaUnlowerableShapeTest {
     }
 
     @Test
-    fun `two entries sharing a first constructor argument are rejected`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    enum class Tier(val rank: Int, val label: String) {
-                        BRONZE(1, "bronze"),
-                        SILVER(1, "silver"),
-                    }
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "BRONZE")
-        assertContains(failure.message ?: "", "SILVER")
-    }
-
-    @Test
     fun `entries with distinct first arguments are accepted`() {
         transpile(
             """
@@ -59,42 +42,6 @@ class LuaUnlowerableShapeTest {
 
     // An ordinary member function is lowered to a function taking the entry (LuaEnumMemberFunctionTest); an operator
     // one is not, because its call sites are tokens with no name to route.
-    @Test
-    fun `an operator member function on an enum is rejected`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    enum class Tier(val rank: Int) {
-                        BRONZE(1),
-                        SILVER(2),
-                        ;
-
-                        operator fun plus(other: Tier): Int = rank + other.rank
-                    }
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "plus()")
-    }
-
-    @Test
-    fun `a per-entry body is rejected`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    enum class Op(val id: String) {
-                        ADD("add") {
-                            override fun toString(): String = "+"
-                        },
-                        SUB("sub"),
-                    }
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "ADD")
-    }
 
     @Test
     fun `a secondary constructor beside no explicit primary constructor is rejected`() {
@@ -125,26 +72,6 @@ class LuaUnlowerableShapeTest {
             }
             """,
         )
-    }
-
-    @Test
-    fun `an enum taking an interface default is rejected`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    interface Wired {
-                        fun describe(): String = "d"
-                    }
-
-                    enum class Tier(val rank: Int) : Wired {
-                        BRONZE(1),
-                        SILVER(2),
-                    }
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "describe")
     }
 
     @Test

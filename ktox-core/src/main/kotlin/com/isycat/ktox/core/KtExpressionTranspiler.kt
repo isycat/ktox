@@ -260,6 +260,24 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     }
 
     /**
+     * Hook for a member's receiver that may hold an enum's ENTRY ([KtoxLoweringPass.ENUM_ENTRY_RECEIVER]): [rendered] as
+     * what answers a member call for it - an instance of a class as it is, and an entry of one of [enums] as that
+     * enum's own answer for the entry, which its declaration wrote ([KtoxLoweringPass.ENUM_ENTRY_MEMBERS]). The default
+     * refuses, so a language that has not decided how says so rather than calling a member on a bare value.
+     */
+    fun enumEntrySelf(
+        rendered: String,
+        enums: List<String>,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String =
+        throw KtoxUnsupportedException(
+            "ktox: '${element.text}' (${element.containingKtFile.name} line ${element.kotlinLine()}) is the receiver of a " +
+                "member call and may hold an entry of the enum ${enums.joinToString(" or ")}, which implements its type. " +
+                "This target does not reach an enum's members through a supertype yet.",
+        )
+
+    /**
      * Hook for a SAM conversion ([SamConversion]): renders [function], the converted function value as the language
      * renders it, as the `fun interface` object Kotlin makes of it. The default refuses, so a language that has not
      * decided how says so rather than handing out a bare function whose method calls fail.
@@ -2154,6 +2172,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 val rhs = e.right ?: return ""
                 return transpileSafeQualifiedAssignment(leftExpr, rhs, token, context)
             }
+            // A property an ENUM stores for its entries (core's ENUM_PROPERTY_READ) is a slot of the table the read
+            // names: the write goes where the read comes from.
+            if (leftExpr is KtDotQualifiedExpression && leftExpr.getUserData(KtoxLoweringPass.ENUM_PROPERTY_READ) != null) {
+                val rhs = e.right ?: return ""
+                val stored = asExpression(leftExpr, context)
+                val value =
+                    if (token == KtTokens.EQ) asExpression(rhs, context) else computeCompoundAssignNewValue(stored, rhs, token, context)
+                return transpileStoredAssignment(stored, value, context)
+            }
             if (leftExpr is KtQualifiedExpression &&
                 leftExpr.selectorExpression is KtNameReferenceExpression
             ) {
@@ -2436,6 +2463,16 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * @param rhs        The raw Kotlin right-hand-side expression.
      * @param context    The transpilation context.
      */
+    /**
+     * Renders the assignment of [value] to [target], a place the language has already rendered (a slot of a table).
+     * Every target this far writes it the same way.
+     */
+    fun transpileStoredAssignment(
+        target: String,
+        value: String,
+        context: TranspilerContext,
+    ): String = "$target = $value"
+
     fun transpileQualifiedPropertyAssignment(
         qualified: KtQualifiedExpression,
         setter: PropertyAccessInfo,

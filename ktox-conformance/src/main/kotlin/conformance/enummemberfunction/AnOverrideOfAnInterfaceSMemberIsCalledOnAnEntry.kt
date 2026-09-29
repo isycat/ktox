@@ -1,4 +1,4 @@
-package conformance.enummemberfunction.anoverrideandaboundreferencetoamemberarerefusednotdropped
+package conformance.enummemberfunction.anoverrideofaninterfacesmemberiscalledonanentry
 
 interface Named {
     fun title(): String
