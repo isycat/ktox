@@ -1980,6 +1980,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         if (isKnownNonConstructorCall(callee)) {
             return transpileFunctionCall(e, context)
         }
+        // A call the frontend bound to a function VALUE (core's INVOKES_FUNCTION_VALUE) calls that value, whatever class
+        // is named like it: `block()` on a parameter `block: () -> Unit` was the construction of pocket2's move class
+        // `block`, by name.
+        if (e.getUserData(KtoxLoweringPass.INVOKES_FUNCTION_VALUE) == true) {
+            return transpileFunctionCall(e, context)
+        }
 
         // Kotlin scoping: inside a class, a bare call resolves to the class's OWN (or
         // source-inherited) member FUNCTION before any same-named top-level class
