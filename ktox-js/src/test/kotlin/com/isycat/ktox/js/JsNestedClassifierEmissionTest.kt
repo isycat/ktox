@@ -211,36 +211,4 @@ class JsNestedClassifierEmissionTest {
         )
     }
 
-    @Test
-    fun `a value-class nested classifier is rejected loudly`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    @JvmInline
-                    value class V(val x: Int) {
-                        class Nested(val n: Int)
-                    }
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "value class")
-    }
-
-    @Test
-    fun `an interface-nested classifier is rejected loudly`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    interface Contract {
-                        class Impl(val v: Int)
-                    }
-
-                    fun probe(): String = "" + Contract.Impl(2).v
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "interface")
-    }
 }

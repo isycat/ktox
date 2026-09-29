@@ -55,9 +55,15 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
             }
         element.checkNoSecondaryConstructors()
         element.checkNotInner()
-        element.checkNestedClassifiersLowerable()
         when {
-            element.isInterface() -> transpileInterfaceDeclaration(element, name, context)
+            element.isInterface() -> {
+                transpileInterfaceDeclaration(element, name, context)
+                // A classifier declared in an interface is declared, like every classifier, as a declaration of its
+                // own: the interface's emission holds no body to carry it, and it was emitted nowhere.
+                transpileClassifiersDeclaredIn(element, context)
+                // And its companion, whose members are the interface's statics.
+                element.companionObjects.forEach { transpileInterfaceCompanion(element, it, context) }
+            }
             element.isEnum() -> {
                 element.checkEnumMembersLowerable()
                 element.checkNoInterfaceDefaultsOnEnum {
@@ -65,7 +71,13 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
                 }
                 transpileEnumClassDeclaration(element, name, context)
             }
-            else -> transpileClassDeclaration(element, name, context)
+            else -> {
+                transpileClassDeclaration(element, name, context)
+                // And one declared in a value class, which is erased to the value it holds and emits no body either.
+                if (element.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD)) {
+                    transpileClassifiersDeclaredIn(element, context)
+                }
+            }
         }
     }
 
@@ -104,6 +116,28 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
         name: String,
         context: TranspilerContext,
     )
+
+    /**
+     * Transpile the classifiers declared in [owner], an interface or a value class ([classifiersDeclaredIn]), neither
+     * of which emits a body that would carry them: each as a declaration of its own, after [owner]'s. A language that
+     * declares every classifier of a file itself, wherever it is nested, emits nothing here.
+     */
+    fun transpileClassifiersDeclaredIn(
+        owner: KtClass,
+        context: TranspilerContext,
+    ) = owner.classifiersDeclaredIn().forEach { context.transpileDefault(it) }
+
+    /**
+     * Transpile the companion object of [iface]: its members are reached through the interface's name
+     * (`Contract.make(3)`), as a class's companion's are through the class's. Called after
+     * [transpileInterfaceDeclaration]. A language whose interface declaration is what holds them places them there
+     * and emits nothing here.
+     */
+    fun transpileInterfaceCompanion(
+        iface: KtClass,
+        companion: KtObjectDeclaration,
+        context: TranspilerContext,
+    ) = context.transpileDefault(companion)
 
     /**
      * Emit the default-bodied members of an EXTERN interface as free functions taking the receiver
@@ -327,31 +361,23 @@ fun KtClassOrObject.nestedClassifiers(): List<KtClassOrObject> =
         }.filterNot { (it as? KtClass)?.isInterface() == true }
 
 /**
- * Rejects the nested-classifier shapes no target can place, BEFORE one is silently dropped.
- *
- * A classifier nested in an INTERFACE has no home: the interface itself emits a stub table (lua) or
- * nothing (JS), and neither interface emitter walks the body for classifiers — the declaration
- * vanished on every target, silently, until its first reference failed. A classifier nested in a
- * VALUE class is the same hole one construct over: a value class is erased to its underlying value
- * and both class emitters return before any body walk.
+ * The classifiers declared in this interface or value class, its companion's among them: classes, objects and
+ * interfaces, each emitted as a declaration of its own ([KtClassTranspiler.transpile]). Neither an interface nor a
+ * value class emits a body that would carry them.
  */
-fun KtClass.checkNestedClassifiersLowerable() {
-    val nested = nestedClassifiers().firstOrNull() ?: return
-    if (isInterface()) {
-        throw KtoxUnsupportedException(
-            "interface '${name}' declares nested classifier '${nested.name}' (${containingKtFile.name}) — " +
-                "an interface emits no body of its own, so the nested declaration is emitted NOWHERE " +
-                "and its first reference fails at runtime. Move it to the top level.",
-        )
-    }
-    if (hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD)) {
-        throw KtoxUnsupportedException(
-            "value class '${name}' declares nested classifier '${nested.name}' (${containingKtFile.name}) — " +
-                "a value class is ERASED to its underlying value and emits no body, so the nested " +
-                "declaration is emitted nowhere. Move it to the top level.",
-        )
-    }
-}
+fun KtClass.classifiersDeclaredIn(): List<KtClassOrObject> =
+    body
+        ?.declarations
+        .orEmpty()
+        .filterIsInstance<KtClassOrObject>()
+        .filterNot { it is KtEnumEntry }
+        .flatMap { declared ->
+            if ((declared as? KtObjectDeclaration)?.isCompanion() == true) {
+                declared.declarations.filterIsInstance<KtClassOrObject>().filterNot { it is KtEnumEntry }
+            } else {
+                listOf(declared)
+            }
+        }
 
 /**
  * Rejects an enum that TAKES an interface default, which no target can carry.

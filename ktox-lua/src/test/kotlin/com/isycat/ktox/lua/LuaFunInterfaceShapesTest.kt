@@ -131,22 +131,4 @@ class LuaFunInterfaceShapesTest {
         assertEquals(Mirror.probe(), got, lua)
     }
 
-    @Test
-    fun `a fun interface method whose vararg is not last is refused`() {
-        val refused =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    fun interface Joiner {
-                        fun join(vararg parts: String, sep: String): String
-                    }
-
-                    fun use(j: Joiner): String = j.join("a", "b", sep = "-")
-
-                    fun probe(): String = use { parts, sep -> parts.joinToString(sep) }
-                    """.trimIndent(),
-                )
-            }
-        assertContains(refused.message.orEmpty(), "vararg parameter is not its last")
-    }
 }

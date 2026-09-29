@@ -6632,26 +6632,11 @@ class KtoxLoweringPass(
                     "not as a call on the delegate. Override it explicitly (line ${entry.kotlinLine()}).",
             )
         }
-        // An OVERLOADED member emits under a parameter-typed name ([memberOverloadSuffix]) and the
-        // forwarders are synthesized under the plain one: the emitted class would carry a
-        // forwarder no call reaches, forwarding to a method the delegate does not have. The
-        // frontend's slot space counts `Any`'s members, which are never forwarded but still hold
-        // their name: a `toString(prefix)` forwarder under the plain name is the class's own
-        // `toString` answering a call it was never meant for.
-        forwarded.firstOrNull { !it.isProperty && it.overloaded }?.let { member ->
-            throw KtoxUnsupportedException(
-                "ktox: cannot lower `$supertype by …` on '${klass.name}' (${klass.containingKtFile.name}) — " +
-                    "'${member.name}' is overloaded in `$supertype` (Any's members hold their names too), and " +
-                    "a `by` forwarder carries one name. Override each overload explicitly (line ${entry.kotlinLine()}).",
-            )
-        }
-        forwarded.filterNot { it.isProperty }.groupBy { it.name }.values.firstOrNull { it.size > 1 }?.let { overloads ->
-            throw KtoxUnsupportedException(
-                "ktox: cannot lower `$supertype by …` on '${klass.name}' (${klass.containingKtFile.name}) — " +
-                    "'${overloads.first().name}' is overloaded (${overloads.size} declarations), and a `by` " +
-                    "forwarder carries one name. Override each overload explicitly (line ${entry.kotlinLine()}).",
-            )
-        }
+        // An OVERLOADED member emits under a parameter-typed name ([memberOverloadSuffix]), and the frontend's slot
+        // space counts `Any`'s members, which are never forwarded but still hold their name (`toString(prefix)` beside
+        // `toString()`). Each forwarder takes the emitted name of the member it forwards, and calls the delegate's by
+        // that name ([forwardUnderEmittedName]): under the plain one it was a forwarder no call reached, forwarding to
+        // a method the delegate does not have.
 
         val field = "__ktox_by$index"
         val delegateNode = delegateExpression.node
@@ -6677,10 +6662,35 @@ class KtoxLoweringPass(
                 }
             body.rBrace?.let { rBrace ->
                 body.addBefore(factory.createNewLine(), rBrace)
-                registerSynthesized(ownerFqn, body.addBefore(declaration, rBrace))
+                val inserted = body.addBefore(declaration, rBrace)
+                registerSynthesized(ownerFqn, inserted)
+                (inserted as? KtNamedFunction)?.let { forwardUnderEmittedName(it, member) }
                 body.addBefore(factory.createNewLine(), rBrace)
             }
         }
+    }
+
+    /**
+     * Gives the [forwarder] of a function [member] the name that member is emitted under, where that is not its
+     * Kotlin name (an overload's `toString_String`, a `@NativeName`), and spells its call of the delegate's member
+     * the same way. The forwarder is a declaration the frontend never saw, so nothing else names it.
+     */
+    private fun forwardUnderEmittedName(
+        forwarder: KtNamedFunction,
+        member: DelegatedMember,
+    ) {
+        val emission = member.emission ?: return
+        if (!emission.routesByFrontend) return
+        forwarder.putUserData(DECLARED_MEMBER_EMISSION, emission)
+        val call =
+            forwarder.collectDescendantsOfType<KtCallExpression> { (it.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == member.name }
+                .firstOrNull { (it.parent as? KtQualifiedExpression)?.selectorExpression === it } ?: return
+        val callee = call.calleeExpression as KtNameReferenceExpression
+        if (emission.name != member.name && emission.name.none { it == '.' || it == '(' || it == ')' }) {
+            call.putUserData(SOURCE_CALLEE_NAME, member.name)
+            callee.getReferencedNameElement().replace(factory.createNameIdentifier(emission.name))
+        }
+        call.putUserData(DECLARED_MEMBER_CALL, true)
     }
 
     /**
@@ -8051,7 +8061,6 @@ class KtoxLoweringPass(
                 .firstOrNull { it.name == selectorName } ?: return null
         if (nested is org.jetbrains.kotlin.psi.KtEnumEntry) return null
         if ((nested as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() == true) return null
-        if ((nested as? KtClass)?.isInterface() == true) return null
         // The selector IS the flattened form — a bare name or a bare call — so it replaces the
         // whole qualified expression in place, MOVED: `replace` would put a copy there, and a copied call's
         // arguments are nodes the frontend never analyzed (see [insertMoved]).
@@ -8067,7 +8076,8 @@ class KtoxLoweringPass(
      * - loses the qualifier, as an expression's does ([flattenNestedClassifierQualifier]): every target emits a nested
      * class flat, and `ktox_isinstance(s, Shape.Circle)` / `s instanceof Shape.Circle` read a member the owner has no
      * runtime face for (a nil, a TypeError; a sealed class's `when` fell to NoWhenBranchMatched). The same exclusions:
-     * an enum entry, a companion, an interface.
+     * an enum entry and a companion. A nested interface is flat like a nested class: `class Both : Contract.Marked`
+     * takes `Marked`'s defaults by that name.
      */
     private fun flattenNestedTypeQualifiers(file: KtFile) {
         for (userType in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUserType>()) {
@@ -8080,7 +8090,6 @@ class KtoxLoweringPass(
             val nested = outer.declarations.filterIsInstance<KtClassOrObject>().firstOrNull { it.name == nestedName } ?: continue
             if (nested is org.jetbrains.kotlin.psi.KtEnumEntry) continue
             if ((nested as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() == true) continue
-            if ((nested as? KtClass)?.isInterface() == true) continue
             val arguments = userType.typeArgumentList?.text ?: ""
             val flat = factory.createType(nestedName + arguments).typeElement ?: continue
             userType.replace(flat)

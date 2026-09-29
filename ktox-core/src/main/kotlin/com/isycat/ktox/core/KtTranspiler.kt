@@ -94,7 +94,12 @@ interface KtClassOrObjectTranspiler {
         element: KtClassOrObject,
         context: TranspilerContext,
     ) {
-        element.body?.declarations?.forEach { member ->
+        val members = element.body?.declarations.orEmpty()
+        // A classifier the companion's own values are made of is declared before the companion, wherever the source
+        // wrote it: `companion object { val DEFAULT = Nested(1) }` above `class Nested` ran `Nested:new(1)` while
+        // `Nested` was still nothing. Kotlin initializes a class when it is first used, in no order of the source's.
+        val early = members.filter { it is KtClassOrObject && companionValuesAreMadeOf(element, it) }
+        (early + members.filterNot { it in early }).forEach { member ->
             when (member) {
                 is KtNamedFunction,
                 is KtProperty,
@@ -103,6 +108,30 @@ interface KtClassOrObjectTranspiler {
                 -> context.transpileDefault(member)
             }
         }
+    }
+
+    /** Whether an initializer of [owner]'s companion names [nested], a classifier declared beside the companion. */
+    private fun companionValuesAreMadeOf(
+        owner: KtClassOrObject,
+        nested: KtClassOrObject,
+    ): Boolean {
+        if (nested is org.jetbrains.kotlin.psi.KtEnumEntry || (nested as? KtObjectDeclaration)?.isCompanion() == true) return false
+        val name = nested.name ?: return false
+        return owner.companionObjects
+            .flatMap { it.declarations.filterIsInstance<KtProperty>() }
+            .mapNotNull { it.initializer }
+            .any { initializer ->
+                (listOf(initializer) + org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(initializer, org.jetbrains.kotlin.psi.KtNameReferenceExpression::class.java))
+                    .filterIsInstance<org.jetbrains.kotlin.psi.KtNameReferenceExpression>()
+                    .any { reference ->
+                        reference.getReferencedName() == name &&
+                            when (val bound = KtoxAnalysis.declarationOfReference(reference)) {
+                                null -> true
+                                is org.jetbrains.kotlin.psi.KtConstructor<*> -> bound.getContainingClassOrObject() === nested
+                                else -> bound === nested
+                            }
+                    }
+            }
     }
 }
 

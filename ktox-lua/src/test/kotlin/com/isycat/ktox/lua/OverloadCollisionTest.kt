@@ -148,25 +148,6 @@ class OverloadCollisionTest {
     }
 
     @Test
-    fun `delegating an overloaded member by is rejected loudly`() {
-        val ex =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpileSource(
-                    """
-                    interface I {
-                        fun f(x: Int): String
-
-                        fun f(s: String): String
-                    }
-
-                    class W(d: I) : I by d
-                    """,
-                )
-            }
-        assertContains(ex.message ?: "", "is overloaded")
-    }
-
-    @Test
     fun `extern overloads with distinct NativeNames stay supported`() {
         val lua =
             transpileSource(

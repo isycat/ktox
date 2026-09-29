@@ -1,8 +1,5 @@
 # Conformance programs js does not answer as the JVM does yet, each with its first symptom. Only shrinks:
 # JsConformanceTest fails for an unlisted program that fails and for a listed one that passes.
 enummemberfunction/AnOverrideAndABoundReferenceToAMemberAreRefusedNotDropped  # refused: enum 'Kind' declares member function 'title()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
-funinterfaceshapes/AFunInterfaceMethodWhoseVarargIsNotLastIsRefused  # refused: fun interface conversion: conformance.funinterfaceshapes.afuninterfacemethodwhosevarargisnotlastisrefused.Joiner.join's vararg parameter is n
 languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # refused: enum 'Suit' declares member function 'label()' () that cannot be lowered to a function taking the entry: an override, an operator or infix fu
-memberoverloadfaces/DelegatingAnInterfaceWhoseOverloadSharesAnAnyMemberSNameIsRe  # refused: ktox: cannot lower `I by …` on 'W' () — 'toString' is overloaded in `I` (Any's members hold their names too), and a `by` forwarder carries on
-nestedclassifieremission/AnInterfaceNestedClassifierIsRejectedLoudly  # refused: interface 'Contract' declares nested classifier 'Impl' () — an interface emits no body of its own, so the nested declaration is emitted NOWHE
 stringtonumber/ALongKeepsIts64Bits  # throws NumberFormatException: a Long is a JS number, which holds no integer beyond 2^53

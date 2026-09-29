@@ -628,7 +628,8 @@ object JsClassTranspiler : KtClassTranspiler {
         val propertyDefaults =
             iface.body?.declarations.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtProperty>()
                 .filter { it.getter?.bodyExpression != null }
-        if (defaults.isEmpty() && propertyDefaults.isEmpty()) {
+        val companions = iface.companionObjects
+        if (defaults.isEmpty() && propertyDefaults.isEmpty() && companions.isEmpty()) {
             writer.line("// interface $name (not emitted; JS has no interface runtime representation)")
             writer.line()
             return
@@ -657,9 +658,18 @@ object JsClassTranspiler : KtClassTranspiler {
             }
             writer.endBlock()
         }
+        // The companion's members are the holder's statics, as a class's companion's are its class's.
+        for (companion in companions) context.transpileDefault(companion)
         writer.endBlock()
         writer.line()
     }
+
+    /** The holder [transpileInterfaceDeclaration] wrote carries the companion's members. */
+    override fun transpileInterfaceCompanion(
+        iface: KtClass,
+        companion: KtObjectDeclaration,
+        context: TranspilerContext,
+    ) = Unit
 
     /** The Any members an interface may (invalidly) default: never emitted as a default anywhere. */
     private val INTERFACE_ANY_MEMBERS: Set<String> = setOf("toString", "equals", "hashCode")

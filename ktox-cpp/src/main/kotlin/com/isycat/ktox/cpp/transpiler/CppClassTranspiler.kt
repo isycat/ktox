@@ -805,6 +805,12 @@ object CppClassTranspiler : KtClassTranspiler {
     /** The Any members an interface may (invalidly) default: never emitted as a default anywhere. */
     private val INTERFACE_ANY_MEMBERS: Set<String> = setOf("toString", "equals", "hashCode")
 
+    /** The file's own pass declares every classifier of the file, a nested one included (CppFileTranspiler). */
+    override fun transpileClassifiersDeclaredIn(
+        owner: KtClass,
+        context: TranspilerContext,
+    ) = Unit
+
     override fun transpileInterfaceDeclaration(
         iface: KtClass,
         name: String,

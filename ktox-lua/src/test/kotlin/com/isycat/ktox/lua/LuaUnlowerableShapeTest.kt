@@ -128,37 +128,6 @@ class LuaUnlowerableShapeTest {
     }
 
     @Test
-    fun `a classifier nested in an interface is rejected`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    interface Contract {
-                        class Impl(val v: Int)
-                    }
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "Impl")
-    }
-
-    @Test
-    fun `a classifier nested in a value class is rejected`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    @JvmInline
-                    value class V(val x: Int) {
-                        class Nested(val n: Int)
-                    }
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "Nested")
-    }
-
-    @Test
     fun `an enum taking an interface default is rejected`() {
         val failure =
             assertFailsWith<KtoxUnsupportedException> {

@@ -24,8 +24,9 @@ data class SamConversion(
     /** The abstract method's parameter count. */
     val parameterCount: Int,
     /**
-     * The index of the method's vararg parameter, always its last, or -1. The method takes those arguments listed;
-     * the function takes them as ONE array, as its parameter's type says.
+     * The index of the method's vararg parameter when it is its last, or -1. The method takes those arguments
+     * listed; the function takes them as ONE array, as its parameter's type says. A vararg that is not the last
+     * parameter is packed into that array by every call, and is no vararg here.
      */
     val varargIndex: Int,
     /** The interface and every interface it extends that is emitted, by emitted name: the object's `is` answers. */

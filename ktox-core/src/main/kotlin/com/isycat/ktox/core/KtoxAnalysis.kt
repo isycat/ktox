@@ -1349,15 +1349,11 @@ object KtoxAnalysis {
         type: KotlinType? = null,
     ): SamConversion {
         val method = samMethodOf(funInterface)
-        val varargIndex = method.valueParameters.indexOfFirst { it.varargElementType != null }
-        if (varargIndex >= 0 && varargIndex != method.valueParameters.lastIndex) {
-            throw KtoxUnsupportedException.forSamConversion(
-                at,
-                "${funInterface.fqNameSafe}.${method.name}'s vararg parameter is not its last, so the arguments " +
-                    "after it are named at every call and cannot be told apart from the vararg's when the method is " +
-                    "called with them listed",
-            )
-        }
+        // A vararg that is not the method's last parameter is packed into one array by every call of the method
+        // (KtoxLoweringPass.packLeadingVararg), which is what the function takes it as: nothing is listed, and the
+        // conversion has no vararg to gather.
+        val varargIndex =
+            method.valueParameters.indexOfFirst { it.varargElementType != null }.takeIf { it == method.valueParameters.lastIndex } ?: -1
         val interfaces = LinkedHashSet<String>()
         val seen = HashSet<ClassDescriptor>()
 
@@ -2990,6 +2986,7 @@ object KtoxAnalysis {
             // the plain name, and `toString(prefix)` beside `toString()` is the emitted class's own
             // `toString` answering a call it was never meant for.
             overloaded = (descriptor as? FunctionDescriptor)?.let { memberEmissionOf(it, project) }?.overloaded == true,
+            emission = (descriptor as? FunctionDescriptor)?.let { memberEmissionOf(it, project) },
             // A member with a receiver of its own (`fun Move.cost()` declared IN the interface)
             // forwards as `with(delegate) { … }`, not as a call on it — reported, not dropped, so
             // the lowering can reject it loudly.
@@ -3286,6 +3283,8 @@ data class DelegatedMember(
     val typeText: String,
     val parameters: List<DelegatedParameter>,
     val typeParameterNames: List<String>,
+    /** The name(s) a function member is emitted and called under; null for a property. */
+    val emission: MemberEmission? = null,
 )
 
 /** A `kotlin.properties.Delegates` factory, told by its descriptor — see [KtoxAnalysis.propertyDelegateOf]. */
