@@ -3025,9 +3025,11 @@ class LuaExpressionTranspiler(
     ): String {
         val declaration = e.objectDeclaration
         val resolveClass = { simple: String -> resolveSourceSymbol(simple) as? KtClassOrObject }
+        // One whose initializers read the object itself is built in order too (core's OBJECT_LITERAL_BUILT_IN_ORDER).
         val constructed =
             declaration.inheritsAnything(resolveClass) { resolveSourceSymbols(it) } ||
-                declaration.body?.anonymousInitializers.orEmpty().isNotEmpty()
+                declaration.body?.anonymousInitializers.orEmpty().isNotEmpty() ||
+                e.getUserData(KtoxLoweringPass.OBJECT_LITERAL_BUILT_IN_ORDER) == true
         e.validateObjectExpressionMembers(resolveClass, constructed)
         val literal =
             if (!constructed) {

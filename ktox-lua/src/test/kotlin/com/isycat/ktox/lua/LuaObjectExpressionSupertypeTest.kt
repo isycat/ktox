@@ -272,22 +272,6 @@ class LuaObjectExpressionSupertypeTest {
     }
 
     @Test
-    fun `a property initializer reading a sibling member is rejected loudly`() {
-        val ex =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    fun probe(): String {
-                        val o = object { val a = 1; val b = a + 1 }
-                        return "" + o.b
-                    }
-                    """,
-                )
-            }
-        assertContains(ex.message.orEmpty(), "a")
-    }
-
-    @Test
     fun `an enclosing local is not a capture`() {
         val lua =
             transpile(

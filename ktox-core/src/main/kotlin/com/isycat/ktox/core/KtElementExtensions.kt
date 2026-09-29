@@ -4118,8 +4118,9 @@ fun KtClassOrObject.inheritedMemberEmissions(): Map<KtNamedFunction, MemberEmiss
  *  - a member body (or, on a constructed object, a property initializer) reading a MEMBER of an
  *    enclosing declaration: the anonymous object owns its bodies, so the read would emit a bare
  *    global — and a write a REAL global write in a shared VM;
- *  - a property initializer reading a SIBLING member: a literal's entries cannot see each other
- *    during construction, and both backends resolved the name somewhere else entirely.
+ *  - a property initializer reading a SIBLING member the frontend did not say it reads: a literal's entries
+ *    cannot see each other during construction. One the frontend bound is built in order
+ *    ([KtoxLoweringPass.OBJECT_LITERAL_BUILT_IN_ORDER]), its initializers owned by the object.
  *
  * [constructed] is the caller's [inheritsAnything]-or-has-init-blocks answer and decides which
  * scope property initializers run in: a plain table's initializers evaluate in the ENCLOSING scope
@@ -4198,7 +4199,9 @@ fun KtObjectLiteralExpression.validateObjectExpressionMembers(
 
             is KtProperty -> {
                 val initializer = member.initializer ?: continue
-                if (constructed) rejectCapture(initializer)
+                val builtInOrder = getUserData(KtoxLoweringPass.OBJECT_LITERAL_BUILT_IN_ORDER) == true
+                if (constructed || builtInOrder) rejectCapture(initializer)
+                if (builtInOrder) continue
                 val siblings = (objectNames - localNames) - setOfNotNull(member.name)
                 findBareReference(initializer, siblings)?.let { offending ->
                     throw KtoxUnsupportedException.forObjectExpressionMember(

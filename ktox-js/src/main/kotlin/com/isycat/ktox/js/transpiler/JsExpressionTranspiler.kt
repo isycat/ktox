@@ -1554,6 +1554,9 @@ class JsExpressionTranspiler(
         val declaration = e.objectDeclaration
         val resolveClass = { simple: String -> resolveSourceSymbol(simple) as? KtClassOrObject }
         val initBlocks = declaration.body?.anonymousInitializers.orEmpty()
+        // One whose initializers read the object itself is built in order (core's OBJECT_LITERAL_BUILT_IN_ORDER): each
+        // property is written onto the object in turn, with the object as the receiver, as its init blocks are.
+        val builtInOrder = e.getUserData(KtoxLoweringPass.OBJECT_LITERAL_BUILT_IN_ORDER) == true
         val constructed =
             declaration.inheritsAnything(resolveClass) { resolveSourceSymbols(it) } || initBlocks.isNotEmpty()
         e.validateObjectExpressionMembers(resolveClass, constructed)
@@ -1568,7 +1571,7 @@ class JsExpressionTranspiler(
             }
             val initializer = prop.initializer ?: return@forEach
             val key = objectLiteralPropertyKey(prop, e)
-            members.add("$key: ${asExpression(initializer, context)}")
+            if (!builtInOrder) members.add("$key: ${asExpression(initializer, context)}")
             // The accessor an accessor-read interface property is read through (core's LITERAL_ACCESSOR).
             if (prop.getUserData(KtoxLoweringPass.LITERAL_ACCESSOR) == true) {
                 val getterName = prop.declaredNativeName("get") ?: "get${(prop.name ?: "_").replaceFirstChar { it.uppercaseChar() }}"
@@ -1629,18 +1632,29 @@ class JsExpressionTranspiler(
             val receivers = captured.joinToString(", ") { outerThisReference(it) }
             return "(($aliases) => ($expression))($receivers)"
         }
-        if (initBlocks.isEmpty()) return capturing(value)
+        if (initBlocks.isEmpty() && !builtInOrder) return capturing(value)
 
         val initWriter = writer.createInnerWriter().also { it.indent() }
         // `self`, not `this`: inside the arrow IIFE `this` is the enclosing scope's, and the init
         // statements' implicit receiver must be the object being built.
         val initExpr = JsExpressionTranspiler(initWriter, declaration, fileTranspiler, receiverAlias = "self")
         val initCtx = context.makeInner(initWriter, initExpr)
-        for (block in initBlocks) {
-            when (val blockBody = block.body) {
-                is KtBlockExpression -> initExpr.transpileBlock(blockBody, initCtx)
-                null -> Unit
-                else -> initExpr.transpile(blockBody, initCtx)
+        for (member in body?.declarations.orEmpty()) {
+            when (member) {
+                is org.jetbrains.kotlin.psi.KtProperty -> {
+                    if (!builtInOrder || member.getter?.bodyExpression != null) continue
+                    val initializer = member.initializer ?: continue
+                    val key = objectLiteralPropertyKey(member, e)
+                    val slot = if (Regex("[A-Za-z_$][A-Za-z0-9_$]*").matches(key)) "self.$key" else "self[$key]"
+                    initWriter.line("$slot = ${initExpr.asExpression(initializer, initCtx)};")
+                }
+
+                is org.jetbrains.kotlin.psi.KtAnonymousInitializer ->
+                    when (val blockBody = member.body) {
+                        is KtBlockExpression -> initExpr.transpileBlock(blockBody, initCtx)
+                        null -> Unit
+                        else -> initExpr.transpile(blockBody, initCtx)
+                    }
             }
         }
         val inner = writer.indentOf(writer.currentIndent + 1)

@@ -1041,6 +1041,15 @@ class KtoxLoweringPass(
          * without a type. The local reads the literal's own members (`counter.calls`), which its supertype does not
          * have; a target that hands a literal out as its supertype (C++) hands this one out as itself.
          */
+        /**
+         * On an object expression one of whose property initializers reads the object itself - a sibling property
+         * (`object { val a = 1; val b = a + 1 }`), a member it inherits, its `this`: the object is BUILT IN ORDER, each
+         * property written onto it in turn with the object as the receiver, as Kotlin initializes it. A literal's
+         * entries cannot see each other, so the read resolved somewhere else entirely.
+         */
+        val OBJECT_LITERAL_BUILT_IN_ORDER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.objectLiteralBuiltInOrder")
+
         val OBJECT_LITERAL_OWN_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.objectLiteral.ownType")
 
@@ -1713,6 +1722,8 @@ class KtoxLoweringPass(
         lowerSecondaryConstructors(file)
         // An object expression's member reads and writes an enclosing class's member through the captured outer instance.
         lowerObjectExpressionOuterReads(file)
+        // And one whose property initializers read the object itself is built in order.
+        stampObjectLiteralsBuiltInOrder(file)
         // An INNER class takes its outer instance as a constructor parameter, and reads its outer's members through it.
         lowerInnerClasses(file)
         // A VALUE class's members are free functions over the underlying value the class erases to.
@@ -3801,6 +3812,30 @@ class KtoxLoweringPass(
      * object's own, so the bare name was a global: read as nil, and written over whatever global shared the name.
      * An object expression written in an inner class reaches further out the same way, calls included.
      */
+    /** Stamps every object expression a property initializer of which reads the object itself ([OBJECT_LITERAL_BUILT_IN_ORDER]). */
+    private fun stampObjectLiteralsBuiltInOrder(file: KtFile) {
+        for (literal in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtObjectLiteralExpression>()) {
+            val declaration = literal.objectDeclaration
+
+            fun inThisObject(element: PsiElement): Boolean =
+                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(element, KtClassOrObject::class.java) === declaration
+
+            val readsItself =
+                declaration.body?.properties.orEmpty().any { property ->
+                    val initializer = property.initializer ?: return@any false
+                    (listOf(initializer) + initializer.collectDescendantsOfType<KtExpression>()).any { expression ->
+                        when (expression) {
+                            is KtThisExpression -> expression.getLabelName() == null && inThisObject(expression)
+                            is KtNameReferenceExpression, is KtCallExpression ->
+                                inThisObject(expression) && KtoxAnalysis.implicitDispatchReceiverOf(expression)?.first === declaration
+                            else -> false
+                        }
+                    }
+                }
+            if (readsItself) literal.putUserData(OBJECT_LITERAL_BUILT_IN_ORDER, true)
+        }
+    }
+
     private fun lowerObjectExpressionOuterReads(file: KtFile) {
         for (literal in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtObjectLiteralExpression>()) {
             val declaration = literal.objectDeclaration

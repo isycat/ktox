@@ -52,9 +52,10 @@ memberoverloadfaces/TheBareFaceInsideTheClassAndTheCompanionFaceRun  # does not 
 nestedclassifieremission/AnInterfaceNestedClassifierIsRejectedLoudly  # refused: interface 'Contract' declares nested classifier 'Impl' () — an interface emits no body of its own, so the nested declaration is emitted NOWHE
 numericsemantics/NamedRemainderFunctions  # does not compile: invalid operands to binary expression ('double' and 'double')
 objectexpression/AMemberBodyWritesItsEnclosingInstance  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
+objectexpression/APropertyInitializerReadsASiblingMember  # does not compile: use of undeclared identifier (a designated initialiser cannot read the member before it)
+objectexpression/ASiblingReadBuildsEachPropertyInOrder  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/AnObjectExpressionInAnInnerClassReachesBothInstances  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/MembersReachTheEnclosingInstanceEveryWay  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
-objectexpressionsupertype/APropertyInitializerReadingASiblingMemberIsRejectedLoudly  # does not compile: use of undeclared identifier 'a'
 objectexpressionsupertype/AnInitBlockInsideAnObjectExpressionRunsInDeclarationOrder  # does not compile: cannot deduce actual type for variable 'o' with type 'const auto' from initializer list
 objectexpressionsupertype/AnObjectExpressionWithNothingToInheritStaysAPlainTable  # does not compile: cannot deduce actual type for variable 'o' with type 'const auto' from initializer list
 objectexpressionsupertype/InterfaceDefaultsAreMaterializedOntoAnObjectExpression  # does not compile: use of undeclared identifier 'who'
