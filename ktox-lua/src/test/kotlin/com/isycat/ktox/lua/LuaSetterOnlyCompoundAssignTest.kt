@@ -64,36 +64,4 @@ class LuaSetterOnlyCompoundAssignTest {
         )
     }
 
-    @Test
-    fun `a top-level setter-only var rejects the build`() {
-        // The emission has no sound shape for it yet: the setter function is never generated, so
-        // every write is a nil call and the setter's side effect silently vanishes. Loud until
-        // the top-level leg exists (`field` -> bare module binding, recursion-safe field write).
-        val transpiler = KotlinToLuaTranspiler()
-        val failure =
-            kotlin.test.assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
-                try {
-                    val file =
-                        File(tempDir, "Top.kt").apply {
-                            writeText(
-                                """
-                                var sets = 0
-
-                                var total: Int = 0
-                                    set(value) {
-                                        field = value
-                                        sets += 1
-                                    }
-
-                                fun probe(): String = "${'$'}total"
-                                """.trimIndent(),
-                            )
-                        }
-                    transpiler.transpile(file, allSourceFiles = listOf(file))
-                } finally {
-                    transpiler.close()
-                }
-            }
-        kotlin.test.assertContains(failure.message ?: "", "custom setter")
-    }
 }

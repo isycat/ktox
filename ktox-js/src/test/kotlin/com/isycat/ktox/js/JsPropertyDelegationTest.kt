@@ -193,28 +193,6 @@ class JsPropertyDelegationTest {
     }
 
     @Test
-    fun `a delegated local is rejected loudly`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    import kotlin.reflect.KProperty
-
-                    class Const(private val v: String) {
-                        operator fun getValue(thisRef: Any?, property: KProperty<*>): String = v
-                    }
-
-                    fun probe(): String {
-                        val v: String by Const("loc")
-                        return v
-                    }
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "LOCAL")
-    }
-
-    @Test
     fun `an observable delegate fires its callback after every write`() {
         // One probe pins the whole ObservableProperty contract: the initial value reads back
         // before any write, the callback fires on EVERY write (old == new included), the

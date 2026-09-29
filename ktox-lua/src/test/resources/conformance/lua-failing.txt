@@ -6,9 +6,5 @@ languageshapes7/AnEnumOverridingAnInterfaceSMemberIsRefusedAsDocumentedAnInt  # 
 memberoverloadfaces/DelegatingAnInterfaceWhoseOverloadSharesAnAnyMemberSNameIsRe  # refused: ktox: cannot lower `I by …` on 'W' () — 'toString' is overloaded in `I` (Any's members hold their names too), and a `by` forwarder carries on
 nestedclassifieremission/ACompanionConstantConstructingANestedSiblingBindsItFirst  # answers error in error handling where Kotlin answers 1
 nestedclassifieremission/AnInterfaceNestedClassifierIsRejectedLoudly  # refused: interface 'Contract' declares nested classifier 'Impl' () — an interface emits no body of its own, so the nested declaration is emitted NOWHE
-propertydelegation/ACompiledClasspathDelegateIsRejectedLoudly  # refused: ktox: cannot lower `by` on 'seeded' ( line 3) — its getValue is 'kotlin.getValue', which is compiled code no target emits. A delegate has to
-propertydelegation/ADelegatedLocalIsRejectedLoudly  # refused: ktox: cannot lower a delegated LOCAL 'v' ( line 10) — a local has no accessor to route its reads through, so the delegate would be the value
-propertydelegation/ALocalDelegatesObservableStillRejectsAsLOCAL  # refused: ktox: cannot lower a delegated LOCAL 'watched' ( line 6) — a local has no accessor to route its reads through, so the delegate would be the v
 runtimenamespaceshadow/LocalsNamedAfterTheNamespacesTheEmittedCodeQualifiesWith  # answers error in error handling where Kotlin answers s,a-b,2
-setteronlycompoundassign/ATopLevelSetterOnlyVarRejectsTheBuild  # refused: ktox: a top-level `var` with a custom setter and no custom getter ('total',  line 5) has no sound emission — the setter function is not gener
 stringtonumber/ALongKeepsIts64Bits  # throws NumberFormatException: a Long is a double in lua 5.1, which holds no integer beyond 2^53

@@ -170,28 +170,6 @@ class LuaPropertyDelegationTest {
     }
 
     @Test
-    fun `a delegated local is rejected loudly`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    import kotlin.reflect.KProperty
-
-                    class Const(private val v: String) {
-                        operator fun getValue(thisRef: Any?, property: KProperty<*>): String = v
-                    }
-
-                    fun probe(): String {
-                        val v: String by Const("loc")
-                        return v
-                    }
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "LOCAL")
-    }
-
-    @Test
     fun `an observable delegate fires its callback after every write`() {
         // One probe pins the whole ObservableProperty contract: the initial value reads back
         // before any write, the callback fires on EVERY write (old == new included), the
@@ -475,24 +453,6 @@ class LuaPropertyDelegationTest {
     }
 
     @Test
-    fun `a local Delegates observable still rejects as LOCAL`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    import kotlin.properties.Delegates
-
-                    fun probe(): String {
-                        var watched: String by Delegates.observable("i") { _, _, _ -> }
-                        return watched
-                    }
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "LOCAL")
-    }
-
-    @Test
     fun `a KProperty member other than name is rejected loudly`() {
         val failure =
             assertFailsWith<KtoxUnsupportedException> {
@@ -512,21 +472,6 @@ class LuaPropertyDelegationTest {
                 )
             }
         assertContains(failure.message ?: "", "returnType")
-    }
-
-    @Test
-    fun `a compiled classpath delegate is rejected loudly`() {
-        val failure =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    val seeded: String by lazyOf("x")
-
-                    fun probe(): String = seeded
-                    """,
-                )
-            }
-        assertContains(failure.message ?: "", "compiled code")
     }
 
     @Test

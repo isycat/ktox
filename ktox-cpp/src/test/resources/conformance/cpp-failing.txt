@@ -68,9 +68,7 @@ objectsupertype/AnExtensionOnAnObjectReachesItsMembersWithoutShiftingTheirAr  # 
 objectsupertype/AnObjectAnswersAnIsCheckForItsBaseAndForTheInterfacesItDecla  # does not compile: taking the address of a temporary object of type 'std::shared_ptr<Reflect>' -Waddress-of-temporary
 objectsupertype/AnObjectCarriesTheConstructorPropertiesItsBaseDeclares  # does not compile: no matching constructor for initialization of 'Effect'
 propertydelegation/ACompanionNotNullDelegateEmitsAStaticAccessor  # does not compile: no viable conversion from returned value of type 'const std::optional<std::string>' (aka 'const optional<basic_string<char>>') to fu
-propertydelegation/ACompiledClasspathDelegateIsRejectedLoudly  # refused: ktox: cannot lower `by` on 'seeded' ( line 3) — its getValue is 'kotlin.getValue', which is compiled code no target emits. A delegate has to
-propertydelegation/ADelegatedLocalIsRejectedLoudly  # refused: ktox: cannot lower a delegated LOCAL 'v' ( line 10) — a local has no accessor to route its reads through, so the delegate would be the value
-propertydelegation/ALocalDelegatesObservableStillRejectsAsLOCAL  # refused: ktox: cannot lower a delegated LOCAL 'watched' ( line 6) — a local has no accessor to route its reads through, so the delegate would be the v
+propertydelegation/ALocalIsObservedVetoedAndChecked  # does not compile: no viable overloaded '=' (a local's storage declared without its type)
 propertydelegation/ANotNullDelegateThrowsOnUnassignedReadNamingTheProperty  # does not compile: no viable conversion from returned value of type 'const std::optional<int32_t>' (aka 'const optional<int>') to function return type
 propertydelegation/AProvideDelegateProviderStoresWhatItProvidesOnce  # does not compile: no member named 'provideDelegate' in 'std::shared_ptr<conformance::propertydelegation::aprovidedelegateproviderstoreswhatitprovideso
 propertydelegation/AProvidedDelegatedVarWritesThroughTheProvidedSetValue  # does not compile: no member named 'provideDelegate' in 'std::shared_ptr<conformance::propertydelegation::aprovideddelegatedvarwritesthroughtheprovided
@@ -85,7 +83,6 @@ runtimeownedmember/AStdlibTypedMemberReadKeepsTheCollectionLoweringBesideAUserM 
 runtimeownedmember/AnExplicitInvokeOnAFunctionValueIsTheValueSCallAndADelegateS  # does not compile: no template named 'KFunction1'
 runtimeownedmember/TheStdlibRandomObjectSOverloadedNextIntKeepsItsLowering  # does not compile: use of undeclared identifier 'Random'
 safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member named 'invoke' in 'conformance::safefalseresult::anoperatorinvokethroughasafecall::Pred'
-setteronlycompoundassign/ATopLevelSetterOnlyVarRejectsTheBuild  # refused: ktox: a top-level `var` with a custom setter and no custom getter ('total',  line 5) has no sound emission — the setter function is not gener
 statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
 stdlibthrowtype/TheEmptyCollectionAndNegativeCountThrowsCarryTheTypesKotlinT  # answers ...uchElementException/no throw where Kotlin answers ...uchElementException/IllegalArgumentException
 stdlibthrowtype/TheParsingSizeAndLookupThrowsCarryTheTypesKotlinThrows  # does not compile: invalid suffix 'digitToChar' on floating constant

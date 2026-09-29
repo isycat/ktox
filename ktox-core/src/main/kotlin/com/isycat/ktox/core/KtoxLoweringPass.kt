@@ -1907,7 +1907,8 @@ class KtoxLoweringPass(
         // BEFORE the delegate lowering that synthesizes the getValue/setValue CALLS: those call
         // sites pass a plain string, so the operator bodies have to already read one.
         lowerKPropertyParameters(file)
-        rejectTopLevelSetterOnlyProperties(file)
+        // A top-level property whose accessors keep a value is a storage property and its accessors over it.
+        lowerTopLevelBackingFields(file)
         // A PRE-pass for lowerSupertypeDelegation's reason — what it writes are ordinary members,
         // and every rewrite below (the `self` rename included) has to see them as hand-written.
         lowerPropertyDelegation(file)
@@ -6730,18 +6731,68 @@ class KtoxLoweringPass(
      * must not re-route through the setter); until then the shape fails the BUILD naming the
      * rewrite. Class members are unaffected — their pair emits and their `field` is `self.<name>`.
      */
-    private fun rejectTopLevelSetterOnlyProperties(file: KtFile) {
+    /**
+     * A top-level property with an accessor body keeps its value in a storage property of its own, and has both
+     * accessors written out:
+     *
+     *     var total: Int = 5
+     *         set(value) { field = value * 2 }
+     *
+     * is `private var __ktox_field_total: Int = 5` and `var total: Int` with `get() = __ktox_field_total` and
+     * `set(value) { __ktox_field_total = value * 2 }`. Every target renders a plain top-level property and a top-level
+     * property read and written through its accessor functions; none has a place for `field` outside a class. `field`
+     * was written `self.total` / `this.total` in a function that has no `self`, the initializer was dropped, and a
+     * setter with no getter beside it was refused.
+     */
+    private fun lowerTopLevelBackingFields(file: KtFile) {
         for (property in file.declarations.filterIsInstance<KtProperty>()) {
-            if (!property.isVar) continue
-            if (property.getter?.bodyExpression != null) continue
-            if (property.setter?.bodyExpression == null) continue
-            throw KtoxUnsupportedException(
-                "ktox: a top-level `var` with a custom setter and no custom getter " +
-                    "('${property.name}', ${file.name} line ${property.kotlinLine()}) has no sound " +
-                    "emission — the setter function is not generated, so every write is a nil call. " +
-                    "Move it into an object, or declare a private backing property with explicit " +
-                    "get<Name>()/set<Name>() functions.",
-            )
+            if (!property.isValid || property.hasDelegate() || property.receiverTypeReference != null) continue
+            val getterBody = property.getter?.bodyExpression
+            val setterBody = property.setter?.bodyExpression
+            if (getterBody == null && setterBody == null) continue
+            val name = property.name ?: continue
+            val fields =
+                listOfNotNull(getterBody, setterBody).flatMap { body ->
+                    (listOf(body) + body.collectDescendantsOfType<KtNameReferenceExpression>())
+                        .filterIsInstance<KtNameReferenceExpression>()
+                        .filter { it.isBackingFieldKeyword() }
+                }
+            // Kotlin keeps a field for the accessor it writes itself: a `var` with one accessor has the other by default.
+            val defaulted = property.isVar && (getterBody == null || setterBody == null)
+            if (fields.isEmpty() && !defaulted) continue
+            val type =
+                property.typeReference?.text
+                    ?: property.initializer?.let { KtoxAnalysis.expressionTypeText(it) }
+                    ?: throw KtoxUnsupportedException(
+                        "ktox: the type of top-level property '$name' (${file.name} line ${property.kotlinLine()}) is not " +
+                            "known, and its storage cannot be declared without it. Declare the type.",
+                    )
+            val storage = "__ktox_field_$name"
+            val initializer = property.initializer
+            if (initializer != null) {
+                val node = initializer.node
+                // The `=` goes with the value it introduced.
+                property.equalsToken?.let { property.node.removeChild(it.node) }
+                property.node.removeChild(node)
+                insertHolder(property, "private var $storage: $type = __ktox_e", node)
+            } else {
+                insertHolder(property, "private lateinit var $storage: $type".takeIf { property.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.LATEINIT_KEYWORD) } ?: "private var $storage: $type? = null")
+            }
+            if (property.typeReference == null) property.setTypeReference(factory.createType(type))
+            for (field in fields) {
+                if (!field.isValid) continue
+                val read = factory.createExpression(storage)
+                read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, KtoxAnalysis.typeFqnOf(field))
+                field.node.treeParent.replaceChild(field.node, read.node)
+            }
+            if (getterBody == null) {
+                property.getter?.delete()
+                attachAccessors(property, "val $name: $type\n    get() = $storage")
+            }
+            if (property.isVar && setterBody == null) {
+                property.setter?.delete()
+                attachAccessors(property, "var $name: $type\n    get() = $storage\n    set(value) { $storage = value }").first().delete()
+            }
         }
     }
 
@@ -6845,12 +6896,162 @@ class KtoxLoweringPass(
         val name = property.name ?: return
         val where = "'$name' (${property.containingKtFile.name}, line ${property.kotlinLine()})"
         if (property.isLocal) {
-            throw KtoxUnsupportedException(
-                "ktox: cannot lower a delegated LOCAL $where — a local has no accessor to route its " +
-                    "reads through, so the delegate would be the value itself. Write the call out " +
-                    "(`val x = delegate.getValue(null, \"x\")`) or lift the property to a member.",
-            )
+            lowerDelegatedLocal(property, where)
+            return
         }
+        lowerDelegate(property, where)
+    }
+
+    /**
+     * A delegated LOCAL is its delegate in a local of its own and two local functions over it, the accessors a member
+     * has; every read of the local is the getter's call, and every write the setter's:
+     *
+     *     var v: String by Const("loc")
+     *
+     * is `val __ktox_delegate_v: Const = Const("loc")`, `fun __ktox_delegate_v_get(): String = __ktox_delegate_v.getValue(null, "v")`
+     * and `fun __ktox_delegate_v_set(value: String) { __ktox_delegate_v.setValue(null, "v", value) }`. The delegate is
+     * lowered as a member's is ([lowerDelegate]: a program's own operators, a provider, a Map, `Delegates.observable`,
+     * `vetoable` and `notNull`), and the accessors that lowering writes become the functions. A local has no accessor
+     * to read through, so a delegated local was refused.
+     */
+    private fun lowerDelegatedLocal(
+        property: KtProperty,
+        where: String,
+    ) {
+        val name = property.name ?: return
+        val block =
+            property.parent as? KtBlockExpression
+                ?: throw KtoxUnsupportedException("ktox: cannot lower `by` on the local $where — it is declared outside a block.")
+        // Bound to the local by the frontend, read off before anything is rewritten.
+        val uses =
+            block.collectDescendantsOfType<KtNameReferenceExpression> {
+                it.getReferencedName() == name && KtoxAnalysis.declarationOfReference(it) === property
+            }
+        val valueType = uses.firstNotNullOfOrNull { KtoxAnalysis.typeFqnOf(it) }
+        lowerDelegate(property, where)
+        // A delegate that was the value itself (`by lazyOf(x)`) left a plain local.
+        if (property.delegate == null && property.getter == null && property.initializer != null) return
+        val stem = "__ktox_delegate_$name"
+        // What the delegate's lowering declared `private`, as a member's holder is: a local has no visibility.
+        generateSequence(property.prevSibling) { it.prevSibling }
+            .filterIsInstance<KtProperty>()
+            .firstOrNull { it.name == stem }
+            ?.removeModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD)
+        val type =
+            property.typeReference?.text
+                ?: throw KtoxUnsupportedException("ktox: cannot lower `by` on the local $where — its type is not known.")
+        val getter = property.getter
+        val setter = property.setter
+        if (getter?.bodyExpression == null) {
+            throw KtoxUnsupportedException("ktox: cannot lower `by` on the local $where — its delegate gave it no getter.")
+        }
+
+        fun functionOver(
+            accessor: org.jetbrains.kotlin.psi.KtPropertyAccessor,
+            header: String,
+        ) {
+            val body = accessor.bodyExpression ?: return
+            val function =
+                if (body is KtBlockExpression) factory.createFunction("$header {\n}") else factory.createFunction("$header = __ktox_body")
+            val slot = function.bodyExpression!!
+            val bodyNode = body.node
+            bodyNode.treeParent.removeChild(bodyNode)
+            slot.node.treeParent.replaceChild(slot.node, bodyNode)
+            insertMoved(block, function, property)
+            block.addBefore(factory.createNewLine(), property)
+        }
+        functionOver(getter, "fun ${stem}_get(): $type")
+        if (setter?.bodyExpression != null) {
+            val parameter = setter.parameter?.name ?: "value"
+            functionOver(setter, "fun ${stem}_set($parameter: $type)")
+        }
+
+        fun read(): String = "${stem}_get()"
+
+        fun stamped(expression: KtExpression): KtExpression {
+            for (call in (listOf(expression) + expression.collectDescendantsOfType<KtCallExpression>()).filterIsInstance<KtCallExpression>()) {
+                if (call.calleeExpression?.text == "${stem}_get") valueType?.let { call.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            }
+            return expression
+        }
+        for (use in uses) {
+            if (!use.isValid) continue
+            val parent = use.parent
+            val assignment = (parent as? KtBinaryExpression)?.takeIf { it.left === use }
+            val compound = assignment?.let { COMPOUND_OPS[it.operationToken] }
+            val step = (parent as? KtUnaryExpression)?.takeIf { it.baseExpression === use && it.operationReference.text in setOf("++", "--") }
+            when {
+                assignment != null && (assignment.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ || compound != null) -> {
+                    val value = assignment.right ?: continue
+                    val written =
+                        stamped(factory.createExpression(if (compound == null) "${stem}_set(__ktox_v)" else "${stem}_set(${read()} $compound __ktox_v)"))
+                    val slot = written.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_v" }.single()
+                    (slot.parent as? KtBinaryExpression)?.let { sum ->
+                        carryArithmeticStamps(assignment, sum)
+                        valueType?.let { sum.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+                    }
+                    val valueNode = value.node
+                    assignment.node.removeChild(valueNode)
+                    slot.node.treeParent.replaceChild(slot.node, valueNode)
+                    assignment.node.treeParent.replaceChild(assignment.node, written.node)
+                }
+
+                step != null -> {
+                    val op = if (step.operationReference.text == "++") "+" else "-"
+                    val postfix = step is org.jetbrains.kotlin.psi.KtPostfixExpression
+                    val text =
+                        when {
+                            step.getUserData(STEP_VALUE_READ) != true -> "${stem}_set(${read()} $op 1)"
+                            postfix -> "${read()}.let { __ktox_old -> ${stem}_set(__ktox_old $op 1); __ktox_old }"
+                            else -> "(${read()} $op 1).let { __ktox_new -> ${stem}_set(__ktox_new); ${read()} }"
+                        }
+                    val written = stamped(factory.createExpression(text))
+                    for (sum in (listOf(written) + written.collectDescendantsOfType<KtBinaryExpression>()).filterIsInstance<KtBinaryExpression>()) {
+                        if (sum.operationReference.text != op) continue
+                        carryArithmeticStamps(step, sum)
+                        valueType?.let { sum.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+                    }
+                    valueType?.let { written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+                    step.node.treeParent.replaceChild(step.node, written.node)
+                }
+
+                else -> {
+                    val call = stamped(factory.createExpression(read()))
+                    use.node.treeParent.replaceChild(use.node, call.node)
+                }
+            }
+        }
+        property.delete()
+    }
+
+    /**
+     * `val seeded: String by lazyOf("x")` is `val seeded: String = "x"`: `lazyOf` makes a Lazy that holds its value
+     * from the start, so the value is computed where the property is declared and every read answers it. Answers
+     * whether [property] was one.
+     */
+    private fun lowerLazyOfDelegate(property: KtProperty): Boolean {
+        val call = property.delegate?.expression as? KtCallExpression ?: return false
+        val callee = call.calleeExpression as? KtNameReferenceExpression ?: return false
+        if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.lazyOf") return false
+        val value = call.valueArguments.singleOrNull()?.getArgumentExpression() ?: return false
+        val type = property.typeReference?.text ?: KtoxAnalysis.expressionTypeText(value)
+        val valueNode = value.node
+        valueNode.treeParent.removeChild(valueNode)
+        property.takeDelegateNode()
+        val template = factory.createProperty("val __ktox_p: Any = __ktox_value")
+        val placeholder = template.initializer!!
+        property.node.addChild(template.equalsToken!!.node.copyElement(), null)
+        property.node.addChild(factory.createWhiteSpace().node, null)
+        property.node.addChild(valueNode, null)
+        if (property.typeReference == null && type != null) property.setTypeReference(factory.createType(type))
+        return placeholder.isValid
+    }
+
+    /** Lowers the delegate of [property] to a holder and the accessors that read and write through it. */
+    private fun lowerDelegate(
+        property: KtProperty,
+        where: String,
+    ) {
         val target =
             KtoxAnalysis.propertyDelegateOf(property)
                 ?: throw KtoxUnsupportedException(
@@ -6870,6 +7071,8 @@ class KtoxLoweringPass(
             target.getValueIsStandardPropertyDelegate ->
                 lowerDelegatesFactoryProperty(property, target, where)
             target.getValueIsSourceDeclared -> lowerCustomDelegatedProperty(property, target)
+            // `by lazyOf(value)`: Kotlin's Lazy that is initialized already, which is the value.
+            lowerLazyOfDelegate(property) -> Unit
             else ->
                 throw KtoxUnsupportedException(
                     "ktox: cannot lower `by` on $where — its getValue is '${target.getValueFqn}', " +
@@ -9195,6 +9398,7 @@ class KtoxLoweringPass(
     ): PsiElement? {
         val compoundOp = COMPOUND_OPS[bin.operationToken]
         if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.EQ && compoundOp == null) return null
+        if (compoundOp != null && topLevelAccessorPropertyOf(bin.left) != null) return writeOutTopLevelCompound(bin, compoundOp)
         val lhs = (bin.left as? KtQualifiedExpression) ?: qualifyBareMemberWrite(bin, owner) ?: return null
         if (lhs.getUserData(BACKING_FIELD_REF) != null) return null
         val safe = lhs is KtSafeQualifiedExpression
@@ -9300,6 +9504,93 @@ class KtoxLoweringPass(
      * Expression position (needs the pre/post value) pipes through a synthesized `let`, each side
      * independently a call or a field. Pure-field properties keep the native shape (leaf rename).
      */
+    /** The top-level property with an accessor body that [expression], a bare name, is bound to. */
+    private fun topLevelAccessorPropertyOf(expression: KtExpression?): KtProperty? {
+        val ref = expression as? KtNameReferenceExpression ?: return null
+        val property = KtoxAnalysis.declarationOfReference(ref) as? KtProperty ?: return null
+        if (property.parent !is KtFile || property.receiverTypeReference != null) return null
+        if (property.getter?.bodyExpression == null && property.setter?.bodyExpression == null) return null
+        return property
+    }
+
+    /** A read of the top-level property [written] names, with the type that read answers. */
+    private fun topLevelRead(written: KtNameReferenceExpression): KtExpression {
+        val read = factory.createExpression(written.getReferencedName())
+        KtoxAnalysis.typeFqnOf(written)?.let { read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        return read
+    }
+
+    /**
+     * `total += 3` on a top-level property read and written through its accessors is `total = total + 3`, the sum
+     * carrying what the compound's arithmetic is (an Int's wraps). Each target wrote the accessors' calls itself and
+     * left the arithmetic plain.
+     */
+    private fun writeOutTopLevelCompound(
+        bin: KtBinaryExpression,
+        op: String,
+    ): PsiElement? {
+        val written = bin.left as? KtNameReferenceExpression ?: return null
+        val value = bin.right ?: return null
+        val skeleton = factory.createExpression("__ktox_l = __ktox_g $op __ktox_v") as KtBinaryExpression
+        val sum = skeleton.right as? KtBinaryExpression ?: return null
+        carryArithmeticStamps(bin, sum)
+        KtoxAnalysis.typeFqnOf(written)?.let { sum.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        val read = topLevelRead(written)
+        sum.node.replaceChild(sum.left!!.node, read.node)
+        val valueNode = value.node
+        bin.node.removeChild(valueNode)
+        sum.node.replaceChild(sum.right!!.node, valueNode)
+        val writtenNode = written.node
+        bin.node.removeChild(writtenNode)
+        skeleton.node.replaceChild(skeleton.left!!.node, writtenNode)
+        bin.parent.node.replaceChild(bin.node, skeleton.node)
+        return skeleton
+    }
+
+    /**
+     * `total++` on a top-level property read and written through its accessors: `total = total + 1` where the value is
+     * not read, and through `let` where it is. The value of `total++` is the one read before the write; the value of
+     * `++total` is READ AGAIN after it, as Kotlin does whether or not anything takes it, so a getter that counts its
+     * calls counts that one. It was written as an assignment to the getter's call, which no target loads.
+     */
+    private fun stepTopLevelProperty(
+        unary: KtUnaryExpression,
+        op: String,
+    ): PsiElement? {
+        val written = unary.baseExpression as? KtNameReferenceExpression ?: return null
+        val name = written.getReferencedName()
+        val type = KtoxAnalysis.typeFqnOf(written)
+        val postfix = unary is org.jetbrains.kotlin.psi.KtPostfixExpression
+        val valueRead = unary.getUserData(STEP_VALUE_READ) == true
+        val text =
+            when {
+                !valueRead -> "$name = $name $op 1"
+                postfix -> "$name.let { __ktox_old -> $name = __ktox_old $op 1; __ktox_old }"
+                else -> "($name $op 1).let { __ktox_new -> $name = __ktox_new; $name }"
+            }
+        val skeleton = factory.createExpression(text)
+        if (!valueRead && !postfix) {
+            // The read Kotlin makes after the write, as a statement of its own behind it.
+            val block = (unary.parent as? KtBlockExpression) ?: braced(unary)
+            val read = factory.createExpression(name)
+            type?.let { read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            val anchor = unary.node.treeNext
+            block.node.addChild(factory.createNewLine().node, anchor)
+            block.node.addChild(read.node, anchor)
+        }
+        for (step in (listOf(skeleton) + skeleton.collectDescendantsOfType<KtBinaryExpression>()).filterIsInstance<KtBinaryExpression>()) {
+            if (step.operationReference.text != op) continue
+            carryArithmeticStamps(unary, step)
+            type?.let { step.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        }
+        for (read in skeleton.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == name }) {
+            type?.let { read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        }
+        type?.let { skeleton.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        unary.parent.node.replaceChild(unary.node, skeleton.node)
+        return skeleton
+    }
+
     private fun rewriteIncDec(
         unary: KtUnaryExpression,
         owner: KtClassOrObject?,
@@ -9310,6 +9601,7 @@ class KtoxLoweringPass(
                 "--" -> "-"
                 else -> return null
             }
+        if (topLevelAccessorPropertyOf(unary.baseExpression) != null) return stepTopLevelProperty(unary, op)
         val lhs = unary.baseExpression as? KtDotQualifiedExpression ?: return null
         if (lhs.getUserData(BACKING_FIELD_REF) != null) return null
         val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
