@@ -32,6 +32,7 @@ import com.isycat.ktox.core.hasCharSequenceReceiver
 import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isReturnTarget
+import com.isycat.ktox.core.takesImplicitIt
 import com.isycat.ktox.core.JumpKind
 import com.isycat.ktox.core.NonLocalExitTarget
 import com.isycat.ktox.core.engineMember
@@ -2070,7 +2071,7 @@ class JsExpressionTranspiler(
             if (explicitParams.isNotEmpty()) {
                 // See [jsLambdaParam]: a destructuring parameter is an array pattern, not `_`.
                 explicitParams.mapIndexed { i, p -> jsLambdaParam(p, i) }.joinToString(", ")
-            } else if (e.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true) {
+            } else if (e.takesImplicitIt()) {
                 "it"
             } else {
                 ""
@@ -2843,7 +2844,7 @@ class JsExpressionTranspiler(
                     // were dropped entirely before, so they read as free identifiers at runtime.
                     params.isNotEmpty() -> params.mapIndexed { i, p -> jsLambdaParam(p, i) }.joinToString(", ")
                     paramOverride != null -> paramOverride
-                    trailingLambda.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true -> "it"
+                    trailingLambda.takesImplicitIt() -> "it"
                     else -> ""
                 }
             val innerWriter = writer.createInnerWriter().also { it.indent() }

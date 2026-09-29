@@ -36,6 +36,7 @@ import com.isycat.ktox.core.bodyContinuesThisLoop
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.isDirectStatementOfContinuingLoop
 import com.isycat.ktox.core.isReturnTarget
+import com.isycat.ktox.core.takesImplicitIt
 import com.isycat.ktox.core.isValueTail
 import com.isycat.ktox.core.isJumpExpression
 import com.isycat.ktox.core.referenceExtensionReceiverFqn
@@ -5424,15 +5425,8 @@ class LuaExpressionTranspiler(
         }
         val params =
             if (e.valueParameters.isEmpty()) {
-                // Kotlin implicit lambda parameter: 'it'. Detect whether the body
-                // references the implicit 'it' name and inject it as a parameter.
-                val usesIt =
-                    PsiTreeUtil
-                        .findChildrenOfType(
-                            e.bodyExpression,
-                            KtNameReferenceExpression::class.java,
-                        ).any { ref -> ref.getReferencedName() == "it" }
-                if (usesIt) "it" else ""
+                // Kotlin's implicit lambda parameter, where core says the lambda takes it.
+                if (e.takesImplicitIt()) "it" else ""
             } else {
                 e.valueParameters.joinToString(", ") { param ->
                     // Destructuring entry: { (k, v) -> } → function(k, v)

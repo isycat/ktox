@@ -1127,6 +1127,21 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether [reference] names the implicit parameter of [lambda] itself: false where the frontend bound it to
+     * anything else (a local, a parameter of a lambda around it), null where it bound it to nothing.
+     */
+    fun isImplicitParameterOf(
+        reference: org.jetbrains.kotlin.psi.KtNameReferenceExpression,
+        lambda: org.jetbrains.kotlin.psi.KtLambdaExpression,
+    ): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.isImplicitParameterOf") {
+            val context = contextOf(reference) ?: return@count null
+            val target = context[BindingContext.REFERENCE_TARGET, reference] ?: return@count null
+            val own = context[BindingContext.FUNCTION, lambda.functionLiteral] ?: return@count null
+            target is org.jetbrains.kotlin.descriptors.ValueParameterDescriptor && target.containingDeclaration == own
+        }
+
+    /**
      * Whether the frontend typed [function] — a lambda literal, or a named or anonymous function — as
      * returning `Unit`; null for a node it never analyzed (a lowering-synthesized one) or without analysis.
      */

@@ -151,6 +151,22 @@ fun org.jetbrains.kotlin.psi.KtExpressionWithLabel.isDirectStatementOfContinuing
 }
 
 /**
+ * Whether this lambda, which declares no parameter, takes Kotlin's implicit `it` and reads it.
+ *
+ * The frontend knows what each `it` in the body names, and the body's text does not:
+ * `run { val it = xs.iterator(); it.next() }` names a local in a lambda that takes nothing, and a target that declared
+ * the parameter as well declared the name twice (a SyntaxError in JS, which took the whole script with it). An `it`
+ * the frontend could not bind (a call it could not resolve, a lambda a lowering wrote) counts as the lambda's own.
+ */
+fun KtLambdaExpression.takesImplicitIt(): Boolean {
+    if (valueParameters.isNotEmpty()) return false
+    val body = bodyExpression ?: return false
+    return PsiTreeUtil
+        .findChildrenOfType(body, KtNameReferenceExpression::class.java)
+        .any { it.getReferencedName() == "it" && KtoxAnalysis.isImplicitParameterOf(it, this) != false }
+}
+
+/**
  * Whether a `return` leaves this lambda, from its own body or from a lambda nested in it. A recorded
  * target ([KtoxLoweringPass.RETURN_TARGET]) decides: the frontend's answer for a labelled return, the
  * lowering's for a return it wrote to deliver the lambda's result. An unresolved labelled return counts
