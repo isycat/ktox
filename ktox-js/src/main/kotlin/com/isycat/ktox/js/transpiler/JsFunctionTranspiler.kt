@@ -128,10 +128,7 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
                     // Alias-EXPANDED receiver (#127) — must match the consumer-side routing. The
                     // overload suffix is core's ([declaredExtensionOverloadSuffix]): same-receiver
                     // overloads emitted ONE name here and the second silently replaced the first.
-                    JsFileTranspiler.scopedExtensionFunctionName(
-                        JsFileTranspiler.resolvedReceiverBaseText(receiverTypeRef),
-                        element.name ?: name,
-                    ) + element.declaredExtensionOverloadSuffix()
+                    JsFileTranspiler.declaredExtensionFunctionName(element)
                 } else {
                     name
                 }

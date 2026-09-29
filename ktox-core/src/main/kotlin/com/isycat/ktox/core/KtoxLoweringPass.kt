@@ -1728,6 +1728,8 @@ class KtoxLoweringPass(
         // And before anything resolves a callee by name: a SECONDARY constructor is a factory function from here on,
         // and every call that reached the constructor reaches the factory.
         lowerSecondaryConstructors(file)
+        // A member extension is the member taking its extension receiver as its first argument.
+        lowerMemberExtensions(file)
         // An object expression's member reads and writes an enclosing class's member through the captured outer instance.
         lowerObjectExpressionOuterReads(file)
         // And one whose property initializers read the object itself is built in order.
@@ -6484,6 +6486,340 @@ class KtoxLoweringPass(
                 }
                 ref.node.treeParent.replaceChild(ref.node, lambda.node)
             }
+        }
+    }
+
+    /**
+     * Lowers every MEMBER EXTENSION - a function or a property declared in a class with a receiver of its own, `fun
+     * String.wrapped() = sign + this + sign` in `class Wrapper(val sign: String)` - to what a person writes where the
+     * language has none: a member taking the extension receiver as its first argument,
+     *
+     *     fun wrapped__String(__ktox_receiver: String) = sign + __ktox_receiver + sign
+     *
+     * and every use of it to a call of that member on the instance Kotlin dispatched it on: `text.wrapped()` in the
+     * class is `this.wrapped__String(text)`, and `with(wrapper) { "a".wrapped() }` the same call on the block's
+     * receiver. A property is the function its getter is (and `set_<name>`, its setter).
+     *
+     * It has two receivers, and every target rendered it with one: the member was emitted as a method whose `this`
+     * was both, and called as a method of the extension receiver - a string's, a number's - which has no such member.
+     *
+     * The name is the frontend's ([KtoxAnalysis.memberExtensionName]), so a use in another file spells it as the
+     * declaration does. Everything moves by node; the receiver's type is stamped on what is written for it.
+     */
+    private fun lowerMemberExtensions(file: KtFile) {
+        val declarations =
+            file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableDeclaration> { isMemberExtension(it) }
+                .mapNotNull { declaration -> KtoxAnalysis.memberExtensionName(declaration)?.let { declaration to it } }
+        val uses =
+            file
+                .collectDescendantsOfType<KtExpression> { it is KtCallExpression || it is KtNameReferenceExpression }
+                .filter { (it.parent as? KtCallExpression)?.calleeExpression !== it }
+                .mapNotNull { expression -> KtoxAnalysis.memberExtensionUseOf(expression)?.let { expression to it } }
+        if (declarations.isEmpty() && uses.isEmpty()) return
+        // What each body reads through its own extension receiver, asked while every node is where the frontend saw it.
+        val receiverReads = declarations.associate { (declaration, _) -> declaration to memberExtensionReceiverReads(declaration) }
+        for ((expression, use) in uses.sortedByDescending { it.first.depthInTree() }) {
+            if (expression.isValid) lowerMemberExtensionUse(expression, use)
+        }
+        for ((declaration, name) in declarations) {
+            lowerMemberExtensionDeclaration(declaration, name, receiverReads.getValue(declaration))
+        }
+    }
+
+    /** Whether [declaration] is declared in a class, an object or an interface with a receiver of its own. */
+    private fun isMemberExtension(declaration: PsiElement?): Boolean =
+        (declaration is KtNamedFunction || declaration is KtProperty) &&
+            (declaration as org.jetbrains.kotlin.psi.KtCallableDeclaration).receiverTypeReference != null &&
+            declaration.parent is org.jetbrains.kotlin.psi.KtClassBody
+
+    /**
+     * The expressions in [declaration]'s body that read its EXTENSION receiver: each `this` that names it, and each
+     * bare read or call that takes it as an implicit receiver (a use of another member extension aside, which
+     * [lowerMemberExtensionUse] writes out).
+     */
+    private fun memberExtensionReceiverReads(declaration: org.jetbrains.kotlin.psi.KtCallableDeclaration): List<KtExpression> {
+        val named = declaration.collectDescendantsOfType<KtThisExpression> { KtoxAnalysis.thisTargetOf(it) === declaration }
+        val bare =
+            declaration
+                .collectDescendantsOfType<KtExpression> { it is KtCallExpression || it is KtNameReferenceExpression }
+                .filter { expression ->
+                    val parent = expression.parent
+                    (parent as? KtQualifiedExpression)?.selectorExpression !== expression &&
+                        (parent as? KtCallExpression)?.calleeExpression !== expression &&
+                        parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
+                        parent !is org.jetbrains.kotlin.psi.KtUserType &&
+                        parent !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression &&
+                        parent !is KtThisExpression &&
+                        KtoxAnalysis.memberExtensionUseOf(expression) == null &&
+                        KtoxAnalysis.implicitReceiverOwnersOf(expression)?.let { (dispatch, extension) ->
+                            dispatch === declaration || extension === declaration
+                        } == true
+                }
+        return named + bare
+    }
+
+    /**
+     * The declaration whose receiver a bare `this` written at [at] names once the member extensions are lowered: the
+     * nearest enclosing lambda or top-level declaration with a receiver, else the nearest class or object. A member
+     * extension has no receiver of its own by then.
+     */
+    private fun thisOwnerOnceLowered(at: PsiElement): PsiElement? {
+        var current: PsiElement? = at.parent
+        while (current != null) {
+            when (current) {
+                is org.jetbrains.kotlin.psi.KtFunctionLiteral ->
+                    if ((current.parent as? org.jetbrains.kotlin.psi.KtLambdaExpression)?.let { KtoxAnalysis.lambdaReceiverFqn(it) } != null) {
+                        return current
+                    }
+                is KtNamedFunction, is KtProperty ->
+                    if ((current as org.jetbrains.kotlin.psi.KtCallableDeclaration).receiverTypeReference != null && !isMemberExtension(current)) {
+                        return current
+                    }
+                is KtClassOrObject -> return current
+            }
+            current = current.parent
+        }
+        return null
+    }
+
+    /**
+     * The expression that names, at [at], the receiver [owner] gives - the `this` of a class, of an object, of a lambda
+     * or of a declaration with a receiver: `__ktox_receiver` for a member extension's own, `this` for the innermost
+     * one, the object's name for an object's, `this@Name` for an enclosing class's.
+     */
+    private fun receiverWrittenAt(
+        owner: PsiElement,
+        at: KtExpression,
+        typeFqn: String?,
+    ): KtExpression {
+        if (isMemberExtension(owner)) {
+            return factory.createExpression(KtoxAnalysis.MEMBER_EXTENSION_RECEIVER).also { written ->
+                typeFqn?.let { written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            }
+        }
+        val fqn = typeFqn ?: (owner as? KtClassOrObject)?.fqName?.asString()
+        if (owner is KtObjectDeclaration && !owner.isObjectLiteral()) {
+            val name = if (owner.isCompanion()) owner.containingClassOrObject?.name else owner.name
+            if (name != null && thisOwnerOnceLowered(at) !== owner) return factory.createExpression(name)
+        }
+        if (thisOwnerOnceLowered(at) === owner) {
+            return factory.createExpression("this").also { written -> fqn?.let { written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) } }
+        }
+        val name =
+            (owner as? KtClassOrObject)?.name
+                ?: throw KtoxUnsupportedException(
+                    "ktox: '${at.text}' (${KtoxUnsupportedException.locationOf(at)}) uses a member extension through a " +
+                        "receiver an enclosing block gives, from inside a block with a receiver of its own. Name the " +
+                        "outer receiver as a local first (`val outer = this`).",
+                )
+        return (factory.createExpression("this@$name") as KtThisExpression).also { written ->
+            written.putUserData(THIS_TARGET, owner as KtClassOrObject)
+            fqn?.let { written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        }
+    }
+
+    /** Replaces the node of [slot] with [moved]'s, which is taken from where it was. */
+    private fun moveInto(
+        slot: PsiElement,
+        moved: PsiElement,
+    ) {
+        val node = moved.node
+        node.treeParent?.removeChild(node)
+        slot.node.treeParent.replaceChild(slot.node, node)
+    }
+
+    private fun lowerMemberExtensionUse(
+        expression: KtExpression,
+        use: KtoxAnalysis.MemberExtensionUse,
+    ) {
+        val qualified = (expression.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === expression }
+        val whole: KtExpression = qualified ?: expression
+        val answered = KtoxAnalysis.typeFqnOf(whole)
+        val dispatch = receiverWrittenAt(use.dispatchOwner, expression, null)
+        val written = qualified?.receiverExpression
+        val receiver =
+            written
+                ?: receiverWrittenAt(
+                    use.extensionOwner ?: return,
+                    expression,
+                    use.receiverTypeFqn,
+                )
+        val safe = qualified is KtSafeQualifiedExpression
+        if (use.isProperty) {
+            // A write is the setter's call, a read the getter's.
+            val assignment =
+                (whole.parent as? KtBinaryExpression)?.takeIf { it.left === whole && it.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ }
+            val stepped =
+                (whole.parent as? KtBinaryExpression)?.takeIf {
+                    it.left === whole && it.operationToken in org.jetbrains.kotlin.lexer.KtTokens.AUGMENTED_ASSIGNMENTS
+                } ?: (whole.parent as? org.jetbrains.kotlin.psi.KtUnaryExpression)?.takeIf {
+                    it.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS || it.operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS
+                }
+            if (stepped != null || (safe && assignment != null)) {
+                throw KtoxUnsupportedException(
+                    "ktox: '${stepped?.text ?: whole.parent.text}' (${KtoxUnsupportedException.locationOf(whole)}) steps a member " +
+                        "extension property in place, which would evaluate its receiver twice. Read it into a local and " +
+                        "assign the result.",
+                )
+            }
+            val name = if (assignment != null) "set_${use.name}" else use.name
+            val arguments = if (assignment != null) "__ktox_e, __ktox_v" else "__ktox_e"
+            val call = "__ktox_d.$name($arguments)"
+            val rewritten =
+                factory.createExpression(if (safe) "__ktox_e?.let { ${KtoxAnalysis.MEMBER_EXTENSION_RECEIVER}_it -> ${call.replace("__ktox_e", "${KtoxAnalysis.MEMBER_EXTENSION_RECEIVER}_it")} }" else call)
+            val target: KtExpression = assignment ?: whole
+            val value = assignment?.right
+            fun slot(name: String) = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == name }.single()
+            moveInto(slot("__ktox_d"), dispatch)
+            moveInto(slot("__ktox_e"), receiver)
+            value?.let { moveInto(slot("__ktox_v"), it) }
+            stampMemberExtensionCall(rewritten, safe, use, answered.takeIf { assignment == null })
+            target.node.treeParent.replaceChild(target.node, rewritten.node)
+            return
+        }
+        val call = expression as? KtCallExpression ?: return
+        // The extension receiver is the call's first argument, in the argument list the call has or is given.
+        // By node, and parsed: the PSI list helpers reformat through a code-style manager this environment has none of.
+        val parsed = (factory.createExpression("__ktox_f(__ktox_e)") as KtCallExpression).valueArgumentList!!
+        val first = parsed.arguments.single()
+        val arguments = call.valueArgumentList
+        if (arguments == null) {
+            val after = (call.typeArgumentList ?: call.calleeExpression ?: return).node
+            call.node.addChild(parsed.node, after.treeNext)
+        } else {
+            val next = arguments.arguments.firstOrNull()
+            if (next == null) {
+                arguments.node.addChild(first.node, arguments.rightParenthesis!!.node)
+            } else {
+                arguments.node.addChild(first.node, next.node)
+                arguments.node.addChild(factory.createComma().node, next.node)
+                arguments.node.addChild(factory.createWhiteSpace().node, next.node)
+            }
+        }
+        if (safe) {
+            // `text?.wrapped()` calls nothing for a null: `text?.let { this.wrapped(it) }`.
+            val bound = "${KtoxAnalysis.MEMBER_EXTENSION_RECEIVER}_it"
+            val rewritten = factory.createExpression("__ktox_e?.let { $bound -> __ktox_d.__ktox_c }") as KtSafeQualifiedExpression
+            fun slot(name: String) = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == name }.single()
+            moveInto(slot("__ktox_e"), receiver)
+            moveInto(slot("__ktox_d"), dispatch)
+            val boundRead = factory.createExpression(bound)
+            use.receiverTypeFqn?.removeSuffix("?")?.let { boundRead.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            first.getArgumentExpression()?.let { moveInto(it, boundRead) }
+            val target = whole
+            val parent = target.node.treeParent
+            val anchor = factory.createExpression("__ktox_hole")
+            parent.replaceChild(target.node, anchor.node)
+            moveInto(slot("__ktox_c"), call)
+            stampMemberExtensionCall(rewritten, true, use, answered)
+            parent.replaceChild(anchor.node, rewritten.node)
+            return
+        }
+        if (qualified != null) {
+            val old = qualified.receiverExpression
+            val oldNode = old.node
+            oldNode.treeParent.replaceChild(oldNode, dispatch.node)
+            first.getArgumentExpression()?.let { moveInto(it, old) }
+        } else {
+            first.getArgumentExpression()?.let { moveInto(it, receiver) }
+            val wrapped = qualifyMovedOn(call, dispatch)
+            answered?.let { wrapped.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        }
+    }
+
+    /** Stamps the call of a member extension property's accessor [rewritten] holds: a member of a program class, settled. */
+    private fun stampMemberExtensionCall(
+        rewritten: KtExpression,
+        safe: Boolean,
+        use: KtoxAnalysis.MemberExtensionUse,
+        answered: String?,
+    ) {
+        val names = setOf(use.name, "set_${use.name}")
+        rewritten
+            .collectDescendantsOfType<KtCallExpression> { (it.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() in names }
+            .forEach { call ->
+                if (use.isProperty) call.putUserData(DECLARED_MEMBER_CALL, true)
+                (call.parent as? KtQualifiedExpression)?.let { member ->
+                    answered?.removeSuffix("?")?.let { member.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+                }
+            }
+        if (safe) {
+            ((rewritten as? KtQualifiedExpression)?.selectorExpression as? KtCallExpression)?.putUserData(STDLIB_ELIGIBLE, true)
+            rewritten
+                .collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "${KtoxAnalysis.MEMBER_EXTENSION_RECEIVER}_it" }
+                .forEach { read -> use.receiverTypeFqn?.removeSuffix("?")?.let { read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) } }
+        }
+        answered?.let { rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+    }
+
+    private fun lowerMemberExtensionDeclaration(
+        declaration: org.jetbrains.kotlin.psi.KtCallableDeclaration,
+        name: String,
+        receiverReads: List<KtExpression>,
+    ) {
+        val receiverType = declaration.receiverTypeReference ?: return
+        val receiverFqn = KtoxAnalysis.typeFqnOfTypeReference(receiverType)
+        for (read in receiverReads) {
+            if (!read.isValid) continue
+            if (read is KtThisExpression) {
+                val written = factory.createExpression(KtoxAnalysis.MEMBER_EXTENSION_RECEIVER)
+                (KtoxAnalysis.typeFqnOf(read) ?: receiverFqn)?.let { written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+                read.node.treeParent.replaceChild(read.node, written.node)
+            } else {
+                val written = qualifyMoved(read, KtoxAnalysis.MEMBER_EXTENSION_RECEIVER).receiverExpression
+                receiverFqn?.let { written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            }
+        }
+        val parameter = "${KtoxAnalysis.MEMBER_EXTENSION_RECEIVER}: ${receiverType.text}"
+        declaration.putUserData(ORIGINAL_NAME, declaration.name)
+        when (declaration) {
+            is KtNamedFunction -> {
+                // By node, and parsed, as every list this pass writes into is.
+                val parameters = declaration.valueParameterList ?: return
+                val added = factory.createFunction("fun __ktox_f($parameter) {}").valueParameters.single()
+                val next = parameters.parameters.firstOrNull()
+                if (next == null) {
+                    parameters.node.addChild(added.node, parameters.rightParenthesis!!.node)
+                } else {
+                    parameters.node.addChild(added.node, next.node)
+                    parameters.node.addChild(factory.createComma().node, next.node)
+                    parameters.node.addChild(factory.createWhiteSpace().node, next.node)
+                }
+                // The receiver and its dot go; the name is the lowered one.
+                val dot = generateSequence(receiverType.node.treeNext) { it.treeNext }.first { it.elementType == org.jetbrains.kotlin.lexer.KtTokens.DOT }
+                declaration.node.removeChild(dot)
+                declaration.node.removeChild(receiverType.node)
+                declaration.nameIdentifier?.replace(factory.createNameIdentifier(name))
+            }
+            is KtProperty -> {
+                // The accessors are the functions they are; the property itself holds nothing.
+                val type = declaration.typeReference?.text ?: KtoxAnalysis.expressionTypeText(declaration.getter?.bodyExpression ?: return)
+                val accessors =
+                    listOfNotNull(
+                        declaration.getter?.let { getter ->
+                            Triple(getter.bodyExpression ?: return, "fun $name($parameter)${type?.let { ": $it" }.orEmpty()}", getter.hasBlockBody())
+                        },
+                        declaration.setter?.let { setter ->
+                            val value = setter.parameter?.name ?: "value"
+                            val valueType = setter.parameter?.typeReference?.text ?: type ?: return
+                            Triple(setter.bodyExpression ?: return, "fun set_$name($parameter, $value: $valueType)", true)
+                        },
+                    )
+                val modifiers = declaration.modifierList?.text?.let { "$it " }.orEmpty()
+                var anchor: PsiElement = declaration
+                for ((body, signature, block) in accessors) {
+                    val function = factory.createFunction(modifiers + signature + if (block) " { __ktox_body }" else " = __ktox_body")
+                    function.putUserData(SYNTHESIZED_DECLARATION, true)
+                    val slot: PsiElement = if (block) function.bodyBlockExpression!! else function.bodyExpression!!
+                    moveInto(slot, body)
+                    val parent = declaration.parent
+                    parent.node.addChild(function.node, anchor.node.treeNext)
+                    parent.node.addChild(factory.createNewLine(2).node, function.node)
+                    anchor = function
+                }
+                declaration.node.treeParent.removeChild(declaration.node)
+            }
+            else -> Unit
         }
     }
 

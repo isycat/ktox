@@ -14,6 +14,7 @@ import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
+import com.isycat.ktox.core.declaredExtensionOverloadSuffix
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.js.JsEnvConfig
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -445,6 +446,16 @@ open class JsFileTranspiler(
          *    `[A-Za-z0-9_]`) are replaced with `_`.  For the common case this is a no-op;
          *    it guards against unusual receiver types that contain spaces or punctuation.
          */
+        /**
+         * The name a top-level extension function without a `@NativeName` is DECLARED under: its receiver's scope, its
+         * Kotlin name and core's overload suffix. One spelling for the declaration and for whatever names it elsewhere.
+         */
+        fun declaredExtensionFunctionName(element: org.jetbrains.kotlin.psi.KtNamedFunction): String {
+            val receiver = checkNotNull(element.receiverTypeReference) { "${element.name} is not an extension" }
+            return scopedExtensionFunctionName(resolvedReceiverBaseText(receiver), element.name.orEmpty()) +
+                element.declaredExtensionOverloadSuffix()
+        }
+
         fun scopedExtensionFunctionName(receiverTypeText: String, kotlinName: String): String {
             val sanitizedReceiver =
                 receiverTypeText

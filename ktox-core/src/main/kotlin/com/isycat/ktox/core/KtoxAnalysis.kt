@@ -1406,18 +1406,21 @@ object KtoxAnalysis {
     ): ResolvedCallee? {
         val descriptor = unwrapImportedFromObject(callee)
         if (isStandardLibrary(descriptor, project)) return null
-        val extensionReceiver = descriptor.extensionReceiverParameter
+        // A member extension is called as the member it is lowered to: its extension receiver is its first argument.
+        val memberExtension = (descriptor as? FunctionDescriptor)?.let { memberExtensionNameOf(it, project) } != null
+        val extensionReceiver = descriptor.extensionReceiverParameter.takeUnless { memberExtension }
         return ResolvedCallee(
             implicitReceiverClass = implicitReceiverClass,
             valueParameters =
-                descriptor.valueParameters.map {
-                    ResolvedParamInfo(
-                        it.name.asString(),
-                        generateSequence(it) { p -> p.overriddenDescriptors.firstOrNull() }
-                            .any { p -> p.declaresDefaultValue() },
-                        isVararg = it.varargElementType != null,
-                    )
-                },
+                (if (memberExtension) listOf(ResolvedParamInfo(MEMBER_EXTENSION_RECEIVER, false)) else emptyList()) +
+                    descriptor.valueParameters.map {
+                        ResolvedParamInfo(
+                            it.name.asString(),
+                            generateSequence(it) { p -> p.overriddenDescriptors.firstOrNull() }
+                                .any { p -> p.declaresDefaultValue() },
+                            isVararg = it.varargElementType != null,
+                        )
+                    },
             isExtension = extensionReceiver != null,
             receiverFqn =
                 (extensionReceiver?.type ?: descriptor.dispatchReceiverParameter?.type)
@@ -1835,7 +1838,18 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.memberEmissionOf") {
             val descriptor = unwrapImportedFromObject(callee) as? FunctionDescriptor ?: return@count null
             if (descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor) return@count null
-            if (descriptor.extensionReceiverParameter != null) return@count null
+            if (descriptor.extensionReceiverParameter != null) {
+                // A MEMBER EXTENSION is a member that takes its extension receiver as its first argument
+                // ([KtoxLoweringPass.lowerMemberExtensions]), under a name that says which receiver.
+                val name = memberExtensionNameOf(descriptor, project) ?: return@count null
+                return@count MemberEmission(
+                    kotlinName = descriptor.name.asString(),
+                    name = name,
+                    suffix = "",
+                    aliases = emptyList(),
+                    overloaded = true,
+                )
+            }
             val original = descriptor.original
             if (original.containingDeclaration !is ClassDescriptor) return@count null
             val real = org.jetbrains.kotlin.resolve.DescriptorUtils.unwrapFakeOverride(original)
@@ -2353,6 +2367,128 @@ object KtoxAnalysis {
                     ?: return@count null
             if (!lowersToFactory(descriptor)) return@count null
             secondaryConstructorFactoryName(descriptor)
+        }
+
+    /** The parameter a lowered member extension takes its extension receiver as. */
+    const val MEMBER_EXTENSION_RECEIVER = "__ktox_receiver"
+
+    /**
+     * The name a MEMBER EXTENSION - a function or a property declared in a class with a receiver of its own, `fun
+     * String.wrapped()` in `class Wrapper` - is emitted and called under once it is the member taking that receiver as
+     * its first argument: its Kotlin name and the receiver's classifier (`wrapped__String`), and its parameter types
+     * where the class declares another of the name on the same receiver. From the descriptor alone, so a declaration
+     * and a call in another file, or a library and its consumer, spell one name. Null for anything that is not a member
+     * extension of a class ktox emits.
+     */
+    private fun memberExtensionNameOf(
+        callable: CallableDescriptor,
+        project: Project,
+    ): String? {
+        val descriptor = (callable as? CallableMemberDescriptor)?.let { org.jetbrains.kotlin.resolve.DescriptorUtils.unwrapFakeOverride(it) } ?: return null
+        val receiver = descriptor.extensionReceiverParameter ?: return null
+        val owner = descriptor.containingDeclaration as? ClassDescriptor ?: return null
+        if (descriptor.dispatchReceiverParameter == null) return null
+        if (descriptor.isExternal || isRuntimeOwned(owner, project) || isDefinitionSuppressedClass(owner)) return null
+        if (nativeNameOf(descriptor) != null) return null
+        val root = generateSequence(descriptor.original) { it.overriddenDescriptors.firstOrNull()?.original }.last()
+        fun classifierOf(type: KotlinType): String =
+            type.constructor.declarationDescriptor?.name?.asString()?.filter { it.isLetterOrDigit() || it == '_' }.orEmpty()
+        val on = classifierOf(receiver.type)
+        val name = root.name.asString()
+        val rootOwner = root.containingDeclaration as? ClassDescriptor ?: owner
+        val peers =
+            rootOwner.unsubstitutedMemberScope
+                .getContributedDescriptors(org.jetbrains.kotlin.resolve.scopes.DescriptorKindFilter.CALLABLES) { it.asString() == name }
+                .filterIsInstance<CallableMemberDescriptor>()
+                .filter { peer ->
+                    peer.original !== root && peer is FunctionDescriptor == (root is FunctionDescriptor) &&
+                        peer.extensionReceiverParameter?.let { classifierOf(it.type) } == on
+                }
+        val suffix = if (peers.isEmpty() || root !is FunctionDescriptor) "" else parameterSuffixOf(root)
+        return "${name}__$on$suffix"
+    }
+
+    /**
+     * A use of a member extension, as the frontend bound it: the [declaration] it reaches and the [name] it is lowered
+     * under ([memberExtensionNameOf]), the declaration whose `this` is its DISPATCH receiver ([dispatchOwner]; always an
+     * implicit one - Kotlin has no spelling for it), and the declaration whose `this` is its EXTENSION receiver where
+     * that is implicit too ([extensionOwner], null when the receiver is written).
+     */
+    class MemberExtensionUse(
+        val name: String,
+        val isProperty: Boolean,
+        val dispatchOwner: org.jetbrains.kotlin.com.intellij.psi.PsiElement,
+        val extensionOwner: org.jetbrains.kotlin.com.intellij.psi.PsiElement?,
+        /** The extension receiver's type, as a lowering that writes the receiver stamps it. */
+        val receiverTypeFqn: String?,
+    )
+
+    /** What [expression] - a call, or a name read or written - uses when it uses a member extension; null otherwise. */
+    fun memberExtensionUseOf(expression: KtExpression): MemberExtensionUse? =
+        KtoxTiming.count("KtoxAnalysis.memberExtensionUseOf") {
+            val context = contextOf(expression) ?: return@count null
+            val resolved = expression.getResolvedCall(context) ?: return@count null
+            if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count null
+            val descriptor = resolved.resultingDescriptor
+            if (descriptor.extensionReceiverParameter == null || descriptor.dispatchReceiverParameter == null) return@count null
+            val name = memberExtensionNameOf(descriptor, expression.project) ?: return@count null
+            val dispatch =
+                (resolved.dispatchReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver)
+                    ?.let { thisOwnerDeclarationOf(it) }
+                    ?: return@count null
+            val extension = resolved.extensionReceiver
+            MemberExtensionUse(
+                name = name,
+                isProperty = descriptor is org.jetbrains.kotlin.descriptors.PropertyDescriptor,
+                dispatchOwner = dispatch,
+                extensionOwner =
+                    (extension as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver)?.let { thisOwnerDeclarationOf(it) },
+                receiverTypeFqn = extension?.type?.let { fqnOf(it) },
+            )
+        }
+
+    /** The name the member extension [declaration] is lowered under ([memberExtensionNameOf]); null for any other declaration. */
+    fun memberExtensionName(declaration: org.jetbrains.kotlin.psi.KtCallableDeclaration): String? =
+        KtoxTiming.count("KtoxAnalysis.memberExtensionName") {
+            if (declaration.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true) return@count null
+            val context = contextOf(declaration) ?: return@count null
+            val descriptor =
+                try {
+                    context[BindingContext.DECLARATION_TO_DESCRIPTOR, declaration] as? CallableDescriptor
+                } catch (e: org.jetbrains.kotlin.resolve.lazy.NoDescriptorForDeclarationException) {
+                    null
+                } ?: return@count null
+            memberExtensionNameOf(descriptor, declaration.project)
+        }
+
+    /** The declaration whose receiver the `this` written as [expression] names: a class, a function, a lambda. */
+    fun thisTargetOf(expression: org.jetbrains.kotlin.psi.KtThisExpression): org.jetbrains.kotlin.com.intellij.psi.PsiElement? =
+        KtoxTiming.count("KtoxAnalysis.thisTargetOf") {
+            // A `this` a lowering wrote was never analyzed: it names what the lowering says it names.
+            if (expression.getUserData(SYNTHESIZED_TYPE) != null) return@count null
+            val context = contextOf(expression) ?: return@count null
+            val target = context[BindingContext.REFERENCE_TARGET, expression.instanceReference] ?: return@count null
+            val declaration = org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(target) ?: return@count null
+            (declaration as? org.jetbrains.kotlin.psi.KtPropertyAccessor)?.property ?: declaration
+        }
+
+    /**
+     * The declarations whose `this` a bare read or call [expression] takes as its implicit receivers: its dispatch
+     * receiver's and its extension receiver's, each null where the receiver is written or there is none.
+     */
+    fun implicitReceiverOwnersOf(
+        expression: KtExpression,
+    ): Pair<org.jetbrains.kotlin.com.intellij.psi.PsiElement?, org.jetbrains.kotlin.com.intellij.psi.PsiElement?>? =
+        KtoxTiming.count("KtoxAnalysis.implicitReceiverOwnersOf") {
+            val context = contextOf(expression) ?: return@count null
+            val resolved = expression.getResolvedCall(context) ?: return@count null
+            val reached =
+                (resolved as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall)?.variableCall ?: resolved
+            val dispatch =
+                (reached.dispatchReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver)?.let { thisOwnerDeclarationOf(it) }
+            val extension =
+                (reached.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver)?.let { thisOwnerDeclarationOf(it) }
+            if (dispatch == null && extension == null) null else dispatch to extension
         }
 
     /**
