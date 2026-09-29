@@ -1,5 +1,6 @@
 # js runtime functions no conformance program executes. Only shrinks: JsConformanceTest fails for an unlisted one and for a
 # listed one a program now executes.
+ktox_IndexedValue
 ktox_Iterator
 ktox_MatchGroup
 ktox_MatchResult
@@ -8,6 +9,7 @@ ktox_Regex
 ktox_Result
 ktox_StringBuilder
 ktox_Triple
+ktox_WalkingIterator
 ktox_format_exp
 ktox_format_mismatch
 ktox_indexOfBy

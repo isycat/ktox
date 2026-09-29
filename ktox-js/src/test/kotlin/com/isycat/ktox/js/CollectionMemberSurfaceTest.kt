@@ -136,8 +136,8 @@ class CollectionMemberSurfaceTest {
             "these reached a JS array verbatim and are a TypeError at first use — lower them or " +
                 "reject them by name:\n" + verbatim.joinToString("\n") { "  $it" },
         )
-        // Not a vacuous pass: the table must actually exercise both outcomes.
-        assertTrue(lowered.isNotEmpty() && rejected.isNotEmpty(), "expected both lowered and rejected members")
+        // Not a vacuous pass: the table must actually reach a lowering. None of its members is rejected any more.
+        assertTrue(lowered.isNotEmpty(), "expected lowered members, and ${rejected.size} were rejected")
     }
 
     @Test

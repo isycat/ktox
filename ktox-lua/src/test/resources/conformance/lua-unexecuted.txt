@@ -120,7 +120,6 @@ ktox_onEachIndexed
 ktox_plusElement
 ktox_plusSequence
 ktox_putAllPairs
-ktox_randint
 ktox_random.nextBits
 ktox_random.nextBoolean
 ktox_random.nextBytes
@@ -128,19 +127,14 @@ ktox_random.nextDouble
 ktox_random.nextFloat
 ktox_random.nextLong
 ktox_random.shuffle
-ktox_randomOrNull
 ktox_random_new
 ktox_removeFirstOrNull
-ktox_removeIf
 ktox_removeKeys
 ktox_removeLastOrNull
 ktox_removeSurrounding
-ktox_replaceAll
 ktox_requireNoNulls
 ktox_sam_fn
 ktox_settle_faces
-ktox_shuffle
-ktox_shuffled
 ktox_slice
 ktox_slotEq
 ktox_sortByDescending

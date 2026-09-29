@@ -64,6 +64,10 @@ end
 --   KtoxSequence.generate(seedFn, nextFn) -- seedFn() supplies the initial element
 -- Sequence terminates when nextFn returns nil.
 function KtoxSequence.generate(seedOrFn, nextFn)
+    -- `generateSequence { }`: the one function answers each element, and null ends the sequence.
+    if nextFn == nil then
+        return _seq(function() return seedOrFn end)
+    end
     return _seq(function()
         local current
         if type(seedOrFn) == "function" then
@@ -78,6 +82,11 @@ function KtoxSequence.generate(seedOrFn, nextFn)
             return val
         end
     end)
+end
+
+--- Creates a KtoxSequence from a generator factory: the runtime's own way in (an iterator's asSequence).
+function KtoxSequence.walking(gen_factory)
+    return _seq(gen_factory)
 end
 
 -- Make KtoxSequence globally available so ktox_asSequence (in ktox-lib) can find it.
@@ -96,6 +105,12 @@ local function _drain(gen)
         v = gen()
     end
     return r
+end
+
+-- What a transform answered, as the list flatMap and flatten walk: a sequence is drained, a list is itself.
+local function _listed(v)
+    if getmetatable(v) == KtoxSequence then return _drain(v._gen()) end
+    return v
 end
 
 -- Wrap a plain table in a one-shot generator.
@@ -250,7 +265,7 @@ function KtoxSequence:flatMap(fn)
                 end
                 local v = gen()
                 if v == nil then return nil end
-                inner = fn(v); inner_i = 0; inner_n = #inner
+                inner = _listed(fn(v)); inner_i = 0; inner_n = #inner
             end
         end
     end)
@@ -270,7 +285,7 @@ function KtoxSequence:flatMapIndexed(fn)
                 end
                 local v = gen()
                 if v == nil then return nil end
-                inner = fn(idx, v); idx = idx + 1; inner_i = 0; inner_n = #inner
+                inner = _listed(fn(idx, v)); idx = idx + 1; inner_i = 0; inner_n = #inner
             end
         end
     end)
@@ -290,7 +305,7 @@ function KtoxSequence:flatten()
                 end
                 local v = gen()
                 if v == nil then return nil end
-                inner = v; inner_i = 0; inner_n = #inner
+                inner = _listed(v); inner_i = 0; inner_n = #inner
             end
         end
     end)
@@ -620,7 +635,8 @@ function KtoxSequence:zipWithNext(fn)
         return function()
             local cur = gen()
             if cur == nil then return nil end
-            local r = fn and fn(prev, cur) or {prev, cur}
+            local r
+            if fn then r = fn(prev, cur) else r = ktox_pairOf(prev, cur) end
             prev = cur
             return r
         end
@@ -639,7 +655,7 @@ function KtoxSequence:withIndex()
             -- reads. The two lua withIndex producers used to DISAGREE — ktox-lib's list version
             -- emitted positional pairs and this one keyed records — so the same Kotlin code read
             -- nils on one receiver or the other depending on which it ran over.
-            local r = {[1] = i, [2] = v, index = i, value = v}; i = i + 1
+            local r = ktox_indexedValue(i, v); i = i + 1
             return r
         end
     end)
@@ -729,6 +745,37 @@ end
 
 function KtoxSequence:toList()
     return _drain(self._gen())
+end
+
+-- `sequence.iterator()`: Kotlin's Iterator over the sequence, which takes each element when it is asked for it.
+local KtoxSequenceIterator = {}
+KtoxSequenceIterator.__index = KtoxSequenceIterator
+
+function KtoxSequenceIterator:hasNext()
+    if not self.__ahead then
+        self.__value = self.__gen()
+        self.__ahead = true
+    end
+    return self.__value ~= nil
+end
+
+function KtoxSequenceIterator:next()
+    if not self:hasNext() then ktox_throw("NoSuchElementException", "the iterator has no next element") end
+    self.__ahead = false
+    return self.__value
+end
+
+function KtoxSequenceIterator:asSequence()
+    local it = self
+    return _seq(function()
+        return function()
+            if it:hasNext() then return it:next() end
+        end
+    end)
+end
+
+function KtoxSequence:iterator()
+    return setmetatable({__gen = self._gen(), __ahead = false}, KtoxSequenceIterator)
 end
 
 function KtoxSequence:toMutableList()
@@ -1388,7 +1435,8 @@ function KtoxSequence:zip(other, fn)
         return function()
             local v1, v2 = gen1(), gen2()
             if v1 == nil or v2 == nil then return nil end
-            return fn and fn(v1, v2) or {v1, v2}
+            if fn then return fn(v1, v2) end
+            return ktox_pairOf(v1, v2)
         end
     end)
 end

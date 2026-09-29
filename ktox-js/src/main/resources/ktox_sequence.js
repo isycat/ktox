@@ -350,7 +350,7 @@ class KtoxSequence {
         const arr = this.toArray();
         const result = [];
         for (let i = 0; i < arr.length - 1; i++) {
-            result.push(transform ? transform(arr[i], arr[i + 1]) : [arr[i], arr[i + 1]]);
+            result.push(transform ? transform(arr[i], arr[i + 1]) : new ktox_Pair(arr[i], arr[i + 1]));
         }
         return KtoxSequence.of(result);
     }
@@ -361,7 +361,7 @@ class KtoxSequence {
         const result = [];
         const len = Math.min(arr.length, otherArr.length);
         for (let i = 0; i < len; i++) {
-            result.push(transform ? transform(arr[i], otherArr[i]) : [arr[i], otherArr[i]]);
+            result.push(transform ? transform(arr[i], otherArr[i]) : new ktox_Pair(arr[i], otherArr[i]));
         }
         return KtoxSequence.of(result);
     }
@@ -374,12 +374,7 @@ class KtoxSequence {
     // diagnostic, and in panorama a TypeError abandons the remainder of the script. One Kotlin idiom
     // ran or died depending on whether the receiver happened to be a List or a Sequence.
     withIndex() {
-        return this.mapIndexed((i, v) => {
-            const e = [i, v];
-            e.index = i;
-            e.value = v;
-            return e;
-        });
+        return this.mapIndexed((i, v) => new ktox_IndexedValue(i, v));
     }
 
     runningFold(initial, operation) {

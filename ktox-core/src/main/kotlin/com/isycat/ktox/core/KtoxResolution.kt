@@ -291,9 +291,16 @@ class KtoxResolution(
         return cls.nativeName() ?: cls.name
     }
 
-    /** Kotlin's tuple classes, each with the runtime type lua and JS define for it - a data class there as here. */
+    /**
+     * Kotlin's tuple classes and the record `withIndex` answers, each with the runtime type lua and JS define for it -
+     * a data class there as here.
+     */
     private val TUPLE_RUNTIME_CLASSES: Map<String, String> =
-        mapOf("kotlin.Pair" to "ktox_Pair", "kotlin.Triple" to "ktox_Triple")
+        mapOf(
+            "kotlin.Pair" to "ktox_Pair",
+            "kotlin.Triple" to "ktox_Triple",
+            "kotlin.collections.IndexedValue" to "ktox_IndexedValue",
+        )
 
     /**
      * The runtime type that IS Kotlin's Pair or Triple in lua and JS, for [fqn] naming one, else null. The type

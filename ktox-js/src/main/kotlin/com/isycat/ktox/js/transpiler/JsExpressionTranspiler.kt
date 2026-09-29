@@ -3237,11 +3237,14 @@ class JsExpressionTranspiler(
             }
 
             "withIndex" -> if (receiverIsSequence) plainDotCall() else {
-                // IndexedValue entries as `[index, value]` arrays so `(i, x)` destructuring keeps
-                // working, with `.index`/`.value` attached so property reads resolve — mirroring the
-                // `entries` lowering for Map.Entry.
-                "Array.from($receiver, function (v, i) { const e = [i, v]; e.index = i; e.value = v; return e; })"
+                // The runtime's IndexedValue: the `[index, value]` array a destructuring `(i, x)` takes apart, read by
+                // `.index`/`.value` and printed as Kotlin prints it.
+                "Array.from($receiver, function (v, i) { return new ktox_IndexedValue(i, v); })"
             }
+
+            // By the host's generator. A `Random` handed in is a seeded one, which keeps the refusal it had.
+            "random", "randomOrNull", "shuffled" ->
+                if (call.valueArguments.isEmpty() && !receiverIsSequence && !receiverIsMap) "ktox_$funcName($listReceiver)" else plainDotCall()
 
             // Kotlin's `Map.filter`/`filterNot` answer a MAP, so the surviving entries are rewrapped
             // — a List answer would leave the caller indexing by key into an array.
@@ -3562,10 +3565,10 @@ class JsExpressionTranspiler(
                 }
             }
 
-            // Kotlin's flatten: ONE level, which is what a bare `flat()` is. Only the Kotlin name was missing, and
-            // a name with no lowering is refused rather than emitted, so `xss.flatten()` did not transpile at all.
+            // Kotlin's flatten: ONE level, of lists and of sets alike. `flat()` takes apart the arrays alone, and left
+            // a list of sets as it was.
             "flatten" -> {
-                if (receiverIsSequence) plainDotCall() else "$listReceiver.flat()"
+                if (receiverIsSequence) plainDotCall() else "$listReceiver.flatMap((__xs) => Array.isArray(__xs) ? __xs : Array.from(__xs))"
             }
 
             // JS Array.sort() with NO comparator is lexicographic, so listOf(3,10,2).sorted() would be
@@ -4204,6 +4207,18 @@ class JsExpressionTranspiler(
             // `xs.removeAll(listOf(1))` invoked it as `__p(element)` — `__p is not a function`.
             // Both overloads are unary, so they are distinguished by the ARGUMENT NODE (a lambda
             // argument is the predicate) rather than by arity.
+            // The JVM's members of a collection, which Kotlin's own library has under other names: `removeIf` is
+            // `removeAll` by a predicate, on a list or a set alike, and `replaceAll` writes each element's answer back.
+            "removeIf" -> "ktox_coll_removeWhere($receiver, ${funcExpr("it")})"
+            "replaceAll" ->
+                if (receiverIsCharSequence || receiverIsMap) {
+                    plainDotCall()
+                } else {
+                    "((__a, __f) => { for (let __i = 0; __i < __a.length; __i++) __a[__i] = __f(__a[__i]); })" +
+                        "($receiver, ${funcExpr("it")})"
+                }
+            "shuffle" -> if (call.valueArguments.isEmpty()) "ktox_shuffle($receiver)" else plainDotCall()
+
             "removeAll", "retainAll" -> {
                 val isRemove = funcName == "removeAll"
                 val hasPredicate = trailingLambda != null

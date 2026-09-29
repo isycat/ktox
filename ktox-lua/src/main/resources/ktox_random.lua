@@ -12,7 +12,11 @@
 if _G.ktox_random_loaded then return end
 _G.ktox_random_loaded = true
 
-ktox_random = {}
+require("ktox-lib")
+
+-- `list.random()` is ktox-lib's `ktox_random(t)`, which shares this module's name: the module answers that call too.
+local _random_element = rawget(_G, "ktox_random")
+ktox_random = setmetatable({}, {__call = function(_, t) return _random_element(t) end})
 
 -- =========================================================================
 -- Seeded instance (LCG-based, compatible with Lua 5.1+)

@@ -1226,10 +1226,19 @@ function ktox_listOfNotNull(...)
     return r
 end
 
--- addAll: appends every element of `other` to `t`. Returns true.
-function ktox_addAll(t, other)
+-- addAll: appends every element of `other` to `t`, or puts them in at a 0-based index (`addAll(index, elements)`).
+-- Answers whether the list changed.
+function ktox_addAll(t, other, elements)
+    if elements ~= nil then
+        local at = other
+        if at < 0 or at > #t then
+            ktox_throw("IndexOutOfBoundsException", "Index: " .. tostring(at) .. ", Size: " .. tostring(#t))
+        end
+        for i = 1, #elements do table.insert(t, at + i, elements[i]) end
+        return #elements > 0
+    end
     for i = 1, #other do table.insert(t, other[i]) end
-    return true
+    return #other > 0
 end
 
 -- remove: removes the first element equal to `value`. Returns true if found.
@@ -2749,6 +2758,17 @@ function KtoxIterator:remove()
     if self.__map ~= nil then ktox_removeKey(self.__map, removed.key) end
 end
 
+-- `iterator.asSequence()`: the sequence that walks what the iterator has left.
+function KtoxIterator:asSequence()
+    local it = self
+    if not _G.ktox_sequence_loaded then require("ktox_sequence") end
+    return KtoxSequence.walking(function()
+        return function()
+            if it:hasNext() then return it:next() end
+        end
+    end)
+end
+
 function ktox_iterator(t)
     return setmetatable({__t = t, __i = 0}, KtoxIterator)
 end
@@ -3532,11 +3552,29 @@ end
 -- positional pairs only while ktox_sequence.lua's version produced keyed records only, so `it.index`
 -- read nil over a list and `(i, v)` read nils over a sequence — the same Kotlin code wrong on one side
 -- or the other depending on the receiver.
+-- Kotlin's IndexedValue, which `withIndex` answers: the record a destructuring `(i, v)` takes apart by position, read
+-- by name and printed as the data class it is.
+ktox_IndexedValue = {}
+ktox_IndexedValue.__index = ktox_IndexedValue
+ktox_IndexedValue.__ktox_class_name = "IndexedValue"
+ktox_IndexedValue.__tostring = function(e)
+    return "IndexedValue(index=" .. ktox_tostring(e.index) .. ", value=" .. ktox_tostring(e.value) .. ")"
+end
+ktox_IndexedValue.__ktox_eq = function(a, b)
+    if rawequal(a, b) then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    return a.index == b.index and ktox_deepEquals(a.value, b.value)
+end
+ktox_IndexedValue.__eq = ktox_IndexedValue.__ktox_eq
+
+function ktox_indexedValue(i, v)
+    return setmetatable({[1] = i, [2] = v, index = i, value = v}, ktox_IndexedValue)
+end
+
 function ktox_withIndex(t)
     local r, n = {}, #t
     for i = 1, n do
-        local v = unbox(t[i])
-        r[i] = {[1] = i - 1, [2] = v, index = i - 1, value = v}
+        r[i] = ktox_indexedValue(i - 1, unbox(t[i]))
     end
     return r
 end

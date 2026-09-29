@@ -261,10 +261,43 @@ class ktox_Iterator {
         this.last = -1;
         if (this.onRemove) this.onRemove(removed);
     }
+    asSequence() {
+        return ktox_iteratorAsSequence(this);
+    }
+}
+
+// An iterator over what is no array - a sequence, or any other iterable: it takes each element when asked for it.
+class ktox_WalkingIterator {
+    constructor(source) {
+        this.walk = source[Symbol.iterator]();
+        this.ahead = null;
+    }
+    hasNext() {
+        if (this.ahead === null) this.ahead = this.walk.next();
+        return !this.ahead.done;
+    }
+    next() {
+        if (!this.hasNext()) throw ktox_exception("NoSuchElementException", "the iterator has no next element", _KTOX_RUNTIME_SUPERTYPES);
+        const value = this.ahead.value;
+        this.ahead = null;
+        return value;
+    }
+    asSequence() {
+        return ktox_iteratorAsSequence(this);
+    }
+}
+
+// `iterator.asSequence()`: the sequence that walks what the iterator has left.
+function ktox_iteratorAsSequence(it) {
+    return new KtoxSequence(function () {
+        return function () {
+            return it.hasNext() ? { value: it.next(), done: false } : { value: undefined, done: true };
+        };
+    });
 }
 
 function ktox_iterator(a) {
-    return new ktox_Iterator(a);
+    return Array.isArray(a) ? new ktox_Iterator(a) : new ktox_WalkingIterator(a);
 }
 
 function ktox_setIterator(s) {
@@ -504,9 +537,50 @@ class ktox_Triple extends Array {
     hashCode() { return (Math.imul((Math.imul(ktox_hashCode(this[0]), 31) + ktox_hashCode(this[1])) | 0, 31) + ktox_hashCode(this[2])) | 0; }
     toString() { return "(" + ktox_toString(this[0]) + ", " + ktox_toString(this[1]) + ", " + ktox_toString(this[2]) + ")"; }
 }
+// Kotlin's IndexedValue, which `withIndex` answers: the array [index, value] a destructuring lambda takes apart, read
+// by name and printed as the data class it is.
+class ktox_IndexedValue extends Array {
+    constructor(index, value) {
+        super();
+        this.push(index, value);
+    }
+    static get [Symbol.species]() { return Array; }
+    get index() { return this[0]; }
+    get value() { return this[1]; }
+    equals(other) { return ktox_IndexedValue.__ktox_eq(this, other); }
+    hashCode() { return (Math.imul(ktox_hashCode(this[0]), 31) + ktox_hashCode(this[1])) | 0; }
+    toString() { return "IndexedValue(index=" + ktox_toString(this[0]) + ", value=" + ktox_toString(this[1]) + ")"; }
+}
+ktox_IndexedValue.__ktox_eq = ktox_Pair.__ktox_eq;
+
+// `random`, `randomOrNull`, `shuffled` and `shuffle`, by the host's own generator.
+function ktox_random(a) {
+    if (a.length === 0) throw ktox_exception("NoSuchElementException", "Collection is empty.", _KTOX_RUNTIME_SUPERTYPES);
+    return a[Math.floor(Math.random() * a.length)];
+}
+
+function ktox_randomOrNull(a) {
+    return a.length === 0 ? null : a[Math.floor(Math.random() * a.length)];
+}
+
+function ktox_shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const held = a[i];
+        a[i] = a[j];
+        a[j] = held;
+    }
+}
+
+function ktox_shuffled(a) {
+    const r = Array.from(a);
+    ktox_shuffle(r);
+    return r;
+}
+
 // A list, for `is List` on a value typed Any: an array that is no Pair or Triple (both extend Array here).
 function ktox_isListValue(v) {
-    return Array.isArray(v) && !(v instanceof ktox_Pair) && !(v instanceof ktox_Triple);
+    return Array.isArray(v) && !(v instanceof ktox_Pair) && !(v instanceof ktox_Triple) && !(v instanceof ktox_IndexedValue);
 }
 
 ktox_Triple.__ktox_eq = function (a, b) {
@@ -1064,7 +1138,7 @@ function ktox_tostring_float(v) {
 
 function ktox_toString(v) {
     if (v === null || v === undefined) return "null";
-    if (v instanceof ktox_Pair || v instanceof ktox_Triple) return v.toString();
+    if (v instanceof ktox_Pair || v instanceof ktox_Triple || v instanceof ktox_IndexedValue) return v.toString();
     if (Array.isArray(v)) {
         // A range prints its bounds (`0..2`), not its elements.
         var range = ktox_rangeText(v);
@@ -1572,6 +1646,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_compare = ktox_compare;
     globalThis.ktox_inRange = ktox_inRange;
     globalThis.ktox_iterator = ktox_iterator;
+    globalThis.ktox_iteratorAsSequence = ktox_iteratorAsSequence;
+    globalThis.ktox_WalkingIterator = ktox_WalkingIterator;
     globalThis.ktox_setIterator = ktox_setIterator;
     globalThis.ktox_mapIterator = ktox_mapIterator;
     globalThis.ktox_lateinit = ktox_lateinit;
@@ -1606,6 +1682,11 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_toInt64 = ktox_toInt64;
     globalThis.ktox_intToString = ktox_intToString;
     globalThis.ktox_Pair = ktox_Pair;
+    globalThis.ktox_IndexedValue = ktox_IndexedValue;
+    globalThis.ktox_random = ktox_random;
+    globalThis.ktox_randomOrNull = ktox_randomOrNull;
+    globalThis.ktox_shuffle = ktox_shuffle;
+    globalThis.ktox_shuffled = ktox_shuffled;
     globalThis.ktox_Triple = ktox_Triple;
     globalThis.ktox_substring = ktox_substring;
     globalThis.ktox_divisionByZero = ktox_divisionByZero;

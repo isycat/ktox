@@ -540,7 +540,7 @@ class JsCollectionOpsTest {
     }
 
     @Test
-    fun `withIndex emits index-value entry arrays with named props`() {
+    fun `withIndex emits the runtime's IndexedValue, an index-value array read by name`() {
         val js =
             transpileSource(
                 """
@@ -551,11 +551,10 @@ class JsCollectionOpsTest {
                 }
                 """.trimIndent(),
             )
-        // [index, value] array so `(i, s)` array-destructuring binds i=index, s=value,
-        // plus .index/.value attached for property reads.
+        // An [index, value] array, so `(i, s)` array-destructuring binds i=index, s=value, whose class reads
+        // .index/.value and prints as Kotlin's IndexedValue does.
         assertContains(js, "Array.from(")
-        assertContains(js, "e.index = i")
-        assertContains(js, "e.value = v")
+        assertContains(js, "new ktox_IndexedValue(i, v)")
         assertFalse(js.contains(".withIndex("), "must not emit a bare .withIndex call:\n$js")
     }
 
