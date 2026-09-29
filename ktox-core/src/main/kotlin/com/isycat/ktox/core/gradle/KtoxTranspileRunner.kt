@@ -139,6 +139,11 @@ object KtoxTranspileRunner {
          */
         val detectCompanionLibs: (Collection<KtFile>) -> Set<String> = { emptySet() },
         /**
+         * What the target takes of the standard library written in Kotlin ([com.isycat.ktox.core.KtoxKotlinRuntime]),
+         * which the parser declares in the files that name it. A parser is shared by the targets that take the same.
+         */
+        val kotlinRuntime: com.isycat.ktox.core.KtoxKotlinRuntime = com.isycat.ktox.core.KtoxKotlinRuntime.NONE,
+        /**
          * Language-specific detector for runtime libs referenced by the *deployed output*
          * rather than by the module's own Kotlin sources.  Called with [outDir] after
          * transpilation (so it can scan both transpiled files and library sources extracted
@@ -254,14 +259,15 @@ object KtoxTranspileRunner {
         // skips parsing, the K1 prime, and lowering entirely; the shared module's second
         // language rides the first one's session. Any source drift builds a fresh parser
         // (all-or-nothing — see KtoxWarmPool's correctness notes).
-        val parserKey = "runner|${com.isycat.ktox.core.KtoxWarmPool.classpathSignature(params.classpath)}"
+        val parserKey =
+            "runner|${com.isycat.ktox.core.KtoxWarmPool.classpathSignature(params.classpath)}|${params.kotlinRuntime.signature}"
         val ownedParser = parser
         val parser =
             ownedParser
                 ?: com.isycat.ktox.core.KtoxWarmPool.acquire(parserKey, snapshotFiles) {
                     // Stable jar copies: a pooled parser must never pin a dependency project's
                     // build/libs jar (its clean would fail on Windows).
-                    KotlinParser(com.isycat.ktox.core.KtoxWarmPool.stableClasspath(params.classpath))
+                    KotlinParser(com.isycat.ktox.core.KtoxWarmPool.stableClasspath(params.classpath), params.kotlinRuntime)
                 }
         try {
             // Parse every source file up-front so later steps can reuse the same

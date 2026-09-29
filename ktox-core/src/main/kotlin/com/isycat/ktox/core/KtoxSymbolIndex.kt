@@ -63,14 +63,21 @@ class KtoxSymbolIndex private constructor(
 
     /** Every declaration with this simple name — the plural-scan set, in original traversal order. */
     fun declarationsNamed(name: String): List<KtNamedDeclaration> {
-        val declared = byShortName[name] ?: emptyList()
+        val declared = standing(byShortName[name] ?: emptyList())
         val synthesized = synthesizedByShortName[name] ?: return declared
         return declared + synthesized
     }
 
     /** The FIRST declaration the singular scan (which also sees companion members) would return. */
     fun firstNamedDeep(name: String): KtNamedDeclaration? =
-        byShortNameDeep[name] ?: synthesizedByShortName[name]?.firstOrNull()
+        byShortNameDeep[name]?.takeIf { it.isValid } ?: synthesizedByShortName[name]?.firstOrNull()
+
+    /**
+     * [declarations] that are still in their tree. A function of the Kotlin runtime that a file names and does not
+     * call is taken out of the file when it is lowered ([KtoxKotlinRuntime]), after this index was built.
+     */
+    private fun standing(declarations: List<KtNamedDeclaration>): List<KtNamedDeclaration> =
+        if (declarations.all { it.isValid }) declarations else declarations.filter { it.isValid }
 
     /** The first declaration whose fully-qualified name equals [name]. */
     fun firstByFqn(name: String): KtNamedDeclaration? = byFqn[name] ?: synthesizedByFqn[name]

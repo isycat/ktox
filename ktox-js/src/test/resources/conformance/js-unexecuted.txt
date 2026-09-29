@@ -20,6 +20,4 @@ ktox_long_shr
 ktox_long_ushr
 ktox_long_words
 ktox_long_xor
-ktox_removeFirstOrNull
-ktox_removeLastOrNull
 ktox_samFn

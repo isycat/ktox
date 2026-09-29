@@ -1532,21 +1532,22 @@ class TranspilerIterableFunctionsTest {
     }
 
     @Test
-    fun `groupByTo emits ktox_groupByTo`() {
+    fun `groupByTo is Kotlin's own, written in Kotlin and declared in the file that calls it`() {
         val lua = transpileSource(
             """
-            fun test(t: List<Int>, dst: MutableMap<Int, List<Int>>) = t.groupByTo(dst) { it }
+            fun test(t: List<Int>, dst: MutableMap<Int, MutableList<Int>>) = t.groupByTo(dst) { it }
             """.trimIndent()
         )
         assertContains(
             lua, """
             function test(t, dst)
-                return ktox_groupByTo(t, dst, function(it)
+                return Iterable_groupByTo(t, dst, function(it)
                     return it
                 end)
             end
             """.trimIndent().trim()
         )
+        assertContains(lua, "function Iterable_groupByTo(self, destination, keySelector)")
     }
 
     @Test

@@ -29,7 +29,7 @@ class KotlinToLuaTranspiler(
      * [LuaVersion.LUA_5_3] uses native `&`/`|`/`~`/`<<`/`>>` operators. See [LuaVersion].
      */
     val luaVersion: LuaVersion = LuaVersion.LUA_5_1,
-) : KotlinParser(classpath) {
+) : KotlinParser(classpath, KOTLIN_RUNTIME) {
     /**
      * Transpile [sourceFile] and return the resulting Lua source as a string.
      *
@@ -230,6 +230,24 @@ class KotlinToLuaTranspiler(
         detectStdlibLibs(sourceFiles.mapNotNull { file -> runCatching { parseFile(file) }.getOrNull() })
 
     companion object {
+        /**
+         * What lua takes of the standard library written in Kotlin: every function the runtime declares but the ones
+         * ktox-lib.lua answers as Kotlin does, which stay the library's (one pass over the elements, where the
+         * Kotlin would add to a set an element at a time).
+         */
+        val KOTLIN_RUNTIME: com.isycat.ktox.core.KtoxKotlinRuntime =
+            com.isycat.ktox.core.KtoxKotlinRuntime.allBut(
+                setOf(
+                    "Iterable.toHashSet", "Array.toHashSet",
+                    "Iterable.requireNoNulls", "List.requireNoNulls",
+                    "Iterable.firstNotNullOf", "Iterable.firstNotNullOfOrNull",
+                    "Iterable.maxOfWith", "Iterable.maxOfWithOrNull", "Iterable.minOfWith", "Iterable.minOfWithOrNull",
+                    "contentToString", "contentDeepToString",
+                    "List.foldRight", "List.foldRightIndexed", "List.reduceRight", "List.reduceRightIndexed",
+                    "List.reduceRightOrNull", "List.reduceRightIndexedOrNull",
+                ),
+            )
+
         private val ORIGINAL_FILE_KEY =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create<File>(
                 "ORIGINAL_FILE",

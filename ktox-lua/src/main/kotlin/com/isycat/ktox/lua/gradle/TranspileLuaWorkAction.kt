@@ -47,6 +47,7 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
         // into the output directory — no per-language duplication here.
         KtoxTranspileRunner.run(
             p.toRunnerParams(
+                kotlinRuntime = KotlinToLuaTranspiler.KOTLIN_RUNTIME,
                 detectCompanionLibs = { parsedFiles ->
                     KotlinToLuaTranspiler.detectStdlibLibs(parsedFiles)
                 },

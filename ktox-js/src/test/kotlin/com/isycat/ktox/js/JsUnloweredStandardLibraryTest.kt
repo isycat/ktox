@@ -45,7 +45,6 @@ class JsUnloweredStandardLibraryTest {
                 "\"a,b\".splitToSequence(\",\")" to "splitToSequence",
                 "\"abcd\".windowedSequence(2)" to "windowedSequence",
                 "\"ab\".encodeToByteArray()" to "encodeToByteArray",
-                "arrayOf(1, 2).reversedArray()" to "reversedArray",
                 "sortedMapOf(2 to \"b\", 1 to \"a\")" to "sortedMapOf",
             )
     }

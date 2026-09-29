@@ -33,7 +33,7 @@ class KotlinToJsTranspiler(
      * error message.  Set to `false` to restore the legacy `/* unsupported */` comment behaviour.
      */
     val failOnUnsupported: Boolean = true,
-) : KotlinParser(classpath) {
+) : KotlinParser(classpath, KOTLIN_RUNTIME) {
     /**
      * Transpile [sourceFile] and return the resulting JavaScript source as a string.
      *
@@ -138,6 +138,21 @@ class KotlinToJsTranspiler(
         }
 
     companion object {
+        /**
+         * What JS takes of the standard library written in Kotlin: every function the runtime declares but the ones
+         * this target answers as Kotlin does with what JS has itself.
+         */
+        val KOTLIN_RUNTIME: com.isycat.ktox.core.KtoxKotlinRuntime =
+            com.isycat.ktox.core.KtoxKotlinRuntime.allBut(
+                setOf(
+                    "M.onEach", "M.onEachIndexed", "Map.ifEmpty", "Map.orEmpty", "MutableMap.putAll",
+                    "contentToString", "contentDeepToString",
+                    "List.foldRight", "List.foldRightIndexed", "List.reduceRight", "List.reduceRightIndexed",
+                    "List.reduceRightOrNull", "List.reduceRightIndexedOrNull",
+                    "List.binarySearch",
+                ),
+            )
+
         /** The ktox-js runtime, shipped beside the emitted output for every target. */
         const val RUNTIME_LIB = "ktox_lib"
 

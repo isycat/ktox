@@ -53,9 +53,12 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
         // into the output directory — no per-language duplication here.
         val extraLibs = p.additionalCompanionLibs.get()
         KtoxTranspileRunner.run(
-            p.toRunnerParams(detectCompanionLibs = { parsedFiles ->
-                KotlinToJsTranspiler.detectStdlibLibs(parsedFiles) + extraLibs
-            }),
+            p.toRunnerParams(
+                kotlinRuntime = KotlinToJsTranspiler.KOTLIN_RUNTIME,
+                detectCompanionLibs = { parsedFiles ->
+                    KotlinToJsTranspiler.detectStdlibLibs(parsedFiles) + extraLibs
+                },
+            ),
         ) { parsedFiles, filesToProcess ->
             if (filesToProcess.isEmpty()) return@run
 

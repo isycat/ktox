@@ -666,16 +666,18 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 198 - a collection function neither Array nor KtoxSequence carries is REJECTED`() {
-        // The guard that makes #198 unrepeatable. `groupByTo` is in core's list, has no JS branch,
-        // and is on neither prototype — exactly the shape that shipped.
-        assertFailsWith<KtoxUnsupportedException> {
+    fun `issue 198 - a collection function neither Array nor KtoxSequence carries is answered in Kotlin`() {
+        // `groupByTo` is in core's list, has no JS branch, and is on neither prototype - exactly the shape that
+        // shipped, and the shape the guard then refused. It is Kotlin's own function, written in Kotlin now and
+        // declared in the file that calls it, so nothing is emitted that the runtime would have to carry.
+        val js =
             transpileSource(
                 """
                 fun groups(xs: List<Int>): Map<Boolean, MutableList<Int>> = xs.groupByTo(mutableMapOf()) { it > 1 }
                 """,
             )
-        }
+        assertContains(js, "function Iterable_N_ext_groupByTo(self, destination, keySelector)", false, "#198: " + js)
+        assertFalse(js.contains(".groupByTo("), "#198: no call of a method no value has: " + js)
     }
 
     @Test

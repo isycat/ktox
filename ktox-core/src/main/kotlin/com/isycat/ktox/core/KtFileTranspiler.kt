@@ -689,6 +689,11 @@ abstract class KtFileTranspiler(
             // Pin THIS run's symbol index to the transpiling thread BEFORE any lowering/emission
             // so the free-function inference helpers (KtoxSymbolIndex.current()) never observe
             // another (parallel) task's index or a previous run's PSI.
+            // The frontend's session first: making it declares in each file what the file names of the Kotlin
+            // runtime ([KtoxKotlinRuntime]), which the index below then lists with the program's own.
+            KtoxAnalysis.prime(file)
+            // And what a file names of it and does not call is taken out again, before anything lists the file.
+            KtoxTiming.count("KtoxKotlinRuntime.settle") { KtoxKotlinRuntime.settle(allFiles) }
             KtoxTiming.count("KtoxSymbolIndex.forFiles") {
                 KtoxSymbolIndex.pinToThread(KtoxSymbolIndex.forFiles(allFiles))
             }

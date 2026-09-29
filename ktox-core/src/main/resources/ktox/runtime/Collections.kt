@@ -1,0 +1,1389 @@
+/*
+ * Kotlin's own collection functions, written in Kotlin.
+ *
+ * ktox reads this file beside the program's and binds the program's calls to what it declares: a file that names no
+ * function of its own sees these before the standard library's (a star import comes before a default one). Each is what
+ * the standard library's source does, in the Kotlin every target already answers - a loop, an index, an `add` - so a
+ * target renders it as it renders a program's own function and learns nothing.
+ *
+ * What may be written here: what ktox itself transpiles to every target it is given to. A function of the standard
+ * library a body calls is the target's own unless this file declares it.
+ */
+@file:Suppress("unused", "NOTHING_TO_INLINE", "EXTENSION_SHADOWED_BY_MEMBER", "INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
+
+package ktox.runtime
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Into a destination
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun <T, C : MutableCollection<in T>> Iterable<T>.toCollection(destination: C): C {
+    for (item in this) destination.add(item)
+    return destination
+}
+
+inline fun <T, C : MutableCollection<in T>> Iterable<T>.filterTo(destination: C, predicate: (T) -> Boolean): C {
+    for (element in this) if (predicate(element)) destination.add(element)
+    return destination
+}
+
+inline fun <T, C : MutableCollection<in T>> Iterable<T>.filterNotTo(destination: C, predicate: (T) -> Boolean): C {
+    for (element in this) if (!predicate(element)) destination.add(element)
+    return destination
+}
+
+fun <C : MutableCollection<in T>, T : Any> Iterable<T?>.filterNotNullTo(destination: C): C {
+    for (element in this) if (element != null) destination.add(element)
+    return destination
+}
+
+inline fun <T, C : MutableCollection<in T>> Iterable<T>.filterIndexedTo(destination: C, predicate: (index: Int, T) -> Boolean): C {
+    var index = 0
+    for (element in this) {
+        if (predicate(index, element)) destination.add(element)
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Iterable<T>.mapTo(destination: C, transform: (T) -> R): C {
+    for (item in this) destination.add(transform(item))
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Iterable<T>.mapIndexedTo(destination: C, transform: (index: Int, T) -> R): C {
+    var index = 0
+    for (item in this) {
+        destination.add(transform(index, item))
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, R : Any, C : MutableCollection<in R>> Iterable<T>.mapNotNullTo(destination: C, transform: (T) -> R?): C {
+    for (item in this) {
+        val mapped = transform(item)
+        if (mapped != null) destination.add(mapped)
+    }
+    return destination
+}
+
+inline fun <T, R : Any, C : MutableCollection<in R>> Iterable<T>.mapIndexedNotNullTo(
+    destination: C,
+    transform: (index: Int, T) -> R?,
+): C {
+    var index = 0
+    for (item in this) {
+        val mapped = transform(index, item)
+        if (mapped != null) destination.add(mapped)
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Iterable<T>.flatMapTo(destination: C, transform: (T) -> Iterable<R>): C {
+    for (element in this) {
+        for (item in transform(element)) destination.add(item)
+    }
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Iterable<T>.flatMapIndexedTo(
+    destination: C,
+    transform: (index: Int, T) -> Iterable<R>,
+): C {
+    var index = 0
+    for (element in this) {
+        for (item in transform(index, element)) destination.add(item)
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, K, V, M : MutableMap<in K, in V>> Iterable<T>.associateTo(destination: M, transform: (T) -> Pair<K, V>): M {
+    for (element in this) {
+        val pair = transform(element)
+        destination.put(pair.first, pair.second)
+    }
+    return destination
+}
+
+inline fun <T, K, M : MutableMap<in K, in T>> Iterable<T>.associateByTo(destination: M, keySelector: (T) -> K): M {
+    for (element in this) destination.put(keySelector(element), element)
+    return destination
+}
+
+inline fun <T, K, V, M : MutableMap<in K, in V>> Iterable<T>.associateByTo(
+    destination: M,
+    keySelector: (T) -> K,
+    valueTransform: (T) -> V,
+): M {
+    for (element in this) destination.put(keySelector(element), valueTransform(element))
+    return destination
+}
+
+inline fun <K, V, M : MutableMap<in K, in V>> Iterable<K>.associateWithTo(destination: M, valueSelector: (K) -> V): M {
+    for (element in this) destination.put(element, valueSelector(element))
+    return destination
+}
+
+inline fun <T, K, M : MutableMap<in K, MutableList<T>>> Iterable<T>.groupByTo(destination: M, keySelector: (T) -> K): M {
+    for (element in this) {
+        val key = keySelector(element)
+        val held = destination.get(key)
+        if (held == null) {
+            val list = mutableListOf<T>()
+            destination.put(key, list)
+            list.add(element)
+        } else {
+            held.add(element)
+        }
+    }
+    return destination
+}
+
+inline fun <T, K, V, M : MutableMap<in K, MutableList<V>>> Iterable<T>.groupByTo(
+    destination: M,
+    keySelector: (T) -> K,
+    valueTransform: (T) -> V,
+): M {
+    for (element in this) {
+        val key = keySelector(element)
+        val held = destination.get(key)
+        if (held == null) {
+            val list = mutableListOf<V>()
+            destination.put(key, list)
+            list.add(valueTransform(element))
+        } else {
+            held.add(valueTransform(element))
+        }
+    }
+    return destination
+}
+
+inline fun <T, K, V> Iterable<T>.groupBy(keySelector: (T) -> K, valueTransform: (T) -> V): Map<K, List<V>> {
+    val destination = LinkedHashMap<K, MutableList<V>>()
+    for (element in this) {
+        val key = keySelector(element)
+        val held = destination.get(key)
+        if (held == null) {
+            val list = mutableListOf<V>()
+            destination.put(key, list)
+            list.add(valueTransform(element))
+        } else {
+            held.add(valueTransform(element))
+        }
+    }
+    return destination
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// From the right
+// ---------------------------------------------------------------------------------------------------------------------
+
+inline fun <T, R> List<T>.foldRight(initial: R, operation: (T, acc: R) -> R): R {
+    var accumulator = initial
+    var index = size - 1
+    while (index >= 0) {
+        accumulator = operation(get(index), accumulator)
+        index -= 1
+    }
+    return accumulator
+}
+
+inline fun <T, R> List<T>.foldRightIndexed(initial: R, operation: (index: Int, T, acc: R) -> R): R {
+    var accumulator = initial
+    var index = size - 1
+    while (index >= 0) {
+        accumulator = operation(index, get(index), accumulator)
+        index -= 1
+    }
+    return accumulator
+}
+
+inline fun <S, T : S> List<T>.reduceRight(operation: (T, acc: S) -> S): S {
+    if (isEmpty()) throw UnsupportedOperationException("Empty list can't be reduced.")
+    var index = size - 1
+    var accumulator: S = get(index)
+    index -= 1
+    while (index >= 0) {
+        accumulator = operation(get(index), accumulator)
+        index -= 1
+    }
+    return accumulator
+}
+
+inline fun <S, T : S> List<T>.reduceRightIndexed(operation: (index: Int, T, acc: S) -> S): S {
+    if (isEmpty()) throw UnsupportedOperationException("Empty list can't be reduced.")
+    var index = size - 1
+    var accumulator: S = get(index)
+    index -= 1
+    while (index >= 0) {
+        accumulator = operation(index, get(index), accumulator)
+        index -= 1
+    }
+    return accumulator
+}
+
+inline fun <S, T : S> List<T>.reduceRightOrNull(operation: (T, acc: S) -> S): S? {
+    if (isEmpty()) return null
+    var index = size - 1
+    var accumulator: S = get(index)
+    index -= 1
+    while (index >= 0) {
+        accumulator = operation(get(index), accumulator)
+        index -= 1
+    }
+    return accumulator
+}
+
+inline fun <S, T : S> List<T>.reduceRightIndexedOrNull(operation: (index: Int, T, acc: S) -> S): S? {
+    if (isEmpty()) return null
+    var index = size - 1
+    var accumulator: S = get(index)
+    index -= 1
+    while (index >= 0) {
+        accumulator = operation(index, get(index), accumulator)
+        index -= 1
+    }
+    return accumulator
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// In a sorted list
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Kotlin's own check of a range within a list's size, which its binary searches make before they look. */
+fun ktoxCheckSearchRange(size: Int, fromIndex: Int, toIndex: Int) {
+    if (fromIndex > toIndex) throw IllegalArgumentException("fromIndex (" + fromIndex + ") is greater than toIndex (" + toIndex + ").")
+    if (fromIndex < 0) throw IndexOutOfBoundsException("fromIndex (" + fromIndex + ") is less than zero.")
+    if (toIndex > size) throw IndexOutOfBoundsException("toIndex (" + toIndex + ") is greater than size (" + size + ").")
+}
+
+fun <T : Comparable<T>> List<T?>.binarySearch(element: T?, fromIndex: Int = 0, toIndex: Int = size): Int {
+    ktoxCheckSearchRange(size, fromIndex, toIndex)
+    var low = fromIndex
+    var high = toIndex - 1
+    while (low <= high) {
+        val mid = (low + high).ushr(1)
+        val found = get(mid)
+        val order = compareValues(found, element)
+        if (order < 0) {
+            low = mid + 1
+        } else if (order > 0) {
+            high = mid - 1
+        } else {
+            return mid
+        }
+    }
+    return -(low + 1)
+}
+
+fun <T> List<T>.binarySearch(element: T, comparator: Comparator<in T>, fromIndex: Int = 0, toIndex: Int = size): Int {
+    ktoxCheckSearchRange(size, fromIndex, toIndex)
+    var low = fromIndex
+    var high = toIndex - 1
+    while (low <= high) {
+        val mid = (low + high).ushr(1)
+        val found = get(mid)
+        val order = comparator.compare(found, element)
+        if (order < 0) {
+            low = mid + 1
+        } else if (order > 0) {
+            high = mid - 1
+        } else {
+            return mid
+        }
+    }
+    return -(low + 1)
+}
+
+fun <T> List<T>.binarySearch(fromIndex: Int = 0, toIndex: Int = size, comparison: (T) -> Int): Int {
+    ktoxCheckSearchRange(size, fromIndex, toIndex)
+    var low = fromIndex
+    var high = toIndex - 1
+    while (low <= high) {
+        val mid = (low + high).ushr(1)
+        val found = get(mid)
+        val order = comparison(found)
+        if (order < 0) {
+            low = mid + 1
+        } else if (order > 0) {
+            high = mid - 1
+        } else {
+            return mid
+        }
+    }
+    return -(low + 1)
+}
+
+inline fun <T, K : Comparable<K>> List<T>.binarySearchBy(
+    key: K?,
+    fromIndex: Int = 0,
+    toIndex: Int = size,
+    crossinline selector: (T) -> K?,
+): Int = binarySearch(fromIndex, toIndex) { compareValues(selector(it), key) }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Into a destination, from a map and from an array
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun <T, C : MutableCollection<in T>> Array<out T>.toCollection(destination: C): C {
+    for (item in this) destination.add(item)
+    return destination
+}
+
+fun <T> Iterable<T>.toHashSet(): HashSet<T> = toCollection(HashSet<T>())
+
+fun <T> Array<out T>.toHashSet(): HashSet<T> = toCollection(HashSet<T>())
+
+inline fun <K, V, M : MutableMap<in K, in V>> Map<out K, V>.filterTo(destination: M, predicate: (Map.Entry<K, V>) -> Boolean): M {
+    for (element in this) {
+        if (predicate(element)) destination.put(element.key, element.value)
+    }
+    return destination
+}
+
+inline fun <K, V, M : MutableMap<in K, in V>> Map<out K, V>.filterNotTo(destination: M, predicate: (Map.Entry<K, V>) -> Boolean): M {
+    for (element in this) {
+        if (!predicate(element)) destination.put(element.key, element.value)
+    }
+    return destination
+}
+
+inline fun <K, V, R, C : MutableCollection<in R>> Map<out K, V>.mapTo(destination: C, transform: (Map.Entry<K, V>) -> R): C {
+    for (item in this) destination.add(transform(item))
+    return destination
+}
+
+inline fun <K, V, R : Any, C : MutableCollection<in R>> Map<out K, V>.mapNotNullTo(
+    destination: C,
+    transform: (Map.Entry<K, V>) -> R?,
+): C {
+    for (item in this) {
+        val mapped = transform(item)
+        if (mapped != null) destination.add(mapped)
+    }
+    return destination
+}
+
+inline fun <K, V, R, C : MutableCollection<in R>> Map<out K, V>.flatMapTo(
+    destination: C,
+    transform: (Map.Entry<K, V>) -> Iterable<R>,
+): C {
+    for (element in this) {
+        for (item in transform(element)) destination.add(item)
+    }
+    return destination
+}
+
+inline fun <K, V, R> Map<out K, V>.flatMap(transform: (Map.Entry<K, V>) -> Iterable<R>): List<R> {
+    val destination = ArrayList<R>()
+    for (element in this) {
+        for (item in transform(element)) destination.add(item)
+    }
+    return destination
+}
+
+inline fun <K, V, R, M : MutableMap<in R, in V>> Map<out K, V>.mapKeysTo(destination: M, transform: (Map.Entry<K, V>) -> R): M {
+    for (element in this) destination.put(transform(element), element.value)
+    return destination
+}
+
+inline fun <K, V, R, M : MutableMap<in K, in R>> Map<out K, V>.mapValuesTo(destination: M, transform: (Map.Entry<K, V>) -> R): M {
+    for (element in this) destination.put(element.key, transform(element))
+    return destination
+}
+
+fun <K, V> Map.Entry<K, V>.toPair(): Pair<K, V> = Pair(key, value)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The first that gives something, and the least and the greatest by a comparator
+// ---------------------------------------------------------------------------------------------------------------------
+
+inline fun <T, R : Any> Iterable<T>.firstNotNullOf(transform: (T) -> R?): R {
+    for (element in this) {
+        val result = transform(element)
+        if (result != null) return result
+    }
+    throw NoSuchElementException("No element of the collection was transformed to a non-null value.")
+}
+
+inline fun <T, R : Any> Iterable<T>.firstNotNullOfOrNull(transform: (T) -> R?): R? {
+    for (element in this) {
+        val result = transform(element)
+        if (result != null) return result
+    }
+    return null
+}
+
+inline fun <K, V, R : Any> Map<out K, V>.firstNotNullOf(transform: (Map.Entry<K, V>) -> R?): R {
+    for (element in this) {
+        val result = transform(element)
+        if (result != null) return result
+    }
+    throw NoSuchElementException("No element of the map was transformed to a non-null value.")
+}
+
+inline fun <K, V, R : Any> Map<out K, V>.firstNotNullOfOrNull(transform: (Map.Entry<K, V>) -> R?): R? {
+    for (element in this) {
+        val result = transform(element)
+        if (result != null) return result
+    }
+    return null
+}
+
+@Suppress("UNCHECKED_CAST")
+inline fun <T, R> Iterable<T>.maxOfWith(comparator: Comparator<in R>, selector: (T) -> R): R {
+    var seen = false
+    var greatest: Any? = null
+    for (element in this) {
+        val value = selector(element)
+        if (!seen) {
+            greatest = value
+            seen = true
+        } else if (comparator.compare(greatest as R, value) < 0) {
+            greatest = value
+        }
+    }
+    if (!seen) throw NoSuchElementException()
+    return greatest as R
+}
+
+@Suppress("UNCHECKED_CAST")
+inline fun <T, R> Iterable<T>.maxOfWithOrNull(comparator: Comparator<in R>, selector: (T) -> R): R? {
+    var seen = false
+    var greatest: Any? = null
+    for (element in this) {
+        val value = selector(element)
+        if (!seen) {
+            greatest = value
+            seen = true
+        } else if (comparator.compare(greatest as R, value) < 0) {
+            greatest = value
+        }
+    }
+    if (!seen) return null
+    return greatest as R
+}
+
+@Suppress("UNCHECKED_CAST")
+inline fun <T, R> Iterable<T>.minOfWith(comparator: Comparator<in R>, selector: (T) -> R): R {
+    var seen = false
+    var least: Any? = null
+    for (element in this) {
+        val value = selector(element)
+        if (!seen) {
+            least = value
+            seen = true
+        } else if (comparator.compare(least as R, value) > 0) {
+            least = value
+        }
+    }
+    if (!seen) throw NoSuchElementException()
+    return least as R
+}
+
+@Suppress("UNCHECKED_CAST")
+inline fun <T, R> Iterable<T>.minOfWithOrNull(comparator: Comparator<in R>, selector: (T) -> R): R? {
+    var seen = false
+    var least: Any? = null
+    for (element in this) {
+        val value = selector(element)
+        if (!seen) {
+            least = value
+            seen = true
+        } else if (comparator.compare(least as R, value) > 0) {
+            least = value
+        }
+    }
+    if (!seen) return null
+    return least as R
+}
+
+@Suppress("UNCHECKED_CAST")
+fun <T : Any> Iterable<T?>.requireNoNulls(): Iterable<T> {
+    for (element in this) {
+        if (element == null) throw IllegalArgumentException("null element found in " + this + ".")
+    }
+    return this as Iterable<T>
+}
+
+@Suppress("UNCHECKED_CAST")
+fun <T : Any> List<T?>.requireNoNulls(): List<T> {
+    for (element in this) {
+        if (element == null) throw IllegalArgumentException("null element found in " + this + ".")
+    }
+    return this as List<T>
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The parts of a list, by position
+// ---------------------------------------------------------------------------------------------------------------------
+
+inline operator fun <T> List<T>.component1(): T = get(0)
+
+inline operator fun <T> List<T>.component2(): T = get(1)
+
+inline operator fun <T> List<T>.component3(): T = get(2)
+
+inline operator fun <T> List<T>.component4(): T = get(3)
+
+inline operator fun <T> List<T>.component5(): T = get(4)
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pairs into a map
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun <K, V> MutableMap<in K, in V>.putAll(pairs: Iterable<Pair<K, V>>) {
+    for (pair in pairs) put(pair.first, pair.second)
+}
+
+fun <K, V> MutableMap<in K, in V>.putAll(pairs: Array<out Pair<K, V>>) {
+    for (pair in pairs) put(pair.first, pair.second)
+}
+
+fun <K, V> MutableMap<in K, in V>.putAll(pairs: Sequence<Pair<K, V>>) {
+    for (pair in pairs) put(pair.first, pair.second)
+}
+
+fun <K, V, M : MutableMap<in K, in V>> Iterable<Pair<K, V>>.toMap(destination: M): M {
+    for (pair in this) destination.put(pair.first, pair.second)
+    return destination
+}
+
+fun <K, V, M : MutableMap<in K, in V>> Array<out Pair<K, V>>.toMap(destination: M): M {
+    for (pair in this) destination.put(pair.first, pair.second)
+    return destination
+}
+
+fun <K, V, M : MutableMap<in K, in V>> Sequence<Pair<K, V>>.toMap(destination: M): M {
+    for (pair in this) destination.put(pair.first, pair.second)
+    return destination
+}
+
+fun <K, V, M : MutableMap<in K, in V>> Map<out K, V>.toMap(destination: M): M {
+    for (element in this) destination.put(element.key, element.value)
+    return destination
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Comparators that place null
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun <T : Any> nullsFirst(comparator: Comparator<in T>): Comparator<T?> =
+    Comparator { a, b ->
+        if (a == null) {
+            if (b == null) 0 else -1
+        } else if (b == null) {
+            1
+        } else {
+            comparator.compare(a, b)
+        }
+    }
+
+fun <T : Comparable<T>> nullsFirst(): Comparator<T?> =
+    Comparator { a, b ->
+        if (a == null) {
+            if (b == null) 0 else -1
+        } else if (b == null) {
+            1
+        } else {
+            compareValues(a, b)
+        }
+    }
+
+fun <T : Any> nullsLast(comparator: Comparator<in T>): Comparator<T?> =
+    Comparator { a, b ->
+        if (a == null) {
+            if (b == null) 0 else 1
+        } else if (b == null) {
+            -1
+        } else {
+            comparator.compare(a, b)
+        }
+    }
+
+fun <T : Comparable<T>> nullsLast(): Comparator<T?> =
+    Comparator { a, b ->
+        if (a == null) {
+            if (b == null) 0 else 1
+        } else if (b == null) {
+            -1
+        } else {
+            compareValues(a, b)
+        }
+    }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A map, answered as the map it is
+// ---------------------------------------------------------------------------------------------------------------------
+
+inline fun <K, V, M : Map<out K, V>> M.onEach(action: (Map.Entry<K, V>) -> Unit): M {
+    for (element in this) action(element)
+    return this
+}
+
+inline fun <K, V, M : Map<out K, V>> M.onEachIndexed(action: (index: Int, Map.Entry<K, V>) -> Unit): M {
+    var index = 0
+    for (element in this) action(index++, element)
+    return this
+}
+
+inline fun <K, V> Map<K, V>.ifEmpty(defaultValue: () -> Map<K, V>): Map<K, V> = if (isEmpty()) defaultValue() else this
+
+fun <K, V> Map<K, V>?.orEmpty(): Map<K, V> = this ?: emptyMap()
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Joined into what is appended to
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun <T, A : Appendable> Iterable<T>.joinTo(
+    buffer: A,
+    separator: CharSequence = ", ",
+    prefix: CharSequence = "",
+    postfix: CharSequence = "",
+    limit: Int = -1,
+    truncated: CharSequence = "...",
+    transform: ((T) -> CharSequence)? = null,
+): A {
+    buffer.append(prefix)
+    var count = 0
+    for (element in this) {
+        count++
+        if (count > 1) buffer.append(separator)
+        if (limit >= 0 && count > limit) break
+        if (transform != null) buffer.append(transform(element)) else buffer.append(element.toString())
+    }
+    if (limit >= 0 && count > limit) buffer.append(truncated)
+    buffer.append(postfix)
+    return buffer
+}
+// ---------------------------------------------------------------------------------------------------------------------
+// Arrays. Each function is written for Array<T> and for every primitive array, as Kotlin's own source writes them.
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun <T> Array<T>.reversedArray(): Array<T> {
+    val result = copyOf()
+    val last = size - 1
+    var index = 0
+    while (index <= last) {
+        result[index] = get(last - index)
+        index += 1
+    }
+    return result
+}
+
+fun IntArray.reversedArray(): IntArray {
+    val result = copyOf()
+    val last = size - 1
+    var index = 0
+    while (index <= last) {
+        result[index] = get(last - index)
+        index += 1
+    }
+    return result
+}
+
+fun LongArray.reversedArray(): LongArray {
+    val result = copyOf()
+    val last = size - 1
+    var index = 0
+    while (index <= last) {
+        result[index] = get(last - index)
+        index += 1
+    }
+    return result
+}
+
+fun ShortArray.reversedArray(): ShortArray {
+    val result = copyOf()
+    val last = size - 1
+    var index = 0
+    while (index <= last) {
+        result[index] = get(last - index)
+        index += 1
+    }
+    return result
+}
+
+fun ByteArray.reversedArray(): ByteArray {
+    val result = copyOf()
+    val last = size - 1
+    var index = 0
+    while (index <= last) {
+        result[index] = get(last - index)
+        index += 1
+    }
+    return result
+}
+
+fun FloatArray.reversedArray(): FloatArray {
+    val result = copyOf()
+    val last = size - 1
+    var index = 0
+    while (index <= last) {
+        result[index] = get(last - index)
+        index += 1
+    }
+    return result
+}
+
+fun DoubleArray.reversedArray(): DoubleArray {
+    val result = copyOf()
+    val last = size - 1
+    var index = 0
+    while (index <= last) {
+        result[index] = get(last - index)
+        index += 1
+    }
+    return result
+}
+
+fun BooleanArray.reversedArray(): BooleanArray {
+    val result = copyOf()
+    val last = size - 1
+    var index = 0
+    while (index <= last) {
+        result[index] = get(last - index)
+        index += 1
+    }
+    return result
+}
+
+fun CharArray.reversedArray(): CharArray {
+    val result = copyOf()
+    val last = size - 1
+    var index = 0
+    while (index <= last) {
+        result[index] = get(last - index)
+        index += 1
+    }
+    return result
+}
+
+fun <T> Array<T>.sliceArray(indices: IntRange): Array<T> {
+    if (indices.isEmpty()) return copyOfRange(0, 0)
+    return copyOfRange(indices.start, indices.endInclusive + 1)
+}
+
+@Suppress("UNCHECKED_CAST")
+fun <T> Array<T>.sliceArray(indices: Collection<Int>): Array<T> {
+    val result = copyOf(indices.size)
+    var target = 0
+    for (index in indices) {
+        result[target] = get(index)
+        target += 1
+    }
+    return result as Array<T>
+}
+
+fun IntArray.sliceArray(indices: IntRange): IntArray {
+    if (indices.isEmpty()) return IntArray(0)
+    return copyOfRange(indices.start, indices.endInclusive + 1)
+}
+
+fun IntArray.sliceArray(indices: Collection<Int>): IntArray {
+    val result = IntArray(indices.size)
+    var target = 0
+    for (index in indices) {
+        result[target] = get(index)
+        target += 1
+    }
+    return result
+}
+
+fun LongArray.sliceArray(indices: IntRange): LongArray {
+    if (indices.isEmpty()) return LongArray(0)
+    return copyOfRange(indices.start, indices.endInclusive + 1)
+}
+
+fun LongArray.sliceArray(indices: Collection<Int>): LongArray {
+    val result = LongArray(indices.size)
+    var target = 0
+    for (index in indices) {
+        result[target] = get(index)
+        target += 1
+    }
+    return result
+}
+
+fun ShortArray.sliceArray(indices: IntRange): ShortArray {
+    if (indices.isEmpty()) return ShortArray(0)
+    return copyOfRange(indices.start, indices.endInclusive + 1)
+}
+
+fun ShortArray.sliceArray(indices: Collection<Int>): ShortArray {
+    val result = ShortArray(indices.size)
+    var target = 0
+    for (index in indices) {
+        result[target] = get(index)
+        target += 1
+    }
+    return result
+}
+
+fun ByteArray.sliceArray(indices: IntRange): ByteArray {
+    if (indices.isEmpty()) return ByteArray(0)
+    return copyOfRange(indices.start, indices.endInclusive + 1)
+}
+
+fun ByteArray.sliceArray(indices: Collection<Int>): ByteArray {
+    val result = ByteArray(indices.size)
+    var target = 0
+    for (index in indices) {
+        result[target] = get(index)
+        target += 1
+    }
+    return result
+}
+
+fun FloatArray.sliceArray(indices: IntRange): FloatArray {
+    if (indices.isEmpty()) return FloatArray(0)
+    return copyOfRange(indices.start, indices.endInclusive + 1)
+}
+
+fun FloatArray.sliceArray(indices: Collection<Int>): FloatArray {
+    val result = FloatArray(indices.size)
+    var target = 0
+    for (index in indices) {
+        result[target] = get(index)
+        target += 1
+    }
+    return result
+}
+
+fun DoubleArray.sliceArray(indices: IntRange): DoubleArray {
+    if (indices.isEmpty()) return DoubleArray(0)
+    return copyOfRange(indices.start, indices.endInclusive + 1)
+}
+
+fun DoubleArray.sliceArray(indices: Collection<Int>): DoubleArray {
+    val result = DoubleArray(indices.size)
+    var target = 0
+    for (index in indices) {
+        result[target] = get(index)
+        target += 1
+    }
+    return result
+}
+
+fun BooleanArray.sliceArray(indices: IntRange): BooleanArray {
+    if (indices.isEmpty()) return BooleanArray(0)
+    return copyOfRange(indices.start, indices.endInclusive + 1)
+}
+
+fun BooleanArray.sliceArray(indices: Collection<Int>): BooleanArray {
+    val result = BooleanArray(indices.size)
+    var target = 0
+    for (index in indices) {
+        result[target] = get(index)
+        target += 1
+    }
+    return result
+}
+
+fun CharArray.sliceArray(indices: IntRange): CharArray {
+    if (indices.isEmpty()) return CharArray(0)
+    return copyOfRange(indices.start, indices.endInclusive + 1)
+}
+
+fun CharArray.sliceArray(indices: Collection<Int>): CharArray {
+    val result = CharArray(indices.size)
+    var target = 0
+    for (index in indices) {
+        result[target] = get(index)
+        target += 1
+    }
+    return result
+}
+
+fun <T> Array<out T>.sortedArrayWith(comparator: Comparator<in T>): Array<out T> {
+    if (isEmpty()) return this
+    val result = copyOf()
+    result.sortWith(comparator)
+    return result
+}
+
+fun <T> Array<out T>.copyInto(destination: Array<T>, destinationOffset: Int = 0, startIndex: Int = 0, endIndex: Int = size): Array<T> {
+    val count = endIndex - startIndex
+    if (startIndex < 0 || endIndex > size || count < 0 || destinationOffset < 0 || destinationOffset + count > destination.size) {
+        throw IndexOutOfBoundsException(
+            "startIndex: " + startIndex + ", endIndex: " + endIndex + ", size: " + size + ", destinationOffset: " + destinationOffset +
+                ", destination size: " + destination.size,
+        )
+    }
+    if (destinationOffset <= startIndex) {
+        var index = 0
+        while (index < count) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index += 1
+        }
+    } else {
+        var index = count - 1
+        while (index >= 0) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index -= 1
+        }
+    }
+    return destination
+}
+
+fun IntArray.copyInto(destination: IntArray, destinationOffset: Int = 0, startIndex: Int = 0, endIndex: Int = size): IntArray {
+    val count = endIndex - startIndex
+    if (startIndex < 0 || endIndex > size || count < 0 || destinationOffset < 0 || destinationOffset + count > destination.size) {
+        throw IndexOutOfBoundsException(
+            "startIndex: " + startIndex + ", endIndex: " + endIndex + ", size: " + size + ", destinationOffset: " + destinationOffset +
+                ", destination size: " + destination.size,
+        )
+    }
+    if (destinationOffset <= startIndex) {
+        var index = 0
+        while (index < count) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index += 1
+        }
+    } else {
+        var index = count - 1
+        while (index >= 0) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index -= 1
+        }
+    }
+    return destination
+}
+
+fun LongArray.copyInto(destination: LongArray, destinationOffset: Int = 0, startIndex: Int = 0, endIndex: Int = size): LongArray {
+    val count = endIndex - startIndex
+    if (startIndex < 0 || endIndex > size || count < 0 || destinationOffset < 0 || destinationOffset + count > destination.size) {
+        throw IndexOutOfBoundsException(
+            "startIndex: " + startIndex + ", endIndex: " + endIndex + ", size: " + size + ", destinationOffset: " + destinationOffset +
+                ", destination size: " + destination.size,
+        )
+    }
+    if (destinationOffset <= startIndex) {
+        var index = 0
+        while (index < count) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index += 1
+        }
+    } else {
+        var index = count - 1
+        while (index >= 0) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index -= 1
+        }
+    }
+    return destination
+}
+
+fun ShortArray.copyInto(destination: ShortArray, destinationOffset: Int = 0, startIndex: Int = 0, endIndex: Int = size): ShortArray {
+    val count = endIndex - startIndex
+    if (startIndex < 0 || endIndex > size || count < 0 || destinationOffset < 0 || destinationOffset + count > destination.size) {
+        throw IndexOutOfBoundsException(
+            "startIndex: " + startIndex + ", endIndex: " + endIndex + ", size: " + size + ", destinationOffset: " + destinationOffset +
+                ", destination size: " + destination.size,
+        )
+    }
+    if (destinationOffset <= startIndex) {
+        var index = 0
+        while (index < count) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index += 1
+        }
+    } else {
+        var index = count - 1
+        while (index >= 0) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index -= 1
+        }
+    }
+    return destination
+}
+
+fun ByteArray.copyInto(destination: ByteArray, destinationOffset: Int = 0, startIndex: Int = 0, endIndex: Int = size): ByteArray {
+    val count = endIndex - startIndex
+    if (startIndex < 0 || endIndex > size || count < 0 || destinationOffset < 0 || destinationOffset + count > destination.size) {
+        throw IndexOutOfBoundsException(
+            "startIndex: " + startIndex + ", endIndex: " + endIndex + ", size: " + size + ", destinationOffset: " + destinationOffset +
+                ", destination size: " + destination.size,
+        )
+    }
+    if (destinationOffset <= startIndex) {
+        var index = 0
+        while (index < count) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index += 1
+        }
+    } else {
+        var index = count - 1
+        while (index >= 0) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index -= 1
+        }
+    }
+    return destination
+}
+
+fun FloatArray.copyInto(destination: FloatArray, destinationOffset: Int = 0, startIndex: Int = 0, endIndex: Int = size): FloatArray {
+    val count = endIndex - startIndex
+    if (startIndex < 0 || endIndex > size || count < 0 || destinationOffset < 0 || destinationOffset + count > destination.size) {
+        throw IndexOutOfBoundsException(
+            "startIndex: " + startIndex + ", endIndex: " + endIndex + ", size: " + size + ", destinationOffset: " + destinationOffset +
+                ", destination size: " + destination.size,
+        )
+    }
+    if (destinationOffset <= startIndex) {
+        var index = 0
+        while (index < count) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index += 1
+        }
+    } else {
+        var index = count - 1
+        while (index >= 0) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index -= 1
+        }
+    }
+    return destination
+}
+
+fun DoubleArray.copyInto(destination: DoubleArray, destinationOffset: Int = 0, startIndex: Int = 0, endIndex: Int = size): DoubleArray {
+    val count = endIndex - startIndex
+    if (startIndex < 0 || endIndex > size || count < 0 || destinationOffset < 0 || destinationOffset + count > destination.size) {
+        throw IndexOutOfBoundsException(
+            "startIndex: " + startIndex + ", endIndex: " + endIndex + ", size: " + size + ", destinationOffset: " + destinationOffset +
+                ", destination size: " + destination.size,
+        )
+    }
+    if (destinationOffset <= startIndex) {
+        var index = 0
+        while (index < count) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index += 1
+        }
+    } else {
+        var index = count - 1
+        while (index >= 0) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index -= 1
+        }
+    }
+    return destination
+}
+
+fun BooleanArray.copyInto(destination: BooleanArray, destinationOffset: Int = 0, startIndex: Int = 0, endIndex: Int = size): BooleanArray {
+    val count = endIndex - startIndex
+    if (startIndex < 0 || endIndex > size || count < 0 || destinationOffset < 0 || destinationOffset + count > destination.size) {
+        throw IndexOutOfBoundsException(
+            "startIndex: " + startIndex + ", endIndex: " + endIndex + ", size: " + size + ", destinationOffset: " + destinationOffset +
+                ", destination size: " + destination.size,
+        )
+    }
+    if (destinationOffset <= startIndex) {
+        var index = 0
+        while (index < count) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index += 1
+        }
+    } else {
+        var index = count - 1
+        while (index >= 0) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index -= 1
+        }
+    }
+    return destination
+}
+
+fun CharArray.copyInto(destination: CharArray, destinationOffset: Int = 0, startIndex: Int = 0, endIndex: Int = size): CharArray {
+    val count = endIndex - startIndex
+    if (startIndex < 0 || endIndex > size || count < 0 || destinationOffset < 0 || destinationOffset + count > destination.size) {
+        throw IndexOutOfBoundsException(
+            "startIndex: " + startIndex + ", endIndex: " + endIndex + ", size: " + size + ", destinationOffset: " + destinationOffset +
+                ", destination size: " + destination.size,
+        )
+    }
+    if (destinationOffset <= startIndex) {
+        var index = 0
+        while (index < count) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index += 1
+        }
+    } else {
+        var index = count - 1
+        while (index >= 0) {
+            destination[destinationOffset + index] = get(startIndex + index)
+            index -= 1
+        }
+    }
+    return destination
+}
+
+infix fun <T> Array<out T>?.contentEquals(other: Array<out T>?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (size != other.size) return false
+    var index = 0
+    while (index < size) {
+        if (get(index) != other.get(index)) return false
+        index += 1
+    }
+    return true
+}
+
+fun <T> Array<out T>?.contentHashCode(): Int {
+    if (this == null) return 0
+    var result = 1
+    for (element in this) result = 31 * result + (element?.hashCode() ?: 0)
+    return result
+}
+
+fun <T> Array<out T>?.contentToString(): String {
+    if (this == null) return "null"
+    return joinToString(", ", "[", "]")
+}
+
+infix fun IntArray?.contentEquals(other: IntArray?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (size != other.size) return false
+    var index = 0
+    while (index < size) {
+        if (get(index) != other.get(index)) return false
+        index += 1
+    }
+    return true
+}
+
+fun IntArray?.contentHashCode(): Int {
+    if (this == null) return 0
+    var result = 1
+    for (element in this) result = 31 * result + element.hashCode()
+    return result
+}
+
+fun IntArray?.contentToString(): String {
+    if (this == null) return "null"
+    return joinToString(", ", "[", "]")
+}
+
+infix fun LongArray?.contentEquals(other: LongArray?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (size != other.size) return false
+    var index = 0
+    while (index < size) {
+        if (get(index) != other.get(index)) return false
+        index += 1
+    }
+    return true
+}
+
+fun LongArray?.contentHashCode(): Int {
+    if (this == null) return 0
+    var result = 1
+    for (element in this) result = 31 * result + element.hashCode()
+    return result
+}
+
+fun LongArray?.contentToString(): String {
+    if (this == null) return "null"
+    return joinToString(", ", "[", "]")
+}
+
+infix fun ShortArray?.contentEquals(other: ShortArray?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (size != other.size) return false
+    var index = 0
+    while (index < size) {
+        if (get(index) != other.get(index)) return false
+        index += 1
+    }
+    return true
+}
+
+fun ShortArray?.contentHashCode(): Int {
+    if (this == null) return 0
+    var result = 1
+    for (element in this) result = 31 * result + element.hashCode()
+    return result
+}
+
+fun ShortArray?.contentToString(): String {
+    if (this == null) return "null"
+    return joinToString(", ", "[", "]")
+}
+
+infix fun ByteArray?.contentEquals(other: ByteArray?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (size != other.size) return false
+    var index = 0
+    while (index < size) {
+        if (get(index) != other.get(index)) return false
+        index += 1
+    }
+    return true
+}
+
+fun ByteArray?.contentHashCode(): Int {
+    if (this == null) return 0
+    var result = 1
+    for (element in this) result = 31 * result + element.hashCode()
+    return result
+}
+
+fun ByteArray?.contentToString(): String {
+    if (this == null) return "null"
+    return joinToString(", ", "[", "]")
+}
+
+infix fun FloatArray?.contentEquals(other: FloatArray?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (size != other.size) return false
+    var index = 0
+    while (index < size) {
+        if (get(index) != other.get(index)) return false
+        index += 1
+    }
+    return true
+}
+
+fun FloatArray?.contentHashCode(): Int {
+    if (this == null) return 0
+    var result = 1
+    for (element in this) result = 31 * result + element.hashCode()
+    return result
+}
+
+fun FloatArray?.contentToString(): String {
+    if (this == null) return "null"
+    return joinToString(", ", "[", "]")
+}
+
+infix fun DoubleArray?.contentEquals(other: DoubleArray?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (size != other.size) return false
+    var index = 0
+    while (index < size) {
+        if (get(index) != other.get(index)) return false
+        index += 1
+    }
+    return true
+}
+
+fun DoubleArray?.contentHashCode(): Int {
+    if (this == null) return 0
+    var result = 1
+    for (element in this) result = 31 * result + element.hashCode()
+    return result
+}
+
+fun DoubleArray?.contentToString(): String {
+    if (this == null) return "null"
+    return joinToString(", ", "[", "]")
+}
+
+infix fun BooleanArray?.contentEquals(other: BooleanArray?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (size != other.size) return false
+    var index = 0
+    while (index < size) {
+        if (get(index) != other.get(index)) return false
+        index += 1
+    }
+    return true
+}
+
+fun BooleanArray?.contentHashCode(): Int {
+    if (this == null) return 0
+    var result = 1
+    for (element in this) result = 31 * result + element.hashCode()
+    return result
+}
+
+fun BooleanArray?.contentToString(): String {
+    if (this == null) return "null"
+    return joinToString(", ", "[", "]")
+}
+
+infix fun CharArray?.contentEquals(other: CharArray?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (size != other.size) return false
+    var index = 0
+    while (index < size) {
+        if (get(index) != other.get(index)) return false
+        index += 1
+    }
+    return true
+}
+
+fun CharArray?.contentHashCode(): Int {
+    if (this == null) return 0
+    var result = 1
+    for (element in this) result = 31 * result + element.hashCode()
+    return result
+}
+
+fun CharArray?.contentToString(): String {
+    if (this == null) return "null"
+    return joinToString(", ", "[", "]")
+}
+
+infix fun <T> Array<out T>?.contentDeepEquals(other: Array<out T>?): Boolean {
+    if (this === other) return true
+    if (this == null || other == null) return false
+    if (size != other.size) return false
+    var index = 0
+    while (index < size) {
+        val mine = get(index)
+        val theirs = other.get(index)
+        if (mine == null || theirs == null) {
+            if (mine != null || theirs != null) return false
+        } else if (mine is Array<*> && theirs is Array<*>) {
+            if (!mine.contentDeepEquals(theirs)) return false
+        } else if (mine != theirs) {
+            return false
+        }
+        index += 1
+    }
+    return true
+}
+
+fun <T> Array<out T>?.contentDeepHashCode(): Int {
+    if (this == null) return 0
+    var result = 1
+    for (element in this) {
+        val hash =
+            if (element == null) {
+                0
+            } else if (element is Array<*>) {
+                element.contentDeepHashCode()
+            } else {
+                element.hashCode()
+            }
+        result = 31 * result + hash
+    }
+    return result
+}
+
+fun <T> Array<out T>?.contentDeepToString(): String {
+    if (this == null) return "null"
+    val text = StringBuilder("[")
+    var index = 0
+    while (index < size) {
+        if (index > 0) text.append(", ")
+        val element = get(index)
+        if (element is Array<*>) text.append(element.contentDeepToString()) else text.append(element.toString())
+        index += 1
+    }
+    return text.append("]").toString()
+}

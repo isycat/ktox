@@ -38,6 +38,11 @@ import java.net.URLClassLoader
  */
 open class KotlinParser(
     classpath: Iterable<File> = emptyList(),
+    /**
+     * What this parser's target takes of the standard library written in Kotlin ([KtoxKotlinRuntime]): declared in the
+     * files that name it before the frontend sees them. Nothing, unless a target says what.
+     */
+    val kotlinRuntime: KtoxKotlinRuntime = KtoxKotlinRuntime.NONE,
 ) : AutoCloseable {
     private val disposable = Disposer.newDisposable("KotlinParser")
 
@@ -553,6 +558,8 @@ open class KotlinParser(
             analysisSession =
                 try {
                     val files = synchronized(analysisFiles) { analysisFiles.values.toList() }
+                    // The runtime's Kotlin is the program's from here on: the frontend is about to read the files.
+                    kotlinRuntime.declareIn(files, psiFactory)
                     if (files.isEmpty()) {
                         null
                     } else {

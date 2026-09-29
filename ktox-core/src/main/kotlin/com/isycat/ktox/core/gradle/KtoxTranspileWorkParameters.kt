@@ -156,6 +156,7 @@ interface KtoxTranspileWorkParameters : WorkParameters {
 fun KtoxTranspileWorkParameters.toRunnerParams(
     detectCompanionLibs: (Collection<KtFile>) -> Set<String> = { emptySet() },
     detectDeployedLibs: (File) -> Set<String> = { emptySet() },
+    kotlinRuntime: com.isycat.ktox.core.KtoxKotlinRuntime = com.isycat.ktox.core.KtoxKotlinRuntime.NONE,
 ): KtoxTranspileRunner.Params =
     KtoxTranspileRunner.Params(
         allSourceFiles = allSourceFiles.files,
@@ -182,4 +183,5 @@ fun KtoxTranspileWorkParameters.toRunnerParams(
         // (This was silently DROPPED before - the deployed-runtime-libs gap-fill never ran
         // in the task path, only in dev watch. Passing it through fixes the parity hole.)
         detectDeployedLibs = detectDeployedLibs,
+        kotlinRuntime = kotlinRuntime,
     )

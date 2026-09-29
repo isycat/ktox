@@ -48,7 +48,9 @@ class CollectionSurfaceRegistryGuardTest {
             setOf(KotlinMetadata.ARRAY_OF_NULLS) +
             // Property-shaped members: each emitter's property-read branch handles them, so they never
             // reach the CALL guard. `indices` and `lastIndex` were the two with no branch at all.
-            setOf("size", "length", "indices", "lastIndex", "keys", "values", "entries")
+            setOf("size", "length", "indices", "lastIndex", "keys", "values", "entries") +
+            // What ktox answers in Kotlin, for every target that takes it ([KtoxKotlinRuntime]).
+            KtoxKotlinRuntime.names
 
     /**
      * Stdlib IMPLEMENTATION detail, not a spelling an author can write: `@PublishedApi`/internal
@@ -76,26 +78,6 @@ class CollectionSurfaceRegistryGuardTest {
      */
     private val deliberatelyUnregistered: Set<String> =
         setOf(
-            // The `*Right` folds. No target runtime has them and every one is `reversed().fold(…)`, so a
-            // lowering would be a second way to spell something that already works.
-            "foldRight", "foldRightIndexed", "reduceRight", "reduceRightIndexed",
-            "reduceRightOrNull", "reduceRightIndexedOrNull",
-            // Destination-taking overloads with no caller in the tree. `filterTo`/`mapTo`/`groupByTo`/
-            // `associateTo` ARE registered; these three need their own destination-aware lowering and
-            // nothing asks for one yet.
-            "toCollection", "joinTo",
-            // `binarySearch` requires a SORTED receiver and answers a negative insertion point on a
-            // miss — a contract that is easy to get subtly wrong and that nothing here needs.
-            "binarySearch", "binarySearchBy",
-            // Deep array structure/printing. Kotlin's contents-recursive semantics over a nested array
-            // have no cheap equivalent while neither emitter has structural equality at all.
-            "contentDeepEquals", "contentDeepHashCode", "contentDeepToString",
-            // `copyInto` writes THROUGH into a destination array at an offset — an aliasing contract no
-            // dynamic-target lowering here models, so it must not be guessed at.
-            "copyInto",
-            // Array-typed twins of members that ARE registered (`reversed`, `slice`, `sortedWith`).
-            // Registering them would only add spellings; the registered ones cover every use.
-            "reversedArray", "sliceArray", "sortedArrayWith",
             // The Random-taking overloads: the source of randomness is a parameter ktox has no shape for.
             "random", "randomOrNull",
         )
