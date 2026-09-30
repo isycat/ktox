@@ -2100,6 +2100,7 @@ class KtoxLoweringPass(
         // And a text's line sequence the sequence of its lines.
         lowerLineSequence(file)
         lowerCharSequenceIterator(file)
+        lowerTupleCopies(file)
         // Alongside it, and for the same reason: what `Int.MAX_VALUE` and `Double.NaN` ARE is core's to say.
         stampNumericTypeConstants(file)
         // And which values print as FLOATING ones, which only the static type says.
@@ -6509,6 +6510,54 @@ class KtoxLoweringPass(
         }
         target.node.treeParent.replaceChild(target.node, rewritten.node)
         return rewritten
+    }
+
+    /**
+     * Rewrites `copy` on a Pair or a Triple - `p.copy(second = 9)`, bound to kotlin.Pair's own - to the construction it
+     * is, with the receiver read once: `p.let { __ktox_t -> Pair(__ktox_t.first, 9) }`, each field the argument named or
+     * positioned for it, or the receiver's. Every target refused `copy` on a tuple as a standard-library function with
+     * no lowering; a data class's own `copy` is the class's and stays.
+     */
+    private fun lowerTupleCopies(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "copy" || call.lambdaArguments.isNotEmpty()) continue
+            val fields =
+                when (KtoxAnalysis.resolvedCallableFqn(callee)) {
+                    "kotlin.Pair.copy" -> listOf("first", "second")
+                    "kotlin.Triple.copy" -> listOf("first", "second", "third")
+                    else -> continue
+                }
+            val supplied = KtoxAnalysis.suppliedArguments(call) ?: continue
+            if (supplied.values.any { it.size != 1 }) continue
+            val answered = KtoxAnalysis.typeFqnOf(qualified) ?: continue
+            val tuple = if (fields.size == 2) "Pair" else "Triple"
+            val moved = ArrayList<KtExpression>()
+            val parts =
+                fields.map { field ->
+                    val argument = supplied[field]?.single()?.getArgumentExpression()
+                    if (argument == null) {
+                        "__ktox_t.$field"
+                    } else {
+                        moved += argument
+                        "__ktox_v${moved.size}"
+                    }
+                }
+            val rewritten = factory.createExpression("__ktox_v0.let { __ktox_t -> $tuple(${parts.joinToString(", ")}) }")
+            val slots = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName().startsWith("__ktox_v") }
+            val receiverNode = qualified.receiverExpression.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            slots.single { it.getReferencedName() == "__ktox_v0" }.node.let { it.treeParent.replaceChild(it, receiverNode) }
+            for ((index, argument) in moved.withIndex()) {
+                val node = argument.node
+                node.treeParent.removeChild(node)
+                slots.single { it.getReferencedName() == "__ktox_v${index + 1}" }.node.let { it.treeParent.replaceChild(it, node) }
+            }
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answered)
+            qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
+        }
     }
 
     /**
