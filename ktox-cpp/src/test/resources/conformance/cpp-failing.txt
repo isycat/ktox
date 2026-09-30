@@ -168,13 +168,14 @@ funinterfaceshapes/Probe  # refused: fun interface conversion: C++ builds a conf
 innerclass/AnInnerClassOfAnInnerClassReachesTheOutermost  # does not compile: member access into incomplete type (an inner class is defined before the outer it reads through)
 innerclass/InnerClassesReachEveryOuterInstance  # does not compile: use of undeclared identifier (an inner class is defined before the outer it reads through)
 interfacecompanion/AnInterfacesCompanionHoldsItsMembers  # does not compile: an interface's companion members are declared outside the interface's class
+iteratorremove/AnIteratorRemovesFromTheCollectionItWalks  # does not compile: no template named 'MutableCollection'
 languageshapes7/AnEnumOverridingAnInterfaceSMemberAnswersThroughTheInterface  # refused: ktox: 'labelled' is the receiver of a member call and may hold an entry of the enum Suit, which implements its type. This target does not reach an enum's members through a supertype yet
 languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # does not compile: no viable conversion from 'shared_ptr<conformance::languageshapes7::declarationsitevarianceaproducerreadasawidertypeaconsumergiv::Co
 languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v
 loadorder/LoadTimeCodeReadsDeclarationsFurtherDownTheFile  # does not compile: use of undeclared identifier 'Stage'
 localtyping/ALocalIsWhatItsInitializerAnswers  # does not compile: no member named 'has_value' in 'ktox::LinkedMap<int, std::string>'
-mapkeysfromone/G003MFilterValueToMMapKeysToMutableMapOf  # does not compile: no member named 'filterNot' in 'ktox::LinkedMap<int, int>'
 mapasiterable/AMapSAsIterableIsItsEntries  # does not compile: no matching function for call to 'asSequence' (a map's asIterable)
+mapkeysfromone/G003MFilterValueToMMapKeysToMutableMapOf  # does not compile: no member named 'filterNot' in 'ktox::LinkedMap<int, int>'
 mapkeysfromone/G004MMapValuesToMutableMapOfToMToList  # does not compile: no member named 'mapValuesTo' in 'ktox::LinkedMap<int, int>'
 mapkeysfromone/G005MToMapToM  # does not compile: no matching function for call to 'toMap'
 mapkeysfromone/G006MMapOfToMmPutIfAbsent  # answers 90 where Kotlin answers 10: `mm.put(1, 90)` answers the value it put, not the one it replaced
@@ -230,8 +231,8 @@ runtimeownedmember/AStdlibTypedMemberReadKeepsTheCollectionLoweringBesideAUserM 
 runtimeownedmember/AnExplicitInvokeOnAFunctionValueIsTheValueSCallAndADelegateS  # does not compile: no template named 'KFunction1'
 runtimeownedmember/TheStdlibRandomObjectSOverloadedNextIntKeepsItsLowering  # does not compile: use of undeclared identifier 'Random'
 safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member named 'invoke' in 'conformance::safefalseresult::anoperatorinvokethroughasafecall::Pred'
-sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no template named 'SortedMap'
 sequenceterminals/ASequenceAnswersItsTerminalsAndAlgebra  # does not compile: no matching function for call to 'minOfOrNullSelector' (a sequence's)
+sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no template named 'SortedMap'
 sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp
 statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
 stdlibthrowtype/TheEmptyCollectionAndNegativeCountThrowsCarryTheTypesKotlinT  # answers ...uchElementException/no throw where Kotlin answers ...uchElementException/IllegalArgumentException

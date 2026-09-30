@@ -314,8 +314,13 @@ function ktox_iteratorAsSequence(it) {
     });
 }
 
+// A collection whose type did not say which it is (a `MutableCollection` holding a set) answers the iterator its
+// runtime shape has: a Set's or a Map's, whose `remove` reaches the collection; the walking one has no `remove`.
 function ktox_iterator(a) {
-    return Array.isArray(a) ? new ktox_Iterator(a) : new ktox_WalkingIterator(a);
+    if (Array.isArray(a)) return new ktox_Iterator(a);
+    if (a instanceof Set) return ktox_setIterator(a);
+    if (a instanceof Map) return ktox_mapIterator(a);
+    return new ktox_WalkingIterator(a);
 }
 
 function ktox_setIterator(s) {
