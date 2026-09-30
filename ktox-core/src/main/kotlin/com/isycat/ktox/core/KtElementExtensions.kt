@@ -1992,7 +1992,7 @@ private fun extractCollectionElementType(typeText: String): String? {
     // A map's indexed-access "element" is its VALUE type — the argument after the TOP-LEVEL
     // comma (`Map<String, MutableList<String>>` → `MutableList<String>`, whose own comma is
     // nested inside angle brackets and must not split).
-    if (baseName in setOf("Map", "MutableMap", "HashMap", "LinkedHashMap")) {
+    if (baseName in MAP_TYPE_BASES) {
         var depth = 0
         for (i in args.indices) {
             when (args[i]) {
@@ -2082,7 +2082,7 @@ fun KtExpression.resolvesToSetType(): Boolean {
 
 /** Set type bases and factories that produce a MUTABLE set. */
 private val MUTABLE_SET_TYPE_BASES =
-    setOf("MutableSet", "HashSet", "LinkedHashSet", "TreeSet")
+    setOf("MutableSet", "HashSet", "LinkedHashSet", "SortedSet", "TreeSet")
 
 private val MUTABLE_SET_FACTORY_NAMES =
     setOf("mutableSetOf", "hashSetOf", "linkedSetOf", "linkedHashSetOf", "sortedSetOf")
@@ -2494,7 +2494,7 @@ fun KtParameter.fieldComparesStructurally(): Boolean {
 
 /** Map type bases and factories that produce a MUTABLE map. */
 private val MUTABLE_MAP_TYPE_BASES =
-    setOf("MutableMap", "HashMap", "LinkedHashMap", "TreeMap")
+    setOf("MutableMap", "HashMap", "LinkedHashMap", "SortedMap", "TreeMap")
 
 private val MUTABLE_MAP_FACTORY_NAMES =
     setOf("mutableMapOf", "hashMapOf", "linkedMapOf", "sortedMapOf")

@@ -293,6 +293,25 @@ function ktox_markSet(t)
     return t
 end
 
+-- Which sets and maps are SORTED (Kotlin's TreeSet and TreeMap), and by what: the comparer `sortedSetOf`,
+-- `toSortedSet`, `sortedMapOf` and `toSortedMap` were given, or ktox_compareValues. An add or a put on one inserts
+-- at the position the comparer gives, so the order holds for the set's whole life, not only at its making.
+_ktox_sorted = setmetatable({}, {__mode = "k"})
+
+-- The 1-based position in the sorted array `keys` (its `n` elements, boxed) at which `k` (boxed) goes - after every
+-- element that compares below it - and whether the element there compares EQUAL to it, which for a sorted set is
+-- membership: Kotlin's TreeSet holds one of what its comparer cannot tell apart, `sortedSetOf(compareBy { it.length },
+-- "a", "b")` has one element, and asked for "z" says yes.
+local function ktox_sortedPosition(keys, n, k, cmp)
+    local lo, hi = 1, n + 1
+    local v = unbox(k)
+    while lo < hi do
+        local mid = math.floor((lo + hi) / 2)
+        if cmp(unbox(keys[mid]), v) < 0 then lo = mid + 1 else hi = mid end
+    end
+    return lo, lo <= n and cmp(unbox(keys[lo]), v) == 0
+end
+
 -- Kotlin `as?` safe-cast guards (KTOX-ISSUES #10). ktox_as_type checks the lua primitive
 -- type; ktox_as_instance checks class identity via ktox_isinstance. Both yield nil on
 -- mismatch, matching Kotlin's safe-cast semantics.
@@ -1052,7 +1071,17 @@ end
 -- The optional trailing `eq` is the structural comparer gated sites pass (see ktox_hasBy).
 function ktox_addUnique(t, value, eq)
     local v = box(value)
-    for i = 1, #t do
+    local n = #t
+    -- A sorted set (sortedSetOf, toSortedSet) takes the element where its comparer puts it, and holds one of what
+    -- the comparer cannot tell apart.
+    local cmp = _ktox_sorted[t]
+    if cmp ~= nil then
+        local at, held = ktox_sortedPosition(t, n, v, cmp)
+        if held then return false end
+        table.insert(t, at, v)
+        return true
+    end
+    for i = 1, n do
         if slotEq(t[i], v, eq) then return false end
     end
     table.insert(t, v)
@@ -1121,6 +1150,11 @@ end
 -- (or ktox_deepEquals for collection-typed elements); ungated sites never route here.
 function ktox_hasBy(t, value, eq)
     local v = box(value)
+    local cmp = _ktox_sorted[t]
+    if cmp ~= nil then
+        local _, held = ktox_sortedPosition(t, #t, v, cmp)
+        return held
+    end
     for i = 1, #t do
         if slotEq(t[i], v, eq) then return true end
     end
@@ -1244,6 +1278,12 @@ end
 -- remove: removes the first element equal to `value`. Returns true if found.
 function ktox_remove(t, value, eq)
     local v = box(value)
+    local cmp = _ktox_sorted[t]
+    if cmp ~= nil then
+        local at, held = ktox_sortedPosition(t, #t, v, cmp)
+        if held then table.remove(t, at) end
+        return held
+    end
     for i = 1, #t do
         if slotEq(t[i], v, eq) then
             table.remove(t, i)
@@ -1501,6 +1541,12 @@ function ktox_contains(t, value, ignoreCase)
     -- array part, and it was read as a list of its values.
     if ktox_isMapValue(t) then return t[bv] ~= nil end
     local n = #t
+    -- A sorted set holds what its comparer cannot tell from a member.
+    local cmp = _ktox_sorted[t]
+    if cmp ~= nil then
+        local _, held = ktox_sortedPosition(t, n, bv, cmp)
+        return held
+    end
     if n > 0 then
         for i = 1, n do if t[i] == bv then return true end end
         return false
@@ -3686,10 +3732,23 @@ function ktox_toMutableSet(t, eq)
     return ktox_markSet(ktox_distinct(t, eq))
 end
 
--- toSortedSet: returns a sorted array of distinct elements.
-function ktox_toSortedSet(t)
-    return ktox_markSet(ktox_sorted(ktox_distinct(t)))
+-- toSortedSet / sortedSetOf: a SORTED set - Kotlin's TreeSet - whose elements stay in the order `cmp` gives them
+-- (natural order without one) on every later add: ktox_addUnique reads the comparer the set was made with
+-- (_ktox_sorted) and inserts at the sorted position. Sorting the distinct elements once was `sortedSetOf(3, 1)`
+-- right and `sortedSetOf(3, 1).apply { add(2) }` [1, 3, 2]. The optional trailing `eq` is the element comparer.
+function ktox_toSortedSetWith(t, cmp, eq)
+    cmp = cmp or ktox_compareValues
+    local r = ktox_markSet({})
+    _ktox_sorted[r] = cmp
+    for i = 1, #t do ktox_addUnique(r, unbox(t[i])) end
+    return r
 end
+
+function ktox_toSortedSet(t, eq)
+    return ktox_toSortedSetWith(t, nil, eq)
+end
+
+ktox_sortedSetOf = ktox_toSortedSetWith
 
 -- requireNoNulls: asserts that no element is nil and returns the collection unchanged.
 function ktox_requireNoNulls(t)
@@ -3825,6 +3884,53 @@ function ktox_mapOf(entries)
         end
     end
     return m
+end
+
+-- The sidecar write of a SORTED map: a new key goes where the map's comparer puts it among the keys, not last.
+function ktox_sortedMapAppendKey(t, k, v)
+    if v ~= nil then
+        local mt = getmetatable(t)
+        local kset = mt.__ktox_kset
+        if kset[k] == nil then
+            kset[k] = true
+            local keys = mt.__ktox_keys
+            table.insert(keys, (ktox_sortedPosition(keys, #keys, k, mt.__ktox_cmp)), k)
+        end
+    end
+    rawset(t, k, v)
+end
+
+-- sortedMapOf / toSortedMap: a SORTED map - Kotlin's TreeMap - whose keys stay in the order `cmp` gives them
+-- (natural order without one) on every later put: the sidecar is written by ktox_sortedMapAppendKey, so ktox_mpairs,
+-- keys, entries and the map's text walk the keys in that order for the map's whole life.
+function ktox_sortedMapOf(entries, cmp)
+    cmp = cmp or ktox_compareValues
+    local m = setmetatable({}, {
+        __newindex = ktox_sortedMapAppendKey,
+        __ktox_keys = {},
+        __ktox_kset = {},
+        __ktox_cmp = cmp,
+    })
+    _ktox_sorted[m] = cmp
+    if entries ~= nil then
+        for i = 1, #entries do
+            local p = entries[i]
+            m[box(p[1])] = box(p[2])
+        end
+    end
+    return m
+end
+
+function ktox_toSortedMapWith(m, cmp, eq)
+    local r = ktox_sortedMapOf(nil, cmp)
+    for k, v in ktox_mpairs(m) do
+        if eq == nil then r[k] = v else ktox_put(r, k, v, eq) end
+    end
+    return r
+end
+
+function ktox_toSortedMap(m, eq)
+    return ktox_toSortedMapWith(m, nil, eq)
 end
 
 -- mpairs: the order-observing iteration over a map. Walks the sidecar's key list in insertion

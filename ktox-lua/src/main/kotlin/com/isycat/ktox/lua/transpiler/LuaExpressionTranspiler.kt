@@ -744,6 +744,42 @@ class LuaExpressionTranspiler(
     }
 
     /**
+     * The call of a sorted set's or a sorted map's factory [helper]: the elements (or the `k to v` pairs, as the
+     * `{k, v}` records the map helpers take) in one table, then the comparer the call was given - the argument core
+     * stamped COMPARATOR_ARGUMENT, whatever its position - and then the structural comparer [eq] where the element
+     * or key has one. Trailing nils are left off.
+     */
+    private fun sortedFactoryCall(
+        helper: String,
+        call: KtCallExpression,
+        eq: String?,
+        context: TranspilerContext,
+    ): String {
+        val comparator = call.valueArguments.mapNotNull { it.getArgumentExpression() }.firstOrNull { it.getUserData(KtoxLoweringPass.COMPARATOR_ARGUMENT) == true }
+        val elements =
+            call.valueArguments
+                .mapNotNull { it.getArgumentExpression() }
+                .filter { it != comparator }
+                .joinToString(", ") { argument ->
+                    if (argument is KtBinaryExpression && argument.operationReference.text == "to" &&
+                        argument.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isProgramDeclaration != true
+                    ) {
+                        "{${transpileExpression(argument.left, context)}, ${transpileExpression(argument.right, context)}}"
+                    } else {
+                        transpileExpression(argument, context)
+                    }
+                }
+        val cmp = comparator?.let { transpileExpression(it, context) }
+        val trailing =
+            when {
+                eq != null -> ", ${cmp ?: "nil"}, $eq"
+                cmp != null -> ", $cmp"
+                else -> ""
+            }
+        return "$helper({$elements}$trailing)"
+    }
+
+    /**
      * The arguments a `ktox_<helper>` / `seq:<helper>` call is handed: the by-name slotting for a
      * fixed multi-parameter signature, source order for everything else.
      */
@@ -1400,7 +1436,7 @@ class LuaExpressionTranspiler(
         val INTEGRAL_IS_TYPES: Set<String> = setOf("Int", "Long", "Short", "Byte")
 
         /** The map types an `is` check tells apart by the ordered map's sidecar ([luaIsCheck]). */
-        val LUA_MAP_TYPES: Set<String> = setOf("Map", "MutableMap", "HashMap", "LinkedHashMap")
+        val LUA_MAP_TYPES: Set<String> = KotlinMetadata.MAP_TYPE_NAMES
 
         val KOTLIN_TYPE_TO_LUA_TYPE: Map<String, String> =
             mapOf(
@@ -2058,7 +2094,15 @@ class LuaExpressionTranspiler(
     private fun valueTransformAware(
         funcName: String,
         selector: KtCallExpression,
-    ): String = if (funcName == "associateBy" && selector.valueArguments.size == 2) "associateByValue" else funcName
+    ): String =
+        when {
+            funcName == "associateBy" && selector.valueArguments.size == 2 -> "associateByValue"
+            // A sorted set or map made WITH a comparer is a helper of its own: the natural-order one takes only the
+            // trailing structural comparer, and a comparer in that slot would be read as one.
+            (funcName == "toSortedSet" || funcName == "toSortedMap") && selector.valueArguments.isNotEmpty() ->
+                funcName + "With"
+            else -> funcName
+        }
 
     /**
      * Chooses the `ktox_` helper and the receiver shape for a collection/map op — the one place the
@@ -4680,15 +4724,19 @@ class LuaExpressionTranspiler(
         if (calleeRef != null && resolvedCallee in KotlinMetadata.SET_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
         ) {
-            // An empty set is a set: the runtime marks the array it answers, which `add` through a
-            // MutableCollection and `is Set` on an Any ask for.
-            if (args.isEmpty()) return "ktox_setOf({})"
             // The construction face of the element comparer gates: the call's own RESULT type is
             // the one place a builder names the element it dedupes. Null for scalars and classpath
             // element types, so the common factory stays byte-identical.
             val eq = elementComparerExpression(callResultNode(e), fileTranspiler?.resolution)
-            // A sorted set keeps its elements in their order, whatever order they were written in.
-            if (resolvedCallee in KotlinMetadata.SORTED_SET_CONSTRUCTORS) return "ktox_toSortedSet({$args})"
+            // A sorted set keeps its elements in the order its comparer gives them, whatever order they were
+            // written in and whatever is added later - an empty one too. The overload the frontend bound says
+            // whether the first argument is the comparer or the first element.
+            if (resolvedCallee in KotlinMetadata.SORTED_SET_CONSTRUCTORS) {
+                return sortedFactoryCall("ktox_sortedSetOf", e, eq, context)
+            }
+            // An empty set is a set: the runtime marks the array it answers, which `add` through a
+            // MutableCollection and `is Set` on an Any ask for.
+            if (args.isEmpty()) return "ktox_setOf({})"
             return if (eq != null) "ktox_setOf({$args}, $eq)" else "ktox_setOf({$args})"
         }
 
@@ -4817,6 +4865,11 @@ class LuaExpressionTranspiler(
                         }
                     }
                 }
+            // A sorted map keeps its keys in the order its comparer gives them, on every later put too.
+            if (resolvedCallee in KotlinMetadata.SORTED_MAP_CONSTRUCTORS) {
+                val keyEq = keyComparerExpression(callResultNode(e), fileTranspiler?.resolution)
+                return sortedFactoryCall("ktox_sortedMapOf", e, keyEq, context)
+            }
             // The construction face of the KEY comparer gate: with record keys the dedupe must
             // see the pairs IN SOURCE ORDER for the last value to win the way LinkedHashMap's
             // contract says. ktox_pairsToMap builds the same ordered map.

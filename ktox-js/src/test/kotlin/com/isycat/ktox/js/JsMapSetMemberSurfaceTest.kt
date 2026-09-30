@@ -236,8 +236,9 @@ class JsMapSetMemberSurfaceTest {
         }
         val empty = transpile("val r: Set<Int> = emptySet()")
         assertTrue("new Set()" in empty, "emptySet() must be an empty Set, not []:\n$empty")
+        // A sorted set is the runtime's Set that keeps its order on every add, not a Set sorted once.
         val sorted = transpile("val r = sortedSetOf(2, 1)")
-        assertTrue("new Set(" in sorted && ".sort(" in sorted, "sortedSetOf must sort:\n$sorted")
+        assertTrue("new ktox_SortedSet(undefined, [2, 1])" in sorted, "sortedSetOf must build the sorted set:\n$sorted")
     }
 
     @Test

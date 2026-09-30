@@ -499,7 +499,9 @@ object KotlinMetadata {
             "Collection" to "collection", "MutableCollection" to "collection",
             "Iterable" to "collection", "MutableIterable" to "collection",
             "Map" to "map", "MutableMap" to "map", "HashMap" to "map", "LinkedHashMap" to "map",
+            "SortedMap" to "map", "TreeMap" to "map",
             "Set" to "set", "MutableSet" to "set", "HashSet" to "set", "LinkedHashSet" to "set",
+            "SortedSet" to "set", "TreeSet" to "set",
             "Pair" to "pair", "Triple" to "triple",
         )
 
@@ -507,11 +509,11 @@ object KotlinMetadata {
         setOf(
             "String", "CharSequence", "Char",
             "List", "MutableList", "ArrayList", "ArrayDeque",
-            "Set", "MutableSet", "HashSet", "LinkedHashSet",
+            "Set", "MutableSet", "HashSet", "LinkedHashSet", "SortedSet", "TreeSet",
             "Collection", "MutableCollection", "Iterable", "Sequence",
             "Array", "IntArray", "LongArray", "FloatArray", "DoubleArray",
             "ByteArray", "ShortArray", "BooleanArray", "CharArray",
-            "Map", "MutableMap", "HashMap", "LinkedHashMap",
+            "Map", "MutableMap", "HashMap", "LinkedHashMap", "SortedMap", "TreeMap",
         )
 
     /**
@@ -961,7 +963,16 @@ object KotlinMetadata {
             // runtimes build for mutableMapOf is a faithful one, as `HashMap()` already lowers.
             "hashMapOf",
             "emptyMap",
+            // The oracle read `sortedMapOf` as a map (MAP_FACTORY_NAMES) while no emitter branch claimed it, the
+            // same contradiction `sortedSetOf` had: it went out as a bare call to a global no target defines.
+            "sortedMapOf",
         )
+
+    /**
+     * The map factory whose result is SORTED by its keys - Kotlin's TreeMap - and stays so on every put, as
+     * [SORTED_SET_CONSTRUCTORS] is for sets: the emitted factory builds the sorted map, not the insertion-ordered one.
+     */
+    val SORTED_MAP_CONSTRUCTORS: Set<String> = setOf("sortedMapOf")
 
     /**
      * Kotlin's precondition family. All four THROW, and none of them exists as a function in any target — lua has a
@@ -1015,7 +1026,7 @@ object KotlinMetadata {
      * factory-inferred "types" — resolveTypeFromProperty reports `val m = mutableMapOf()` as the
      * callee name). */
     val MAP_TYPE_NAMES: Set<String> =
-        setOf("Map", "MutableMap", "HashMap", "LinkedHashMap")
+        setOf("Map", "MutableMap", "HashMap", "LinkedHashMap", "SortedMap", "TreeMap")
 
     /**
      * Kotlin map extension functions.
@@ -1049,6 +1060,8 @@ object KotlinMetadata {
             // never stamped, so it landed as `m:toMutableMap()` / `m.toMutableMap()` — a nil method
             // on a lua table, `is not a function` on a JS Map.
             "toMutableMap",
+            // A sorted copy that stays sorted on every put (Kotlin's TreeMap): the runtimes' sorted map.
+            "toSortedMap",
         )
 
     /**
@@ -1066,7 +1079,7 @@ object KotlinMetadata {
         MAP_FUNCTIONS +
             setOf(
                 // Map / MutableMap
-                "remove", "clear", "withDefault", "toSortedMap",
+                "remove", "clear", "withDefault",
                 "minus", "plus", "iterator",
                 "filterNot", "flatMap", "mapValuesTo", "mapKeysTo",
                 "filterTo", "filterNotTo", "filterKeysTo", "filterValuesTo",
@@ -1717,8 +1730,12 @@ object KotlinMetadata {
             "MutableMap",
             "HashMap",
             "LinkedHashMap",
+            "SortedMap",
+            "TreeMap",
             "HashSet",
             "LinkedHashSet",
+            "SortedSet",
+            "TreeSet",
             "Pair",
             "Triple",
         )

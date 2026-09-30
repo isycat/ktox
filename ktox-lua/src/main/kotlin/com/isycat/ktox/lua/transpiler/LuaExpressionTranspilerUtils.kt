@@ -171,7 +171,7 @@ private val MAP_NATIVE_HELPERS: Set<String> =
         setOf(
             "removeKey", "clear", "keys", "values", "entries", "contains",
             "mapSize", "mapPlus", "mapPlusPairs", "mapMinus", "pairsToMap",
-            "toMutableMap", "orEmpty", "isNullOrEmpty",
+            "toMutableMap", "toSortedMap", "toSortedMapWith", "orEmpty", "isNullOrEmpty",
             // Map algebra answers a MAP keyed the same way, so ktox_plus/ktox_minus take the map
             // itself — their map branches already exist. Materializing entries here would answer a
             // LIST of records where the caller indexes by key.
@@ -262,8 +262,9 @@ fun setAwareHelperName(
  */
 private val ELEMENT_COMPARER_HELPERS =
     setOf(
-        "hasBy", "containsAll", "indexOf", "lastIndexOf", "distinct", "toSet", "toHashSet",
-        "toMutableSet", "union", "intersect", "subtract", "addUnique", "addAllUnique", "addEither", "addAllEither",
+        "hasBy", "containsAll", "indexOf", "lastIndexOf", "distinct", "toSet", "toHashSet", "toSortedSet",
+        "toSortedSetWith", "toMutableSet", "union", "intersect", "subtract", "addUnique", "addAllUnique", "addEither",
+        "addAllEither",
         "plusUnique", "remove", "removeAll", "retainAll", "minusElement", "minusAll",
     )
 
@@ -276,7 +277,7 @@ private val KEY_COMPARER_HELPERS =
     setOf(
         "get", "getValue", "put", "putIfAbsent", "containsKey", "getOrDefault", "getOrElse",
         "getOrPut", "removeKey", "removeKeys", "putPair", "putAll", "putAllPairs",
-        "mapPlus", "mapPlusPairs", "mapMinus", "toMap",
+        "mapPlus", "mapPlusPairs", "mapMinus", "toMap", "toSortedMap", "toSortedMapWith",
     )
 
 /**

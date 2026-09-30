@@ -937,6 +937,27 @@ object KtoxAnalysis {
         }
 
     /**
+     * The argument [call] hands to the parameter named [parameter] of the function the frontend bound it to, or null
+     * where it hands none (the parameter has a default, or a vararg got nothing) or the call is bound to nothing.
+     * The overload decides, not the position: `sortedSetOf(comparator, 3, 1)` and `sortedSetOf(3, 1)` both start
+     * with an argument, and only the first one's is a `comparator`.
+     */
+    fun argumentBoundTo(
+        call: KtCallExpression,
+        parameter: String,
+    ): KtExpression? =
+        KtoxTiming.count("KtoxAnalysis.argumentBoundTo") {
+            val context = contextOf(call) ?: return@count null
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            resolved.valueArguments.entries
+                .firstOrNull { it.key.name.asString() == parameter }
+                ?.value
+                ?.arguments
+                ?.singleOrNull()
+                ?.getArgumentExpression()
+        }
+
+    /**
      * Whether the value of [expr] may be a collection or an array when the program runs: its type names one, or
      * rules none out (`Any`, a type parameter, a type the frontend did not give).
      */

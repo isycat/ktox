@@ -3882,6 +3882,12 @@ class JsExpressionTranspiler(
                 "new Set($receiver)"
             }
 
+            // A sorted set or map - Kotlin's TreeSet and TreeMap - orders by its comparer (the argument the frontend
+            // bound to `comparator`, or natural order), which is also what tells two of its members apart, so no
+            // structural dedupe comes before it: the runtime's classes take the members one by one.
+            "toSortedSet" -> "new ktox_SortedSet(${comparatorArgument(call, context)}, $receiver)"
+            "toSortedMap" -> "new ktox_SortedMap(${comparatorArgument(call, context)}, $receiver)"
+
             "constrainOnce" -> {
                 "$receiver"
             }
@@ -5689,11 +5695,13 @@ class JsExpressionTranspiler(
                 // `emptySet().contains(1)` was `[].has is not a function`. One representation per
                 // Kotlin type, and one registry both the emitters and the oracle read.
                 calleeName in KotlinMetadata.SET_CONSTRUCTORS -> {
-                    if (args.isEmpty()) return "new Set()"
-                    // sortedSetOf is SORTED, not insertion-ordered.
+                    // A sorted set keeps its elements in the order its comparer gives them, whatever order they
+                    // were written in and whatever is added later - an empty one too. Sorting the elements once
+                    // into a Set had `sortedSetOf(3, 1).apply { add(2) }` answer [1, 3, 2].
                     if (calleeName in KotlinMetadata.SORTED_SET_CONSTRUCTORS) {
-                        return "new Set([$args].sort((a, b) => a < b ? -1 : a > b ? 1 : 0))"
+                        return sortedFactoryCall("ktox_SortedSet", e, context)
                     }
+                    if (args.isEmpty()) return "new Set()"
                     // The dedupe happens BEFORE construction: a JS Set cannot be made to collapse
                     // two structurally-equal members afterwards, so `setOf(P(1), P(1)).size`
                     // answered 2. The container stays a real Set — size, iteration and spread are
@@ -5744,6 +5752,10 @@ class JsExpressionTranspiler(
 
                 // mapOf/mutableMapOf/emptyMap → JS Map
                 calleeName in KotlinMetadata.MAP_CONSTRUCTORS -> {
+                    // A sorted map keeps its keys in the order its comparer gives them, on every later put too.
+                    if (calleeName in KotlinMetadata.SORTED_MAP_CONSTRUCTORS) {
+                        return sortedFactoryCall("ktox_SortedMap", e, context)
+                    }
                     // Each `k to v` pair argument renders as a [k, v] entry array — the infix
                     // `to` otherwise survives VERBATIM into the JS (a SyntaxError; pocket2
                     // KTOX-ISSUES #25).
@@ -6357,6 +6369,45 @@ class JsExpressionTranspiler(
         }
     }
 
+    /** The argument core stamped as [call]'s comparer (COMPARATOR_ARGUMENT), or null for natural order. */
+    private fun comparatorOf(call: KtCallExpression): KtExpression? =
+        call.valueArguments.mapNotNull { it.getArgumentExpression() }.firstOrNull { it.getUserData(KtoxLoweringPass.COMPARATOR_ARGUMENT) == true }
+
+    /** The comparer [call] hands to its `comparator` parameter, rendered, or `undefined` for natural order. */
+    private fun comparatorArgument(
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String = comparatorOf(call)?.let { asExpression(it, context) } ?: "undefined"
+
+    /**
+     * The construction of a sorted set or a sorted map ([runtimeClass]): the comparer the call was given - the
+     * argument core stamped COMPARATOR_ARGUMENT, whatever its position - and then the elements, or the `k to v`
+     * pairs as the `[k, v]` entries a Map takes, in one array.
+     */
+    private fun sortedFactoryCall(
+        runtimeClass: String,
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val comparator = comparatorOf(call)
+        val elements =
+            call.valueArguments
+                .filter { it.getArgumentExpression() != comparator }
+                .joinToString(", ") { argument ->
+                    val expression = argument.getArgumentExpression()
+                    val rendered =
+                        when {
+                            expression is KtBinaryExpression && expression.operationReference.text == "to" ->
+                                "[${asExpression(expression.left, context)}, ${asExpression(expression.right, context)}]"
+                            expression == null -> "undefined"
+                            else -> asExpression(expression, context)
+                        }
+                    if (argument.getSpreadElement() != null) "...$rendered" else rendered
+                }
+        val cmp = comparator?.let { asExpression(it, context) } ?: "undefined"
+        return "new $runtimeClass($cmp, [$elements])"
+    }
+
     /**
      * Kotlin's SIZED collection factory — `List(n) { init }`, `Array(n) { … }`, `IntArray(n)` — or null
      * when [calleeName] is not one.
@@ -6559,6 +6610,8 @@ private val STRING_PRINTED_COLLECTIONS =
         // The classes behind Kotlin's own aliases, which is what the frontend names where a type argument is one
         // (`toCollection(ArrayList())` answers the `java.util.ArrayList` it was given).
         "java.util.ArrayList", "java.util.HashSet", "java.util.LinkedHashSet", "java.util.HashMap", "java.util.LinkedHashMap",
+        // The sorted set and map (sortedSetOf, toSortedMap), which are a Set and a Map too.
+        "java.util.TreeSet", "java.util.SortedSet", "java.util.TreeMap", "java.util.SortedMap",
         // A range prints its bounds through the runtime; concatenated raw, its array printed `0,1,2`.
         "kotlin.ranges.IntRange", "kotlin.ranges.LongRange", "kotlin.ranges.CharRange",
         "kotlin.ranges.IntProgression", "kotlin.ranges.LongProgression", "kotlin.ranges.CharProgression",

@@ -1417,6 +1417,58 @@ function ktox_compare(a, b) {
     return a < b ? -1 : a > b ? 1 : 0;
 }
 
+// A SORTED set and a SORTED map - Kotlin's TreeSet and TreeMap, what sortedSetOf / toSortedSet and sortedMapOf /
+// toSortedMap answer: a Set and a Map (so everything that reads one reads these) whose members stay in the order
+// the comparer gives them on every later add or set, not only at their making. A member goes in front of the
+// first one that compares above it: the ones behind are taken out and put back after it, since a Set and a Map
+// order by insertion alone. The super constructors add nothing (they are given no members), so the comparer is
+// in place before the first add.
+class ktox_SortedSet extends Set {
+    constructor(cmp, items) {
+        super();
+        this.__ktox_cmp = cmp || ktox_compare;
+        if (items !== undefined) for (const v of items) this.add(v);
+    }
+    // The member the comparer cannot tell from `v`, or undefined: a TreeSet holds one of those and answers `has`
+    // for any of them (`sortedSetOf(compareBy { it.length }, "a", "b")` has one element, and holds "z").
+    __ktox_held(v) {
+        if (this.__ktox_cmp === undefined) return super.has(v) ? v : undefined;
+        for (const e of this) if (this.__ktox_cmp(e, v) === 0) return e;
+        return undefined;
+    }
+    has(v) { return this.__ktox_held(v) !== undefined; }
+    delete(v) {
+        const held = this.__ktox_held(v);
+        return held !== undefined && super.delete(held);
+    }
+    add(v) {
+        if (this.has(v)) return this;
+        const after = [];
+        for (const e of this) if (this.__ktox_cmp(e, v) > 0) after.push(e);
+        for (const e of after) super.delete(e);
+        super.add(v);
+        for (const e of after) super.add(e);
+        return this;
+    }
+}
+
+class ktox_SortedMap extends Map {
+    constructor(cmp, entries) {
+        super();
+        this.__ktox_cmp = cmp || ktox_compare;
+        if (entries !== undefined) for (const [k, v] of entries) this.set(k, v);
+    }
+    set(k, v) {
+        if (this.has(k)) return super.set(k, v);
+        const after = [];
+        for (const [key, value] of this) if (this.__ktox_cmp(key, k) > 0) after.push([key, value]);
+        for (const [key] of after) super.delete(key);
+        super.set(k, v);
+        for (const [key, value] of after) super.set(key, value);
+        return this;
+    }
+}
+
 // `v in lo..hi` over Comparables that are not numbers (a class with compareTo, a String): ClosedRange.contains.
 function ktox_inRange(lo, v, hi) {
     return ktox_compare(lo, v) <= 0 && ktox_compare(v, hi) <= 0;
@@ -1683,6 +1735,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_intToString = ktox_intToString;
     globalThis.ktox_Pair = ktox_Pair;
     globalThis.ktox_IndexedValue = ktox_IndexedValue;
+    globalThis.ktox_SortedSet = ktox_SortedSet;
+    globalThis.ktox_SortedMap = ktox_SortedMap;
     globalThis.ktox_random = ktox_random;
     globalThis.ktox_randomOrNull = ktox_randomOrNull;
     globalThis.ktox_shuffle = ktox_shuffle;

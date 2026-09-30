@@ -1640,6 +1640,18 @@ class KtoxLoweringPass(
          * ([KtExpressionTranspiler.answeredSet]), so that a value held as `Any` or as a `Collection` still says which
          * it is.
          */
+        /**
+         * On the argument a sorted collection's factory or conversion (`sortedSetOf`, `sortedMapOf`, `toSortedSet`,
+         * `toSortedMap`) hands to its `comparator` parameter, by the overload the frontend bound: `sortedSetOf(cmp, 3,
+         * 1)` and `sortedSetOf(3, 1)` both start with an argument, and only the first one's orders the set. A target
+         * renders the stamped argument as the comparer and the rest as the elements.
+         */
+        val COMPARATOR_ARGUMENT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.comparatorArgument")
+
+        /** The calls whose `comparator` argument [COMPARATOR_ARGUMENT] marks. */
+        val SORTED_COLLECTION_FACTORIES: Set<String> = setOf("sortedSetOf", "sortedMapOf", "toSortedSet", "toSortedMap")
+
         val SET_ANSWERED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.setAnswered")
 
@@ -2011,6 +2023,7 @@ class KtoxLoweringPass(
         stampEnumEntryReceivers(file)
         stampEitherCollections(file)
         stampSetsAnswered(file)
+        stampComparatorArguments(file)
         stampGroupingMembers(file)
         stampMemberEmissions(file)
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
@@ -4615,6 +4628,16 @@ class KtoxLoweringPass(
             val whole: KtExpression = qualified ?: expression
             if (!KtoxAnalysis.isSetTyped(whole)) continue
             whole.putUserData(SET_ANSWERED, true)
+        }
+    }
+
+    /** Stamps the `comparator` argument of each sorted collection factory or conversion ([COMPARATOR_ARGUMENT]). */
+    private fun stampComparatorArguments(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            if ((call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() !in SORTED_COLLECTION_FACTORIES) continue
+            if (!call.isStdlibEligibleCall()) continue
+            KtoxAnalysis.argumentBoundTo(call, "comparator")?.putUserData(COMPARATOR_ARGUMENT, true)
         }
     }
 

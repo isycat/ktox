@@ -294,11 +294,11 @@ class LuaFileTranspiler(
                     "Any" -> "any"
 
                     "List", "MutableList", "ArrayList",
-                    "Set", "MutableSet", "HashSet", "LinkedHashSet",
+                    "Set", "MutableSet", "HashSet", "LinkedHashSet", "SortedSet", "TreeSet",
                     "Collection", "Iterable", "Sequence",
                     "Array", "IntArray", "LongArray", "FloatArray", "DoubleArray",
                     "ByteArray", "ShortArray", "BooleanArray", "CharArray",
-                    "Map", "MutableMap", "HashMap", "LinkedHashMap",
+                    "Map", "MutableMap", "HashMap", "LinkedHashMap", "SortedMap", "TreeMap",
                     -> "table"
 
                     "Function0", "Function1", "Function2", "Function3",

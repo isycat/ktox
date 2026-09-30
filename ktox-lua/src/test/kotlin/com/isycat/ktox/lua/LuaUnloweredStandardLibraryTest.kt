@@ -45,7 +45,6 @@ class LuaUnloweredStandardLibraryTest {
                 "\"a,b\".splitToSequence(\",\")" to "splitToSequence",
                 "\"abcd\".windowedSequence(2)" to "windowedSequence",
                 "\"ab\".encodeToByteArray()" to "encodeToByteArray",
-                "sortedMapOf(2 to \"b\", 1 to \"a\")" to "sortedMapOf",
             )
     }
 }
