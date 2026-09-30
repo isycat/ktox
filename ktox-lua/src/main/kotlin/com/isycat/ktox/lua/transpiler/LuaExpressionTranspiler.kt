@@ -4706,8 +4706,17 @@ class LuaExpressionTranspiler(
         // Scalar minOf/maxOf(a, b, …) → ktox_math.min/max (variadic). Auto-imported (no import to key
         // off, unlike kotlin.math), so mapped unconditionally for the top-level no-lambda form; the
         // collection form (`receiver.minOf { … }`) is a dot-qualified call handled elsewhere.
-        // maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by compareTo.
-        e.getUserData(KtoxLoweringPass.COMPARABLE_MINMAX)?.let { return "ktox_${it}Comparables($args)" }
+        // maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by compareTo - or by the
+        // comparer the call was given (core's COMPARATOR_ARGUMENT), which goes first.
+        e.getUserData(KtoxLoweringPass.COMPARABLE_MINMAX)?.let { name ->
+            val values = e.valueArguments.mapNotNull { it.getArgumentExpression() }
+            val comparator = values.firstOrNull { it.getUserData(KtoxLoweringPass.COMPARATOR_ARGUMENT) == true }
+            if (comparator != null) {
+                val rendered = (listOf(comparator) + values.filter { it !== comparator }).joinToString(", ") { transpileExpression(it, context) }
+                return "ktox_${name}ValuesWith($rendered)"
+            }
+            return "ktox_${name}Comparables($args)"
+        }
         if (calleeRef != null &&
             resolvedCallee in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&
             e.isStdlibEligibleCall() &&

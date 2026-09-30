@@ -3368,6 +3368,26 @@ end
 -- maxOf / minOf over Comparables (a class with compareTo, a String): kotlin.comparisons', not kotlin.math's. Named apart
 -- from the collection's ktox_maxOf(t, selector) above: a second ktox_maxOf replaced it, and every `xs.maxOf { }` compared
 -- the list with its selector.
+-- `maxOf(a, b, comparator)` / `minOf(a, b, comparator)`: the comparer first (core stamps which argument it is), then
+-- the values, as many as the call gives. Named apart from the collection's ktox_maxOfWith(t, cmp, fn) above.
+function ktox_maxOfValuesWith(cmp, ...)
+    local best = select(1, ...)
+    for i = 2, select("#", ...) do
+        local v = select(i, ...)
+        if cmp(v, best) > 0 then best = v end
+    end
+    return best
+end
+
+function ktox_minOfValuesWith(cmp, ...)
+    local best = select(1, ...)
+    for i = 2, select("#", ...) do
+        local v = select(i, ...)
+        if cmp(v, best) < 0 then best = v end
+    end
+    return best
+end
+
 function ktox_maxOfComparables(...)
     local best = select(1, ...)
     for i = 2, select("#", ...) do

@@ -5927,9 +5927,14 @@ class JsExpressionTranspiler(
         // key off), so mapped unconditionally for the top-level no-lambda form; the collection form
         // (`receiver.minOf { … }`) is a dot-qualified call handled elsewhere.
         // maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by the three-way compare.
+        // Or by the comparer the call was given (core's COMPARATOR_ARGUMENT), over the other arguments.
         e.getUserData(KtoxLoweringPass.COMPARABLE_MINMAX)?.let { name ->
             val keep = if (name == "maxOf") ">" else "<"
-            return "((__t) => (...__v) => __v.reduce((__x, __y) => (__t(__y, __x) $keep 0 ? __y : __x)))($JS_THREE_WAY)($args)"
+            val values = e.valueArguments.mapNotNull { it.getArgumentExpression() }
+            val comparator = values.firstOrNull { it.getUserData(KtoxLoweringPass.COMPARATOR_ARGUMENT) == true }
+            val compare = comparator?.let { asExpression(it, context) } ?: JS_THREE_WAY
+            val over = if (comparator == null) args else values.filter { it !== comparator }.joinToString(", ") { asExpression(it, context) }
+            return "((__t) => (...__v) => __v.reduce((__x, __y) => (__t(__y, __x) $keep 0 ? __y : __x)))($compare)($over)"
         }
         if (calleeName != null &&
             calleeName in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&

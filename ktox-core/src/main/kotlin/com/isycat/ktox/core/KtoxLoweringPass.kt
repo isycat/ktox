@@ -4568,6 +4568,15 @@ class KtoxLoweringPass(
             if (name != "maxOf" && name != "minOf") continue
             if (call.lambdaArguments.isNotEmpty()) continue
             if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.comparisons.$name") continue
+            // `maxOf(a, b, comparator)`: the comparer decides, whatever the values are, and is stamped as one
+            // ([COMPARATOR_ARGUMENT]); read as a third VALUE it was compared with the other two (lua threw, JS
+            // answered by the accident of a function comparing below a string).
+            val comparator = KtoxAnalysis.argumentBoundTo(call, "comparator")
+            if (comparator != null) {
+                comparator.putUserData(COMPARATOR_ARGUMENT, true)
+                call.putUserData(COMPARABLE_MINMAX, name)
+                continue
+            }
             val first = call.valueArguments.firstOrNull()?.getArgumentExpression() ?: continue
             val type = KtoxAnalysis.typeFqnOf(first)?.removeSuffix("?")?.substringBefore('<') ?: continue
             if (type in KotlinMetadata.NUMERIC_TYPE_FQNS || type == "kotlin.Char") continue
