@@ -127,7 +127,9 @@ class TranspilerScopeFunctionsTest {
     }
 
     @Test
-    fun `null-safe also as statement uses ktox_safe_call`() {
+    fun `null-safe also as statement is the if it means`() {
+        // Core inlines a statement-level safe scope call (inlineSafeScopeCalls): no lambda, the parameter read as the
+        // receiver where that is a parameter or a val local.
         val lua = transpileSource(
             """
             fun test(x: Any?) {
@@ -139,13 +141,13 @@ class TranspilerScopeFunctionsTest {
             lua,
             """
             function test(x)
-                ktox_safe_call(x, function(it)
-                    return println(it)
-                end)
+                if x ~= nil then
+                    println(x)
+                end
             end
             """.trimIndent(),
         )
-        assertFalse(lua.contains("x ~= nil and ktox_also(x"), "statement form should use ktox_safe_call, not double-eval pattern")
+        assertFalse(lua.contains("ktox_also(x"), "statement form must not build a lambda")
     }
 
     @Test
@@ -269,7 +271,7 @@ class TranspilerScopeFunctionsTest {
     }
 
     @Test
-    fun `null-safe let as statement uses ktox_safe_call`() {
+    fun `null-safe let as statement is the if it means`() {
         val lua = transpileSource(
             """
             fun test(x: Int?) {
@@ -281,13 +283,13 @@ class TranspilerScopeFunctionsTest {
             lua,
             """
             function test(x)
-                ktox_safe_call(x, function(it)
-                    return println(it)
-                end)
+                if x ~= nil then
+                    println(x)
+                end
             end
             """.trimIndent(),
         )
-        assertFalse(lua.contains("x ~= nil and ktox_let(x"), "statement form should use ktox_safe_call, not double-eval pattern")
+        assertFalse(lua.contains("ktox_let(x"), "statement form must not build a lambda")
     }
 
     @Test
@@ -300,13 +302,15 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
+        // A receiver that is not a plain name is bound to a local first, so it is evaluated once.
         assertContains(
             lua,
             """
             function test(id)
-                ktox_safe_call(getPlayer(id), function(player)
-                    return println(player)
-                end)
+                local __held0 = getPlayer(id)
+                if __held0 ~= nil then
+                    println(__held0)
+                end
             end
             """.trimIndent(),
         )

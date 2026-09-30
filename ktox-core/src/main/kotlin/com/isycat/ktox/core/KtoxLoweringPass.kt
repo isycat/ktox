@@ -1652,6 +1652,13 @@ class KtoxLoweringPass(
         /** The calls whose `comparator` argument [COMPARATOR_ARGUMENT] marks. */
         val SORTED_COLLECTION_FACTORIES: Set<String> = setOf("sortedSetOf", "sortedMapOf", "toSortedSet", "toSortedMap")
 
+        /**
+         * On the tail statement of a `?.let` / `?.also` lambda that [inlineSafeScopeCalls] made an `if` of: its value
+         * was the lambda's and is dropped now, whatever the frontend recorded of the lambda's tail.
+         */
+        val SCOPE_TAIL_DROPPED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lowered.scopeTailDropped")
+
         val SET_ANSWERED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.setAnswered")
 
@@ -2178,7 +2185,7 @@ class KtoxLoweringPass(
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
         // A PRE-pass, before the one below: the `if` it writes for a `?.let` a jump leaves is a statement from then on.
-        inlineJumpingSafeScopeCalls(file)
+        inlineSafeScopeCalls(file)
         // A PRE-pass: it turns value positions into statements, which every rewrite below then sees as the
         // ordinary statements they are.
         statementizeValueControlFlow(file)
@@ -2367,20 +2374,22 @@ class KtoxLoweringPass(
     }
 
     /**
-     * `recv?.let { … }` and `recv?.also { … }` as a STATEMENT whose lambda a jump LEAVES - a `return` of the function
-     * around it, a `break` or `continue` of a loop around it - become the `if` they mean: `if (recv != null) { … }`,
-     * the lambda's parameter read as `recv` where that is a `val` local or a parameter, and as a local the receiver
-     * is bound to first everywhere else. Kotlin inlines `let`, so the jump is a plain jump; every target writes the
-     * lambda as a function of its own, and a jump out of one ([lowerNonLocalExits]) costs a throw and a catch around
-     * everything it leaves - every hit of `known[key]?.let { return it }` threw, and the miss beside it paid the
-     * catch (pocket2, ~930 pcalls per AI decision). Not where the call's value is used, not where a labelled jump
-     * answers to the lambda itself (`return@let`), which no `if` has a place for, and not where a jump cannot be
-     * resolved. The statements MOVE, and the parameter's references keep their nodes under the new name.
+     * `recv?.let { … }` and `recv?.also { … }` as a STATEMENT become the `if` they mean: `if (recv != null) { … }`,
+     * the lambda's parameter read as `recv` where that is a `val` local or a parameter the body declares nothing
+     * named after, and as a local the receiver is bound to first everywhere else. Kotlin inlines `let`, so the body
+     * is the statements it holds; every target writes the lambda as a function of its own - a closure made on every
+     * pass (pocket2 spells the shape 430 times) - and a jump out of one ([lowerNonLocalExits]) costs a throw and a
+     * catch around everything it leaves: every hit of `known[key]?.let { return it }` threw, and the miss beside it
+     * paid the catch (pocket2, ~930 pcalls per AI decision). Not where the call's value is used, not where a
+     * labelled jump answers to the lambda itself (`return@let`), which no `if` has a place for, not where a jump
+     * cannot be resolved, and not where the lambda's tail has no statement form. The statements MOVE, and the
+     * parameter's references keep their nodes under the new name.
      */
-    private fun inlineJumpingSafeScopeCalls(file: KtFile) {
+    private fun inlineSafeScopeCalls(file: KtFile) {
         var fresh = 0
-        // Innermost first: a `?.let` inside another's lambda is rewritten before the outer one moves its statements.
-        val calls = file.collectDescendantsOfType<KtSafeQualifiedExpression>().sortedByDescending { it.textRange.startOffset }
+        // Outermost first: the inner `?.let` that ENDS an outer one's lambda is that lambda's value to the frontend,
+        // and only once the outer is an `if` is it the statement it has become ([SCOPE_TAIL_DROPPED]).
+        val calls = file.collectDescendantsOfType<KtSafeQualifiedExpression>().sortedBy { it.textRange.startOffset }
         for (safe in calls) {
             if (!safe.isValid) continue
             val call = safe.selectorExpression as? KtCallExpression ?: continue
@@ -2396,7 +2405,7 @@ class KtoxLoweringPass(
             if (parameter?.destructuringDeclaration != null) continue
             val literal = lambda.functionLiteral
             val body = literal.bodyExpression ?: continue
-            if (KtoxAnalysis.isUsedAsExpression(safe) != false) continue
+            if (KtoxAnalysis.isUsedAsExpression(safe) != false && safe.getUserData(SCOPE_TAIL_DROPPED) != true) continue
             val jumps =
                 body.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtExpressionWithLabel>().filter {
                     it is org.jetbrains.kotlin.psi.KtReturnExpression ||
@@ -2405,7 +2414,6 @@ class KtoxLoweringPass(
                 }
             val targets = jumps.map { jumpTargetAndCrossing(it)?.first }
             if (targets.any { it == null || it === literal }) continue
-            if (targets.none { !org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(literal, it!!, false) }) continue
             // The lambda's tail is its VALUE, which the statement drops: a plain read (`it`, a literal) goes; a call, a
             // jump, a declaration or a control structure is the statement it already is; anything else (an
             // arithmetic, a property read) has no statement form in every target, so the lambda stays.
@@ -2425,21 +2433,32 @@ class KtoxLoweringPass(
             val paramName = parameter?.name ?: "it"
             val plain =
                 (receiver as? KtNameReferenceExpression)?.takeIf { ref ->
-                    when (val declaration = KtoxAnalysis.declarationOfReference(ref)) {
-                        is KtProperty -> declaration.isLocal && !declaration.isVar
-                        is org.jetbrains.kotlin.psi.KtParameter -> !declaration.isMutable
-                        else -> false
-                    }
+                    val declaredInBody =
+                        body.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtNamedDeclaration>().any { it.name == ref.getReferencedName() }
+                    !declaredInBody &&
+                        when (val declaration = KtoxAnalysis.declarationOfReference(ref)) {
+                            is KtProperty -> declaration.isLocal && !declaration.isVar
+                            is org.jetbrains.kotlin.psi.KtParameter -> !declaration.isMutable
+                            else -> false
+                        }
                 }
+            // Every read spelled like the parameter must be one the frontend can place: a read it cannot (a tree it
+            // never analyzed, a reference nothing binds) would keep the parameter's name and read something else.
+            val reads = body.collectDescendantsOfType<KtNameReferenceExpression>().filter { it.getReferencedName() == paramName }
+            val placed = reads.map { KtoxAnalysis.isImplicitParameterOf(it, lambda) }
+            if (placed.any { it == null }) continue
             val bound = plain?.getReferencedName() ?: "__held${fresh++}"
-            for (ref in body.collectDescendantsOfType<KtNameReferenceExpression>()) {
-                if (ref.getReferencedName() == paramName && KtoxAnalysis.isImplicitParameterOf(ref, lambda) == true) {
+            for ((ref, isParameter) in reads.zip(placed)) {
+                if (isParameter == true) {
                     ref.getReferencedNameElement().replace(factory.createNameIdentifier(bound))
                     // The parameter was the receiver with its null dropped; read under the receiver's name it is the
                     // narrowing a null check makes, which a target holding a nullable in an optional takes out of it.
                     ref.putUserData(SMART_CAST_DROPS_NULL, true)
                 }
             }
+            // The tail's value was the lambda's; as a statement of the `if` it is dropped, which its own inlining
+            // may read.
+            if (tail != null && !tailIsAPlainRead) tail.putUserData(SCOPE_TAIL_DROPPED, true)
             val written = factory.createExpression("if ($bound != null) {\n}") as org.jetbrains.kotlin.psi.KtIfExpression
             val then = written.then as KtBlockExpression
             val closing = checkNotNull(then.rBrace)

@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 /**
  * The SHAPE of two emissions pocket2's AI runs thousands of times per decision (2026-09-30): a `?.let` whose lambda a
  * `return` leaves, and an `if` a function or an accessor answers. Core rewrites both to the statements they mean
- * ([KtoxLoweringPass.inlineJumpingSafeScopeCalls], [KtoxLoweringPass.statementizeValueControlFlow]); what lua
+ * ([KtoxLoweringPass.inlineSafeScopeCalls], [KtoxLoweringPass.statementizeValueControlFlow]); what lua
  * renders then has no pcall, no thrown exit and no closure called in place. The conformance corpus (jumpinglet/,
  * returnedif/) says the rewrites ANSWER right; this says they happened.
  */
@@ -64,6 +64,26 @@ class LuaPlainJumpShapesTest {
             )
         assertFalse("pcall" in lua, "no pcall:\n$lua")
         assertTrue("if found ~= nil then" in lua, "the local itself is read:\n$lua")
+    }
+
+    @Test
+    fun `a safe let as a statement is an if, jump or no jump`() {
+        val lua =
+            transpile(
+                """
+                class Tally {
+                    var total = 0
+                    fun add(x: Int?) {
+                        x?.let { total += it }
+                    }
+                    fun note(word: String?) {
+                        word?.also { total += it.length }
+                    }
+                }
+                """,
+            )
+        assertFalse("ktox_safe_call" in lua || "ktox_let" in lua || "function(it)" in lua, "no lambda for a statement let:\n$lua")
+        assertTrue("if x ~= nil then" in lua && "if word ~= nil then" in lua, "the if the let means:\n$lua")
     }
 
     @Test

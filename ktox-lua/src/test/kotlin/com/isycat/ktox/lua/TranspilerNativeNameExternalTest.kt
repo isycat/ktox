@@ -893,19 +893,20 @@ class TranspilerNativeNameExternalTest {
         // gone (#180): it is unsound (an unrelated imported type must not lend a rename) and it made
         // emitted output depend on which imports a file happens to carry, so deleting an unused
         // import silently changed a call's name. Only genuinely typed receivers rename now.
+        //
+        // The two typed lets are the ifs core makes of a statement-level safe let (inlineSafeScopeCalls); the
+        // `it`-rooted let keeps its lambda, since the frontend can place none of the body's `it` reads.
         val expected =
             """
             function meta(metaAf)
                 println(metaAf.parent.parent.parent.potato)
-                ktox_safe_call(metaAf.parent, function(it)
-                    do
-                        local __t0 = it.parent
-                        local __t1 = (__t0 ~= nil) and ktox_let(__t0, function(it2)
-                            return println(it2.parent.parent.potato)
-                        end) or nil
-                        return __t1
+                local __held0 = metaAf.parent
+                if __held0 ~= nil then
+                    local __held1 = __held0.parent
+                    if __held1 ~= nil then
+                        println(__held1.parent.parent.potato)
                     end
-                end)
+                end
                 println(it.parentN)
                 ktox_safe_call(it.parent, function(it)
                     return println(it.parent:getParentM().parent.parentN:getPotatoM())
