@@ -158,6 +158,7 @@ enumgeneric/AReifiedEnumIsListedAndNamed  # does not compile: no member named 'e
 enumgeneric/AnEnumIsReadThroughItsSupertype  # does not compile: unknown type name '__ktox_E0' - the type parameter of the function an `Enum<E>` read became
 extensionimplicitreceivermember/AnExtensionReadsItsBuiltinReceiverSMembersWithoutNamingIt  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'int32_t' (aka 'int'))
 extensionthisvalue/AWhenOnThisInAClassExtensionSExpressionBody2  # does not compile: no member named 'side' in 'conformance::extensionthisvalue::awhenonthisinaclassextensionsexpressionbody2::Shape'
+flatmapanswers/AFlatMapTakesEveryIterableApart  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>' (a sequence's flatMap)
 fold/AListFoldsAndReducesInKotlinSParameterOrder  # does not compile: no member named 'foldRightIndexed' in 'ktox::List<std::string>'
 fold/AStringFoldsAndReducesOverItsCharacters  # does not compile: no member named 'foldRightIndexed' in 'std::string'
 frontendresolution/AMemberCallNeverRoutesToASameNamedExtension  # does not compile: use of undeclared identifier 'label'

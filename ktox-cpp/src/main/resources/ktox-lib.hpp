@@ -2456,16 +2456,18 @@ M mapMinus(const M& a, const LinkedSet<K>& keys) {
     return result;
 }
 
-// flatMap: apply block to each element, then flatten results
+// Kotlin's flatMap: the elements of whatever Iterable each element answers - a list, a SET, a map's keys -
+// concatenated into a List. The result was typed after the answer, so a set answer made a set result, which has
+// no `insert` at an end: it did not compile.
 template<typename C, typename F>
 auto flatMap(const C& container, F block) {
-    using InnerC = std::decay_t<decltype(block(*container.begin()))>;
-    InnerC result;
+    using Inner = std::decay_t<decltype(block(*container.begin()))>;
+    using E = std::decay_t<decltype(*std::declval<Inner>().begin())>;
+    std::vector<E> out;
     for (const auto& item : container) {
-        auto sub = block(item);
-        result.insert(result.end(), sub.begin(), sub.end());
+        for (const auto& e : block(item)) out.push_back(e);
     }
-    return result;
+    return List<E>(std::move(out));
 }
 
 // flatten: a list of lists into one new list

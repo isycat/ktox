@@ -3565,6 +3565,17 @@ class JsExpressionTranspiler(
                 }
             }
 
+            // Kotlin's flatMap: the lambda answers an Iterable - a list, a SET, a map's keys - and every answer is
+            // taken apart one level. JS's flatMap takes apart arrays alone, and put a Set answered in as ONE
+            // element; on a Set receiver the name reached the guard, which refused it.
+            "flatMap" -> {
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "$listReceiver.flatMap((__x) => { const __r = (${funcExpr("it")})(__x); return Array.isArray(__r) ? __r : Array.from(__r); })"
+                }
+            }
+
             // Kotlin's flatten: ONE level, of lists and of sets alike. `flat()` takes apart the arrays alone, and left
             // a list of sets as it was.
             "flatten" -> {
