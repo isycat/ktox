@@ -105,6 +105,7 @@ fun classify(x: Any) = if (x is Int) "int" else "other"
 classify(2.0)        // JVM: "other"; lua and panorama: "int"
 2.0.hashCode()       // JVM: 1073741824; lua and panorama: 2
 "héllo".hashCode()   // JVM: over UTF-16 units; lua: over the string's bytes
+listOf<Any>(2.0)     // JVM prints [2.0]; lua and panorama print [2]
 ```
 
 The same one-number-type fact as the `Long` entry above, seen from the type checks: a whole-number
@@ -112,7 +113,9 @@ The same one-number-type fact as the `Long` entry above, seen from the type chec
 an `Any` holding one cannot tell them apart (a fractional Double is still recognised) - nor can `as? Int`,
 `filterIsInstance<Int>()` or a reified `T` given `Int` - and `hashCode()` on a
 whole-number Double answers the Int's hash (a fractional Double hashes exactly as Kotlin's, from its
-IEEE bits). Lua's `String.hashCode()` runs over the string's bytes where Kotlin's runs over UTF-16
+IEEE bits). A whole-number Double the STATIC type names prints `2.0` as Kotlin prints it (a `Double`
+local, a `List<Double>`, a `Map<String, Double>`'s values); one held by an `Any` prints as the Int it is
+there. Lua's `String.hashCode()` runs over the string's bytes where Kotlin's runs over UTF-16
 units: every ASCII string agrees, a non-ASCII one does not.
 
 - **Backends:** Lua and JS/panorama for the number faces; lua alone for the byte hash. C++ has
