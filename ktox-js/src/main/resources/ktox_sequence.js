@@ -437,10 +437,19 @@ class KtoxSequence {
         });
     }
 
-    minus(element) {
+    // Kotlin's Sequence.minus: ONE element drops its first occurrence; an array or a sequence of elements drops
+    // every occurrence of each (the elements are read once, when the sequence is first walked).
+    minus(other) {
+        if (Array.isArray(other) || other instanceof KtoxSequence) {
+            let drop = null;
+            return this.filter(x => {
+                if (drop === null) drop = Array.isArray(other) ? other : other.toArray();
+                return !drop.includes(x);
+            });
+        }
         let removed = false;
         return this.filter(x => {
-            if (!removed && x === element) { removed = true; return false; }
+            if (!removed && x === other) { removed = true; return false; }
             return true;
         });
     }

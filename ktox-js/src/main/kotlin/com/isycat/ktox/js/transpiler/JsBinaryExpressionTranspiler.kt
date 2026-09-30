@@ -641,6 +641,19 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
         }
 
+        // Kotlin's `Sequence.plus`/`minus` answer a SEQUENCE, lazily, and the runtime's KtoxSequence has both (an
+        // element, an array or a sequence on the right). `concat` is no member of one: `sq + sequenceOf(5)` fell
+        // through to the array concatenation, which V8 answered as the two objects' STRING forms joined.
+        if (declaredOn == "Sequence") {
+            return when (e.operationToken) {
+                KtTokens.PLUS -> "$left.plus($right)"
+                KtTokens.PLUSEQ -> "$left = $left.plus($right)"
+                KtTokens.MINUS -> "$left.minus($right)"
+                KtTokens.MINUSEQ -> "$left = $left.minus($right)"
+                else -> null
+            }
+        }
+
         return when (e.operationToken) {
             KtTokens.PLUS ->
                 when {

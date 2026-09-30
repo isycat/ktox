@@ -931,10 +931,15 @@ object KtoxAnalysis {
             operatorParameterName(binary)?.let { it == "elements" || it == "keys" } ?: true
         }
 
+    /** The `+` and `-` of the standard library's collections and sequences, which answer a new container. */
+    private val COLLECTION_OPERATORS: Set<String> =
+        setOf("kotlin.collections.plus", "kotlin.collections.minus", "kotlin.sequences.plus", "kotlin.sequences.minus")
+
     /**
      * The parameter the frontend bound the right operand of [binary] to, where [binary] is a `+` or a `-` of the
-     * standard library's collections, or the `+=` or `-=` that assigns what one answers (`element`, `elements`, `key`,
-     * `keys`, `pair`, `pairs`, `map`); null for any other operator, and for one the frontend did not bind.
+     * standard library's collections or sequences, or the `+=` or `-=` that assigns what one answers (`element`,
+     * `elements`, `key`, `keys`, `pair`, `pairs`, `map`); null for any other operator, and for one the frontend did
+     * not bind.
      */
     fun collectionOperatorOperand(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): String? =
         KtoxTiming.count("KtoxAnalysis.collectionOperatorOperand") {
@@ -945,7 +950,8 @@ object KtoxAnalysis {
             if (!walks) return@count null
             val fqn = resolvedCallableFqn(binary.operationReference) ?: return@count null
             // `plusAssign` and `minusAssign` change the collection they are called on: they are the mutation core lowers.
-            if (fqn != "kotlin.collections.plus" && fqn != "kotlin.collections.minus") return@count null
+            // A sequence's `+` and `-` (kotlin.sequences) answer a sequence, and name their operand the same way.
+            if (fqn !in COLLECTION_OPERATORS) return@count null
             operatorParameterName(binary)
         }
 

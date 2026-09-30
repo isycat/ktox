@@ -514,17 +514,31 @@ function KtoxSequence:plus(other)
     end)
 end
 
-function KtoxSequence:minus(elem)
+-- Kotlin's Sequence.minus: ONE element drops its first occurrence; an array or a sequence of elements drops every
+-- occurrence of each (the elements are read once, when the sequence is first walked).
+function KtoxSequence:minus(other)
     local up = self._gen
+    local many = type(other) == "table"
     return _seq(function()
         local gen = up()
         local removed = false
+        local drop
         return function()
             while true do
                 local v = gen()
                 if v == nil then return nil end
-                if not removed and v == elem then removed = true
-                else return v end
+                if many then
+                    if drop == nil then
+                        drop = {}
+                        local items = getmetatable(other) == KtoxSequence and other:toList() or other
+                        for i = 1, #items do drop[items[i]] = true end
+                    end
+                    if not drop[v] then return v end
+                elseif not removed and v == other then
+                    removed = true
+                else
+                    return v
+                end
             end
         end
     end)
@@ -1669,6 +1683,12 @@ end
 function ktox_plusSequence(a, b)
     if getmetatable(a) == KtoxSequence then return a:plus(b) end
     return ktox_plus(a, b)
+end
+
+-- `seq - x`: the sequence's own minus (an element, or the elements of an array or a sequence).
+function ktox_minusSequence(a, b)
+    if getmetatable(a) == KtoxSequence then return a:minus(b) end
+    return ktox_minus(a, b)
 end
 
 -- Belt and braces: an `__add` metamethod, so an unrecognised receiver concatenates instead of raising.

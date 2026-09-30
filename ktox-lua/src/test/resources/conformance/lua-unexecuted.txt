@@ -100,7 +100,6 @@ ktox_math.withSign
 ktox_minus
 ktox_mod
 ktox_plusElement
-ktox_plusSequence
 ktox_putAllPairs
 ktox_random.nextBits
 ktox_random.nextBoolean

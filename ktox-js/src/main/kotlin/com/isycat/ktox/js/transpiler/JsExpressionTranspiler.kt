@@ -3120,6 +3120,10 @@ class JsExpressionTranspiler(
                 receiver.startsWith("ktox_generateSequence(") ||
                 (receiverExpr != null && receiverExpr.resolvesToSequenceReceiver())
 
+        // The elements a TERMINAL walks: a sequence's array, where the receiver is one (a lazy op keeps the
+        // sequence; see each branch), and the list view otherwise.
+        val walkedReceiver = if (receiverIsSequence) "$receiver.toArray()" else listReceiver
+
         // CORE's answer, not a guess: the emitter has no resolution, and "is this receiver a string"
         // is the fact that decides which prototype the reject guard may measure against.
         val receiverIsCharSequence = call.hasCharSequenceReceiver()
@@ -3684,6 +3688,8 @@ class JsExpressionTranspiler(
             // family that VALUE; the forms without OrNull throw on an empty collection, as Kotlin's do. Each selected
             // value is taken once and compared through the three-way compare: `<` and Math.min order numbers only, so
             // a String's `minOf` was NaN and a Comparable's was whichever came first. The first of equals is kept.
+            // A TERMINAL over the elements: a sequence receiver, which has no `length` and no index, is walked to
+            // its array first (`sq.minOf { it * 2 }` read `undefined[0]` and answered NaN, silently).
             "minByOrNull", "maxByOrNull", "minBy", "maxBy", "minOfOrNull", "maxOfOrNull", "minOf", "maxOf" -> {
                 val keep = if (funcName.startsWith("min")) "<" else ">"
                 val empty =
@@ -3696,7 +3702,7 @@ class JsExpressionTranspiler(
                 "((__a, __s, __t) => { if (__a.length === 0) $empty let __b = __a[0]; let __k = __s(__b); " +
                     "for (let __i = 1; __i < __a.length; __i++) { const __v = __s(__a[__i]); " +
                     "if (__t(__v, __k) $keep 0) { __b = __a[__i]; __k = __v; } } return $answer; })" +
-                    "($listReceiver, ${funcExpr("it")}, $JS_THREE_WAY)"
+                    "($walkedReceiver, ${funcExpr("it")}, $JS_THREE_WAY)"
             }
 
             // The SELECTOR-LESS family, which reached the VM as nonexistent Array methods: `min`/`max`
@@ -3717,7 +3723,7 @@ class JsExpressionTranspiler(
                 // Through the three-way compare: a Comparable class orders by its compareTo, where `<` on two objects
                 // answered false (or ordered their string forms).
                 "((__a, __t) => { if (__a.length === 0) $empty " +
-                    "return __a.reduce((__x, __y) => (__t(__y, __x) $keep 0 ? __y : __x)); })($listReceiver, $JS_THREE_WAY)"
+                    "return __a.reduce((__x, __y) => (__t(__y, __x) $keep 0 ? __y : __x)); })($walkedReceiver, $JS_THREE_WAY)"
             }
 
             "maxWithOrNull", "minWithOrNull", "maxWith", "minWith" -> {
@@ -3730,7 +3736,7 @@ class JsExpressionTranspiler(
                     }
                 val comparator = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else args
                 "((__a, __c) => { if (__a.length === 0) $empty " +
-                    "return __a.reduce((__x, __y) => (__c(__y, __x) $keep 0 ? __y : __x)); })($listReceiver, $comparator)"
+                    "return __a.reduce((__x, __y) => (__c(__y, __x) $keep 0 ? __y : __x)); })($walkedReceiver, $comparator)"
             }
 
             "sortedByDescending" -> {

@@ -817,7 +817,8 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val operand = e.getUserData(KtoxLoweringPass.OPERATOR_OPERAND) ?: return null
         val adding = e.operationToken == KtTokens.PLUS || e.operationToken == KtTokens.PLUSEQ
         return when (receiver) {
-            "Sequence" -> null
+            // The runtime's KtoxSequence has both, lazily; an element, an array or a sequence on the right.
+            "Sequence" -> if (adding) "ktox_plusSequence($left, $right)" else "ktox_minusSequence($left, $right)"
             "Map" -> {
                 val eq = keyEqOf(e.left)
                 when (operand) {
