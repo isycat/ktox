@@ -2752,6 +2752,10 @@ internal fun resolveTypeFromProperty(prop: KtProperty): String? {
             // downstream code (Lua 0→1 index conversion, the collection-vs-method `.add` dispatch)
             // recognise the receiver as a collection.
             collectionConstructorType(name)?.let { return it }
+            // What the frontend typed the call as, before a guess from the callee's NAME: `val m = other()` is
+            // what `other` answers (a MutableMap, which JS then reads as a Map), never a type named `other`. By
+            // its simple name, the shape every answer here has.
+            KtoxAnalysis.typeFqnOf(init)?.let { return it.substringAfterLast('.') }
             return name.cleanType()
         }
     }
@@ -2766,6 +2770,7 @@ internal fun resolveTypeFromProperty(prop: KtProperty): String? {
             if (callee != null) {
                 val name = callee.getReferencedName()
                 collectionConstructorType(name)?.let { return it }
+                KtoxAnalysis.typeFqnOf(elvisLhs)?.let { return it.substringAfterLast('.').trimEnd('?') }
                 return name.cleanType()
             }
         }
