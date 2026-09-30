@@ -55,6 +55,7 @@ fun probe(): String {
     val after = PassiveLookups.held
     val counter = Counter(4)
     val box = Box()
+    val viaReference: (Int) -> Int = Box.Companion::made
     return "" + first + again + second + held + after + PassiveLookups.asked + reading(counter) + box.items + box.items() +
-        Box.made + Box.made(2)
+        Box.made + Box.made(2) + viaReference(5)
 }

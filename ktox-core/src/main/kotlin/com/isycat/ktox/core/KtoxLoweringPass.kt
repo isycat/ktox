@@ -8054,7 +8054,12 @@ class KtoxLoweringPass(
             file
                 .collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableReferenceExpression>()
                 .forEach { ref ->
-                    KtoxAnalysis.resolvedReferenceCallee(ref)?.let { ref.putUserData(RESOLVED_CALLEE, it) }
+                    KtoxAnalysis.resolvedReferenceCallee(ref)?.let { callee ->
+                        // Respelled as a call's callee is (renameReservedMembers): a reference to a member sharing a
+                        // property's slot, or named with a reserved word, expands to a call of the respelled name.
+                        val emission = callee.memberEmission?.let { respelledMemberEmission(it, callee.declaration) }
+                        ref.putUserData(RESOLVED_CALLEE, if (emission === callee.memberEmission) callee else callee.copy(memberEmission = emission))
+                    }
                     KtoxAnalysis
                         .extensionReceiverFqnOfReference(ref)
                         ?.let { ref.putUserData(REFERENCE_EXTENSION_RECEIVER, it) }
@@ -10514,9 +10519,14 @@ class KtoxLoweringPass(
                     mayNameARespelledMember(ref) &&
                         ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
                         isReservedMember(
-                            // An infix call's operator is bound through its resolved call, not as a reference target.
+                            // An infix call's operator is bound through its resolved call, not as a reference target;
+                            // so is a callable reference, whose reference target is the PROPERTY where a property and a
+                            // function share the name and the expected type chose the function.
                             (ref.parent as? KtBinaryExpression)?.takeIf { it.operationReference === ref }
                                 ?.let { KtoxAnalysis.resolvedInfixCallee(it)?.declaration }
+                                ?: (ref.parent as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression)
+                                    ?.takeIf { it.callableReference === ref }
+                                    ?.let { KtoxAnalysis.resolvedReferenceCallee(it)?.declaration }
                                 ?: KtoxAnalysis.declarationOfReference(ref),
                         )
                 }

@@ -2,6 +2,7 @@
 # CppConformanceTest fails for an unlisted program that fails and for a listed one that passes.
 booleanlist/BooleansOrderFalseBeforeTrue  # does not compile: no member named 'maxBy' in 'ktox::List'
 booleanlist/TheLeastAndTheGreatestOfAnyOrder  # does not compile: no member named 'maxBy' in 'ktox::List'
+callablereferences/AnObjectMemberReferenceIsTheObjectSCall  # does not compile: 'Reg' does not refer to a value: a reference to an object's member function
 callablereferencescope/ATopLevelFunctionOfTheSameNameDoesNotCaptureAnObjectSReferen  # does not compile: 'Mode' does not refer to a value
 callablereferencescope/AnObjectSOwnMemberWinsOverAnotherObjectSMemberOfTheSameName  # does not compile: 'Mode' does not refer to a value
 calls/ALocalReadsTheMemberItIsNamedLike  # does not compile: a member read is written by its bare name, which the local declared on that line takes (`auto tag = tag + ...`)
