@@ -166,11 +166,21 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         // A rule core wrote into this file ([KtoxLoweringPass.SYNTHESIZED_DECLARATION]) is in EVERY file that needs
         // it, and a C++ header is included rather than loaded once: two such headers in one translation unit are two
         // definitions of the same function, which is an error. A guard makes the second one a no-op. lua and JS load
-        // a module once and need none.
-        val guard = element.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true
+        // a module once and need none. Only a TOP-LEVEL rule, and by its package: a data class's synthesized
+        // `toString` is a MEMBER core wrote the same way, and the guard hid every data class's toString after the
+        // first in a translation unit (the second printed its type name and address), and a rule of one package
+        // hid the same rule in another's namespace.
+        val guard =
+            element.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true &&
+                element.parent is org.jetbrains.kotlin.psi.KtFile
+        val guardName =
+            "KTOX_RULE_" +
+                (element.containingKtFile.packageFqName.asString() + "_" + resolvedName)
+                    .uppercase()
+                    .replace(Regex("[^A-Z0-9_]"), "_")
         if (guard) {
-            writer.line("#ifndef KTOX_RULE_${resolvedName.uppercase()}")
-            writer.line("#define KTOX_RULE_${resolvedName.uppercase()}")
+            writer.line("#ifndef $guardName")
+            writer.line("#define $guardName")
         }
 
         when (val body = element.bodyExpression) {
