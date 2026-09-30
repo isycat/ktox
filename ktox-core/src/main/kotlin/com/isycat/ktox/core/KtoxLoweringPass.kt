@@ -10308,11 +10308,49 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Whether [declaration] is a member FUNCTION named like a STORED property of its own classifier - a slot the two
+     * would share in a target that keeps a class's members in one table. Kotlin keeps a property and a function
+     * apart by kind, and `object PassiveLookups { private val inEffect = mutableMapOf<Int, P>(); fun inEffect(unit:
+     * U, find: () -> P): P }` is valid; lua emitted `PassiveLookups.inEffect = ktox_mapOf()` and then `function
+     * PassiveLookups.inEffect(unit, find)` over it, and `inEffect.clear()` was `bad argument: table expected, got
+     * function` (pocket2). The FUNCTION respells (`inEffect_`), as a member named with a reserved word does: the
+     * property's name is the shape of the data, which crosses the wire, and a function's is not. Not a binding
+     * (its name is the engine's), not `@NativeName`d. An open, abstract or overriding function is refused: its
+     * respelling would have to reach every override, and this pass sees one file at a time.
+     */
+    private fun sharesASlotWithAProperty(declaration: PsiElement?): Boolean {
+        val function = declaration as? KtNamedFunction ?: return false
+        val body = function.parent as? org.jetbrains.kotlin.psi.KtClassBody ?: return false
+        val owner = body.parent as? KtClassOrObject ?: return false
+        val name = function.getUserData(ORIGINAL_NAME) ?: function.name ?: return false
+        if (function.receiverTypeReference != null) return false
+        val stored =
+            owner.declarations.any { it is KtProperty && it.name == name && it.getter == null && it.receiverTypeReference == null } ||
+                (owner as? KtClass)?.primaryConstructorParameters?.any { it.hasValOrVar() && it.name == name } == true
+        if (!stored) return false
+        if (function.isExternalBinding() || function.declaredNativeName() != null) return false
+        if (function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) ||
+            function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPEN_KEYWORD) ||
+            function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD) ||
+            (owner as? KtClass)?.isInterface() == true
+        ) {
+            throw KtoxUnsupportedException(
+                "ktox: '${owner.name}' declares a property and an overridable function both named '$name' " +
+                    "(${function.containingKtFile.name} line ${function.kotlinLine()}); the two share one slot in the " +
+                    "emitted class. A final function of that name is respelled; an open, abstract or overriding one is " +
+                    "not yet - name one of the two differently.",
+            )
+        }
+        return true
+    }
+
+    /**
      * Whether [declaration] is a PROGRAM member named with a word the target reserves for members
      * ([reservedMemberNames]) - a member function, a member property or a constructor `val`/`var` - that respells: not a
-     * binding (its name is the engine's), not `@NativeName`d.
+     * binding (its name is the engine's), not `@NativeName`d. Or a member function that [sharesASlotWithAProperty].
      */
     private fun isReservedMember(declaration: PsiElement?): Boolean {
+        if (sharesASlotWithAProperty(declaration)) return true
         if (reservedMemberNames.isEmpty()) return false
         val named = declaration as? org.jetbrains.kotlin.psi.KtNamedDeclaration ?: return false
         val name = named.getUserData(ORIGINAL_NAME) ?: named.name ?: return false
@@ -10340,12 +10378,17 @@ class KtoxLoweringPass(
      * exactly as that file does. The declaration keeps its Kotlin name ([ORIGINAL_NAME]).
      */
     private fun renameReservedMembers(file: KtFile) {
-        if (reservedMemberNames.isEmpty()) return
+        // A reference worth resolving: one spelled with a reserved word, or a call's callee or a callable reference,
+        // which is what a function sharing a property's slot is reached through.
+        fun mayNameARespelledMember(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): Boolean =
+            ref.getReferencedName() in reservedMemberNames ||
+                (ref.parent as? KtCallExpression)?.calleeExpression === ref ||
+                (ref.parent as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression)?.callableReference === ref
         val references =
             org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
                 .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtSimpleNameExpression::class.java)
                 .filter { ref ->
-                    ref.getReferencedName() in reservedMemberNames &&
+                    mayNameARespelledMember(ref) &&
                         ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
                         isReservedMember(
                             // An infix call's operator is bound through its resolved call, not as a reference target.
