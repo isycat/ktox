@@ -171,6 +171,15 @@ languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # 
 languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v
 loadorder/LoadTimeCodeReadsDeclarationsFurtherDownTheFile  # does not compile: use of undeclared identifier 'Stage'
 localtyping/ALocalIsWhatItsInitializerAnswers  # does not compile: no member named 'has_value' in 'ktox::LinkedMap<int, std::string>'
+mapkeysfromone/G003MFilterValueToMMapKeysToMutableMapOf  # does not compile: no member named 'filterNot' in 'ktox::LinkedMap<int, int>'
+mapkeysfromone/G004MMapValuesToMutableMapOfToMToList  # does not compile: no member named 'mapValuesTo' in 'ktox::LinkedMap<int, int>'
+mapkeysfromone/G005MToMapToM  # does not compile: no matching function for call to 'toMap'
+mapkeysfromone/G006MMapOfToMmPutIfAbsent  # answers 90 where Kotlin answers 10: `mm.put(1, 90)` answers the value it put, not the one it replaced
+mapkeysfromone/G007MmApplyPutIfAbsentToMEntriesSortedByDescending  # does not compile: no member named 'maxBy' in 'ktox::LinkedMap<int, int>'
+mapkeysfromone/G008MKeysSortedToMIteratorNext  # does not compile: no member named 'onEach' in 'ktox::LinkedMap<int, int>'
+mapkeysfromone/G010MutableMapOfIntIntToMToMutableMapLet  # does not compile: no member named 'associateTo' in 'ktox::List<int>'
+mapkeysfromone/G011MFilterKeysLetToMOrEmptyLet  # does not compile: no member named 'filterNot' in 'ktox::LinkedMap<int, int>'
+mapkeysfromone/G012BuildMapPutPutToMutableMapOfApplyThis  # does not compile: use of undeclared identifier 'SortedMap'
 mapnotnullchain/AKeyTheTableDoesNotCarryIsDroppedNotAssertedOn  # does not compile: type 'std::pair<std::string, std::shared_ptr<conformance::mapnotnullchain::akeythetabledoesnotcarryisdroppednotassertedon::Move>>' d
 mapspreadruntime/ASpreadBetweenPlainEntriesKeepsInsertionOrder  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')
 mapspreadruntime/ASpreadOfPairsBecomesTheMapSEntries  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')

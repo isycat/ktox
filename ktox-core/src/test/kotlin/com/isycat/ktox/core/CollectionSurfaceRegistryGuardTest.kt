@@ -64,6 +64,10 @@ class CollectionSurfaceRegistryGuardTest {
             "collectionSizeOrDefault", "collectionSizeOrNull", "collectionToArrayCommonImpl",
             "convertToListIfNotCollection", "copyToArrayOfAny", "optimizeReadOnlyList",
             "flatMapSequence", "flatMapSequenceTo",
+            // The map facade's: `buildMap`'s finisher, the nullable-default internals behind `getOrElse` and
+            // `withDefault`, and the singleton and read-only optimizations `toMap` makes.
+            "getOrElseNullable", "getOrImplicitDefaultNullable", "optimizeReadOnlyMap", "toSingletonMap",
+            "withDefaultMutable",
         )
 
     /** `sumOfInt`, `averageOfDouble`, `maxOrThrow`, `getIndices`, … — mangled or synthetic spellings. */
@@ -82,9 +86,13 @@ class CollectionSurfaceRegistryGuardTest {
             "random", "randomOrNull",
         )
 
-    /** Receiver type names that make a `kotlin.collections` extension part of THIS surface. */
+    /**
+     * Receiver type names that make a `kotlin.collections` extension part of THIS surface. A Map's extensions
+     * (MapsKt) were outside it: `key in map` on an Int-keyed map reached lua as a list's membership test (pocket2,
+     * 0222ae16), and a member no registry knew would have been invisible to every guard the same way.
+     */
     private val collectionReceivers =
-        setOf("java.lang.Iterable", "java.util.Collection", "java.util.List", "java.util.Set")
+        setOf("java.lang.Iterable", "java.util.Collection", "java.util.List", "java.util.Set", "java.util.Map")
 
     private fun surfaceNames(className: String): List<String> =
         runCatching { Class.forName(className) }
@@ -103,8 +111,10 @@ class CollectionSurfaceRegistryGuardTest {
             .orEmpty()
 
     private val surface: List<String> by lazy {
-        (surfaceNames("kotlin.collections.CollectionsKt") + surfaceNames("kotlin.collections.ArraysKt"))
-            .distinct()
+        (
+            surfaceNames("kotlin.collections.CollectionsKt") + surfaceNames("kotlin.collections.ArraysKt") +
+                surfaceNames("kotlin.collections.MapsKt")
+        ).distinct()
     }
 
     @Test

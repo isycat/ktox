@@ -110,7 +110,6 @@ ktox_random.nextFloat
 ktox_random.nextLong
 ktox_random.shuffle
 ktox_random_new
-ktox_removeKeys
 ktox_removeSurrounding
 ktox_sam_fn
 ktox_settle_faces
