@@ -5078,8 +5078,14 @@ function ktox_commonSuffixWith(s, other)
 end
 
 -- toCharArray: the string's characters as a 0-indexed-in-Kotlin list.
+-- toCharArray: a String's characters, one-character strings each - or a COPY of a collection of chars
+-- (`listOf('a', 'b').toCharArray()`), which reached the string leg and asked a table for `sub`.
 function ktox_toCharArray(s)
     local r, n = {}, 0
+    if type(s) == "table" then
+        for i = 1, #s do n = n + 1; r[n] = s[i] end
+        return r
+    end
     for i = 1, #s do n = n + 1; r[n] = s:sub(i, i) end
     return r
 end
