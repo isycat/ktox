@@ -804,6 +804,16 @@ end
 --                       getmetatable → {__index = AnimalClass}
 --   AnimalClass      = setmetatable({}, …) or plain {}
 --                       getmetatable → {__index = …} or nil (no further parent)
+-- What a host-made instance says of its class through the host's own dispatch: the interfaces its class
+-- lists and its class name. One named function, so the pcall that guards the read allocates nothing.
+local function ktox_host_class_info(obj)
+    return obj.__ktox_interfaces, obj.__ktox_class_name
+end
+
+-- The last-resort answers of ktox_isinstance, by the host metatable asked and then by the class asked for.
+-- Weak-keyed: a metatable the host drops takes its answers with it.
+_ktox_host_answers = setmetatable({}, {__mode = "k"})
+
 function ktox_isinstance(obj, cls, ...)
     if obj == nil or cls == nil then return false end
     -- An ENUM's entry is a bare value: it is one of the enum's when the enum names it. And a value of an interface
@@ -893,15 +903,32 @@ function ktox_isinstance(obj, cls, ...)
     -- METHOD CALLS on those handles work, which proves an indexed read reaches the class; so
     -- ask the object the ordinary way rather than picking its metatable apart. A plain table
     -- answers nil here and is unaffected.
-    local ok, viaIndex = pcall(function() return obj.__ktox_interfaces end)
-    if ok and type(viaIndex) == "table" and wantInterface ~= nil then
-        for i = 1, #viaIndex do
-            if viaIndex[i] == wantInterface then return true end
-        end
+    --
+    -- Asked ONCE per host metatable and class: the host's dispatch is the class's, shared by every
+    -- instance it makes (a Dota modifier's metatable is set per class, ktox-dota's engine model),
+    -- and the answer does not change once the class is loaded. pocket2 asks its passives capability
+    -- questions hundreds of times per AI decision, most answering false, and each answer was two
+    -- pcalls of two fresh closures (~700 pcalls per decision); now it is one indexed read per
+    -- (metatable, class), and a table read after that.
+    local answers = _ktox_host_answers[mt]
+    if answers == nil then
+        answers = {}
+        _ktox_host_answers[mt] = answers
     end
-    local okName, viaName = pcall(function() return obj.__ktox_class_name end)
-    if okName and viaName ~= nil and viaName == rawget(cls, "__ktox_class_name") then return true end
-    return false
+    local answer = answers[cls]
+    if answer ~= nil then return answer end
+    answer = false
+    local ok, viaIndex, viaName = pcall(ktox_host_class_info, obj)
+    if ok then
+        if type(viaIndex) == "table" and wantInterface ~= nil then
+            for i = 1, #viaIndex do
+                if viaIndex[i] == wantInterface then answer = true break end
+            end
+        end
+        if not answer and viaName ~= nil and viaName == rawget(cls, "__ktox_class_name") then answer = true end
+    end
+    answers[cls] = answer
+    return answer
 end
 
 -- -------------------------------------------------------------------------
