@@ -3881,7 +3881,13 @@ class JsExpressionTranspiler(
             // and also works on plain Arrays, making it the correct universal implementation.
             "asIterable", "toList", "toMutableList" -> {
                 // A map's toList is its entries as Pairs, which print `(k, v)`; its raw [k, v] arrays printed `[k, v]`.
-                if (receiverIsMap && funcName == "toList") "Array.from($receiver, (__e) => new ktox_Pair(__e[0], __e[1]))" else "Array.from($receiver)"
+                // Its asIterable is its ENTRIES, each carrying `key` and `value`: a bare `Array.from(map)` answered the
+                // [k, v] records without them, and `m.asIterable().first().value` was undefined.
+                when {
+                    receiverIsMap && funcName == "toList" -> "Array.from($receiver, (__e) => new ktox_Pair(__e[0], __e[1]))"
+                    receiverIsMap -> mapEntries
+                    else -> "Array.from($receiver)"
+                }
             }
 
             "toSet", "toMutableSet" -> {

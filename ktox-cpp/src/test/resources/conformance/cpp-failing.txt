@@ -174,6 +174,7 @@ languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # 
 loadorder/LoadTimeCodeReadsDeclarationsFurtherDownTheFile  # does not compile: use of undeclared identifier 'Stage'
 localtyping/ALocalIsWhatItsInitializerAnswers  # does not compile: no member named 'has_value' in 'ktox::LinkedMap<int, std::string>'
 mapkeysfromone/G003MFilterValueToMMapKeysToMutableMapOf  # does not compile: no member named 'filterNot' in 'ktox::LinkedMap<int, int>'
+mapasiterable/AMapSAsIterableIsItsEntries  # does not compile: no matching function for call to 'asSequence' (a map's asIterable)
 mapkeysfromone/G004MMapValuesToMutableMapOfToMToList  # does not compile: no member named 'mapValuesTo' in 'ktox::LinkedMap<int, int>'
 mapkeysfromone/G005MToMapToM  # does not compile: no matching function for call to 'toMap'
 mapkeysfromone/G006MMapOfToMmPutIfAbsent  # answers 90 where Kotlin answers 10: `mm.put(1, 90)` answers the value it put, not the one it replaced
