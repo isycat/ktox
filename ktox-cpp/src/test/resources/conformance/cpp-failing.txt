@@ -256,7 +256,6 @@ stringsurface/S033AXbXcIndexOfXIgnoreCaseTrue  # answers -1 where Kotlin answers
 stringsurface/S034AXbXcLastIndexOfXIgnoreCaseTrue  # does not compile: no matching function for call to 'lastIndexOfElement'
 stringsurface/S037AbcStartsWithBc  # answers false where Kotlin answers true
 stringsurface/S039AbcContainsBIgnoreCaseTrue  # does not compile: no matching function for call to 'contains'
-stringsurface/S040AXbXReplaceXIgnoreCaseTrue  # does not compile: no matching function for call to 'replace_all'
 stringsurface/S048AbcEqualsAbc  # does not compile: no member named 'equals' in 'std::string'
 stringsurface/S050AbcCompareToABCIgnoreCaseTrue  # does not compile: too many arguments to function call, expected 2, have 3
 stringsurface/S052AbcdefSubSequenceToString  # does not compile: no member named 'subSequence' in 'std::string'

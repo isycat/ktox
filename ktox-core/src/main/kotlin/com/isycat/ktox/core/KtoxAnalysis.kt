@@ -26,6 +26,7 @@ import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.resolve.BindingContext
 import org.jetbrains.kotlin.resolve.calls.util.getResolvedCall
@@ -401,6 +402,36 @@ object KtoxAnalysis {
                 supplied[parameter.name.asString()] = arguments
             }
             supplied
+        }
+
+    /**
+     * The parenthesized arguments of [call] in the DECLARED order of the parameters they fill, or null where that
+     * order is no positional spelling of the call: a supplied parameter after one the call left to its default (the
+     * default is the callee's to spell), a vararg fed by several arguments or by name, or a call the frontend did
+     * not bind. A trailing lambda is the last parameter's wherever it is written, and is left out.
+     */
+    fun argumentsInDeclaredOrder(call: KtCallExpression): List<KtValueArgument>? =
+        KtoxTiming.count("KtoxAnalysis.argumentsInDeclaredOrder") {
+            val context = contextOf(call) ?: return@count null
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            val parenthesized = call.valueArgumentList?.arguments ?: return@count null
+            val ordered = ArrayList<KtValueArgument>()
+            var omitted = false
+            for (parameter in resolved.resultingDescriptor.valueParameters) {
+                val bound = resolved.valueArguments[parameter]
+                val arguments = bound?.arguments.orEmpty()
+                if (bound == null || bound is org.jetbrains.kotlin.resolve.calls.model.DefaultValueArgument || arguments.isEmpty()) {
+                    omitted = true
+                    continue
+                }
+                val written = arguments.filterIsInstance<KtValueArgument>().filter { it in parenthesized }
+                // The trailing lambda fills a parameter without standing in the parentheses.
+                if (written.isEmpty()) continue
+                if (omitted || written.size != 1 || parameter.varargElementType != null) return@count null
+                ordered += written.single()
+            }
+            if (ordered.size != parenthesized.size) return@count null
+            ordered
         }
 
     /**

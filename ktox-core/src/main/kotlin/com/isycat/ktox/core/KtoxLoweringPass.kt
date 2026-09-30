@@ -2126,6 +2126,9 @@ class KtoxLoweringPass(
         // And, while the frontend can still say which argument fills which slot: a call whose NAMED arguments are
         // written out of their declared order evaluates them where they are WRITTEN, not where they land.
         lowerOutOfOrderNamedArguments(file)
+        // A standard-library call's named arguments in their declared order, which is the only order the emitters
+        // know for them.
+        orderStandardLibraryArguments(file)
         // A compound assignment or step through a SAFE call is that statement inside `?.let`, which every target
         // renders; written as an assignment to the safe read, none of them loaded.
         lowerSafeCompoundTargets(file)
@@ -11004,6 +11007,55 @@ class KtoxLoweringPass(
             if (effectful.size < 2) continue
             if (effectful.indices.all { effectful[it] === asSlotted[it] }) continue
             liftArgumentsInWrittenOrder(call, effectful)
+        }
+    }
+
+    /**
+     * Puts a STANDARD-LIBRARY call's named arguments in the order its parameters are declared, and drops the names:
+     * `ints.fill(fromIndex = 1, element = 4)` is `ints.fill(4, 1)`.
+     *
+     * The frontend bound each name to its parameter. A program's callee has a declaration the emitters align a
+     * named argument against ([KtArgumentReorderer]); the standard library's has none they can see, so they rendered
+     * its arguments in the order WRITTEN, and every target put 1 in `element` and 4 in `fromIndex` - silently (JS's
+     * Array.fill and lua's ktox_fill each took the two, C++'s List::fill the same). After
+     * [lowerOutOfOrderNamedArguments], which has lifted whatever the written order has to evaluate first, so a name
+     * may be moved freely.
+     *
+     * Only where the positional spelling exists ([KtoxAnalysis.argumentsInDeclaredOrder]): a call whose named
+     * arguments skip a defaulted parameter (`fill(element = 4, toIndex = 2)` skips `fromIndex`) keeps its names,
+     * since the default is the standard library's to spell - the emitters that slot a member's arguments by name
+     * (joinToString's, the String surface's) still read them - and a vararg keeps its own.
+     */
+    private fun orderStandardLibraryArguments(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid || call.getUserData(STANDARD_LIBRARY_CALLEE) != true) continue
+            val list = call.valueArgumentList ?: continue
+            val written = list.arguments
+            if (written.none { it.isNamed() } || written.any { it.getSpreadElement() != null }) continue
+            val ordered = KtoxAnalysis.argumentsInDeclaredOrder(call) ?: continue
+            // By node: the arguments MOVE, so each keeps the frontend's analysis of its expression, and the
+            // KtValueArgument objects the frontend's binding names stay the ones in the tree.
+            val closing = list.rightParenthesis?.node ?: continue
+            var child = list.leftParenthesis?.node?.treeNext ?: continue
+            while (child !== closing) {
+                val next = child.treeNext
+                list.node.removeChild(child)
+                child = next
+            }
+            for ((index, argument) in ordered.withIndex()) {
+                val node = argument.node
+                var first = node.firstChildNode
+                while (first != null && first.psi !== argument.getArgumentExpression()) {
+                    val following = first.treeNext
+                    node.removeChild(first)
+                    first = following
+                }
+                if (index > 0) {
+                    list.node.addChild(factory.createComma().node, closing)
+                    list.node.addChild(factory.createWhiteSpace().node, closing)
+                }
+                list.node.addChild(node, closing)
+            }
         }
     }
 

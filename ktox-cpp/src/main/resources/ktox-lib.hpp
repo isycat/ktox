@@ -2146,6 +2146,24 @@ inline std::string replace_all(std::string s, const std::string& from, const std
     return s;
 }
 
+// Kotlin's `replace(oldValue, newValue, ignoreCase)`: the occurrences found without regard to case, each put in
+// its place as written. There was no overload for the third argument.
+inline std::string replace_all(const std::string& s, const std::string& from, const std::string& to, bool ignoreCase) {
+    if (!ignoreCase) return replace_all(s, from, to);
+    if (from.empty()) return replace_all(s, from, to);
+    std::string out;
+    size_t pos = 0;
+    while (pos < s.size()) {
+        if (pos + from.size() <= s.size() && equals(s.substr(pos, from.size()), from, true)) {
+            out += to;
+            pos += from.size();
+        } else {
+            out += s[pos++];
+        }
+    }
+    return out;
+}
+
 inline List<std::string> split(const std::string& s, const std::string& delimiter) {
     List<std::string> result;
     size_t start = 0, pos = 0;

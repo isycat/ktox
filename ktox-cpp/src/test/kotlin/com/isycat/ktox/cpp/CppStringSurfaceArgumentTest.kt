@@ -96,7 +96,6 @@ class CppStringSurfaceArgumentTest {
             """"true".toBoolean()""",
             """"aXbXc".lastIndexOf("x", ignoreCase = true)""",
             """"abc".contains("B", ignoreCase = true)""",
-            """"aXbX".replace("x", "-", ignoreCase = true)""",
             """"abc".equals("abc")""",
             """"abc".compareTo("ABC", ignoreCase = true)""",
             """"abcdef".subSequence(1, 3).toString()""",
