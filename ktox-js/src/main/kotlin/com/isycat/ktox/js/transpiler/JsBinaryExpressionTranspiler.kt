@@ -10,7 +10,6 @@ import com.isycat.ktox.core.comparesNullableOperands
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
-import com.isycat.ktox.core.isMapViewRead
 import com.isycat.ktox.core.resolvesToCollectionType
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
@@ -340,7 +339,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             // primitive. The most idiomatic membership spelling in Kotlin must not be the one that
             // keeps identity while `contains` compares by value, so a structural element routes
             // through the same comparer-driven helpers the dot spelling uses.
-            val rightIsMapContainer = e.right?.resolvesToMapType() == true && !e.right.isMapViewRead()
+            val rightIsMapContainer = e.right?.resolvesToMapType() == true && !e.right.isMapViewArrayRead()
             val comparerTest =
                 if (rightIsMapContainer) {
                     e.right?.resolveKeyComparerClass(expr.resolution())?.let { eq ->
@@ -359,7 +358,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     val method =
                         when {
                             rightIsMapContainer -> "has"
-                            e.right?.resolvesToSetType() == true && !e.right.isMapViewRead() -> "has"
+                            e.right?.resolvesToSetType() == true && !e.right.isMapViewArrayRead() -> "has"
                             else -> "includes"
                         }
                     "$right.$method($left)"

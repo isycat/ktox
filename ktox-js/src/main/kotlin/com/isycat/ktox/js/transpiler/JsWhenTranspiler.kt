@@ -4,7 +4,6 @@ import com.isycat.ktox.core.whenSubjectComparer
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.isMapViewRead
 import com.isycat.ktox.core.resolveElementComparerClass
 import com.isycat.ktox.core.resolveKeyComparerClass
 import com.isycat.ktox.core.resolvesToMapType
@@ -104,8 +103,8 @@ object JsWhenTranspiler : KtWhenTranspiler {
                             // range was `.includes` — a TypeError — and a record subject compared
                             // by identity, so the branch never matched.
                             val rangeExpr = cond.rangeExpression
-                            val isMap = rangeExpr?.resolvesToMapType() == true && !rangeExpr.isMapViewRead()
-                            val isSet = rangeExpr?.resolvesToSetType() == true && !rangeExpr.isMapViewRead()
+                            val isMap = rangeExpr?.resolvesToMapType() == true && !rangeExpr.isMapViewArrayRead()
+                            val isSet = rangeExpr?.resolvesToSetType() == true && !rangeExpr.isMapViewArrayRead()
                             val keyEq =
                                 if (isMap) rangeExpr?.resolveKeyComparerClass(expr.resolution()) else null
                             val elementEq =

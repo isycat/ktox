@@ -163,19 +163,20 @@ class JsMapSetMemberSurfaceTest {
     }
 
     @Test
-    fun `a map VIEW is Array-shaped, so its size and membership follow the rendered shape`() {
-        // `m.keys` RENDERS an Array while its Kotlin TYPE is a Set, so the `.size`/`has` branches
-        // picked the Map/Set forms: `Array.from(m.keys()).size` is `undefined`, and
+    fun `a map VIEW is the shape its Kotlin type says, so its size and membership follow it`() {
+        // `m.keys` and `m.entries` RENDERED an Array while their Kotlin TYPE is a Set, so the `.size`/`has`
+        // branches picked the Set forms: `Array.from(m.keys()).size` was `undefined`, and
         // `m.keys.isNotEmpty()` became `undefined > 0` — FALSE for a non-empty map, with the
-        // opposite answer from `isEmpty()`. Neither threw. The two views even disagreed with each
-        // other, because `values` types as Collection and got `.length`.
-        for (view in listOf("keys", "values", "entries")) {
+        // opposite answer from `isEmpty()`. Neither threw. The two are the Sets Kotlin types them as now
+        // (`new Set(…)`, which has a `size`); `values` types as a Collection and is the Array one is here,
+        // read with `.length`.
+        for (view in listOf("keys", "entries")) {
             val size = transpile("val r = ro.$view.size")
-            assertTrue(
-                ".size" !in size.substringAfter("Array.from"),
-                "`ro.$view.size` must not read `.size` off an Array:\n$size",
-            )
+            assertTrue("new Set(" in size && ".size" in size, "`ro.$view.size` is a Set's size:\n$size")
+            assertTrue("Array.from(ro.$view())" !in size, "`ro.$view` is no Array snapshot any more:\n$size")
         }
+        val values = transpile("val r = ro.values.size")
+        assertTrue("Array.from(ro.values()).length" in values, "`ro.values.size` is an Array's length:\n$values")
         val notEmpty = transpile("val r = ro.keys.isNotEmpty()")
         assertTrue("undefined" !in notEmpty, "no undefined comparison:\n$notEmpty")
         assertTrue(
@@ -187,6 +188,7 @@ class JsMapSetMemberSurfaceTest {
             Regex("""Array\.from\([^)]*\)\.has\(""").containsMatchIn(contains).not(),
             "`.has` on an Array snapshot is a TypeError:\n$contains",
         )
+        assertTrue("""new Set(ro.keys()).has("b")""" in contains, "membership asks the Set:\n$contains")
     }
 
     @Test
@@ -309,9 +311,9 @@ class JsMapSetMemberSurfaceTest {
     @Test
     fun `a mutation through a map VIEW fails the build rather than vanishing`() {
         // Kotlin's keys/values/entries are WRITE-THROUGH views: `m.keys.remove(k)` deletes the map
-        // entry. Every view lowering here is an `Array.from(...)` SNAPSHOT, so the mutation landed on
-        // the copy and was discarded with no error at all. A build failure for a rare idiom (always
-        // rewritable as `m.remove(k)`) beats a write that silently vanishes.
+        // entry. Every view lowering here is a SNAPSHOT (`new Set(…)`, `Array.from(…)`), so the mutation
+        // landed on the copy and was discarded with no error at all. A build failure for a rare idiom
+        // (always rewritable as `m.remove(k)`) beats a write that silently vanishes.
         for (body in listOf(
             """m.keys.remove("a")""",
             "m.keys.clear()",
@@ -324,7 +326,7 @@ class JsMapSetMemberSurfaceTest {
         }
         // READS through a view are what views are actually for — they must keep working.
         val read = transpile("""val r = ro.keys.contains("a")""")
-        assertTrue("Array.from(ro.keys())" in read, "a view READ still materializes:\n$read")
+        assertTrue("new Set(ro.keys())" in read, "a view READ still materializes:\n$read")
     }
 
     /** The reject-set has to be a superset of what core CLAIMS, or the guard has holes by design. */

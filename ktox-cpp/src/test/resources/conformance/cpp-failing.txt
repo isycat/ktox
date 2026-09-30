@@ -185,6 +185,7 @@ mapnotnullchain/AKeyTheTableDoesNotCarryIsDroppedNotAssertedOn  # does not compi
 mapspreadruntime/ASpreadBetweenPlainEntriesKeepsInsertionOrder  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')
 mapspreadruntime/ASpreadOfPairsBecomesTheMapSEntries  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')
 mapspreadruntime/AVarargPassThroughBuildsTheCallerSEntries  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')
+mapviews/AMapSKeysAreASet  # does not compile: no template named 'Collection'
 memberoverloadfaces/ABareReferenceInsideAnInstanceLikeObjectForwardsWithTheObjec  # refused: ktox: 'Inst::go' references a member of an INSTANCE-LIKE object — this target renders no forwarder through the object; wrap it in a lambda in
 memberoverloadfaces/ABareReferenceToATopLevelFunctionBesideASameNamedMemberTakes  # does not compile: reference to non-static member function must be called
 memberoverloadfaces/ABareReferenceToAnExtensionPropertyThroughTheImplicitThisTak  # does not compile: no member named 'p' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionpropertythroughtheimplicitthist

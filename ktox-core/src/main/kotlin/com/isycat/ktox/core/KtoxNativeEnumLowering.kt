@@ -110,6 +110,9 @@ internal class KtoxNativeEnumLowering(
     /** The MAP ENTRY reads this pass writes, by read text, to the member each one answers — see [stampNameReads]. */
     private val pendingEntryMembers = LinkedHashMap<String, String>()
 
+    /** The map VIEW reads this pass writes (`m.entries`), by read text, to the set type each one answers — see [stampNameReads]. */
+    private val pendingSetViews = LinkedHashMap<String, String>()
+
     /** Keeps the lambda parameters of nested conversions apart. */
     private var lambdaCount = 0
 
@@ -169,7 +172,7 @@ internal class KtoxNativeEnumLowering(
             pendingNames.clear()
             pendingFloats.clear()
             pendingEntryMembers.clear()
-        pendingEntryMembers.clear()
+            pendingSetViews.clear()
         }
     }
 
@@ -652,6 +655,9 @@ internal class KtoxNativeEnumLowering(
             shape.fqn in MAPS -> {
                 pendingEntryMembers["$parameter.key"] = "key"
                 pendingEntryMembers["$parameter.value"] = "value"
+                // The `entries` read is the SET Kotlin types it as, and says so: a target that walks a set and a list
+                // differently (JS) read the frontend's silence on this written node as a list, and joined nothing.
+                pendingSetViews["${access}entries"] = if (shape.nullable) "kotlin.collections.Set?" else "kotlin.collections.Set"
                 val key = stringFormText("$parameter.key", shape.arguments.getOrNull(0), site)
                 val value = stringFormText("$parameter.value", shape.arguments.getOrNull(1), site)
                 "(${access}entries.joinToString(\", \", \"{\", \"}\") { $parameter -> \"\${$key}=\${$value}\" }$tail)"
@@ -771,6 +777,7 @@ internal class KtoxNativeEnumLowering(
         vararg moved: KtExpression,
     ): KtExpression {
         val expression = factory.createExpression(text)
+        stampSetViews(expression)
         for ((index, node) in moved.withIndex()) {
             val slot =
                 expression
@@ -787,6 +794,7 @@ internal class KtoxNativeEnumLowering(
         pendingPrinters.clear()
         pendingFloats.clear()
         pendingEntryMembers.clear()
+        pendingSetViews.clear()
         return expression
     }
 
@@ -797,6 +805,19 @@ internal class KtoxNativeEnumLowering(
      * The frontend never saw these nodes, and a target decides a `name` read by the receiver's type: without the
      * stamps lua read a member of a bare value (nil) and C++ had no enum to ask.
      */
+    /**
+     * Stamps every map VIEW read this pass wrote (`<subject>.entries`) with the set it answers
+     * ([KtoxAnalysis.SYNTHESIZED_TYPE]), by the text as WRITTEN: [build] stamps before the subjects move into their
+     * `__ktox_vN` slots, since a moved subject's text is its own.
+     */
+    private fun stampSetViews(expression: PsiElement) {
+        if (pendingSetViews.isEmpty()) return
+        for (read in expression.collectDescendantsOfType<KtQualifiedExpression>()) {
+            val fqn = pendingSetViews[read.text] ?: continue
+            read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, fqn)
+        }
+    }
+
     private fun stampNameReads(expression: PsiElement) {
         if (pendingEntryMembers.isNotEmpty()) {
             for (read in expression.collectDescendantsOfType<KtDotQualifiedExpression>()) {
@@ -804,6 +825,7 @@ internal class KtoxNativeEnumLowering(
                 read.putUserData(KtoxLoweringPass.MAP_ENTRY_MEMBER, member)
             }
         }
+        stampSetViews(expression)
         if (pendingFloats.isNotEmpty()) {
             // By TEXT, and over every expression rather than only a name: a map's value and a pair's field are read
             // through a dot (`__ktox_e0.key`), and those are exactly the subjects this pass wrote a conversion for.

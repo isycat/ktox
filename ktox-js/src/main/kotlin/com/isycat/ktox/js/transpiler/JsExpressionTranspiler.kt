@@ -3075,7 +3075,7 @@ class JsExpressionTranspiler(
         // callback is `(value, key, map)`, so `e` bound to the value and `e.value` was undefined. In
         // panorama an uncaught throw abandons the rest of the script, taking the panel and its
         // caller with it (#220/#221).
-        val receiverIsMap = receiverExpr?.resolvesToMapType() == true && !receiverExpr.isMapViewRead()
+        val receiverIsMap = receiverExpr?.resolvesToMapType() == true && !receiverExpr.isMapViewArrayRead()
         val mapEntries = "Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
 
         // A JS Set is a real Set, not an Array: the list-shaped lowerings below would call
@@ -3087,7 +3087,7 @@ class JsExpressionTranspiler(
         //
         // The receiver appears exactly ONCE in either materialization, so a call-valued receiver is
         // evaluated once.
-        val receiverIsSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()
+        val receiverIsSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewArrayRead()
         val receiverIsEither = receiverExpr?.getUserData(KtoxLoweringPass.EITHER_COLLECTION_WALKED) == true
 
         // The list a collection is walked as, where [collection] is the collection as it is rendered.
@@ -3938,9 +3938,8 @@ class JsExpressionTranspiler(
                 // emitted. Without the map case the two spellings of one Kotlin call disagreed and
                 // `in` lost: `m.includes is not a function`.
                 //
-                // A `.keys` view is Array-shaped despite typing as a Set, which is why
-                // `receiverIsMapOrSet`/`resolvesToSetType` are both filtered through `isMapViewRead`:
-                // `Array.from(m.keys()).has(k)` is a TypeError.
+                // A `.values`/`.entries` view is Array-shaped despite `entries` typing as a Set, which is why
+                // `receiverIsMapOrSet`/`resolvesToSetType` are both filtered through `isMapViewArrayRead`.
                 if (receiverIsSequence) return plainDotCall()
                 // `includes`, `Set.has` and a Map key are all SameValueZero — identity for anything
                 // not a primitive — so a container of data-class instances answered false for a
@@ -3967,7 +3966,7 @@ class JsExpressionTranspiler(
                 val method =
                     when {
                         receiverIsMap -> "has"
-                        receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead() -> "has"
+                        receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewArrayRead() -> "has"
                         else -> "includes"
                     }
                 // `contains(x, ignoreCase = true)` rendered positionally as `includes(x, true)`, whose
@@ -4007,7 +4006,7 @@ class JsExpressionTranspiler(
                         "if (!ktox_hasBy(__c, __v, $eq.__ktox_eq)) return false; return true; })" +
                         "($receiver, $args)"
                 }
-                if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()) {
+                if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewArrayRead()) {
                     "((__s, __xs) => { for (const __v of __xs) if (!__s.has(__v)) return false; return true; })" +
                         "($receiver, $args)"
                 } else {
@@ -4137,7 +4136,7 @@ class JsExpressionTranspiler(
             // read by name; lua's ktox_add already implemented this contract correctly and is the
             // reference.
             "add" -> {
-                val isSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()
+                val isSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewArrayRead()
                 val indexArg = paramArg("index", 0).takeIf { regularArgs.size >= 2 }
                 val elementArg = if (indexArg != null) paramArg("element", 1) ?: "undefined" else args
                 // A structural element defeats the size-delta trick: `Set.add` cannot see that the
@@ -4171,7 +4170,7 @@ class JsExpressionTranspiler(
                 if (indexArg != null) {
                     "((__a, __i, __xs) => { __a.splice(__i, 0, ...__xs); return __xs.length > 0; })" +
                         "($receiver, $indexArg, $collArg)"
-                } else if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()) {
+                } else if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewArrayRead()) {
                     // `push` is not a Set method — this was a TypeError at first use, and a Set has
                     // no single-call bulk add, so the loop stands in both positions.
                     elementComparer(receiverExpr)?.let { eq ->
@@ -4228,7 +4227,7 @@ class JsExpressionTranspiler(
             "removeAll", "retainAll" -> {
                 val isRemove = funcName == "removeAll"
                 val hasPredicate = trailingLambda != null
-                val isSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()
+                val isSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewArrayRead()
                 val predicate = if (hasPredicate) lambdaStr("it", implicitReturn = true) else args
                 // The collection overload compares ELEMENTS, so a structural type scans by
                 // comparer on both container shapes; the predicate overload compares nothing.
@@ -4514,7 +4513,7 @@ class JsExpressionTranspiler(
                         "((__m, __k) => { const __o = __m.get(__k); __m.delete(__k); " +
                             "return __o === undefined ? null : __o; })($receiver, $args)"
                     }
-                } else if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()) {
+                } else if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewArrayRead()) {
                     elementComparer(receiverExpr)?.let { eq ->
                         return "((__s, __v) => { for (const __e of __s) if ($eq.__ktox_eq(__e, __v)) " +
                             "{ __s.delete(__e); return true; } return false; })($receiver, $args)"
@@ -4713,8 +4712,10 @@ class JsExpressionTranspiler(
                 "new Map([...$receiver].filter((__e) => (${funcExpr("it")})(__e[1])))"
             }
 
+            // Kotlin types a map's `keys` as a SET, and a Set it is here: a `Set<K>` parameter handed `m.keys` asked
+            // `.has` of an Array (a TypeError), and `m.keys.size` read `.length` of one.
             "keys" -> {
-                "Array.from($receiver.keys())"
+                "new Set($receiver.keys())"
             }
 
             "values" -> {
@@ -4724,8 +4725,9 @@ class JsExpressionTranspiler(
             "entries" -> {
                 // Pair arrays WITH key/value attached: destructuring consumers keep `[k, v]`,
                 // and Kotlin `Map.Entry.key`/`.value` property reads (emitted verbatim) resolve
-                // instead of being undefined.
-                "Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
+                // instead of being undefined. In a Set, as Kotlin types `entries`: a local or a parameter typed
+                // Set<Map.Entry> asks `.size` and `.has` of it.
+                "new Set(Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; }))"
             }
 
             // Tuple / Map.Entry `componentN()` → the 0-based index read `first`/`second`/`third` get.
@@ -5373,7 +5375,7 @@ class JsExpressionTranspiler(
                     when {
                         receiverIsSequence -> sequenceMethods
                         receiverIsMap -> mapMethods
-                        receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead() -> setMethods
+                        receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewArrayRead() -> setMethods
                         // A Kotlin String is a bare JS string, so the only names it may be handed
                         // verbatim are `String.prototype`'s own. Nothing tested that at all: every
                         // unlowered String/Char member fell straight through to `plainDotCall()`, and
@@ -5555,10 +5557,10 @@ class JsExpressionTranspiler(
             "absoluteValue" -> "Math.abs($receiver)"
             // Map view properties: a RAW `.keys`/`.values`/`.entries` read on a JS Map is the
             // built-in METHOD reference (pocket2 KTOX-ISSUES #44c/#47) — call it and materialize.
-            "keys" -> "Array.from($receiver.keys())"
+            "keys" -> "new Set($receiver.keys())"
             "values" -> "Array.from($receiver.values())"
             "entries" ->
-                "Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
+                "new Set(Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; }))"
             else -> "$receiver.$propName"
         }
     }
@@ -5606,11 +5608,7 @@ class JsExpressionTranspiler(
 
     /** Whether [receiverExpr]'s type positively resolves to a Kotlin Map or Set (JS `.size` containers). */
     private fun receiverIsMapOrSet(receiverExpr: KtExpression?): Boolean {
-        // A `.keys`/`.values`/`.entries` read RENDERS an Array, whatever its Kotlin type says — and
-        // `m.keys` types as a Set. Deciding from the type here made `m.keys.size` read `.size` off
-        // an Array (undefined) and `m.keys.isNotEmpty()` answer `undefined > 0`, i.e. FALSE for a
-        // non-empty map, with `isEmpty()` answering false as well. Shape follows what is RENDERED.
-        if (receiverExpr.isMapViewRead()) return false
+        if (receiverExpr.isMapViewArrayRead()) return false
         if (receiverExpr?.resolvesToSetType() == true) return true
         val typeName =
             when (receiverExpr) {
@@ -6616,3 +6614,12 @@ private val STRING_PRINTED_COLLECTIONS =
         "kotlin.ranges.IntRange", "kotlin.ranges.LongRange", "kotlin.ranges.CharRange",
         "kotlin.ranges.IntProgression", "kotlin.ranges.LongProgression", "kotlin.ranges.CharProgression",
     )
+
+/**
+ * A `.values` read of a map, which RENDERS an Array: Kotlin types it a Collection, and a Collection is an Array here.
+ * `m.keys` and `m.entries` are Sets here, as Kotlin types them. Shape follows what is rendered: deciding from the
+ * type made `m.values.size` read `.size` off an Array (undefined), and rendering the sets as arrays made
+ * `held(m.keys)` ask `.has` of one.
+ */
+internal fun KtExpression?.isMapViewArrayRead(): Boolean =
+    isMapViewRead() && ((this as? KtDotQualifiedExpression)?.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() == "values"
