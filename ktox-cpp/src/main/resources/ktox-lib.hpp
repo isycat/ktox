@@ -981,8 +981,17 @@ public:
     template<typename Cmp>
     void sortWith(Cmp compare) const { std::stable_sort(items_->begin(), items_->end(), [&](const T& a, const T& b) { return compare(a, b) < 0; }); }
     void reverse() const { std::reverse(items_->begin(), items_->end()); }
-    // Kotlin's MutableList.fill: every element the value.
+    // Kotlin's MutableList.fill: every element the value. An array's takes a range too, `fromIndex` (0-based) up to
+    // `toIndex` (exclusive), which had no overload here.
     void fill(const T& value) const { std::fill(items_->begin(), items_->end(), value); }
+    void fill(const T& value, int32_t fromIndex, int32_t toIndex) const {
+        if (fromIndex < 0 || toIndex > static_cast<int32_t>(items_->size()) || fromIndex > toIndex) {
+            throw IndexOutOfBoundsException("fromIndex: " + std::to_string(fromIndex) + ", toIndex: " +
+                std::to_string(toIndex) + ", size: " + std::to_string(items_->size()));
+        }
+        std::fill(items_->begin() + fromIndex, items_->begin() + toIndex, value);
+    }
+    void fill(const T& value, int32_t fromIndex) const { fill(value, fromIndex, static_cast<int32_t>(items_->size())); }
     // removeAll by a predicate, or by a COLLECTION (Kotlin's removeAll(elements), what `xs -= ys` is).
     template<typename A>
     bool removeAll(const A& drop) const {

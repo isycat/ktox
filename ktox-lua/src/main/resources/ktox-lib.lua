@@ -2442,10 +2442,17 @@ function ktox_shuffle(t)
     return _writeBack(t, ktox_shuffled(t))
 end
 
--- fill: overwrite every slot with v (Unit in Kotlin).
-function ktox_fill(t, v)
+-- fill: overwrite every slot with v (Unit in Kotlin) - or, on an array, the slots from `from` (0-based) up to `to`
+-- (exclusive), as `Array.fill(element, fromIndex, toIndex)` takes them. The range was read as no range at all,
+-- and `ints.fill(7, 1, 2)` wrote every slot.
+function ktox_fill(t, v, from, to)
     local bv = box(v)
-    for i = 1, #t do t[i] = bv end
+    local first = (from or 0) + 1
+    local last = to or #t
+    if first < 1 or last > #t or first > last + 1 then
+        ktox_throw("IndexOutOfBoundsException", "fromIndex: " .. tostring(from) .. ", toIndex: " .. tostring(to) .. ", size: " .. tostring(#t))
+    end
+    for i = first, last do t[i] = bv end
 end
 
 -- set: Kotlin's `MutableList.set(i, v)` answers the PREVIOUS element, and takes a 0-based index.
