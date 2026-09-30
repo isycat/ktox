@@ -2094,6 +2094,7 @@ class KtoxLoweringPass(
         lowerNamedNumericOperators(file)
         // `(a until b).step(n)` is `a until b step n`: one spelling for the targets to render.
         lowerNamedStep(file)
+        lowerRangeConstructors(file)
         // And `s.plus(x)` on a String and `a.to(b)`, Kotlin's own, the `+` and the `to` they name.
         lowerNamedPlusAndTo(file)
         // And a text's line sequence the sequence of its lines.
@@ -6646,6 +6647,32 @@ class KtoxLoweringPass(
             qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
         }
     }
+
+    /**
+     * Rewrites a range's CONSTRUCTOR - `IntRange(1, 3)`, `LongRange(1L, 3L)`, `CharRange('a', 'c')`, bound to
+     * kotlin.ranges' own - to the `(1..3)` every target builds a range from. lua made an instance of a class named
+     * IntRange (nil), JS `new IntRange(...)` (a ReferenceError).
+     */
+    private fun lowerRangeConstructors(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            if ((call.parent as? KtQualifiedExpression)?.selectorExpression === call) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() !in RANGE_CLASS_NAMES) continue
+            if (KtoxAnalysis.resolvedCallableFqn(callee) != "kotlin.ranges.${callee.getReferencedName()}.<init>") continue
+            val arguments = call.valueArguments.takeIf { it.size == 2 && it.none { a -> a.isNamed() } } ?: continue
+            val answered = KtoxAnalysis.typeFqnOf(call) ?: continue
+            val name = callee.getReferencedName()
+            val written = replaceWithMovedOperands(call, "(__ktox_l..__ktox_r)", arguments[0].getArgumentExpression()!!, arguments[1].getArgumentExpression()!!, answered)
+            // A `..` of two Chars is the char range, which the pre-pass stamps on a written `'a'..'c'` (CHAR_ARITHMETIC)
+            // and never saw here: without the stamp lua counted from a string.
+            if (name == "CharRange") {
+                ((written as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression as? KtBinaryExpression)?.putUserData(CHAR_ARITHMETIC, "charRange")
+            }
+        }
+    }
+
+    private val RANGE_CLASS_NAMES: Set<String> = setOf("IntRange", "LongRange", "CharRange")
 
     private fun lowerNamedStep(file: KtFile) {
         for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
