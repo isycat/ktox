@@ -38,6 +38,20 @@ class LuaUnloweredStandardLibraryTest {
         }
     }
 
+    @Test
+    fun `a java util Comparator member fails the build naming Kotlin's own spelling`() {
+        // `thenComparing` binds to the JDK's Comparator on the JVM, and reached the emitters as a member call: a nil
+        // method in lua, a missing one in JS, at RUN time. Kotlin's `then`/`thenBy` are what every target renders.
+        val refusal =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile("listOf(\"b\", \"a\").sortedWith(compareBy<String> { it.length }.thenComparing { a, b -> b.compareTo(a) })")
+            }
+        assertTrue("`thenComparing` is java.util.Comparator's" in refusal.message.orEmpty(), refusal.message)
+        assertTrue("`then`" in refusal.message.orEmpty() && "`thenBy`" in refusal.message.orEmpty(), refusal.message)
+        // The members Kotlin's Comparator shares with the JDK's stay: `reversed()` is bound to the JDK's on the JVM too.
+        transpile("listOf(\"b\", \"a\").sortedWith(compareBy<String> { it.length }.reversed())")
+    }
+
     private companion object {
         /** Each call with the function the refusal must name. */
         val UNLOWERED_STANDARD_LIBRARY_CALLS: List<Pair<String, String>> =

@@ -13737,6 +13737,29 @@ class KtoxLoweringPass(
      * (an overload suffix, a `@NativeName`), keeping the source name for the emission decisions
      * keyed on it. A name no identifier can carry is left for the emitters to refuse.
      */
+    /**
+     * Refuses a member of java.util.Comparator that Kotlin spells another way: `cmp.thenComparing { ... }` is the
+     * JDK's, bound on the JVM because Kotlin's Comparator IS java.util.Comparator there, and no target has it (lua
+     * called a nil method, JS a missing one - at RUN time). Kotlin's own combinators are kotlin.comparisons' `then`,
+     * `thenBy`, `thenByDescending`, `thenComparator`, `thenDescending` and `reversed`, which every target renders.
+     */
+    private fun refuseJdkComparatorMember(
+        call: KtCallExpression,
+        calleeRef: KtNameReferenceExpression,
+        source: String,
+    ) {
+        val fqn = KtoxAnalysis.resolvedCallableFqn(calleeRef) ?: return
+        if (!fqn.startsWith("java.util.Comparator.") || source in JDK_COMPARATOR_MEMBERS_KOTLIN_SHARES) return
+        throw KtoxUnsupportedException(
+            "ktox: `$source` is java.util.Comparator's, which no target has (${KtoxUnsupportedException.locationOf(call)}). " +
+                "Kotlin's own comparer combinators are `then`, `thenBy`, `thenByDescending`, `thenComparator`, " +
+                "`thenDescending` and `reversed` (kotlin.comparisons), which every target renders.",
+        )
+    }
+
+    /** The java.util.Comparator members Kotlin's Comparator declares itself, rendered by every target. */
+    private val JDK_COMPARATOR_MEMBERS_KOTLIN_SHARES: Set<String> = setOf("compare", "reversed")
+
     private fun renameBoundCallee(
         call: KtCallExpression,
         calleeRef: KtNameReferenceExpression,
@@ -14898,6 +14921,7 @@ class KtoxLoweringPass(
             if (emitted != null) renameBoundCallee(call, calleeRef, source, emitted)
             return
         }
+        refuseJdkComparatorMember(call, calleeRef, source)
         classifyScopeFunction(call, source, e.receiverExpression, owner)
         classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)
         classifyExplicitInvoke(call, source, e.receiverExpression)
