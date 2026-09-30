@@ -689,7 +689,12 @@ class LuaExpressionTranspiler(
     private val CHAR_MEMBER_HELPERS = mapOf("code" to "charCode")
 
     /** The runtime's reader of each range bound (core's RANGE_BOUND_READ names the three). */
-    private val RANGE_BOUND_HELPERS = mapOf("first" to "ktox_rangeFirst", "last" to "ktox_rangeLast", "step" to "ktox_rangeStepOf")
+    private val RANGE_BOUND_HELPERS =
+        mapOf(
+            "first" to "ktox_rangeFirst", "start" to "ktox_rangeFirst",
+            "last" to "ktox_rangeLast", "endInclusive" to "ktox_rangeLast",
+            "step" to "ktox_rangeStepOf",
+        )
 
     /** The number types whose `toInt()` keeps the low 32 bits rather than saturating. */
     private val INTEGRAL_SOURCES = setOf("Int", "Long", "Short", "Byte", "Char")

@@ -3095,11 +3095,14 @@ class CppExpressionTranspiler(
             // A range's `first` / `last` / `step` (`indices.last`, core's RANGE_BOUND_READ): the runtime's Range answers
             // them as members - `step` as the SIGNED one Kotlin reports (its `step` field is the unsigned stride, which
             // the bare read answered for a `downTo`); a Pair's `first` is its field.
-            "first", "last", "step" -> {
+            "first", "last", "step", "start", "endInclusive" -> {
                 val qualified = receiverExpr?.parent as? org.jetbrains.kotlin.psi.KtDotQualifiedExpression
                 when {
                     qualified?.getUserData(KtoxLoweringPass.RANGE_BOUND_READ) != true -> "$receiver$sep$propName"
                     propName == "step" -> "$receiver${sep}stepValue()"
+                    // A ClosedRange's `start` and `endInclusive` are the progression's first and last.
+                    propName == "start" -> "$receiver${sep}first()"
+                    propName == "endInclusive" -> "$receiver${sep}last()"
                     else -> "$receiver$sep$propName()"
                 }
             }

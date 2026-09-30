@@ -344,7 +344,8 @@ fun keyComparerExpression(
 fun arrayPaddingArg(call: KtCallExpression): String {
     val type = callReceiver(call)?.let { com.isycat.ktox.core.KtoxAnalysis.expressionTypeText(it) }?.removeSuffix("?")
     return when {
-        type != null && type.startsWith("Array<") -> "ktox_null"
+        // `Array<T>`, and the bare `Array` an erased generic receiver reads as (the runtime's own `Array<T>.sliceArray`).
+        type != null && (type.startsWith("Array<") || type == "Array") -> "ktox_null"
         type != null -> KotlinMetadata.SIZED_COLLECTION_FACTORIES[type]
         else -> null
     } ?: throw com.isycat.ktox.core.KtoxUnsupportedException(

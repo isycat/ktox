@@ -605,8 +605,9 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.anyValue")
 
         /**
-         * A range's or progression's `first` / `last` / `step` read (`indices.last`), on the qualified expression: the
-         * only receivers with these as PROPERTIES (a Pair's `first` is a field, a list's `last` a call).
+         * A range's or progression's `first` / `last` / `step` read (`indices.last`), and a ClosedRange's `start` /
+         * `endInclusive`, on the qualified expression: the only receivers with these as PROPERTIES (a Pair's `first`
+         * is a field, a list's `last` a call).
          */
         val RANGE_BOUND_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.rangeBoundRead")
@@ -3432,7 +3433,8 @@ class KtoxLoweringPass(
         }
     }
 
-    private val RANGE_BOUND_NAMES: Set<String> = setOf("first", "last", "step")
+    /** A progression's `first`, `last` and `step`, and the ClosedRange faces of the two bounds, `start` and `endInclusive`. */
+    private val RANGE_BOUND_NAMES: Set<String> = setOf("first", "last", "step", "start", "endInclusive")
 
     /**
      * Stamps every reference Kotlin SMART CASTS with the type it is narrowed to here ([SMART_CAST_TYPE]).

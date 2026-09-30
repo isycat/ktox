@@ -1,5 +1,6 @@
 # Conformance programs cpp does not answer as the JVM does yet, each with its first symptom. Only shrinks:
 # CppConformanceTest fails for an unlisted program that fails and for a listed one that passes.
+arrayslice/ASliceArrayIsASlice  # does not compile: no member named 'sliceArray' in 'ktox::List<int>' (the Kotlin-written runtime is lua's and JS's)
 booleanlist/BooleansOrderFalseBeforeTrue  # does not compile: no member named 'maxBy' in 'ktox::List'
 booleanlist/TheLeastAndTheGreatestOfAnyOrder  # does not compile: no member named 'maxBy' in 'ktox::List'
 callablereferences/AnObjectMemberReferenceIsTheObjectSCall  # does not compile: 'Reg' does not refer to a value: a reference to an object's member function

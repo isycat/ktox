@@ -6486,7 +6486,8 @@ class JsExpressionTranspiler(
     ): String {
         val type = receiverExpr?.let { KtoxAnalysis.expressionTypeText(it) }?.removeSuffix("?")
         return when {
-            type != null && type.startsWith("Array<") -> "null"
+            // `Array<T>`, and the bare `Array` an erased generic receiver reads as (the runtime's own `Array<T>.sliceArray`).
+            type != null && (type.startsWith("Array<") || type == "Array") -> "null"
             type != null -> KotlinMetadata.SIZED_COLLECTION_FACTORIES[type]
             else -> null
         } ?: throw KtoxUnsupportedException(
@@ -6608,7 +6609,11 @@ class JsExpressionTranspiler(
 
         /** The runtime's reader of each range bound (core's RANGE_BOUND_READ names the three). */
         val RANGE_BOUND_HELPERS: Map<String, String> =
-            mapOf("first" to "ktox_rangeFirst", "last" to "ktox_rangeLast", "step" to "ktox_rangeStepOf")
+            mapOf(
+                "first" to "ktox_rangeFirst", "start" to "ktox_rangeFirst",
+                "last" to "ktox_rangeLast", "endInclusive" to "ktox_rangeLast",
+                "step" to "ktox_rangeStepOf",
+            )
     }
 }
 
