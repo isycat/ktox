@@ -613,6 +613,13 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.rangeBoundRead")
 
         /**
+         * A list's, an array's or a string's `get(i)` call ([stampNamedIndexedGets]): the bound-checked indexed read,
+         * which throws IndexOutOfBoundsException past the end. A map's `get` is not one.
+         */
+        val INDEXED_GET_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.indexedGetCall")
+
+        /**
          * A `when` branch's `in a..b` whose range is INTEGRAL (Int, Long, Short, Byte bounds) - on the condition. An
          * `Any` subject holding 2.5 is not in `1..9` (Kotlin's Iterable contains answers false), and a target with one
          * number type must ask for a whole number as well as the bounds.
@@ -2114,6 +2121,7 @@ class KtoxLoweringPass(
         stampSmartCasts(file)
         // And a range's first / last / step read.
         stampRangeBoundReads(file)
+        stampNamedIndexedGets(file)
         // And an enum's companion members, and every reference bound to one.
         stampEnumCompanionMembers(file)
         // And the range checks and maxOf / minOf over Comparables that are not numbers.
@@ -3420,6 +3428,28 @@ class KtoxLoweringPass(
             reference.putUserData(ENUM_COMPANION_MEMBER, enumName)
         }
     }
+
+    /**
+     * Stamps the NAMED spelling of an indexed read on a list, an array or a string - `xs.get(2)`, bound to
+     * `kotlin.collections.List.get`, `kotlin.Array.get`, a primitive array's or `kotlin.CharSequence.get` -
+     * ([INDEXED_GET_CALL]): the bound-checked read `xs[2]` is, which throws IndexOutOfBoundsException past the end. lua
+     * called a member `get` a table has not got (nil); a map's `get` is the map's own and is not stamped.
+     */
+    private fun stampNamedIndexedGets(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "get") continue
+            if (call.lambdaArguments.isNotEmpty() || call.valueArguments.size != 1) continue
+            if (KtoxAnalysis.resolvedCallableFqn(callee) !in INDEXED_GET_MEMBERS) continue
+            call.putUserData(INDEXED_GET_CALL, true)
+        }
+    }
+
+    private val INDEXED_GET_MEMBERS: Set<String> =
+        setOf("kotlin.collections.List.get", "kotlin.collections.MutableList.get", "kotlin.Array.get", "kotlin.CharSequence.get", "kotlin.String.get") +
+            KotlinMetadata.PRIMITIVE_ARRAY_ELEMENT_TYPES.keys.map { "kotlin.$it.get" }
 
     /** Stamps a range's or progression's `first` / `last` / `step` read ([RANGE_BOUND_READ]). */
     private fun stampRangeBoundReads(file: KtFile) {

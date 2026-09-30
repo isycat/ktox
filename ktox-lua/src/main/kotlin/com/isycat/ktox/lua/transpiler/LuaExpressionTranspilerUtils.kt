@@ -248,7 +248,8 @@ fun setAwareHelperName(
         // consequence was the nastier of the two: ktox_getOrElse read the lua table at the RAW
         // 0-based key, so `listOf(3, 1, 2).getOrElse(0) { -1 }` answered the DEFAULT for a valid
         // index. Off by one for the whole list, and `getOrElse(9)` coincidentally agrees.
-        funcName == "get" && receiver?.resolvesToMapType() != true -> "get_index"
+        // A map's `get` where core typed the receiver as a map (MAP_TYPED_VALUE); the checked index read otherwise.
+        funcName == "get" && receiver?.getUserData(KtoxLoweringPass.MAP_TYPED_VALUE) != true && receiver?.resolvesToMapType() != true -> "get_index"
         funcName == "getOrElse" && receiver?.resolvesToListType() == true -> "getOrElseIndex"
         else -> funcName
     }

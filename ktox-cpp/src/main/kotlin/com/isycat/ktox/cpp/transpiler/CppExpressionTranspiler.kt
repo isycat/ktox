@@ -2492,6 +2492,9 @@ class CppExpressionTranspiler(
                     regularArgs.isEmpty() -> "$receiver.get()"
                     // Kotlin's Map.get answers the value or null, and puts nothing — the same face as `m[k]`.
                     receiverExpr?.resolvesToMapType() == true -> "ktox::get($receiver, $args)"
+                    // A list's, an array's or a string's `get(i)` (core's INDEXED_GET_CALL): the bound-checked read the
+                    // runtime's List and String carry, which throws IndexOutOfBoundsException where `[i]` is undefined.
+                    call.getUserData(KtoxLoweringPass.INDEXED_GET_CALL) == true -> "ktox::getAt($receiver, $args)"
                     else -> "$receiver[$args]"
                 }
             }

@@ -923,6 +923,14 @@ public:
     size_type size() const { return items_->size(); }
     bool empty() const { return items_->empty(); }
     reference operator[](size_type index) const { return (*items_)[index]; }
+    // Kotlin's `get(i)` by name: the bound-checked read, which throws IndexOutOfBoundsException past the end (the
+    // bracket spelling is std::vector's, undefined there; see known-limitations).
+    reference get(int32_t index) const {
+        if (index < 0 || index >= static_cast<int32_t>(items_->size())) {
+            throw IndexOutOfBoundsException("Index " + std::to_string(index) + " out of bounds for length " + std::to_string(items_->size()));
+        }
+        return (*items_)[static_cast<size_type>(index)];
+    }
     // Kotlin's first()/last() throw NoSuchElementException on an empty list; std::vector's front() is undefined there.
     reference front() const {
         if (items_->empty()) throw NoSuchElementException("List is empty.");
@@ -1584,6 +1592,17 @@ List<std::shared_ptr<T>> minus(
         if (!contains(b, item)) result.push_back(item);
     }
     return result;
+}
+
+// Kotlin's `get(i)` by name on a list, an array or a string: the bound-checked read, which throws
+// IndexOutOfBoundsException past the end (a StringIndexOutOfBoundsException for a string, as Kotlin's).
+template<typename T>
+T getAt(const List<T>& c, int32_t index) { return c.get(index); }
+inline char getAt(const std::string& s, int32_t index) {
+    if (index < 0 || index >= static_cast<int32_t>(s.size())) {
+        throw StringIndexOutOfBoundsException("index: " + std::to_string(index) + ", length: " + std::to_string(s.size()));
+    }
+    return s[static_cast<size_t>(index)];
 }
 
 // Kotlin MutableList.removeAt(index): take the element at that index out, and answer IT. erase() answers the

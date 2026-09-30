@@ -1222,11 +1222,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun routesToCollectionHelper(
         receiver: org.jetbrains.kotlin.psi.KtExpression?,
         funcName: String,
+        call: org.jetbrains.kotlin.psi.KtCallExpression? = null,
     ): Boolean {
         val ambiguous =
             funcName in KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS ||
                 funcName == "get" || funcName == "put"
         if (!ambiguous) return true
+        // The frontend's answer first: a `get` it bound to a list's, an array's or a string's (core's
+        // INDEXED_GET_CALL), or a receiver it typed as a map (MAP_TYPED_VALUE) - a receiver the name walk below
+        // cannot type (a property with a getter) read as a program class and called a member of a table.
+        if (funcName == "get" && call?.getUserData(KtoxLoweringPass.INDEXED_GET_CALL) == true) return true
+        if ((funcName == "get" || funcName == "put") && receiver?.getUserData(KtoxLoweringPass.MAP_TYPED_VALUE) == true) return true
         // A collection read or changed through an interface of the standard library is one, whatever its type is
         // written as (core's stamps; `destination: C` where `C : MutableCollection<in T>`).
         if (receiver?.getUserData(KtoxLoweringPass.EITHER_COLLECTION_TARGET) == true ||

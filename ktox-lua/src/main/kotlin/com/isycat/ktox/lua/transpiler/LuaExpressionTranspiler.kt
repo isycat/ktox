@@ -1862,7 +1862,7 @@ class LuaExpressionTranspiler(
         // is discarded, so there is nothing to assign or return.
         if (isKtoxLibFunction(funcName) &&
             selectorCall.isStdlibEligibleCall() &&
-            routesToCollectionHelper(e.receiverExpression, funcName)
+            routesToCollectionHelper(e.receiverExpression, funcName, selectorCall)
         ) {
             val chain = e.extractNullSafeChain()
             if (chain != null) {
@@ -3973,7 +3973,7 @@ class LuaExpressionTranspiler(
                     // routesToCollectionHelper answers "helper" for an unresolvable receiver, and a
                     // module name resolves to no TYPE, so the module check has to be made here.
                     !isStdlibModuleReceiver(rawReceiver, receiver) &&
-                    routesToCollectionHelper(e.receiverExpression, funcName)
+                    routesToCollectionHelper(e.receiverExpression, funcName, selector)
                 ) {
                     // ONE decision point for the map-vs-list shape — see [helperRouteFor].
                     val (effectiveName, effectiveReceiver) =
@@ -4404,7 +4404,7 @@ class LuaExpressionTranspiler(
                 integralToInt(selector, receiver)?.let { return safeValue(receiver, it, selector) }
                 if (isKtoxLibFunction(funcName) &&
                     selector.isStdlibEligibleCall() &&
-                    routesToCollectionHelper(e.receiverExpression, funcName)
+                    routesToCollectionHelper(e.receiverExpression, funcName, selector)
                 ) {
                     // See the plain-dot branch: ONE decision point for the shape ([helperRouteFor]).
                     val (effectiveName, effectiveReceiver) =
