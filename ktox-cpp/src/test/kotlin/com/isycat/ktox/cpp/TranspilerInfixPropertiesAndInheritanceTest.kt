@@ -328,7 +328,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `when expression with block bodies emits IIFE with implicit returns`() {
+    fun `when expression with block bodies returns from each branch`() {
         val cpp = transpileSource(
             """
             fun test(n: Int): String {
@@ -349,16 +349,14 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             cpp,
             """
             std::string test(int32_t n) {
-                return [&]() -> std::string {
-                    if (n == 1) {
-                        const std::string msg = "one";
-                        return msg;
-                    }
-                    else {
-                        const std::string msg = "other";
-                        return msg;
-                    }
-                }();
+                if (n == 1) {
+                    const std::string msg = "one";
+                    return msg;
+                }
+                else {
+                    const std::string msg = "other";
+                    return msg;
+                }
             }
             """.trimIndent(),
         )

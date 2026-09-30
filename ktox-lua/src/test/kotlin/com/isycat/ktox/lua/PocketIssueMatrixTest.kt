@@ -3429,7 +3429,9 @@ class PocketIssueMatrixTest {
         assertContains(lua, "(function()", message = "#192: a multi-statement branch takes the closure:\n$lua")
         // A single-expression pair still takes the compact form: the fix NARROWS the splice
         // rather than abandoning it.
-        val ternary = transpileSource("""fun pick(b: Boolean): String = if (b) "yes" else "no"""")
+        // An expression body returns from each branch now (core statementizes what a function answers), so the
+        // ternary is asked for where it still renders: a local's initializer.
+        val ternary = transpileSource("""fun pick(b: Boolean): String { val r = if (b) "yes" else "no"; return r }""")
         assertContains(
             ternary,
             "and \"yes\" or \"no\"",
@@ -3815,7 +3817,7 @@ class PocketIssueMatrixTest {
         val lua =
             transpileSource(
                 """
-                fun weakness(fire: Boolean, ice: Boolean): Float = if (fire || ice) 0.5f else 1f
+                fun weakness(fire: Boolean, ice: Boolean): Float { val w = if (fire || ice) 0.5f else 1f; return w }
                 """,
             )
         assertContains(
@@ -3832,7 +3834,7 @@ class PocketIssueMatrixTest {
         val lua =
             transpileSource(
                 """
-                fun technician(power: Float): Float = if (power >= 1f && power <= 60f) 1.5f else 1f
+                fun technician(power: Float): Float { val t = if (power >= 1f && power <= 60f) 1.5f else 1f; return t }
                 """,
             )
         assertContains(
@@ -3851,8 +3853,10 @@ class PocketIssueMatrixTest {
         val lua =
             transpileSource(
                 """
-                fun pinch(fire: Boolean, ice: Boolean, low: Boolean): Float =
-                    if ((fire || ice) && low) 1.5f else 1f
+                fun pinch(fire: Boolean, ice: Boolean, low: Boolean): Float {
+                    val p = if ((fire || ice) && low) 1.5f else 1f
+                    return p
+                }
                 """,
             )
         assertContains(

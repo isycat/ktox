@@ -2177,6 +2177,8 @@ class KtoxLoweringPass(
         lowerPropertyDelegation(file)
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
+        // A PRE-pass, before the one below: the `if` it writes for a `?.let` a jump leaves is a statement from then on.
+        inlineJumpingSafeScopeCalls(file)
         // A PRE-pass: it turns value positions into statements, which every rewrite below then sees as the
         // ordinary statements they are.
         statementizeValueControlFlow(file)
@@ -2330,8 +2332,129 @@ class KtoxLoweringPass(
                 }.sortedBy { it.textRange.startOffset }
         for (construct in constructs) {
             if (construct.getUserData(STATEMENTIZED) == true) continue
-            if (construct !is org.jetbrains.kotlin.psi.KtTryExpression && !hasJumpLeaving(construct)) continue
+            if (construct !is org.jetbrains.kotlin.psi.KtTryExpression && !hasJumpLeaving(construct) && !isAnswered(construct)) continue
             statementize(construct)
+        }
+    }
+
+    /**
+     * Whether [construct], an `if` or a `when`, is what a function or an accessor ANSWERS - its expression body, or
+     * the operand of a `return` - where a jump-free one is rewritten too: every target writes a value-position `if`
+     * that is not a plain conditional as a function of its own called in place, and `val T.valid: T? get() = if
+     * (isValidEntity(this.dota)) this else null` built and called a closure on every read (pocket2, ~760 per AI
+     * decision). Returned from each branch, it is the `if` statement it means in every target.
+     */
+    private fun isAnswered(construct: KtExpression): Boolean {
+        // A `when` with no `else` keeps its expression form: exhaustive over an enum or a sealed type to the
+        // frontend, it is answered at run time by a value the entries do not name (a wire value), and the expression
+        // form throws Kotlin's NoWhenBranchMatchedException there where a statement would fall through.
+        if (construct is org.jetbrains.kotlin.psi.KtWhenExpression && construct.elseExpression == null) return false
+        val parent = construct.parent
+        return when {
+            parent is org.jetbrains.kotlin.psi.KtReturnExpression && parent.returnedExpression === construct ->
+                parent.parent is KtBlockExpression ||
+                    parent.parent is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody ||
+                    parent.parent is org.jetbrains.kotlin.psi.KtWhenEntry
+            parent is org.jetbrains.kotlin.psi.KtDeclarationWithBody && parent !is org.jetbrains.kotlin.psi.KtFunctionLiteral &&
+                parent.bodyExpression === construct ->
+                when (parent) {
+                    is KtNamedFunction -> !parent.isExternalBinding()
+                    is org.jetbrains.kotlin.psi.KtPropertyAccessor -> !parent.property.isExternalBinding()
+                    else -> false
+                }
+            else -> false
+        }
+    }
+
+    /**
+     * `recv?.let { … }` and `recv?.also { … }` as a STATEMENT whose lambda a jump LEAVES - a `return` of the function
+     * around it, a `break` or `continue` of a loop around it - become the `if` they mean: `if (recv != null) { … }`,
+     * the lambda's parameter read as `recv` where that is a `val` local or a parameter, and as a local the receiver
+     * is bound to first everywhere else. Kotlin inlines `let`, so the jump is a plain jump; every target writes the
+     * lambda as a function of its own, and a jump out of one ([lowerNonLocalExits]) costs a throw and a catch around
+     * everything it leaves - every hit of `known[key]?.let { return it }` threw, and the miss beside it paid the
+     * catch (pocket2, ~930 pcalls per AI decision). Not where the call's value is used, not where a labelled jump
+     * answers to the lambda itself (`return@let`), which no `if` has a place for, and not where a jump cannot be
+     * resolved. The statements MOVE, and the parameter's references keep their nodes under the new name.
+     */
+    private fun inlineJumpingSafeScopeCalls(file: KtFile) {
+        var fresh = 0
+        // Innermost first: a `?.let` inside another's lambda is rewritten before the outer one moves its statements.
+        val calls = file.collectDescendantsOfType<KtSafeQualifiedExpression>().sortedByDescending { it.textRange.startOffset }
+        for (safe in calls) {
+            if (!safe.isValid) continue
+            val call = safe.selectorExpression as? KtCallExpression ?: continue
+            if (!(call.isScopeFunctionCall("let") || call.isScopeFunctionCall("also"))) continue
+            val block = safe.parent as? KtBlockExpression ?: continue
+            if (call.valueArguments.size != 1) continue
+            val lambda =
+                call.lambdaArguments.singleOrNull()?.getLambdaExpression()
+                    ?: call.valueArguments.single().getArgumentExpression() as? org.jetbrains.kotlin.psi.KtLambdaExpression
+                    ?: continue
+            if (lambda.valueParameters.size > 1) continue
+            val parameter = lambda.valueParameters.singleOrNull()
+            if (parameter?.destructuringDeclaration != null) continue
+            val literal = lambda.functionLiteral
+            val body = literal.bodyExpression ?: continue
+            if (KtoxAnalysis.isUsedAsExpression(safe) != false) continue
+            val jumps =
+                body.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtExpressionWithLabel>().filter {
+                    it is org.jetbrains.kotlin.psi.KtReturnExpression ||
+                        it is org.jetbrains.kotlin.psi.KtBreakExpression ||
+                        it is org.jetbrains.kotlin.psi.KtContinueExpression
+                }
+            val targets = jumps.map { jumpTargetAndCrossing(it)?.first }
+            if (targets.any { it == null || it === literal }) continue
+            if (targets.none { !org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(literal, it!!, false) }) continue
+            // The lambda's tail is its VALUE, which the statement drops: a plain read (`it`, a literal) goes; a call, a
+            // jump, a declaration or a control structure is the statement it already is; anything else (an
+            // arithmetic, a property read) has no statement form in every target, so the lambda stays.
+            val tail = body.statements.lastOrNull()
+            val tailIsAStatement =
+                tail == null || tail is KtCallExpression || tail is KtProperty || tail is org.jetbrains.kotlin.psi.KtDeclaration ||
+                    tail is org.jetbrains.kotlin.psi.KtExpressionWithLabel || tail is org.jetbrains.kotlin.psi.KtThrowExpression ||
+                    tail is org.jetbrains.kotlin.psi.KtIfExpression || tail is org.jetbrains.kotlin.psi.KtWhenExpression ||
+                    tail is org.jetbrains.kotlin.psi.KtLoopExpression || tail is org.jetbrains.kotlin.psi.KtTryExpression ||
+                    (tail is KtQualifiedExpression && tail.selectorExpression is KtCallExpression) ||
+                    (tail is KtBinaryExpression && tail.operationToken in ASSIGNMENT_TOKENS)
+            val tailIsAPlainRead =
+                tail is KtNameReferenceExpression || tail is org.jetbrains.kotlin.psi.KtThisExpression ||
+                    tail is org.jetbrains.kotlin.psi.KtConstantExpression
+            if (!tailIsAStatement && !tailIsAPlainRead) continue
+            val receiver = safe.receiverExpression
+            val paramName = parameter?.name ?: "it"
+            val plain =
+                (receiver as? KtNameReferenceExpression)?.takeIf { ref ->
+                    when (val declaration = KtoxAnalysis.declarationOfReference(ref)) {
+                        is KtProperty -> declaration.isLocal && !declaration.isVar
+                        is org.jetbrains.kotlin.psi.KtParameter -> !declaration.isMutable
+                        else -> false
+                    }
+                }
+            val bound = plain?.getReferencedName() ?: "__held${fresh++}"
+            for (ref in body.collectDescendantsOfType<KtNameReferenceExpression>()) {
+                if (ref.getReferencedName() == paramName && KtoxAnalysis.isImplicitParameterOf(ref, lambda) == true) {
+                    ref.getReferencedNameElement().replace(factory.createNameIdentifier(bound))
+                    // The parameter was the receiver with its null dropped; read under the receiver's name it is the
+                    // narrowing a null check makes, which a target holding a nullable in an optional takes out of it.
+                    ref.putUserData(SMART_CAST_DROPS_NULL, true)
+                }
+            }
+            val written = factory.createExpression("if ($bound != null) {\n}") as org.jetbrains.kotlin.psi.KtIfExpression
+            val then = written.then as KtBlockExpression
+            val closing = checkNotNull(then.rBrace)
+            for (statement in body.statements) {
+                if (statement === tail && tailIsAPlainRead) continue
+                insertMoved(then, statement, closing)
+                then.node.addChild(factory.createNewLine().node, closing.node)
+            }
+            if (plain == null) {
+                val holder = factory.createProperty("val $bound = __ktox_e")
+                moveInto(checkNotNull(holder.initializer), receiver)
+                insertMoved(block, holder, safe)
+                block.node.addChild(factory.createNewLine().node, safe.node)
+            }
+            moveInto(safe, written)
         }
     }
 

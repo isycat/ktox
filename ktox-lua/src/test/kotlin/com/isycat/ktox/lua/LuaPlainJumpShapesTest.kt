@@ -1,0 +1,89 @@
+package com.isycat.ktox.lua
+
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * The SHAPE of two emissions pocket2's AI runs thousands of times per decision (2026-09-30): a `?.let` whose lambda a
+ * `return` leaves, and an `if` a function or an accessor answers. Core rewrites both to the statements they mean
+ * ([KtoxLoweringPass.inlineJumpingSafeScopeCalls], [KtoxLoweringPass.statementizeValueControlFlow]); what lua
+ * renders then has no pcall, no thrown exit and no closure called in place. The conformance corpus (jumpinglet/,
+ * returnedif/) says the rewrites ANSWER right; this says they happened.
+ */
+class LuaPlainJumpShapesTest {
+    private val tempDir: File = Files.createTempDirectory("ktox-lua-plain-jumps").toFile()
+
+    private fun transpile(source: String): String {
+        val transpiler = KotlinToLuaTranspiler()
+        try {
+            val file = File(tempDir, "Test.kt").apply { writeText(source.trimIndent()) }
+            return transpiler.transpile(file, allSourceFiles = listOf(file))
+        } finally {
+            transpiler.close()
+        }
+    }
+
+    @Test
+    fun `a return out of a safe let is a plain if and return`() {
+        val lua =
+            transpile(
+                """
+                class Lookups {
+                    private val known = mutableMapOf<Int, String>()
+                    fun lookUp(key: Int, find: () -> String): String {
+                        known[key]?.let { return it }
+                        val found = find()
+                        known[key] = found
+                        return found
+                    }
+                }
+                """,
+            )
+        assertFalse("pcall" in lua, "no pcall around the function:\n$lua")
+        assertFalse("__ktox_exit" in lua, "no thrown exit:\n$lua")
+        assertFalse("ktox_let" in lua, "no lambda for the let:\n$lua")
+        assertTrue("if __held0 ~= nil then" in lua && "return __held0" in lua, "the if the let means:\n$lua")
+    }
+
+    @Test
+    fun `a return out of a safe let on a plain local reads the local`() {
+        val lua =
+            transpile(
+                """
+                fun firstLong(words: List<String>): String? {
+                    for (w in words) {
+                        val found = w.takeIf { it.length > 3 }
+                        found?.let { return it.uppercase() }
+                    }
+                    return null
+                }
+                """,
+            )
+        assertFalse("pcall" in lua, "no pcall:\n$lua")
+        assertTrue("if found ~= nil then" in lua, "the local itself is read:\n$lua")
+    }
+
+    @Test
+    fun `an if a function or an accessor answers returns from each branch`() {
+        val lua =
+            transpile(
+                """
+                class Unit_(val alive: Boolean, val hp: Int)
+                val Unit_.valid: Unit_?
+                    get() = if (alive) this else null
+                fun sign(n: Int): String = if (n < 0) "neg" else if (n == 0) "zero" else "pos"
+                fun bucket(n: Int): Int = when {
+                    n < 10 -> 1
+                    else -> 2
+                }
+                """,
+            )
+        assertFalse("(function()" in lua, "no closure called in place:\n$lua")
+        assertTrue("return self" in lua && "return nil" in lua, "the accessor's branches return:\n$lua")
+        assertTrue("return \"neg\"" in lua && "return \"zero\"" in lua && "return \"pos\"" in lua, "each branch returns:\n$lua")
+        assertTrue("return 1" in lua && "return 2" in lua, "the when's branches return:\n$lua")
+    }
+}

@@ -1320,13 +1320,11 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function list_secondOrNull(self)
-                return (function()
-                    if #(self) >= 2 then
-                        return self[(1) + 1]
-                    else
-                        return nil
-                    end
-                end)()
+                if #(self) >= 2 then
+                    return self[(1) + 1]
+                else
+                    return nil
+                end
             end
             """.trimIndent(),
         )
@@ -1713,13 +1711,11 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test(x)
-                return (function()
-                    if type(x) == "string" then
-                        return "string"
-                    else
-                        return "other"
-                    end
-                end)()
+                if type(x) == "string" then
+                    return "string"
+                else
+                    return "other"
+                end
             end
             """.trimIndent(),
         )
@@ -1741,13 +1737,11 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test(x)
-                return (function()
-                    if (type(x) == "number" and x == math.floor(x)) then
-                        return "int"
-                    else
-                        return "other"
-                    end
-                end)()
+                if (type(x) == "number" and x == math.floor(x)) then
+                    return "int"
+                else
+                    return "other"
+                end
             end
             """.trimIndent(),
         )
@@ -1769,13 +1763,11 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test(x)
-                return (function()
-                    if type(x) == "boolean" then
-                        return "bool"
-                    else
-                        return "other"
-                    end
-                end)()
+                if type(x) == "boolean" then
+                    return "bool"
+                else
+                    return "other"
+                end
             end
             """.trimIndent(),
         )

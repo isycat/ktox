@@ -363,15 +363,13 @@ class TranspilerWhenTest {
             """.trimIndent()
         )
         assertContains(lua, """
-    return (function()
-        if x > 0 then
-            return "positive"
-        elseif x < 0 then
-            return "negative"
-        else
-            return "zero"
-        end
-    end)()
+    if x > 0 then
+        return "positive"
+    elseif x < 0 then
+        return "negative"
+    else
+        return "zero"
+    end
 """.trim())
     }
 
@@ -475,10 +473,8 @@ class TranspilerWhenTest {
 
         assertContains(lua, """
         function test(n)
-            return (function()
-                local x = "always"
-                return x
-            end)()
+            local x = "always"
+            return x
         end
     """.trimIndent())
     }
@@ -497,9 +493,7 @@ class TranspilerWhenTest {
 
         assertContains(lua, """
         function test(n)
-            return (function()
-                return "always"
-            end)()
+            return "always"
         end
     """.trimIndent())
     }
@@ -519,17 +513,15 @@ class TranspilerWhenTest {
             """.trimIndent()
         )
         assertContains(lua, """
-    return (function()
-        if n == 1 then
-            return "one"
-        elseif n == 2 then
-            return "two"
-        elseif n == 3 then
-            return "three"
-        else
-            return "other"
-        end
-    end)()
+    if n == 1 then
+        return "one"
+    elseif n == 2 then
+        return "two"
+    elseif n == 3 then
+        return "three"
+    else
+        return "other"
+    end
 """.trim())
     }
 }
