@@ -2371,14 +2371,28 @@ fun KtBinaryExpression.resolveStructuralEqualityClassName(resolution: KtoxResolu
  * Asked of BOTH operands, and true only when both look like collections: a collection compared with
  * something else is a type error in Kotlin, and one compared with null is the null question, which
  * the caller has already answered.
+ *
+ * Two RANGES too: Kotlin's `1..3 == 1..3` is true (the same bounds and step; two empty ranges are equal whatever
+ * their bounds), and a range is the array of its values in the dynamic targets, where the identity `==` said
+ * false. The values decide there: two progressions with the same bounds and step hold the same values, and two
+ * empty ones hold none.
  */
 fun KtBinaryExpression.comparesCollections(): Boolean {
     if (operationToken != KtTokens.EQEQ && operationToken != KtTokens.EXCLEQ) return false
     val l = left ?: return false
     val r = right ?: return false
     if (l.text == "null" || r.text == "null") return false
-    return l.isCollectionValued() && r.isCollectionValued()
+    return (l.isCollectionValued() && r.isCollectionValued()) || (l.isRangeValued() && r.isRangeValued())
 }
+
+/** Whether the frontend types [this] as an ITERABLE range or progression - the ones the dynamic targets hold as arrays. */
+private fun KtExpression.isRangeValued(): Boolean = KtoxAnalysis.typeFqnOf(this)?.removeSuffix("?") in ITERABLE_RANGE_FQNS
+
+private val ITERABLE_RANGE_FQNS: Set<String> =
+    setOf(
+        "kotlin.ranges.IntRange", "kotlin.ranges.LongRange", "kotlin.ranges.CharRange",
+        "kotlin.ranges.IntProgression", "kotlin.ranges.LongProgression", "kotlin.ranges.CharProgression",
+    )
 
 /**
  * The runtime helper a collection `==` renders to: the UNORDERED one for two sets.

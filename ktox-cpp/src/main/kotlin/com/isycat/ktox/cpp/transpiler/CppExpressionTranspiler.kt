@@ -3092,11 +3092,16 @@ class CppExpressionTranspiler(
                 "static_cast<int32_t>($receiver$sep" + "size()) - 1"
             }
 
-            // A range's `first` / `last` (`indices.last`, core's RANGE_BOUND_READ): the runtime's Range answers them as
-            // members; a Pair's `first` is its field.
-            "first", "last" -> {
+            // A range's `first` / `last` / `step` (`indices.last`, core's RANGE_BOUND_READ): the runtime's Range answers
+            // them as members - `step` as the SIGNED one Kotlin reports (its `step` field is the unsigned stride, which
+            // the bare read answered for a `downTo`); a Pair's `first` is its field.
+            "first", "last", "step" -> {
                 val qualified = receiverExpr?.parent as? org.jetbrains.kotlin.psi.KtDotQualifiedExpression
-                if (qualified?.getUserData(KtoxLoweringPass.RANGE_BOUND_READ) == true) "$receiver$sep$propName()" else "$receiver$sep$propName"
+                when {
+                    qualified?.getUserData(KtoxLoweringPass.RANGE_BOUND_READ) != true -> "$receiver$sep$propName"
+                    propName == "step" -> "$receiver${sep}stepValue()"
+                    else -> "$receiver$sep$propName()"
+                }
             }
 
             "isEmpty" -> {

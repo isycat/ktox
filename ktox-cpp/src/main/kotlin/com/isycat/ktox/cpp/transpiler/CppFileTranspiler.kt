@@ -790,6 +790,15 @@ class CppFileTranspiler(
                         "Any" to "ktox::Any",
                         "Nothing" to "void",
                         "Number" to "double",
+                        // A range or progression is the runtime's Range of its element (`1..9` builds one): named as a
+                        // parameter's or a property's type, `IntRange` went out under its Kotlin name, which names no
+                        // C++ type.
+                        "IntRange" to "ktox::Range<int32_t>",
+                        "IntProgression" to "ktox::Range<int32_t>",
+                        "LongRange" to "ktox::Range<int64_t>",
+                        "LongProgression" to "ktox::Range<int64_t>",
+                        "CharRange" to "ktox::Range<char>",
+                        "CharProgression" to "ktox::Range<char>",
                     )
                 // A primitive array is a ktox::List of its element type, as `Array<T>` is: Kotlin arrays are
                 // references, and ktox::List is one. With no entry, `IntArray` went out under its Kotlin name, which

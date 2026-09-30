@@ -1006,6 +1006,27 @@ local function ktox_markRange(t, first, last, step)
     return t
 end
 
+-- A range's `first`, `last` and `step` as Kotlin reports them, off the mark: an empty range has bounds and no
+-- elements (`(1..0).last` is 0), and `step` is signed (a `downTo` walks by a negative one). Off the array where
+-- the value is a plain list (a range handed on as one has no mark to read).
+function ktox_rangeFirst(t)
+    local r = _ktox_ranges[t]
+    if r ~= nil then return r.first end
+    return unbox(t[1])
+end
+
+function ktox_rangeLast(t)
+    local r = _ktox_ranges[t]
+    if r ~= nil then return r.last end
+    return unbox(t[#t])
+end
+
+function ktox_rangeStepOf(t)
+    local r = _ktox_ranges[t]
+    if r ~= nil then return r.step end
+    return 1
+end
+
 -- Kotlin's toString of a range or progression, or nil when [t] is none.
 function ktox_rangeText(t)
     local r = _ktox_ranges[t]

@@ -19,6 +19,24 @@ function ktox_markRange(a, first, last, step) {
     return a;
 }
 
+// A range's `first`, `last` and `step` as Kotlin reports them, off the mark: an empty range has bounds and no
+// elements (`(1..0).last` is 0), and `step` is signed (a `downTo` walks by a negative one). Off the array where
+// the value is a plain list (a range handed on as one has no mark to read).
+function ktox_rangeFirst(a) {
+    var r = _ktoxRanges.get(a);
+    return r === undefined ? a[0] : r.first;
+}
+
+function ktox_rangeLast(a) {
+    var r = _ktoxRanges.get(a);
+    return r === undefined ? a[a.length - 1] : r.last;
+}
+
+function ktox_rangeStepOf(a) {
+    var r = _ktoxRanges.get(a);
+    return r === undefined ? 1 : r.step;
+}
+
 // Kotlin's toString of a range or progression, or null when [a] is none.
 function ktox_rangeText(a) {
     var r = _ktoxRanges.get(a);
@@ -1748,6 +1766,9 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_irem = ktox_irem;
     globalThis.ktox_markRange = ktox_markRange;
     globalThis.ktox_rangeText = ktox_rangeText;
+    globalThis.ktox_rangeFirst = ktox_rangeFirst;
+    globalThis.ktox_rangeLast = ktox_rangeLast;
+    globalThis.ktox_rangeStepOf = ktox_rangeStepOf;
     globalThis.ktox_indices = ktox_indices;
     globalThis.ktox_isKind = ktox_isKind;
     globalThis.ktox_isOfType = ktox_isOfType;

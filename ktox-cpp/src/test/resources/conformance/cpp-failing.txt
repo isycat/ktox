@@ -240,7 +240,6 @@ stringindent/AMarginIsCutLineByLine  # does not compile: no member named 'replac
 stringindent/ATextIsItsLinesBreakByBreak  # does not compile: no member named 'size' in 'ktox::KtoxSequence<std::string>'
 stringindent/AnIndentIsCutAndReplacedLineByLine  # does not compile: no member named 'replaceIndent' in 'std::string'
 stringranges/AStringIsEditedByARange  # does not compile: no member named 'replaceRange' in 'std::string'
-stringranges/AStringMemberTakesARange  # does not compile: unknown type name 'IntRange' (a function answering a range)
 stringreplaceedge/ReplaceAndReplaceFirstAnswerWhatKotlinAnswersAtTheEdges  # does not compile: no matching function for call to 'replace_all'
 stringreplacefind/TheReplaceFamilyRegionMatchesAndFindAnyOfAnswerWhatKotlinAns  # does not compile: no member named 'replaceAfter' in 'std::string'
 stringsearchedge/IndexOfAnyAndLastIndexOfAnyTakeIgnoreCase  # does not compile: no matching function for call to 'lastIndexOfElement'

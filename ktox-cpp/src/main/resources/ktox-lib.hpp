@@ -193,8 +193,10 @@ struct Range {
     // Kotlin's IntProgression.first: where the walk starts.
     T first() const { return start; }
 
-    // Kotlin's IntProgression.step, as Kotlin reports it: negative for a walk down.
-    T stepValue() const { return descending ? static_cast<T>(-step) : step; }
+    // Kotlin's IntProgression.step, as Kotlin reports it: negative for a walk down, and an Int for a CharProgression
+    // (whose elements are chars and whose step is not).
+    using Step = std::conditional_t<std::is_same_v<T, char>, int32_t, T>;
+    Step stepValue() const { return descending ? static_cast<Step>(-static_cast<Step>(step)) : static_cast<Step>(step); }
 
     // The last value the walk reaches - Kotlin's IntProgression.last - of a non-empty range: the bound, or the
     // step-th value before it.
@@ -206,6 +208,14 @@ struct Range {
     }
 
     bool empty() const { return size() == 0; }
+
+    // Kotlin's equality of two ranges or progressions: both empty, or the same first, last and step. Two ranges
+    // were compared by their fields, so `1..0 == 5..4` (both empty, equal in Kotlin) was false.
+    friend bool operator==(const Range& a, const Range& b) {
+        if (a.empty() || b.empty()) return a.empty() && b.empty();
+        return a.first() == b.first() && a.last() == b.last() && a.stepValue() == b.stepValue();
+    }
+    friend bool operator!=(const Range& a, const Range& b) { return !(a == b); }
 
     struct Iterator {
         // An INPUT iterator, spelled out: it answers each value by value, so the standard algorithms and any

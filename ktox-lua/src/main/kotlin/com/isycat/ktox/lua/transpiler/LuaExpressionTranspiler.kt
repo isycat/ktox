@@ -688,6 +688,9 @@ class LuaExpressionTranspiler(
     /** Char members whose helper is not simply `ktox_<name>`. */
     private val CHAR_MEMBER_HELPERS = mapOf("code" to "charCode")
 
+    /** The runtime's reader of each range bound (core's RANGE_BOUND_READ names the three). */
+    private val RANGE_BOUND_HELPERS = mapOf("first" to "ktox_rangeFirst", "last" to "ktox_rangeLast", "step" to "ktox_rangeStepOf")
+
     /** The number types whose `toInt()` keeps the low 32 bits rather than saturating. */
     private val INTEGRAL_SOURCES = setOf("Int", "Long", "Short", "Byte", "Char")
 
@@ -4079,6 +4082,13 @@ class LuaExpressionTranspiler(
             return ktoxCall(CHAR_MEMBER_HELPERS[member] ?: member, receiver, "")
         }
         return when {
+            // A range's `first` / `last` / `step` (core's RANGE_BOUND_READ): the bounds the runtime marked the
+            // range's table with. `step` read a field the table has not got (nil), and `last` read the table's
+            // final element, which an empty range has not got either where Kotlin still answers `(1..0).last`.
+            e.getUserData(KtoxLoweringPass.RANGE_BOUND_READ) == true -> {
+                "${RANGE_BOUND_HELPERS.getValue(propName)}($receiver)"
+            }
+
             // A range is materialized as a table, so its `last` is that table's final element. The raw
             // field read answered nil, which then flowed into arithmetic (#235).
             stdlibEligible && propName == "last" -> "ktox_last($receiver)"

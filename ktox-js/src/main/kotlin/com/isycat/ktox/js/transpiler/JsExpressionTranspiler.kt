@@ -5546,6 +5546,12 @@ class JsExpressionTranspiler(
         // the result through the emit hooks. Only JS-specific stdlib lowerings + the plain default remain,
         // gated on core's STDLIB_ELIGIBLE classification.
         if (!stdlibEligible) return "$receiver.$propName"
+        // A range's `first` / `last` / `step` (core's RANGE_BOUND_READ): the bounds the runtime marked the range's
+        // array with. `step` read a property the array has not got (undefined), and `last` read the array's tail,
+        // which an empty range has not got either where Kotlin still answers `(1..0).last`.
+        (receiverExpr?.parent as? KtQualifiedExpression)
+            ?.takeIf { it.receiverExpression === receiverExpr && it.getUserData(KtoxLoweringPass.RANGE_BOUND_READ) == true }
+            ?.let { return "${RANGE_BOUND_HELPERS.getValue(propName)}($receiver)" }
         return when (propName) {
             // JS Maps/Sets expose `.size`; arrays and strings expose `.length`.
             "size" -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size" else "$receiver.length"
@@ -6587,6 +6593,10 @@ class JsExpressionTranspiler(
          * with the other that has it.
          */
         val PRECONDITION_FUNCTIONS: Set<String> = KotlinMetadata.PRECONDITION_FUNCTIONS
+
+        /** The runtime's reader of each range bound (core's RANGE_BOUND_READ names the three). */
+        val RANGE_BOUND_HELPERS: Map<String, String> =
+            mapOf("first" to "ktox_rangeFirst", "last" to "ktox_rangeLast", "step" to "ktox_rangeStepOf")
     }
 }
 
