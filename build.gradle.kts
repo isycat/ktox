@@ -3,6 +3,22 @@ plugins {
     id("com.isycat.maven-central-publisher") version "1.0.0" apply false
 }
 
+subprojects {
+    // Every test JVM's temporary directory is the task's own, under the build directory, wiped before the task and
+    // deleted after it. The suites make a temporary directory per test and never deleted them; %TEMP% on this machine
+    // held 379,603 `ktox-*` directories after a few days of builds, and every temporary file and every V8 or LuaJIT the
+    // emission checks spawn crawled through it (a JS suite of 20 minutes took 80).
+    tasks.withType<Test>().configureEach {
+        val scratch = layout.buildDirectory.dir("tmp/test-scratch/$name").get().asFile
+        systemProperty("java.io.tmpdir", scratch.absolutePath)
+        doFirst {
+            scratch.deleteRecursively()
+            scratch.mkdirs()
+        }
+        doLast { scratch.deleteRecursively() }
+    }
+}
+
 allprojects {
     group = "com.isycat"
     // No -Pversion → a SNAPSHOT, never a release-looking version. The core suite releases as 0.4.EVEN
