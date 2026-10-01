@@ -2354,8 +2354,35 @@ class KtoxLoweringPass(
         for (construct in constructs) {
             if (construct.getUserData(STATEMENTIZED) == true) continue
             if (construct !is org.jetbrains.kotlin.psi.KtTryExpression && !hasJumpLeaving(construct) && !isAnswered(construct)) continue
+            // A `when` with no `else` is exhaustive to the frontend (an enum, a sealed type) and answered at run time
+            // by a value its entries do not name (a wire value): the expression form throws Kotlin's
+            // NoWhenBranchMatchedException there, which the statement would fall through. The else is written before
+            // the branches deliver their value, so every target renders the throw as a branch of its own; the
+            // closure every target made of such a `when` was what kept pocket2's 99 `return when (weather) { ... }`
+            // a function called in place. A when STATEMENT with no else (a jump leaves it) matches nothing on purpose.
+            if (construct is org.jetbrains.kotlin.psi.KtWhenExpression && construct.elseExpression == null &&
+                KtoxAnalysis.isUsedAsExpression(construct) == true
+            ) {
+                writeLoudElse(construct)
+            }
             statementize(construct)
         }
+    }
+
+    /**
+     * Appends `else -> throw NoWhenBranchMatchedException("NoWhenBranchMatched: " + subject)` to [whenExpression]:
+     * the throw Kotlin's expression form makes where no entry matches. The subject goes into the message where
+     * reading it again has no effect (a name, a member read); a call's does not.
+     */
+    private fun writeLoudElse(whenExpression: org.jetbrains.kotlin.psi.KtWhenExpression) {
+        val subject = whenExpression.subjectExpression
+        val named = subject != null && subject !is KtProperty && subject.collectDescendantsOfType<KtCallExpression>().isEmpty()
+        val message = if (named) "\"NoWhenBranchMatched: \" + ${subject!!.text}" else "\"NoWhenBranchMatched\""
+        val entry = factory.createWhenEntry("else -> throw NoWhenBranchMatchedException($message)")
+        val closing = whenExpression.closeBrace ?: return
+        whenExpression.addBefore(factory.createNewLine(), closing)
+        whenExpression.addBefore(entry, closing)
+        whenExpression.addBefore(factory.createNewLine(), closing)
     }
 
     /**
@@ -2366,10 +2393,6 @@ class KtoxLoweringPass(
      * decision). Returned from each branch, it is the `if` statement it means in every target.
      */
     private fun isAnswered(construct: KtExpression): Boolean {
-        // A `when` with no `else` keeps its expression form: exhaustive over an enum or a sealed type to the
-        // frontend, it is answered at run time by a value the entries do not name (a wire value), and the expression
-        // form throws Kotlin's NoWhenBranchMatchedException there where a statement would fall through.
-        if (construct is org.jetbrains.kotlin.psi.KtWhenExpression && construct.elseExpression == null) return false
         val parent = construct.parent
         return when {
             parent is org.jetbrains.kotlin.psi.KtReturnExpression && parent.returnedExpression === construct ->

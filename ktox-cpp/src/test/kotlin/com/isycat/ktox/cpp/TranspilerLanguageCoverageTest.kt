@@ -223,20 +223,18 @@ class TranspilerLanguageCoverageTest {
             cpp,
             """
             std::string colorName(Color c) {
-                return [&]() -> std::string {
-                    if (c == Color::RED) {
-                        return "red";
-                    }
-                    else if (c == Color::GREEN) {
-                        return "green";
-                    }
-                    else if (c == Color::BLUE) {
-                        return "blue";
-                    }
-                    else {
-                        throw ktox::NoWhenBranchMatchedException("NoWhenBranchMatched");
-                    }
-                }();
+                if (c == Color::RED) {
+                    return "red";
+                }
+                else if (c == Color::GREEN) {
+                    return "green";
+                }
+                else if (c == Color::BLUE) {
+                    return "blue";
+                }
+                else {
+                    throw ktox::NoWhenBranchMatchedException(ktox::toString("NoWhenBranchMatched: ") + ktox::toString(c));
+                }
             }
             """.trimIndent(),
         )

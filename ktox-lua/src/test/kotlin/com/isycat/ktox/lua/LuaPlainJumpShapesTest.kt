@@ -106,4 +106,28 @@ class LuaPlainJumpShapesTest {
         assertTrue("return \"neg\"" in lua && "return \"zero\"" in lua && "return \"pos\"" in lua, "each branch returns:\n$lua")
         assertTrue("return 1" in lua && "return 2" in lua, "the when's branches return:\n$lua")
     }
+
+    @Test
+    fun `an answered when with no else returns from its branches and throws from a written else`() {
+        // Exhaustive over an enum to the frontend; answered at run time by a wire value the entries do not name, where
+        // Kotlin's expression form throws NoWhenBranchMatchedException. Core writes that throw as the `else` and
+        // statementizes the when with it: no closure called in place (pocket2 had 99 of them), and the fallback stays
+        // LOUD (#150) as a branch of the if.
+        val lua =
+            transpile(
+                """
+                enum class Weather { SUN, RAIN }
+                class Move {
+                    fun heal(w: Weather): Int =
+                        when (w) {
+                            Weather.SUN -> 3
+                            Weather.RAIN -> 1
+                        }
+                }
+                """,
+            )
+        assertFalse("(function()" in lua, "no closure called in place:\n$lua")
+        assertTrue("return 3" in lua && "return 1" in lua, "the when's branches return:\n$lua")
+        assertTrue("NoWhenBranchMatchedException" in lua && "NoWhenBranchMatched: " in lua, "the loud else:\n$lua")
+    }
 }
