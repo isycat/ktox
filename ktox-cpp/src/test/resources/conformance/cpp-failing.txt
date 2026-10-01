@@ -133,6 +133,7 @@ collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not c
 collectionsurface/G055SortedWithCompareByLengthToForInIndices  # does not compile: no member named 'asSequence' in 'ktox::Iterator<int>'
 comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no template named 'Comparable'
 comparatorminmax/AMinOrMaxOfTwoValuesByAComparer  # does not compile: no matching conversion from 'const ktox::Comparator<...>' to 'std::string' (maxOf with a comparer)
+conditionalvalues/AConditionalOfTwoTypesIntoAnyKeepsEither  # does not compile: incompatible operand types ('bool' and 'const char *') (a conditional of two types into Any)
 controlflowruntime/ATryUsedAsAValueRunsItsFinally  # does not compile: variable has incomplete type 'const void'
 elementequality/MapMemberContractsAnswerThePreviousValueForAStructuralKey  # answers 2/2/2/2/0 where Kotlin answers 1/2/2/2/0
 elementequality/SetPlusAndMinusOperatorsCompareByValue  # answers 1/2/0 where Kotlin answers 1/1/0

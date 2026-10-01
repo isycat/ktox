@@ -1585,6 +1585,17 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.jump.passesNonLocalExits")
 
         /**
+         * On the THEN branch of an `if` used as a value, where the frontend types that branch as neither nullable nor
+         * Boolean: its value is never null and never false. A target whose compact conditional is unsound for those
+         * two (lua's `c and a or b` takes the else for a nil or false `a`) writes the compact form where this says it
+         * may, and a function called in place otherwise; it asked a syntactic whitelist before (literals, templates,
+         * list and map constructions), and `val status = if (layers > 1) TOXIC else POISON` built a closure on every
+         * pass (pocket2, 83 locals of the shape).
+         */
+        val VALUE_NEVER_NULL_OR_FALSE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.valueNeverNullOrFalse")
+
+        /**
          * Stamped on an `if`, `when` or `try` whose branches the lowering made deliver its value themselves
          * (statementizeValueControlFlow): a statement wherever it stands, a lambda's last one included.
          */
@@ -2124,6 +2135,7 @@ class KtoxLoweringPass(
         // And a range's first / last / step read.
         stampRangeBoundReads(file)
         stampNamedIndexedGets(file)
+        stampValuesNeverNullOrFalse(file)
         // And an enum's companion members, and every reference bound to one.
         stampEnumCompanionMembers(file)
         // And the range checks and maxOf / minOf over Comparables that are not numbers.
@@ -3475,6 +3487,31 @@ class KtoxLoweringPass(
     private val INDEXED_GET_MEMBERS: Set<String> =
         setOf("kotlin.collections.List.get", "kotlin.collections.MutableList.get", "kotlin.Array.get", "kotlin.CharSequence.get", "kotlin.String.get") +
             KotlinMetadata.PRIMITIVE_ARRAY_ELEMENT_TYPES.keys.map { "kotlin.$it.get" }
+
+    /**
+     * Stamps the THEN branch of every `if` used as a value whose type is neither nullable nor Boolean
+     * ([VALUE_NEVER_NULL_OR_FALSE]): the frontend's type, which is what the question is about. A block branch is
+     * stamped on its single statement, the expression the branch is.
+     */
+    private fun stampValuesNeverNullOrFalse(file: KtFile) {
+        for (ifExpression in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIfExpression>()) {
+            if (!ifExpression.isValid || ifExpression.`else` == null) continue
+            if (KtoxAnalysis.isUsedAsExpression(ifExpression) == false) continue
+            val then = ifExpression.then ?: continue
+            val value = if (then is KtBlockExpression) then.statements.singleOrNull() ?: continue else then
+            // A value class is its underlying value at run time: `value class Flag(val on: Boolean)` may be false.
+            val type = KtoxAnalysis.valueClassErasureOf(value) ?: KtoxAnalysis.typeFqnOf(value) ?: continue
+            // A type parameter may be given Boolean; `Any` may hold one.
+            if (type.endsWith("?") || type.substringBefore('<') in VALUES_THAT_MAY_BE_FALSE_OR_ABSENT) continue
+            if (KtoxAnalysis.isTypeParameterTyped(value)) continue
+            // A NATIVE call's value is the host's, whatever its declared type says: a host answers nil where it likes.
+            val call = (value as? KtCallExpression) ?: ((value as? KtQualifiedExpression)?.selectorExpression as? KtCallExpression)
+            if (call != null && KtoxAnalysis.callsNative(call)) continue
+            value.putUserData(VALUE_NEVER_NULL_OR_FALSE, true)
+        }
+    }
+
+    private val VALUES_THAT_MAY_BE_FALSE_OR_ABSENT: Set<String> = setOf("kotlin.Boolean", "kotlin.Unit", "kotlin.Nothing", "kotlin.Any")
 
     /** Stamps a range's or progression's `first` / `last` / `step` read ([RANGE_BOUND_READ]). */
     private fun stampRangeBoundReads(file: KtFile) {

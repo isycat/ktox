@@ -689,11 +689,13 @@ private fun KtExpression?.isSingleExpressionBranch(): Boolean =
 
 /**
  * True when [this] branch's RESULT can never be nil/false at runtime — the compact and/or
- * ternary is sound only then. Conservative whitelist: truthy literals, string templates,
- * and list/map constructions (tables are always truthy). Everything else takes the closure.
+ * ternary is sound only then. The frontend's answer first (core's VALUE_NEVER_NULL_OR_FALSE: a type neither nullable
+ * nor Boolean), then the syntactic whitelist for a node it did not type: truthy literals, string templates, and
+ * list/map constructions (tables are always truthy). Everything else takes the closure.
  */
 private fun KtExpression?.isAlwaysTruthyResult(): Boolean {
     val e = if (this is KtBlockExpression && statements.size == 1) statements[0] else this
+    if (e?.getUserData(KtoxLoweringPass.VALUE_NEVER_NULL_OR_FALSE) == true) return true
     return when (e) {
         is KtConstantExpression -> e.text != "null" && e.text != "false"
         is KtStringTemplateExpression -> true

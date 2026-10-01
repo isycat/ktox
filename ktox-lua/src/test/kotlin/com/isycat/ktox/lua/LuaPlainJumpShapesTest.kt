@@ -130,4 +130,28 @@ class LuaPlainJumpShapesTest {
         assertTrue("return 3" in lua && "return 1" in lua, "the when's branches return:\n$lua")
         assertTrue("NoWhenBranchMatchedException" in lua && "NoWhenBranchMatched: " in lua, "the loud else:\n$lua")
     }
+
+    @Test
+    fun `a conditional value the frontend types as never null nor false is the compact conditional`() {
+        // `c and a or b` is unsound for a nil or false `a`; the frontend's type says when it cannot be either (core's
+        // VALUE_NEVER_NULL_OR_FALSE), where a syntactic whitelist built a closure for every enum entry or construction
+        // (pocket2: 83 locals of the shape).
+        val lua =
+            transpile(
+                """
+                enum class Status { TOXIC, POISON }
+                @JvmInline
+                value class Flag(val on: Boolean)
+                fun pick(layers: Int, c: Boolean): String {
+                    val status = if (layers > 1) Status.TOXIC else Status.POISON
+                    val falsy = if (c) false else true
+                    val flag = if (c) Flag(false) else Flag(true)
+                    val absent: String? = if (c) null else "x"
+                    return "" + status + falsy + flag.on + absent
+                }
+                """,
+            )
+        assertTrue("(layers > 1 and Status.TOXIC or Status.POISON)" in lua, "the enum entries take the compact form:\n$lua")
+        assertTrue(lua.split("(function()").size - 1 == 3, "a Boolean, a value class of one and a null keep the closure:\n$lua")
+    }
 }

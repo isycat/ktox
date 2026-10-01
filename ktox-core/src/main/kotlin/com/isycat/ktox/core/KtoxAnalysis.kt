@@ -31,6 +31,8 @@ import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.resolve.BindingContext
 import org.jetbrains.kotlin.resolve.calls.util.getResolvedCall
 import org.jetbrains.kotlin.resolve.descriptorUtil.classId
+import org.jetbrains.kotlin.resolve.isInlineClassType
+import org.jetbrains.kotlin.resolve.unsubstitutedUnderlyingType
 import org.jetbrains.kotlin.resolve.descriptorUtil.fqNameSafe
 import org.jetbrains.kotlin.resolve.descriptorUtil.getSuperClassNotAny
 import org.jetbrains.kotlin.resolve.descriptorUtil.module
@@ -233,6 +235,27 @@ object KtoxAnalysis {
      */
     val SYNTHESIZED_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
         org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.analysis.synthesizedType")
+
+    /**
+     * The type a value typed as a VALUE CLASS erases to at run time - its underlying type's FQN, nullable where the use
+     * is - or null where the type is no value class. `value class Flag(val on: Boolean)` is a Boolean in every target.
+     */
+    fun valueClassErasureOf(expr: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.valueClassErasureOf") {
+            val context = contextOf(expr) ?: return@count null
+            val type = smartCastTypeOf(context, expr) ?: context.getType(expr) ?: return@count null
+            if (!type.isInlineClassType()) return@count null
+            val underlying = type.unsubstitutedUnderlyingType() ?: return@count null
+            fqnOf(underlying)?.let { if (type.isMarkedNullable) "$it?" else it }
+        }
+
+    /** Whether the frontend types [expr] by a TYPE PARAMETER (`T`), which says nothing of the value's own class. */
+    fun isTypeParameterTyped(expr: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isTypeParameterTyped") {
+            val context = contextOf(expr) ?: return@count false
+            val type = smartCastTypeOf(context, expr) ?: context.getType(expr) ?: return@count false
+            type.constructor.declarationDescriptor is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor
+        }
 
     fun typeFqnOf(expr: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.typeFqnOf") {
