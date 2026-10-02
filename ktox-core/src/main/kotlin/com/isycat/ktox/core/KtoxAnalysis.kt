@@ -2100,12 +2100,25 @@ object KtoxAnalysis {
                 name = primary.first,
                 suffix = primary.second,
                 aliases = furtherRoots.map { it.first }.distinct().filter { it != primary.first },
-                overloaded =
-                    slotSpaceOf(realOwner).any { slot ->
-                        slot.original !== real.original && slot.name.asString() == kotlinName
-                    },
+                overloaded = overloadedIn(realOwner, real, kotlinName),
             )
         }
+
+    /**
+     * Whether another function of [owner]'s slot space shares [real]'s Kotlin name — once per real
+     * declaration, under the same weak-key discipline as [rootEmissionOf].
+     */
+    private fun overloadedIn(
+        owner: ClassDescriptor,
+        real: CallableMemberDescriptor,
+        kotlinName: String,
+    ): Boolean =
+        overloadedNames.getOrPut(real.original) {
+            slotSpaceOf(owner).any { slot -> slot.original !== real.original && slot.name.asString() == kotlinName }
+        }
+
+    private val overloadedNames: MutableMap<CallableMemberDescriptor, Boolean> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
 
     /**
      * [memberEmissionOf] for a SOURCE declaration — null for a non-member, a declaration the
@@ -2457,8 +2470,25 @@ object KtoxAnalysis {
         return roots.ifEmpty { listOf(descriptor.original) }
     }
 
-    /** A ROOT's emitted name and the overload suffix inside it (empty when uncontested). */
+    /**
+     * A ROOT's emitted name and the overload suffix inside it (empty when uncontested) — computed
+     * once per root for as long as the root's analysis session lives. Every slot of every class
+     * asks it of the same roots, and each answer rescans the root's owner's slot space: computed
+     * per call, a module of a thousand classes paid the square of its member count (13 s of
+     * pocket2's lowering, 2026-10-03). The memo holds its key WEAKLY and its value names no
+     * descriptor, so it pins no session ([slotSpaceOf] says why that matters), and a session's
+     * descriptors are its own (identity equality), so a rebuilt session never reads a stale one.
+     * Synchronized: emission workers read it.
+     */
     private fun rootEmissionOf(
+        root: CallableMemberDescriptor,
+        project: Project,
+    ): Pair<String, String> = rootEmissions.getOrPut(root) { computeRootEmissionOf(root, project) }
+
+    private val rootEmissions: MutableMap<CallableMemberDescriptor, Pair<String, String>> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+
+    private fun computeRootEmissionOf(
         root: CallableMemberDescriptor,
         project: Project,
     ): Pair<String, String> {
