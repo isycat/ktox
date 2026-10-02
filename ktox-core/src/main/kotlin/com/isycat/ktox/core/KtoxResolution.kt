@@ -1,7 +1,6 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.*
-import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import java.lang.reflect.Method
 import kotlin.reflect.full.primaryConstructor

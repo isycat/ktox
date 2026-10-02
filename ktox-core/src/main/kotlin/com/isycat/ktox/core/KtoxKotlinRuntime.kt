@@ -6,7 +6,6 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtPsiFactory
-import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 
 /**
  * Kotlin's own functions that ktox answers in KOTLIN: the part of the standard library written once, as the Kotlin
