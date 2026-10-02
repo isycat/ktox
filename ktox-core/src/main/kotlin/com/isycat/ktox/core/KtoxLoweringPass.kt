@@ -1968,271 +1968,280 @@ class KtoxLoweringPass(
         return nameRef
     }
 
+    /**
+     * Runs one pass of [lower] under its own timing counter (`-Dktox.timing=true`, printed with the task's
+     * cumulative counters): which pass a slow file pays for is measured, never guessed.
+     */
+    private inline fun pass(
+        name: String,
+        block: () -> Unit,
+    ) = KtoxTiming.count("pass.$name", block)
+
     fun lower(file: KtFile) {
         // Per-declaration oracle priming: each top-level declaration's K1 analysis must run
         // BEFORE this pass mutates it (analysis of half-rewritten Kotlin sees broken code).
         // Priming here — not whole-module up front — keeps analysis cost proportional to the
         // declarations actually transpiled (incremental builds analyze only the changed file).
-        for (declaration in file.declarations) {
-            KtoxAnalysis.prime(declaration)
-        }
+        pass("prime") { for (declaration in file.declarations) KtoxAnalysis.prime(declaration) }
         // Before anything stamps: every rewrite below sees the imported spelling, and the nodes this
         // moves keep the frontend's bindings.
-        flattenPackageQualifiers(file)
-        flattenNestedTypeQualifiers(file)
+        pass("flattenPackageQualifiers") { flattenPackageQualifiers(file) }
+        pass("flattenNestedTypeQualifiers") { flattenNestedTypeQualifiers(file) }
         // And before anything resolves a callee by name: a SECONDARY constructor is a factory function from here on,
         // and every call that reached the constructor reaches the factory.
-        lowerSecondaryConstructors(file)
+        pass("lowerSecondaryConstructors") { lowerSecondaryConstructors(file) }
         // And before anything reads a receiver: a container that is no list is read by the receiver it shows.
-        writeImplicitContainerReceivers(file)
-        loopMapsByTheirEntries(file)
+        pass("writeImplicitContainerReceivers") { writeImplicitContainerReceivers(file) }
+        pass("loopMapsByTheirEntries") { loopMapsByTheirEntries(file) }
         // A member extension is the member taking its extension receiver as its first argument.
-        lowerMemberExtensions(file)
+        pass("lowerMemberExtensions") { lowerMemberExtensions(file) }
         // An object expression's member reads and writes an enclosing class's member through the captured outer instance.
-        lowerObjectExpressionOuterReads(file)
+        pass("lowerObjectExpressionOuterReads") { lowerObjectExpressionOuterReads(file) }
         // And one whose property initializers read the object itself is built in order.
-        stampObjectLiteralsBuiltInOrder(file)
+        pass("stampObjectLiteralsBuiltInOrder") { stampObjectLiteralsBuiltInOrder(file) }
         // An INNER class takes its outer instance as a constructor parameter, and reads its outer's members through it.
-        lowerInnerClasses(file)
+        pass("lowerInnerClasses") { lowerInnerClasses(file) }
         // A VALUE class's members are free functions over the underlying value the class erases to.
-        lowerValueClassMembers(file)
+        pass("lowerValueClassMembers") { lowerValueClassMembers(file) }
         // An `object : Comparator<T> { compare }` is the comparator value `Comparator<T> { a, b -> }` is.
-        lowerComparatorObjects(file)
+        pass("lowerComparatorObjects") { lowerComparatorObjects(file) }
         // A mutable collection's `+=` / `-=` is the mutation it is - on the pristine tree, before any pass rebuilds the
         // assignment and leaves an operator the frontend never saw.
-        lowerCollectionCompoundAssignments(file)
+        pass("lowerCollectionCompoundAssignments") { lowerCollectionCompoundAssignments(file) }
         // And `key in map` is the map's test of a KEY, which the frontend can still say here.
-        lowerMapKeyTests(file)
+        pass("lowerMapKeyTests") { lowerMapKeyTests(file) }
         // An operator bound to an EXTENSION operator the program declares is the call of that extension - on the pristine
         // tree too, while the frontend can still say which operator function each one is.
-        stampDefaultToStrings(file)
-        stampElementDeepEqualities(file)
-        lowerUnitStatements(file)
-        lowerExtensionOperators(file)
-        lowerMemberIndexOperators(file)
+        pass("stampDefaultToStrings") { stampDefaultToStrings(file) }
+        pass("stampElementDeepEqualities") { stampElementDeepEqualities(file) }
+        pass("lowerUnitStatements") { lowerUnitStatements(file) }
+        pass("lowerExtensionOperators") { lowerExtensionOperators(file) }
+        pass("lowerMemberIndexOperators") { lowerMemberIndexOperators(file) }
         // A val evaluated at load that reads another declaration waits for its first read, as Kotlin's objects do.
-        lowerDeferredLoadTimeVals(file)
+        pass("lowerDeferredLoadTimeVals") { lowerDeferredLoadTimeVals(file) }
         // And what each untyped `by lazy` answers, while its value is still a node the frontend typed.
-        stampLazyValueTypes(file)
+        pass("stampLazyValueTypes") { stampLazyValueTypes(file) }
         // And before anything STAMPS a name: a reserved-word local or top-level declaration is respelled here, so
         // every stamp taken from a declaration or a reference below carries the spelling the emitters write.
-        renameSelfCollisions(file)
+        pass("renameSelfCollisions") { renameSelfCollisions(file) }
         // And a local its own block reads something else by, before the local is declared.
-        renameLocalsDeclaredAfterAUseOfTheirName(file)
+        pass("renameLocalsDeclaredAfterAUseOfTheirName") { renameLocalsDeclaredAfterAUseOfTheirName(file) }
         // `String.format(f, a)` is `f.format(a)`: one spelling for the member every target renders.
-        lowerStringCompanionFormat(file)
+        pass("lowerStringCompanionFormat") { lowerStringCompanionFormat(file) }
         // And a String member's IntRange overload its two-Int one: `s.substring(1..2)` is `s.substring(1, 3)`.
-        lowerStringRangeOverloads(file)
+        pass("lowerStringRangeOverloads") { lowerStringRangeOverloads(file) }
         // A `for` over a program's own `operator fun iterator()` is a while over hasNext/next.
-        lowerProgramIteratorLoops(file)
+        pass("lowerProgramIteratorLoops") { lowerProgramIteratorLoops(file) }
         // A `tailrec` function is the loop Kotlin compiles it to.
-        lowerTailrecFunctions(file)
-        stampResolvedTargets(file)
+        pass("lowerTailrecFunctions") { lowerTailrecFunctions(file) }
+        pass("stampResolvedTargets") { stampResolvedTargets(file) }
         // A SAM constructor call is its one converted argument.
-        lowerSamConstructorCalls(file)
-        stampSafeResultsThatCanBeFalse(file)
+        pass("lowerSamConstructorCalls") { lowerSamConstructorCalls(file) }
+        pass("stampSafeResultsThatCanBeFalse") { stampSafeResultsThatCanBeFalse(file) }
         // Which same-file declarations each top-level declaration's load-time code reads: only the pristine tree has the
         // bindings that answer it.
-        KtoxLoadOrder.stamp(file)
+        pass("KtoxLoadOrder.stamp") { KtoxLoadOrder.stamp(file) }
         // What each wildcard import stands for, while every reference still carries its binding.
-        stampWildcardImports(file)
-        stampReturnTargets(file)
+        pass("stampWildcardImports") { stampWildcardImports(file) }
+        pass("stampReturnTargets") { stampReturnTargets(file) }
         // A data object's generated toString.
-        stampDataObjects(file)
+        pass("stampDataObjects") { stampDataObjects(file) }
         // Reified type parameters, their arguments and the checks against them.
-        stampReifiedTypes(file)
+        pass("stampReifiedTypes") { stampReifiedTypes(file) }
         // A standard library exception's message and cause, and the checks against value classes.
-        stampStdlibExceptionConstructions(file)
-        stampValueClassChecks(file)
+        pass("stampStdlibExceptionConstructions") { stampStdlibExceptionConstructions(file) }
+        pass("stampValueClassChecks") { stampValueClassChecks(file) }
         // And the checks against an enum, and the receivers that may hold an entry of one.
-        stampEnumTypeChecks(file)
-        stampEnumEntryReceivers(file)
-        stampEitherCollections(file)
-        stampSetsAnswered(file)
-        stampComparatorArguments(file)
-        stampGroupingMembers(file)
-        stampMemberEmissions(file)
+        pass("stampEnumTypeChecks") { stampEnumTypeChecks(file) }
+        pass("stampEnumEntryReceivers") { stampEnumEntryReceivers(file) }
+        pass("stampEitherCollections") { stampEitherCollections(file) }
+        pass("stampSetsAnswered") { stampSetsAnswered(file) }
+        pass("stampComparatorArguments") { stampComparatorArguments(file) }
+        pass("stampGroupingMembers") { stampGroupingMembers(file) }
+        pass("stampMemberEmissions") { stampMemberEmissions(file) }
         // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
         // the synthesized lambda's arity and receiver type, and it can only be asked about the
         // pristine reference node.
-        bindBareExtensionReferences(file)
+        pass("bindBareExtensionReferences") { bindBareExtensionReferences(file) }
         // A constructor reference (`::Pt`) is the lambda calling the constructor.
-        rewriteConstructorReferences(file)
-        rewriteUnboundMemberReferences(file)
+        pass("rewriteConstructorReferences") { rewriteConstructorReferences(file) }
+        pass("rewriteUnboundMemberReferences") { rewriteUnboundMemberReferences(file) }
         // And a reference bound to an enum's entry, whose members are functions taking the entry.
-        rewriteBoundEnumMemberReferences(file)
+        pass("rewriteBoundEnumMemberReferences") { rewriteBoundEnumMemberReferences(file) }
         // After that rewrite, which can leave a lambda where a reference was called: `C::f.invoke(c, 3)`.
-        parenthesizeLambdaCallees(file)
+        pass("parenthesizeLambdaCallees") { parenthesizeLambdaCallees(file) }
         // And `x.inc()` / `x.dec()` on a number - Kotlin's `x + 1` / `x - 1`, which a `Int::inc` reference leaves too -
         // before the arithmetic stamps read the operands.
-        lowerNamedIncDec(file)
+        pass("lowerNamedIncDec") { lowerNamedIncDec(file) }
         // An enum's getter-only body property is a member function, and each read of it that function's free call.
-        lowerEnumGetterProperties(file)
+        pass("lowerEnumGetterProperties") { lowerEnumGetterProperties(file) }
         // And its companion's, the accessor every read of it calls.
-        lowerEnumCompanionAccessors(file)
+        pass("lowerEnumCompanionAccessors") { lowerEnumCompanionAccessors(file) }
         // An enum member the ENTRIES override is one member switching on the entry, before the members leave the enum.
-        lowerEnumEntryBodies(file)
+        pass("lowerEnumEntryBodies") { lowerEnumEntryBodies(file) }
         // What an enum stores for its entries, and what its initializers and constructors do, runs where it is declared.
-        lowerEnumConstruction(file)
+        pass("lowerEnumConstruction") { lowerEnumConstruction(file) }
         // A default an enum takes runs for a bare entry: the members its body reaches are reached through `this`.
-        lowerDefaultsEnumsTake(file)
+        pass("lowerDefaultsEnumsTake") { lowerDefaultsEnumsTake(file) }
         // After the stamps it reads: which members a body's bare names reach, and each member's emitted name.
-        lowerEnumMemberFunctions(file)
+        pass("lowerEnumMemberFunctions") { lowerEnumMemberFunctions(file) }
         // Before any rewrite moves a call: the receiver's own type is what says a `compareTo` compares numbers.
-        lowerNumericCompareTo(file)
+        pass("lowerNumericCompareTo") { lowerNumericCompareTo(file) }
         // And a Double's / Float's isNaN / isInfinite / isFinite, core's rules as well.
-        lowerNumberPredicates(file)
+        pass("lowerNumberPredicates") { lowerNumberPredicates(file) }
         // kotlin.math's PI and E: the doubles they are.
-        lowerMathConstants(file)
+        pass("lowerMathConstants") { lowerMathConstants(file) }
         // `Char(code)`: the conversion every target renders.
-        lowerCharFromCode(file)
+        pass("lowerCharFromCode") { lowerCharFromCode(file) }
         // And what says an ordering compares ENUM values, which order by ordinal in every target.
-        lowerEnumComparisons(file)
+        pass("lowerEnumComparisons") { lowerEnumComparisons(file) }
         // A local `by lazy` is its lambda, a cached value and a getter every read calls.
-        lowerLocalLazyProperties(file)
+        pass("lowerLocalLazyProperties") { lowerLocalLazyProperties(file) }
         // `buildString { }` is `StringBuilder().apply { }.toString()`, which every target renders piecewise.
-        lowerBuildString(file)
+        pass("lowerBuildString") { lowerBuildString(file) }
         // And `buildList { }` / `buildSet { }` / `buildMap { }` the mutable collection the block fills.
-        lowerBuildCollections(file)
+        pass("lowerBuildCollections") { lowerBuildCollections(file) }
         // And `xs.joinTo(buffer, ...)` the buffer's append of `xs.joinToString(...)`.
-        lowerJoinTo(file)
+        pass("lowerJoinTo") { lowerJoinTo(file) }
         // And `v in a..b` over numbers or Chars the comparisons it is.
-        lowerRangeMembership(file)
+        pass("lowerRangeMembership") { lowerRangeMembership(file) }
         // And `enumValueOf<E>(..)` / `enumValues<E>()` / `enumEntries<E>()` over a concrete enum its own members.
-        lowerReifiedEnumFunctions(file)
+        pass("lowerReifiedEnumFunctions") { lowerReifiedEnumFunctions(file) }
         // And the NAMED forms of the numeric operators (`a.rem(b)`, `a.and(b)`, `a.inv()`, `a.mod(b)`), which only
         // Kotlin spells as calls.
-        lowerNamedNumericOperators(file)
+        pass("lowerNamedNumericOperators") { lowerNamedNumericOperators(file) }
         // `(a until b).step(n)` is `a until b step n`: one spelling for the targets to render.
-        lowerNamedStep(file)
-        lowerRangeConstructors(file)
+        pass("lowerNamedStep") { lowerNamedStep(file) }
+        pass("lowerRangeConstructors") { lowerRangeConstructors(file) }
         // And `s.plus(x)` on a String and `a.to(b)`, Kotlin's own, the `+` and the `to` they name.
-        lowerNamedPlusAndTo(file)
+        pass("lowerNamedPlusAndTo") { lowerNamedPlusAndTo(file) }
         // And a text's line sequence the sequence of its lines.
-        lowerLineSequence(file)
-        lowerCharSequenceIterator(file)
-        lowerTupleCopies(file)
+        pass("lowerLineSequence") { lowerLineSequence(file) }
+        pass("lowerCharSequenceIterator") { lowerCharSequenceIterator(file) }
+        pass("lowerTupleCopies") { lowerTupleCopies(file) }
         // Alongside it, and for the same reason: what `Int.MAX_VALUE` and `Double.NaN` ARE is core's to say.
-        stampNumericTypeConstants(file)
+        pass("stampNumericTypeConstants") { stampNumericTypeConstants(file) }
         // And which values print as FLOATING ones, which only the static type says.
-        stampFloatingStringForms(file)
+        pass("stampFloatingStringForms") { stampFloatingStringForms(file) }
         // And which steps (`c++`, `--c`) have their VALUE read, which is a question about where they stand.
-        stampStepValues(file)
+        pass("stampStepValues") { stampStepValues(file) }
         // And which of those are FLOATS, whose every operation rounds to 24 bits where a double-only target would
         // keep 53 — the same question about the static type, asked while the tree still carries it.
-        stampFloatPrecision(file)
+        pass("stampFloatPrecision") { stampFloatPrecision(file) }
         // And which are INTS, whose every `+ - * /` wraps at 32 bits where a double-only target would not.
-        stampIntArithmetic(file)
+        pass("stampIntArithmetic") { stampIntArithmetic(file) }
         // And which `toInt`/`toFloat` calls CONVERT a number rather than parse a string, which is the receiver's
         // type and nothing else.
-        stampNumericConversions(file)
+        pass("stampNumericConversions") { stampNumericConversions(file) }
         // And which containers can hold a NULL, for a target whose own container cannot represent one.
-        stampNullableSlots(file)
+        pass("stampNullableSlots") { stampNullableSlots(file) }
         // And where such a container meets code ktox does not emit, which is where that target is blind.
-        stampNullBoundaries(file)
+        pass("stampNullBoundaries") { stampNullBoundaries(file) }
         // And which references Kotlin NARROWED here, which only the frontend knows and only about its own tree.
-        stampSmartCasts(file)
+        pass("stampSmartCasts") { stampSmartCasts(file) }
         // And a range's first / last / step read.
-        stampRangeBoundReads(file)
-        stampNamedIndexedGets(file)
-        stampValuesNeverNullOrFalse(file)
+        pass("stampRangeBoundReads") { stampRangeBoundReads(file) }
+        pass("stampNamedIndexedGets") { stampNamedIndexedGets(file) }
+        pass("stampValuesNeverNullOrFalse") { stampValuesNeverNullOrFalse(file) }
         // And an enum's companion members, and every reference bound to one.
-        stampEnumCompanionMembers(file)
+        pass("stampEnumCompanionMembers") { stampEnumCompanionMembers(file) }
         // And the range checks and maxOf / minOf over Comparables that are not numbers.
-        stampComparableRangeChecks(file)
-        stampComparableMinMax(file)
+        pass("stampComparableRangeChecks") { stampComparableRangeChecks(file) }
+        pass("stampComparableMinMax") { stampComparableMinMax(file) }
         // And what Kotlin INFERRED a generic call's type arguments to be, since a statically typed target's own
         // inference is not Kotlin's.
-        stampResolvedTypeArguments(file)
+        pass("stampResolvedTypeArguments") { stampResolvedTypeArguments(file) }
         // And which arguments are FUNCTION values, and which receivers are Comparators: the same question, for the emitters.
-        stampValueKinds(file)
+        pass("stampValueKinds") { stampValueKinds(file) }
         // And, while the frontend can still say which argument fills which slot: a call whose NAMED arguments are
         // written out of their declared order evaluates them where they are WRITTEN, not where they land.
-        lowerOutOfOrderNamedArguments(file)
+        pass("lowerOutOfOrderNamedArguments") { lowerOutOfOrderNamedArguments(file) }
         // A standard-library call's named arguments in their declared order, which is the only order the emitters
         // know for them.
-        orderStandardLibraryArguments(file)
+        pass("orderStandardLibraryArguments") { orderStandardLibraryArguments(file) }
         // A compound assignment or step through a SAFE call is that statement inside `?.let`, which every target
         // renders; written as an assignment to the safe read, none of them loaded.
-        lowerSafeCompoundTargets(file)
+        pass("lowerSafeCompoundTargets") { lowerSafeCompoundTargets(file) }
         // And a compound assignment's TARGET runs its effect once, whatever `target = target op value` a language
         // writes for it.
-        lowerEffectfulCompoundTargets(file)
+        pass("lowerEffectfulCompoundTargets") { lowerEffectfulCompoundTargets(file) }
         // Which qualified accesses reach a PLAIN property of the receiver's own class - after the lifts above, whose
         // temps carry the receiver's type.
-        stampPlainMemberAccesses(file)
+        pass("stampPlainMemberAccesses") { stampPlainMemberAccesses(file) }
         // Which `in` memberships the frontend bound to a program's own `contains`.
-        stampUserContains(file)
-        stampUserSteps(file)
+        pass("stampUserContains") { stampUserContains(file) }
+        pass("stampUserSteps") { stampUserSteps(file) }
         // And every Regex built: the runtime's Regex value, with its options as flags.
-        stampRegexValues(file)
+        pass("stampRegexValues") { stampRegexValues(file) }
         // And every receiver the frontend types as a Sequence.
-        stampSequenceValues(file)
+        pass("stampSequenceValues") { stampSequenceValues(file) }
         // Which `copy` calls are a data class's, and in what order its properties come.
-        stampDataClassCopies(file)
+        pass("stampDataClassCopies") { stampDataClassCopies(file) }
         // Which enclosing locals each object literal reads, and which of them are boxed for it.
-        stampObjectLiteralCaptures(file)
+        pass("stampObjectLiteralCaptures") { stampObjectLiteralCaptures(file) }
         // An entry's name and ordinal read where no enum in particular is named: asked of the program's enums.
-        lowerErasedEnumReads(file)
+        pass("lowerErasedEnumReads") { lowerErasedEnumReads(file) }
         // Which reads answer an ENUM's identity, which only the frontend's classifier knows.
-        stampEnumIdentityReads(file)
+        pass("stampEnumIdentityReads") { stampEnumIdentityReads(file) }
         // Right after the stamps it reads, and before everything that handles a jump in a value position: what it
         // writes is a `throw`.
-        lowerThrowingStandardCalls(file)
+        pass("lowerThrowingStandardCalls") { lowerThrowingStandardCalls(file) }
         // What a NATIVE enum's value cannot know about itself (its name, its ordinal, its enum's entries, Kotlin's
         // order) is decided here, from the declaration on the classpath, while the tree still has the frontend's
         // types — and written as the `when` a person would write, which every target already renders. AFTER the
         // throwing calls, whose message template is a string conversion like any other.
-        KtoxNativeEnumLowering(
-            file,
-            factory,
-            programEnum = { fqn ->
-                resolution.resolveSymbols(fqn.substringAfterLast('.')).filterIsInstance<KtClass>().firstOrNull {
-                    it.isEnum() && it.fqName?.asString() == fqn
-                }
-            },
-            ownToStringOf = { ownToStringOf(it) },
-            erasedEnumString = { erasedEnumRead(file, "toString") },
-        ).lower()
+        pass("KtoxNativeEnumLowering") {
+            KtoxNativeEnumLowering(
+                file,
+                factory,
+                programEnum = { fqn ->
+                    resolution.resolveSymbols(fqn.substringAfterLast('.')).filterIsInstance<KtClass>().firstOrNull {
+                        it.isEnum() && it.fqName?.asString() == fqn
+                    }
+                },
+                ownToStringOf = { ownToStringOf(it) },
+                erasedEnumString = { erasedEnumRead(file, "toString") },
+            ).lower()
+        }
         // Again, because that pass WRITES `name` reads of its own (an enum prints by its entry's name), and a target
         // that needs the enum named reads the stamp rather than asking.
-        stampEnumIdentityReads(file)
+        pass("stampEnumIdentityReads") { stampEnumIdentityReads(file) }
         // A PRE-pass because what it writes are ordinary members: every rewrite below, the `self`
         // rename included, has to see the forwarders as the hand-written overrides they stand in for.
-        lowerSupertypeDelegation(file)
+        pass("lowerSupertypeDelegation") { lowerSupertypeDelegation(file) }
         // BEFORE the delegate lowering that synthesizes the getValue/setValue CALLS: those call
         // sites pass a plain string, so the operator bodies have to already read one.
-        lowerKPropertyParameters(file)
+        pass("lowerKPropertyParameters") { lowerKPropertyParameters(file) }
         // A top-level property whose accessors keep a value is a storage property and its accessors over it.
-        lowerTopLevelBackingFields(file)
+        pass("lowerTopLevelBackingFields") { lowerTopLevelBackingFields(file) }
         // A PRE-pass for lowerSupertypeDelegation's reason — what it writes are ordinary members,
         // and every rewrite below (the `self` rename included) has to see them as hand-written.
-        lowerPropertyDelegation(file)
+        pass("lowerPropertyDelegation") { lowerPropertyDelegation(file) }
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
         // A PRE-pass, before the one below: the `if` it writes for a `?.let` a jump leaves is a statement from then on.
-        inlineSafeScopeCalls(file)
+        pass("inlineSafeScopeCalls") { inlineSafeScopeCalls(file) }
         // A PRE-pass: it turns value positions into statements, which every rewrite below then sees as the
         // ordinary statements they are.
-        statementizeValueControlFlow(file)
+        pass("statementizeValueControlFlow") { statementizeValueControlFlow(file) }
         // A PRE-pass for the same reason: an expression body a jump cannot stay in becomes a block.
-        blockBodiesForJumps(file)
+        pass("blockBodiesForJumps") { blockBodiesForJumps(file) }
         // A PRE-pass, unlike its lambda twin, because it replaces ONE statement with several: the
         // walker's child snapshot predates the insertion, so rewriting mid-walk would leave both the
         // moved initializer and the new locals unlowered.
-        rewriteComponentNDestructuringStatements(file)
-        lowerChildren(file, owner = null)
-        stampOuterLoopJumps(file)
-        lowerNonLocalExits(file)
+        pass("rewriteComponentNDestructuringStatements") { rewriteComponentNDestructuringStatements(file) }
+        pass("lowerChildren") { lowerChildren(file, owner = null) }
+        pass("stampOuterLoopJumps") { stampOuterLoopJumps(file) }
+        pass("lowerNonLocalExits") { lowerNonLocalExits(file) }
         // LAST: what each `when` answers, the ones the lowerings above wrote included.
-        stampWhenValueTypes(file)
+        pass("stampWhenValueTypes") { stampWhenValueTypes(file) }
         // And which property initializers read a constructor's own parameter — after every lowering that WRITES a
         // property, the `by` delegate among them.
-        stampConstructorParameterInitializers(file)
+        pass("stampConstructorParameterInitializers") { stampConstructorParameterInitializers(file) }
         file.putUserData(LOWERED, true)
         // LAST, after every rewrite: which interface DEFAULTS each class still owes - a delegating class's synthesized
         // forwarders and every other lowered member count as provided.
-        stampOwedInterfaceDefaults(file)
+        pass("stampOwedInterfaceDefaults") { stampOwedInterfaceDefaults(file) }
     }
 
     /**

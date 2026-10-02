@@ -404,7 +404,10 @@ open class KotlinParser(
             .lastOrNull { it.parent is KtFile }
 
     @Synchronized
-    private fun bindingContextForSlow(element: org.jetbrains.kotlin.psi.KtElement): BindingContext? {
+    private fun bindingContextForSlow(element: org.jetbrains.kotlin.psi.KtElement): BindingContext? =
+        KtoxTiming.count("K1 bindingContextFor") { bindingContextForUncounted(element) }
+
+    private fun bindingContextForUncounted(element: org.jetbrains.kotlin.psi.KtElement): BindingContext? {
         val session = ensureAnalysisSession() ?: return null
         val topLevel =
             topLevelDeclarationOf(element)
