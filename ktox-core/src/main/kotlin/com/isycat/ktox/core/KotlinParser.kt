@@ -396,12 +396,21 @@ open class KotlinParser(
         return bindingContextForSlow(element)
     }
 
+    /**
+     * The top-level declaration holding [element] — the one declaration on its parent chain whose parent is
+     * the file — or null outside any. A plain walk: every oracle query asks this of its element, millions of
+     * times a module, and a sequence with its filter and iterator allocated three objects a query for it.
+     */
     private fun topLevelDeclarationOf(
         element: org.jetbrains.kotlin.psi.KtElement,
-    ): org.jetbrains.kotlin.psi.KtDeclaration? =
-        generateSequence(element as? org.jetbrains.kotlin.com.intellij.psi.PsiElement) { it.parent }
-            .filterIsInstance<org.jetbrains.kotlin.psi.KtDeclaration>()
-            .lastOrNull { it.parent is KtFile }
+    ): org.jetbrains.kotlin.psi.KtDeclaration? {
+        var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = element
+        while (current != null) {
+            if (current is org.jetbrains.kotlin.psi.KtDeclaration && current.parent is KtFile) return current
+            current = current.parent
+        }
+        return null
+    }
 
     @Synchronized
     private fun bindingContextForSlow(element: org.jetbrains.kotlin.psi.KtElement): BindingContext? =
@@ -463,6 +472,14 @@ open class KotlinParser(
                 }
                 .flatMap { it.declarations }
                 .filter { session.analyzedDeclarations.add(it) }
+        // A body-excluded file's declarations are as analyzed as they will ever be — the trace answers them
+        // without analysis ([bindingContextForUncounted]) — and marked so, the lock-free path answers them too.
+        // Unmarked, every query from a data file (the largest files, millions of queries) took the locked walk
+        // to the same answer.
+        for (file in files) {
+            val excluded = synchronized(analysisFiles) { analysisFiles.containsKey(file.name) && file.name in bodyExcludedFiles }
+            if (excluded) session.analyzedDeclarations.addAll(file.declarations)
+        }
         if (declarations.isEmpty()) return
         val started = System.nanoTime()
         // SERIAL by default. Fanning the batch across a pool looked safe — the trace is
