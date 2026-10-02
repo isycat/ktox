@@ -881,11 +881,13 @@ abstract class KtFileTranspiler(
      * synthetic statics (`Color.values()`, `Color.valueOf(...)`), which dispatch on no instance.
      */
     fun collectEnumClassNames(): Set<String> =
-        allFiles.flatMapTo(mutableSetOf()) { f ->
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .findChildrenOfType(f, KtClass::class.java)
-                .filter { it.isEnum() }
-                .mapNotNull { it.name }
+        KtoxBatch.sharedEmissionFact("enumClassNames", allFiles) {
+            allFiles.flatMapTo(mutableSetOf()) { f ->
+                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                    .findChildrenOfType(f, KtClass::class.java)
+                    .filter { it.isEnum() }
+                    .mapNotNull { it.name }
+            }
         }
 
     fun collectClassesWithCompanions(): Set<String> {

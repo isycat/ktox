@@ -116,10 +116,16 @@ object KtoxBatch {
             // still takes K1 writes on demand, which is only safe single-threaded).
             val emitStarted = System.nanoTime()
             val emitCosts = if (KtoxTiming.enabled) java.util.concurrent.ConcurrentHashMap<String, Long>() else null
+            val facts = EmissionFacts()
             val results =
                 if (smallBatch) {
-                    lowered.map { (relativePath, fileTranspiler) ->
-                        relativePath to transpileGuarded(relativePath) { emit(fileTranspiler) }
+                    emissionFactsByThread.set(facts)
+                    try {
+                        lowered.map { (relativePath, fileTranspiler) ->
+                            relativePath to transpileGuarded(relativePath) { emit(fileTranspiler) }
+                        }
+                    } finally {
+                        emissionFactsByThread.set(null)
                     }
                 } else {
                     // Same-content index for every file of this run — pin it on each worker.
@@ -140,9 +146,14 @@ object KtoxBatch {
                                 pool.submit<TranspileResult> {
                                     withTranspilerClassLoader(classpathClassLoader) {
                                         pinnedIndex?.let { KtoxSymbolIndex.pinToThread(it) }
-                                        val t0 = System.nanoTime()
-                                        transpileGuarded(relativePath) { emit(fileTranspiler) }
-                                            .also { emitCosts?.put(relativePath, System.nanoTime() - t0) }
+                                        emissionFactsByThread.set(facts)
+                                        try {
+                                            val t0 = System.nanoTime()
+                                            transpileGuarded(relativePath) { emit(fileTranspiler) }
+                                                .also { emitCosts?.put(relativePath, System.nanoTime() - t0) }
+                                        } finally {
+                                            emissionFactsByThread.set(null)
+                                        }
                                     }
                                 }
                         }
@@ -168,6 +179,47 @@ object KtoxBatch {
             phaseLock?.readLock()?.unlock()
         }
     }
+
+    /**
+     * Facts about a batch's whole compilation unit that every file's emission asks for, and that the frozen,
+     * lowered trees answer the same for every file — a set of names over every file, say. Computed once per
+     * batch and key, by whichever worker asks first, and live only through the EMISSION phase: the lowering
+     * before it rewrites trees file by file, and a fact read mid-lowering is that moment's, not the batch's.
+     * Unshared, every file's emission walked every file of the module for the enum names alone — a quarter of
+     * pocket2's transpile CPU (JFR, 2026-10-03).
+     */
+    class EmissionFacts {
+        private val facts = java.util.concurrent.ConcurrentHashMap<FactKey, Any>()
+
+        @Suppress("UNCHECKED_CAST")
+        fun <T : Any> of(
+            name: String,
+            owner: Any,
+            compute: () -> T,
+        ): T = facts.computeIfAbsent(FactKey(name, owner)) { compute() } as T
+    }
+
+    /** A fact's key: its name, and the IDENTITY of what it is about (a batch's file list). */
+    private class FactKey(
+        private val name: String,
+        private val owner: Any,
+    ) {
+        override fun equals(other: Any?): Boolean = other is FactKey && other.name == name && other.owner === owner
+
+        override fun hashCode(): Int = name.hashCode() * 31 + System.identityHashCode(owner)
+    }
+
+    private val emissionFactsByThread = ThreadLocal<EmissionFacts?>()
+
+    /**
+     * [compute]'s answer about [owner] under [name], shared by every file the batch on this thread emits —
+     * or computed here and now, as it always was, outside a batch's emission phase.
+     */
+    fun <T : Any> sharedEmissionFact(
+        name: String,
+        owner: Any,
+        compute: () -> T,
+    ): T = emissionFactsByThread.get()?.of(name, owner, compute) ?: compute()
 
     /**
      * Per-PSI-project phase locks for warm-parser sharing (weak keys: a project dies with
