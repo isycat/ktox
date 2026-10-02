@@ -2393,8 +2393,20 @@ class KtoxLoweringPass(
         val entry = factory.createWhenEntry("else -> throw NoWhenBranchMatchedException($message)")
         val closing = whenExpression.closeBrace ?: return
         whenExpression.addBefore(factory.createNewLine(), closing)
-        whenExpression.addBefore(entry, closing)
+        val inserted = whenExpression.addBefore(entry, closing) as org.jetbrains.kotlin.psi.KtWhenEntry
         whenExpression.addBefore(factory.createNewLine(), closing)
+        if (!named) return
+        // The written read of the subject is a node the frontend never typed, and a target that joins text to a
+        // value by the value's type leaves one it cannot type bare: lua's `..` takes a string or a number, and a
+        // sealed class's instance — a table — raised "attempt to concatenate a table value" where the emitter's own
+        // else had printed it. The read carries the subject's type, as every written node must
+        // ([KtoxAnalysis.SYNTHESIZED_TYPE]); stamped on the INSERTED entry, since what addBefore inserts is a copy.
+        val written =
+            ((inserted.expression as? org.jetbrains.kotlin.psi.KtThrowExpression)?.thrownExpression as? KtCallExpression)
+                ?.valueArguments
+                ?.firstOrNull()
+                ?.getArgumentExpression() as? KtBinaryExpression
+        written?.right?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, KtoxAnalysis.typeFqnOf(subject!!) ?: "kotlin.Any")
     }
 
     /**
