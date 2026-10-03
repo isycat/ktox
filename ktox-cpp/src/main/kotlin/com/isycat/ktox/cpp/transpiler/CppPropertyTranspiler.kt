@@ -39,7 +39,7 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
             val type =
                 element.typeReference?.text?.let { fileTranspiler.mapType(it) }
                     ?: if (element.initializer is KtStringTemplateExpression) "std::string" else "auto"
-            val init = element.initializer?.let { " = ${expr.asExpression(it, context)}" } ?: ""
+            val init = element.initializer?.let { " = ${outsideEveryFunction(expr.asExpression(it, context), type)}" } ?: ""
             writer.line("inline ${if (element.isVar) "" else "const "}$type ${enumName}_$name$init;")
             writer.line()
             return
@@ -70,7 +70,7 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
                             (it is KtStringTemplateExpression && !it.hasInterpolation())
                     }
                 val staticKw = if (element.isVar || !literal) "static inline" else "static constexpr"
-                writer.line("$staticKw $type $name = ${expr.asExpression(element.initializer!!, context)};")
+                writer.line("$staticKw $type $name = ${outsideEveryFunction(expr.asExpression(element.initializer!!, context), type)};")
                 writer.line()
             }
             // An object/companion `by lazy` is a STATIC slot + getter — the accessor shape every
@@ -179,11 +179,26 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
 
         val init = element.initializer
         if (init != null) {
-            writer.line("$keyword$type $name = ${expr.asExpression(init, context)};")
+            writer.line("$keyword$type $name = ${outsideEveryFunction(expr.asExpression(init, context), type)};")
         } else {
             writer.line("$keyword$type $name;")
         }
         writer.line()
+    }
+
+    /**
+     * [rendered], an initializer outside every function - a top-level property's, an object's or a companion's static
+     * one - of a property typed [type]. C++ lets a lambda there capture nothing at all, and every lambda this target
+     * writes captures (`[&]`), so `val doubled = xs.map { it * 2 }` at the top of a file did not compile. Such an
+     * initializer is evaluated in a lambda of its own that captures nothing, where the lambdas inside it are local ones.
+     */
+    private fun outsideEveryFunction(
+        rendered: String,
+        type: String,
+    ): String {
+        if ("[&]" !in rendered && "[=]" !in rendered) return rendered
+        val arrow = if (type == "auto") "" else " -> $type"
+        return "[]()$arrow {\nreturn $rendered;\n}()"
     }
 
     /**
