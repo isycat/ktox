@@ -1765,6 +1765,63 @@ bool removeElement(const List<T>& c, const U& value) {
     return false;
 }
 
+// Kotlin's MutableCollection<T> held as a VALUE - a parameter or a local typed MutableCollection<T>: a list or a set,
+// changed THROUGH it as the one it is. An add to a set keeps one of each and an add to a list appends; a remove takes
+// the first equal element out of either. It reads as the elements it holds, through a list that SHARES a set's own
+// store, so a change made through either face is seen through both.
+template<typename T>
+class MutableCollection {
+public:
+    using value_type = T;
+    using iterator = typename List<T>::iterator;
+    using const_iterator = iterator;
+
+    MutableCollection(const List<T>& list) : view_(list) {}
+    MutableCollection(const LinkedSet<T>& set) : view_(set), set_(set) {
+        // A Boolean list keeps its own store (a deque), which no set shares.
+        static_assert(!std::is_same_v<T, bool>, "a MutableCollection<Boolean> holding a set is not supported");
+    }
+
+    bool add(const T& element) const {
+        if (set_) return set_->add(element);
+        view_.push_back(element);
+        return true;
+    }
+    bool push_back(const T& element) const { return add(element); }
+    template<typename C>
+    bool addAll(const C& elements) const {
+        bool changed = false;
+        for (const auto& element : elements) changed = add(element) || changed;
+        return changed;
+    }
+    bool remove(const T& element) const { return set_ ? set_->remove(element) : removeElement(view_, element); }
+    template<typename A>
+    bool removeAll(const A& drop) const { return set_ ? set_->removeAll(drop) : view_.removeAll(drop); }
+    template<typename A>
+    bool retainAll(const A& keep) const { return set_ ? set_->retainAll(keep) : view_.retainAll(keep); }
+    void clear() const {
+        if (set_) {
+            set_->clear();
+        } else {
+            view_.clear();
+        }
+    }
+    std::size_t size() const { return view_.size(); }
+    bool empty() const { return view_.empty(); }
+    iterator begin() const { return view_.begin(); }
+    iterator end() const { return view_.end(); }
+    // Seen as a read-only Collection or Iterable: the elements it holds.
+    operator List<T>() const { return view_; }
+
+private:
+    List<T> view_;
+    std::optional<LinkedSet<T>> set_;
+};
+template<typename T, typename U>
+bool removeElement(const MutableCollection<T>& c, const U& value) { return c.remove(value); }
+template<typename T>
+std::string toString(const MutableCollection<T>& c) { return elementsToString(c); }
+
 // A new list, sorted; the list it reads stays as it was.
 template<typename T>
 List<std::shared_ptr<T>> sorted(const List<std::shared_ptr<T>>& c) {

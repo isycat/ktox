@@ -16,18 +16,14 @@ collectionabstract/Is046SortedWithCompareByLengthToWithIndexMaxByValue  # does n
 collectionabstract/Ml047ApplyAddToApplyRemoveIf  # does not compile: no template named 'MutableCollection'
 collectionabstract/Ml048ApplyClearToIteratorWhileHasNext  # does not compile: no template named 'MutableCollection'
 collectionabstract/Ms049ApplyAddToApplyRemoveIf  # does not compile: no template named 'MutableCollection'
-collectionabstract/Ms050ApplyClearToApplyThisThis  # does not compile: no template named 'MutableCollection'
 collectiongaps/AListIsChangedByTheJvmSNames  # does not compile: no template named 'MutableCollection'
 collectiongaps/AnElementIsTakenAtRandom  # does not compile: no member named 'shuffle' in 'ktox::List<int>'
 collectiongaps/AnIteratorAndASequenceHandOverToEachOther  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>'
 collectiongaps/WithIndexAndZipAnswerValuesOfTheirOwn  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>'
 collectioninterfaces/AListIsReadAndWrittenWhateverItIs  # answers [3, 2, 3] where Kotlin answers [3, 2, 1]: `val held = items[i]` of a type parameter's value is a reference to the slot, which the next write changes
 collectioninterfaces/AMapIsReadWhateverItIs  # answers 5 where Kotlin answers 1: `map.put(key, value)` answers the value it put, not the one it replaced, and `remove` the same
-collectioninterfaces/AMutableCollectionIsChangedInBulk  # does not compile: no template named 'MutableCollection'
-collectioninterfaces/AMutableCollectionTakesWhateverItIs  # does not compile: no template named 'MutableCollection'
 collectioninterfaces/AnArrayIsSearchedAndReducedFromTheRight  # does not compile: no member named 'reduceRightOrNull' in 'ktox::List<std::string>'
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
-collectioninterfaces/AnExtensionOfAnIterable  # does not compile: no template named 'MutableCollection'
 collectioninterfaces/AnImplicitReceiverIsASetAMapOrASequence  # does not compile: no template named 'Sequence'
 collectioninterfaces/AnIterableIsWalkedWhateverItIs  # does not compile: use of undeclared identifier 'Entry'
 collectionkind/G001SetOfToSetOfNotNullNull  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp

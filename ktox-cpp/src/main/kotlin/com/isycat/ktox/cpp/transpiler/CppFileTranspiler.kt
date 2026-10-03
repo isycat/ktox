@@ -857,9 +857,10 @@ class CppFileTranspiler(
                 "List" to "ktox::List",
                 // The read-only Iterable and Collection a list, a set or a range is seen through: a ktox::List, which
                 // views a set's own elements (so it answers what the set holds as the set changes) and a range's values.
-                // MutableCollection is not one: an add through a list view would skip a set's one-of-each.
                 "Iterable" to "ktox::List",
                 "Collection" to "ktox::List",
+                // A MutableCollection is changed THROUGH: the runtime's, which adds to a set as a set and to a list as a list.
+                "MutableCollection" to "ktox::MutableCollection",
                 "Iterator" to "ktox::Iterator",
                 "MutableIterator" to "ktox::Iterator",
                 "MutableList" to "ktox::List",
