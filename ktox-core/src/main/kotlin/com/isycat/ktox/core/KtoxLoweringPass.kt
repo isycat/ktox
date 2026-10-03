@@ -1688,6 +1688,13 @@ class KtoxLoweringPass(
         val UNIT_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.unitValue")
 
+        /**
+         * A `java.util.TreeMap` / `TreeSet` construction ([stampSortedConstructions]): what it builds, by the overload the
+         * frontend bound - a comparator, a copy in natural order, a copy keeping a sorted source's comparator.
+         */
+        val SORTED_CONSTRUCTION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<SortedConstruction> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.sortedConstruction")
+
         /** The `Unit` object itself, read as a value ([stampUnitValues]): the target's Unit object. */
         val UNIT_OBJECT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.unitObject")
@@ -2027,6 +2034,7 @@ class KtoxLoweringPass(
         pass("stampElementDeepEqualities") { stampElementDeepEqualities(file) }
         pass("lowerUnitStatements") { lowerUnitStatements(file) }
         pass("stampUnitValues") { stampUnitValues(file) }
+        pass("stampSortedConstructions") { stampSortedConstructions(file) }
         pass("lowerExtensionOperators") { lowerExtensionOperators(file) }
         pass("lowerMemberIndexOperators") { lowerMemberIndexOperators(file) }
         // A val evaluated at load that reads another declaration waits for its first read, as Kotlin's objects do.
@@ -6033,6 +6041,21 @@ class KtoxLoweringPass(
             if (!unitValueIsTaken(expression)) continue
             if (KtoxAnalysis.typeFqnOf(expression) != "kotlin.Unit") continue
             expression.putUserData(UNIT_VALUE, true)
+        }
+    }
+
+    /**
+     * Stamps every `java.util.TreeMap` / `TreeSet` construction with what it builds ([SORTED_CONSTRUCTION]). Neither
+     * class exists in a target, and the emitters read a collection constructor's one argument by its SPELLING - a
+     * literal is a capacity, anything else a source to copy - which made `TreeSet(compareBy { it.length })` a set
+     * HOLDING the comparator in lua, and `TreeMap(cmp)` an undefined name in JS. Which overload it is only the frontend
+     * can say.
+     */
+    private fun stampSortedConstructions(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            val callee = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: continue
+            if (callee != "TreeMap" && callee != "TreeSet") continue
+            KtoxAnalysis.sortedConstructionOf(call)?.let { call.putUserData(SORTED_CONSTRUCTION, it) }
         }
     }
 

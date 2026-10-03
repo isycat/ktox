@@ -239,8 +239,10 @@ runtimeownedmember/AnExplicitInvokeOnAFunctionValueIsTheValueSCallAndADelegateS 
 runtimeownedmember/TheStdlibRandomObjectSOverloadedNextIntKeepsItsLowering  # does not compile: use of undeclared identifier 'Random'
 safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member named 'invoke' in 'conformance::safefalseresult::anoperatorinvokethroughasafecall::Pred'
 sequenceterminals/ASequenceAnswersItsTerminalsAndAlgebra  # does not compile: no matching function for call to 'minOfOrNullSelector' (a sequence's)
+sortedcollections/ASortedMapHoldsOneKeyOfWhatItsComparatorCannotTellApart  # does not compile: use of undeclared identifier 'SortedMap'
 sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no template named 'SortedMap'
 sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp
+sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not compile: use of undeclared identifier 'TreeMap'
 statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
 stdlibthrowtype/TheEmptyCollectionAndNegativeCountThrowsCarryTheTypesKotlinT  # answers ...uchElementException/no throw where Kotlin answers ...uchElementException/IllegalArgumentException
 stdlibthrowtype/TheParsingSizeAndLookupThrowsCarryTheTypesKotlinThrows  # does not compile: invalid suffix 'digitToChar' on floating constant

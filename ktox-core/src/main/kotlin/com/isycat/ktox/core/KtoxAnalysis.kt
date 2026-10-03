@@ -3385,6 +3385,38 @@ object KtoxAnalysis {
             (property.getter?.isDefault ?: true)
 
     /**
+     * What a `java.util.TreeMap` / `java.util.TreeSet` constructor call builds, by the constructor the frontend bound:
+     * a sorted map or set, empty, ordered by a comparator, or a copy - ordered naturally, or by the source's own
+     * comparator where the overload taking a SORTED source was bound. Null for any other call, and without analysis.
+     */
+    fun sortedConstructionOf(call: KtCallExpression): SortedConstruction? =
+        KtoxTiming.count("KtoxAnalysis.sortedConstructionOf") {
+            val context = contextOf(call) ?: return@count null
+            val constructor =
+                call.getResolvedCall(context)?.resultingDescriptor as? org.jetbrains.kotlin.descriptors.ConstructorDescriptor
+                    ?: return@count null
+            val kind =
+                when (constructor.constructedClass.fqNameSafe.asString()) {
+                    "java.util.TreeMap" -> SortedConstruction.Kind.MAP
+                    "java.util.TreeSet" -> SortedConstruction.Kind.SET
+                    else -> return@count null
+                }
+            val parameters = constructor.valueParameters
+            val argument =
+                when {
+                    parameters.isEmpty() -> SortedConstruction.Argument.NONE
+                    parameters.size > 1 -> return@count null
+                    else ->
+                        when (parameters.single().type.constructor.declarationDescriptor?.fqNameSafe?.asString()) {
+                            "java.util.Comparator", "kotlin.Comparator" -> SortedConstruction.Argument.COMPARATOR
+                            "java.util.SortedMap", "java.util.SortedSet" -> SortedConstruction.Argument.SORTED_COPY
+                            else -> SortedConstruction.Argument.COPY
+                        }
+                }
+            SortedConstruction(kind, argument)
+        }
+
+    /**
      * Whether [reference] names Kotlin's `Unit` object itself. False without analysis.
      */
     fun isUnitObject(reference: org.jetbrains.kotlin.psi.KtSimpleNameExpression): Boolean =
@@ -4316,6 +4348,18 @@ data class StaticOwner(
     val instanceLike: Boolean,
     val declaration: KtClassOrObject? = null,
 )
+
+/** What a `TreeMap` / `TreeSet` construction builds ([KtoxAnalysis.sortedConstructionOf]). */
+data class SortedConstruction(
+    val kind: Kind,
+    val argument: Argument,
+) {
+    enum class Kind { MAP, SET }
+
+    /** Its one argument: none, the comparator it orders by, a source copied in natural order, or a SORTED source
+     * whose own comparator orders the copy. */
+    enum class Argument { NONE, COMPARATOR, COPY, SORTED_COPY }
+}
 
 /** What a property reference reads where its value is a function: the property's type ([KtoxAnalysis.propertyReadOfReference]). */
 data class PropertyReferenceRead(

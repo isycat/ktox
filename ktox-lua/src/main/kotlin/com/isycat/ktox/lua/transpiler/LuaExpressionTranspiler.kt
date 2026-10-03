@@ -5063,6 +5063,22 @@ class LuaExpressionTranspiler(
             return "$callee($args)"
         }
 
+        // A TreeMap / TreeSet (core's SORTED_CONSTRUCTION): the runtime's sorted map or set, ordered by what core said.
+        e.getUserData(KtoxLoweringPass.SORTED_CONSTRUCTION)?.let { built ->
+            val argument = e.valueArguments.singleOrNull()?.getArgumentExpression()?.let { transpileExpression(it, context) }
+            val map = built.kind == com.isycat.ktox.core.SortedConstruction.Kind.MAP
+            return when (built.argument) {
+                com.isycat.ktox.core.SortedConstruction.Argument.NONE ->
+                    if (map) "ktox_sortedMapOf(nil)" else "ktox_toSortedSetWith({}, nil)"
+                com.isycat.ktox.core.SortedConstruction.Argument.COMPARATOR ->
+                    if (map) "ktox_sortedMapOf(nil, $argument)" else "ktox_toSortedSetWith({}, $argument)"
+                com.isycat.ktox.core.SortedConstruction.Argument.COPY ->
+                    if (map) "ktox_toSortedMapWith($argument, nil)" else "ktox_toSortedSetWith($argument, nil)"
+                com.isycat.ktox.core.SortedConstruction.Argument.SORTED_COPY ->
+                    if (map) "ktox_sortedCopyOfMap($argument)" else "ktox_sortedCopyOfSet($argument)"
+            }
+        }
+
         // A standard library exception (core's STDLIB_EXCEPTION_ARGUMENTS): the typed error value, built where it is
         // constructed, with its message and its cause. No lua class exists to `:new`.
         e.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_ARGUMENTS)?.let { arguments ->

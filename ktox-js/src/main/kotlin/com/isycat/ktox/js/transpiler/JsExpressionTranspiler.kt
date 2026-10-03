@@ -6029,6 +6029,17 @@ class JsExpressionTranspiler(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
+        // A TreeMap / TreeSet (core's SORTED_CONSTRUCTION): the runtime's sorted map or set, ordered by what core said.
+        e.getUserData(KtoxLoweringPass.SORTED_CONSTRUCTION)?.let { built ->
+            val argument = e.valueArguments.singleOrNull()?.getArgumentExpression()?.let { asExpression(it, context) }
+            val type = if (built.kind == com.isycat.ktox.core.SortedConstruction.Kind.MAP) "ktox_SortedMap" else "ktox_SortedSet"
+            return when (built.argument) {
+                com.isycat.ktox.core.SortedConstruction.Argument.NONE -> "new $type(undefined)"
+                com.isycat.ktox.core.SortedConstruction.Argument.COMPARATOR -> "new $type($argument)"
+                com.isycat.ktox.core.SortedConstruction.Argument.COPY -> "new $type(undefined, $argument)"
+                com.isycat.ktox.core.SortedConstruction.Argument.SORTED_COPY -> "ktox_sortedCopy($type, $argument)"
+            }
+        }
         // Kotlin's Regex(pattern[, option]) (core's REGEX_VALUE): the runtime's ktox_Regex over RegExp.
         e.getUserData(KtoxLoweringPass.REGEX_VALUE)?.let { flags ->
             val pattern = e.valueArguments.firstOrNull()?.getArgumentExpression()?.let { asExpression(it, context) } ?: "\"\""

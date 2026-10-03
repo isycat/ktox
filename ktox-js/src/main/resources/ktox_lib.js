@@ -1490,8 +1490,25 @@ class ktox_SortedMap extends Map {
         this.__ktox_cmp = cmp || ktox_compare;
         if (entries !== undefined) for (const [k, v] of entries) this.set(k, v);
     }
+    // The key the comparer cannot tell from `k`, or undefined: a TreeMap holds one key of those, and reads, writes and
+    // removes through it (`put("cd", 2)` beside "ab" under compareBy { it.length } keeps the key "ab", valued 2).
+    __ktox_held(k) {
+        if (super.has(k)) return k;
+        for (const key of super.keys()) if (this.__ktox_cmp(key, k) === 0) return key;
+        return undefined;
+    }
+    has(k) { return this.__ktox_held(k) !== undefined; }
+    get(k) {
+        const held = this.__ktox_held(k);
+        return held === undefined ? undefined : super.get(held);
+    }
+    delete(k) {
+        const held = this.__ktox_held(k);
+        return held !== undefined && super.delete(held);
+    }
     set(k, v) {
-        if (this.has(k)) return super.set(k, v);
+        const held = this.__ktox_held(k);
+        if (held !== undefined) return super.set(held, v);
         const after = [];
         for (const [key, value] of this) if (this.__ktox_cmp(key, k) > 0) after.push([key, value]);
         for (const [key] of after) super.delete(key);
@@ -1499,6 +1516,12 @@ class ktox_SortedMap extends Map {
         for (const [key, value] of after) super.set(key, value);
         return this;
     }
+}
+
+// TreeMap(sortedMap) / TreeSet(sortedSet): a copy ordered by the SOURCE's own comparer, as Java's constructors taking
+// a sorted source are.
+function ktox_sortedCopy(type, source) {
+    return new type(source.__ktox_cmp, source);
 }
 
 // `v in lo..hi` over Comparables that are not numbers (a class with compareTo, a String): ClosedRange.contains.
@@ -1845,4 +1868,5 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_Regex = ktox_Regex;
     globalThis.ktox_Unit = ktox_Unit;
     globalThis.ktox_unit = ktox_unit;
+    globalThis.ktox_sortedCopy = ktox_sortedCopy;
 }

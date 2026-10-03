@@ -3970,18 +3970,39 @@ function ktox_mapOf(entries)
     return m
 end
 
--- The sidecar write of a SORTED map: a new key goes where the map's comparer puts it among the keys, not last.
+-- The sidecar write of a SORTED map: a new key goes where the map's comparer puts it among the keys, not last. A
+-- SORTED map holds one key of what its comparer cannot tell apart, as Kotlin's TreeMap does: `put("cd", 2)` beside
+-- "ab" under compareBy { it.length } replaces ab's value and keeps the key "ab", and a removal through "cd" removes
+-- "ab". The table holds the keys themselves, so a key it does not hold is written through the one it does.
 function ktox_sortedMapAppendKey(t, k, v)
-    if v ~= nil then
-        local mt = getmetatable(t)
-        local kset = mt.__ktox_kset
-        if kset[k] == nil then
-            kset[k] = true
-            local keys = mt.__ktox_keys
-            table.insert(keys, (ktox_sortedPosition(keys, #keys, k, mt.__ktox_cmp)), k)
+    local mt = getmetatable(t)
+    local keys = mt.__ktox_keys
+    local at, held = ktox_sortedPosition(keys, #keys, k, mt.__ktox_cmp)
+    if held then
+        local existing = keys[at]
+        if v == nil then
+            rawset(t, existing, nil)
+            mt.__ktox_kset[existing] = nil
+            table.remove(keys, at)
+        else
+            rawset(t, existing, v)
         end
+        return
+    end
+    if v ~= nil then
+        mt.__ktox_kset[k] = true
+        table.insert(keys, at, k)
     end
     rawset(t, k, v)
+end
+
+-- And a key the table does not hold is READ through the one it does that compares equal.
+function ktox_sortedMapHeldValue(t, k)
+    local mt = getmetatable(t)
+    local keys = mt.__ktox_keys
+    local at, held = ktox_sortedPosition(keys, #keys, k, mt.__ktox_cmp)
+    if held then return rawget(t, keys[at]) end
+    return nil
 end
 
 -- sortedMapOf / toSortedMap: a SORTED map - Kotlin's TreeMap - whose keys stay in the order `cmp` gives them
@@ -3991,6 +4012,7 @@ function ktox_sortedMapOf(entries, cmp)
     cmp = cmp or ktox_compareValues
     local m = setmetatable({}, {
         __newindex = ktox_sortedMapAppendKey,
+        __index = ktox_sortedMapHeldValue,
         __ktox_keys = {},
         __ktox_kset = {},
         __ktox_cmp = cmp,
@@ -4015,6 +4037,16 @@ end
 
 function ktox_toSortedMap(m, eq)
     return ktox_toSortedMapWith(m, nil, eq)
+end
+
+-- TreeMap(sortedMap) / TreeSet(sortedSet): a copy ordered by the SOURCE's own comparer, as Java's constructors taking
+-- a sorted source are.
+function ktox_sortedCopyOfMap(m)
+    return ktox_toSortedMapWith(m, _ktox_sorted[m])
+end
+
+function ktox_sortedCopyOfSet(t)
+    return ktox_toSortedSetWith(t, _ktox_sorted[t])
 end
 
 -- mpairs: the order-observing iteration over a map. Walks the sidecar's key list in insertion
