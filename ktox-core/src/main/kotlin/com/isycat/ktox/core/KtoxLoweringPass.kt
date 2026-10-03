@@ -2067,6 +2067,7 @@ class KtoxLoweringPass(
         pass("rewriteUnboundMemberReferences") { rewriteUnboundMemberReferences(file) }
         // And a reference bound to an enum's entry, whose members are functions taking the entry.
         pass("rewriteBoundEnumMemberReferences") { rewriteBoundEnumMemberReferences(file) }
+        pass("lowerPropertyReferences") { lowerPropertyReferences(file) }
         // After that rewrite, which can leave a lambda where a reference was called: `C::f.invoke(c, 3)`.
         pass("parenthesizeLambdaCallees") { parenthesizeLambdaCallees(file) }
         // And `x.inc()` / `x.dec()` on a number - Kotlin's `x + 1` / `x - 1`, which a `Int::inc` reference leaves too -
@@ -7903,10 +7904,13 @@ class KtoxLoweringPass(
      * lambda is a call like any other, which the enum's lowering routes ([rewriteEnumMemberCall]).
      */
     private fun rewriteBoundEnumMemberReferences(file: KtFile) {
+        var held = 0
         for (ref in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableReferenceExpression>()) {
             if (!ref.isValid) continue
             val receiver = ref.receiverExpression
             if (receiver != null && referenceLhsIsUnboundType(ref, receiver)) continue
+            // Asked of the pristine reference: whether its receiver is a value the program computes, held from here.
+            val holds = receiver != null && KtoxAnalysis.referenceHoldsReceiver(ref)
             val target = KtoxAnalysis.referenceTargetOfReference(ref) ?: continue
             if (target.isConstructor) continue
             val enumName =
@@ -7940,6 +7944,22 @@ class KtoxLoweringPass(
                 argTypeFqns.getOrNull(i)?.let { arg.getArgumentExpression()?.putUserData(RETURN_TYPE_FQN, it) }
             }
             if (!target.standardLibrary) call?.putUserData(RESOLVED_CALLEE, target.callee)
+            if (receiver != null && holds) {
+                // The entry the receiver answers is held from where the reference stood: `pick().let { e -> { e.twice() } }`.
+                val heldName = "__ktox_e${held++}"
+                val heldRead = factory.createExpression(heldName)
+                heldRead.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, enum.fqName?.asString() ?: enumName)
+                body.receiverExpression.node.let { it.treeParent.replaceChild(it, heldRead.node) }
+                val wrapper = factory.createExpression("__ktox_r.let { $heldName -> __ktox_f }")
+                val receiverSlot = wrapper.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_r" }.single()
+                val lambdaSlot = wrapper.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_f" }.single()
+                ref.node.treeParent.replaceChild(ref.node, wrapper.node)
+                val receiverNode = receiver.node
+                receiverNode.treeParent.removeChild(receiverNode)
+                receiverSlot.node.treeParent.replaceChild(receiverSlot.node, receiverNode)
+                lambdaSlot.node.treeParent.replaceChild(lambdaSlot.node, lambda.node)
+                continue
+            }
             if (receiver != null) {
                 val slot = body.receiverExpression
                 val receiverNode = receiver.node
@@ -8332,6 +8352,89 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Rewrites a reference to a PROPERTY whose value is a function - `b::n`, `Cfg::scale`, `::made`, `::n` in a class
+     * - to the lambda Kotlin defines it as, reading the property where the function is called: `{ b.n }`. The receiver
+     * is the value the reference was made with: read where the lambda reads it when reading it again answers the same
+     * ([KtoxAnalysis.isStableValue]), else held from where the reference stood, `mk().let { __ktox_b0 -> { __ktox_b0.n } }`.
+     *
+     * The emitters expanded a bound reference as a METHOD call on its receiver (`b:n(...)`, `b.n(...)`) and an object's
+     * or a top-level one as the property's VALUE (`read(Cfg.scale)`): a property is no method and a number no function,
+     * and where a function shared the property's name the call reached the property's slot. That a reference is a
+     * property's read only the frontend can say, so core writes the read and every target renders it as any other. A
+     * reference flowing into a `kotlin.reflect` slot (the layout DSL's `bind ::content`) and one whose own members are
+     * read (`::field.isInitialized`) stay references. The nodes MOVE: the receiver keeps its types, the name its binding.
+     */
+    private fun lowerPropertyReferences(file: KtFile) {
+        var held = 0
+        for (ref in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableReferenceExpression>()) {
+            if (!ref.isValid) continue
+            var outer: PsiElement = ref
+            while (outer.parent is org.jetbrains.kotlin.psi.KtParenthesizedExpression) outer = outer.parent
+            if ((outer.parent as? KtQualifiedExpression)?.receiverExpression === outer) continue
+            val read = KtoxAnalysis.propertyReadOfReference(ref)
+            if (read == null) {
+                // A FUNCTION reference keeps its own rendering; only a receiver it must hold is bound first.
+                if (KtoxAnalysis.referenceHoldsReceiver(ref)) holdReferenceReceiver(ref, "__ktox_b${held++}")
+                continue
+            }
+            val receiver = ref.receiverExpression
+            val heldName = "__ktox_b$held"
+            val holds = receiver != null && !KtoxAnalysis.isStableValue(receiver)
+            val receiverType = if (holds) KtoxAnalysis.typeFqnOf(receiver!!) else null
+            val text =
+                when {
+                    receiver == null -> "{ __ktox_p }"
+                    !holds -> "{ __ktox_r.__ktox_p }"
+                    else -> "__ktox_r.let { $heldName -> { $heldName.__ktox_p } }"
+                }
+            if (holds) held++
+            val rewritten = factory.createExpression(text)
+            val nameSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_p" }.single()
+            val readSite = (nameSlot.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === nameSlot } ?: nameSlot
+            if (holds) {
+                (readSite as KtQualifiedExpression).receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, receiverType)
+            }
+            readSite.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, read.typeFqn)
+            if (receiver != null) {
+                val receiverSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_r" }.single()
+                val receiverNode = receiver.node
+                receiverNode.treeParent.removeChild(receiverNode)
+                receiverSlot.node.treeParent.replaceChild(receiverSlot.node, receiverNode)
+            }
+            val nameNode = ref.callableReference.node
+            nameNode.treeParent.removeChild(nameNode)
+            nameSlot.node.treeParent.replaceChild(nameSlot.node, nameNode)
+            if (readSite === nameSlot) nameNode.psi.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, read.typeFqn)
+            ref.node.treeParent.replaceChild(ref.node, rewritten.node)
+        }
+    }
+
+    /**
+     * Rewrites the bound reference [ref] - `mk()::twice` - to `mk().let { name -> name::twice }`: the receiver evaluated
+     * once, where the reference stands, and the reference bound to what it answered. Every target expanded a bound
+     * reference as a function evaluating its receiver at each CALL (`function(...) return mk():twice(...) end`), so a
+     * receiver with an effect ran it per call, and not at all before the first. The reference node itself moves, with
+     * every stamp the frontend's passes put on it; only its receiver changes, to the held name, typed as it was.
+     */
+    private fun holdReferenceReceiver(
+        ref: org.jetbrains.kotlin.psi.KtCallableReferenceExpression,
+        name: String,
+    ) {
+        val receiver = ref.receiverExpression ?: return
+        val receiverType = KtoxAnalysis.typeFqnOf(receiver)
+        val rewritten = factory.createExpression("__ktox_r.let { $name -> __ktox_f }")
+        val receiverSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_r" }.single()
+        val referenceSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_f" }.single()
+        val held = factory.createExpression(name)
+        held.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, receiverType)
+        ref.node.treeParent.replaceChild(ref.node, rewritten.node)
+        val receiverNode = receiver.node
+        ref.node.replaceChild(receiverNode, held.node)
+        receiverSlot.node.treeParent.replaceChild(receiverSlot.node, receiverNode)
+        referenceSlot.node.treeParent.replaceChild(referenceSlot.node, ref.node)
+    }
+
+    /**
      * Replaces every UNBOUND `Type::member` reference with the lambda Kotlin DEFINES it as —
      * `{ __ktox_r, __ktox_a0… -> __ktox_r.member(__ktox_a0…) }` — so the member's OWN rendering
      * applies to it: stdlib mappings, `@NativeName` renames, accessor-call synthesis, extension
@@ -8406,7 +8509,13 @@ class KtoxLoweringPass(
                     // The same carve-out [KtoxAnalysis.resolvedCallee] makes, and for its reason: a
                     // stdlib callable is emitted as the runtime's own helper, whose face is not the
                     // Kotlin declaration's.
-                    call?.putUserData(RESOLVED_CALLEE, target.callee)
+                    // Respelled as a call's callee is ([renameReservedMembers]): a member sharing a property's slot is
+                    // called by its respelled name, and the reference names that member.
+                    val emission = target.callee.memberEmission?.let { respelledMemberEmission(it, target.callee.declaration) }
+                    call?.putUserData(
+                        RESOLVED_CALLEE,
+                        if (emission === target.callee.memberEmission) target.callee else target.callee.copy(memberEmission = emission),
+                    )
                 } else {
                     // A standard library member's call or read is the emitters' name-based lowering, as a hand-written
                     // `x.inc()` / `s.length` is. The synthesized tree carries no binding, so the classifications the

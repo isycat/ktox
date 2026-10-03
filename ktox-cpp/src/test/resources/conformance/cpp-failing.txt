@@ -142,6 +142,7 @@ elementequality/SetRemovalsFindTheEqualMember  # answers true/false/true/0 where
 emittercalleerule/ACallBoundToTheStandardLibrarySScopeFunctionIsNeverClaimedBy  # does not compile: no matching function for call to 'let'
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordIsThe  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordisthe::Handler') do
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordRides  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordrides::Handler') do
+enumbody/ABoundReferenceToAComputedEntryHoldsTheEntry  # does not compile: the lambda a held receiver's `let` answers is not callable as one (no matching function for call to 'decltype(block(obj))')
 enumbody/ACompanionPropertyIsComputed  # does not compile: no member named 'getFirst' in 'Step' - an enum's companion has no accessors in C++
 enumbody/APropertyInTheBodyIsReadPerEntry  # does not compile: unknown type name 'Tier' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
 enumbody/AnEntryBodyDeclaresMembersOfItsOwn  # does not compile: unknown type name 'Shape' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
@@ -226,6 +227,8 @@ propertydelegation/ANotNullDelegateThrowsOnUnassignedReadNamingTheProperty  # do
 propertydelegation/AProvideDelegateProviderStoresWhatItProvidesOnce  # does not compile: no member named 'provideDelegate' in 'std::shared_ptr<conformance::propertydelegation::aprovidedelegateproviderstoreswhatitprovideso
 propertydelegation/AProvidedDelegatedVarWritesThroughTheProvidedSetValue  # does not compile: no member named 'provideDelegate' in 'std::shared_ptr<conformance::propertydelegation::aprovideddelegatedvarwritesthroughtheprovided
 propertydelegation/TopLevelObservableAndNotNullDelegatesWork  # does not compile: no viable conversion from returned value of type 'const std::optional<int32_t>' (aka 'const optional<int>') to function return type
+propertyreferences/ABoundReferenceHoldsTheReceiverItWasMadeWith  # does not compile: the lambda a held receiver's `let` answers is not callable as one (no matching function for call to 'decltype(block(obj))')
+propertyreferences/AReferenceToANameSharedByAPropertyAndAFunctionNamesTheOneItsTypeTakes  # does not compile: 'Cfg' does not refer to a value (an object's member as a value, as callablereferences/AnObjectMemberReference...)
 qualifiedstandardlibrary/StandardLibraryCallsSpelledWithTheirPackageReachTheStandardL  # does not compile: use of undeclared identifier 'Random'
 runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte::Doubler'
 runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte2  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte2::Doubler

@@ -30,6 +30,7 @@ import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.resolve.BindingContext
 import org.jetbrains.kotlin.resolve.calls.util.getResolvedCall
+import org.jetbrains.kotlin.resolve.calls.util.getParentResolvedCall
 import org.jetbrains.kotlin.resolve.descriptorUtil.classId
 import org.jetbrains.kotlin.resolve.isInlineClassType
 import org.jetbrains.kotlin.resolve.unsubstitutedUnderlyingType
@@ -3293,6 +3294,133 @@ object KtoxAnalysis {
         }
 
     /**
+     * The type a PROPERTY reference reads where its value is a FUNCTION - `b::n`, `Cfg::scale`, `::made`, `::n` in a
+     * class, each a `() -> T` that reads the property where it is called - by the frontend's binding. Null when the
+     * reference names no property, names an EXTENSION property (whose getter's free face the emitters reach already),
+     * is UNBOUND (`Type::prop`, [KtoxLoweringPass.rewriteUnboundMemberReferences]'s), or flows into a slot typed by
+     * `kotlin.reflect`: a KProperty the program hands on as one (the layout DSL's `bind ::content`) stays the
+     * reference it is. Null without analysis.
+     */
+    fun propertyReadOfReference(e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression): PropertyReferenceRead? =
+        KtoxTiming.count("KtoxAnalysis.propertyReadOfReference") {
+            val context = contextOf(e) ?: return@count null
+            val property =
+                (
+                    e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                        ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
+                ) as? org.jetbrains.kotlin.descriptors.PropertyDescriptor ?: return@count null
+            if (property.extensionReceiverParameter != null) return@count null
+            val receiver = e.receiverExpression
+            if (receiver != null &&
+                context[BindingContext.DOUBLE_COLON_LHS, receiver] !is org.jetbrains.kotlin.types.expressions.DoubleColonLHS.Expression
+            ) {
+                return@count null
+            }
+            val slot = referenceSlotTypeOf(e, context)?.constructor?.declarationDescriptor
+            if (slot != null && org.jetbrains.kotlin.resolve.DescriptorUtils.getFqName(slot).asString().startsWith("kotlin.reflect.")) {
+                return@count null
+            }
+            PropertyReferenceRead(fqnOf(property.type))
+        }
+
+    /**
+     * The type of the slot [e] fills: the type the frontend expected there, else the declared type of the property it
+     * initializes, else the UNSUBSTITUTED type of the parameter it is an argument of (a callable reference argument is
+     * resolved after its call, and its expected type is not always recorded). Null where nothing declares one.
+     */
+    private fun referenceSlotTypeOf(
+        e: KtExpression,
+        context: BindingContext,
+    ): KotlinType? {
+        context[BindingContext.EXPECTED_EXPRESSION_TYPE, e]?.let { return it }
+        var outer: KtExpression = e
+        while (outer.parent is org.jetbrains.kotlin.psi.KtParenthesizedExpression) outer = outer.parent as KtExpression
+        val parent = outer.parent
+        if (parent is org.jetbrains.kotlin.psi.KtProperty && parent.initializer === outer) {
+            return parent.typeReference?.let { context[BindingContext.TYPE, it] }
+        }
+        val call = outer.getParentResolvedCall(context, true) ?: return null
+        for ((parameter, argument) in call.valueArguments) {
+            val fills =
+                argument.arguments.any { valueArgument ->
+                    org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(valueArgument.getArgumentExpression() ?: return@any false) === e
+                }
+            if (fills) return parameter.original.type
+        }
+        return null
+    }
+
+    /**
+     * Whether [e] is a reference BOUND to a receiver the program computes - `mk()::twice`, `holder.box::n` - whose
+     * value is the one the receiver had when the reference was made, and must be held from then: Kotlin evaluates a
+     * bound reference's receiver once, where the reference stands. False for a receiver reading it again answers the
+     * same ([isStableValue]), an unbound `Type::member`, and a reference flowing into a `kotlin.reflect` slot. False
+     * without analysis.
+     */
+    fun referenceHoldsReceiver(e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.referenceHoldsReceiver") {
+            val receiver = e.receiverExpression ?: return@count false
+            val context = contextOf(e) ?: return@count false
+            if (context[BindingContext.DOUBLE_COLON_LHS, receiver] !is org.jetbrains.kotlin.types.expressions.DoubleColonLHS.Expression) {
+                return@count false
+            }
+            val slot = referenceSlotTypeOf(e, context)?.constructor?.declarationDescriptor
+            if (slot != null && org.jetbrains.kotlin.resolve.DescriptorUtils.getFqName(slot).asString().startsWith("kotlin.reflect.")) {
+                return@count false
+            }
+            !isStableValue(receiver)
+        }
+
+    /**
+     * Whether [property] answers the same at every read of one receiver: a `val`, not delegated, with no getter of its
+     * own and no override that could have one (final), and no extension. A `var` or a `lateinit` may be reassigned.
+     */
+    private fun isFixedProperty(property: org.jetbrains.kotlin.descriptors.PropertyDescriptor): Boolean =
+        !property.isVar &&
+            !property.isDelegated &&
+            property.extensionReceiverParameter == null &&
+            property.modality == org.jetbrains.kotlin.descriptors.Modality.FINAL &&
+            (property.getter?.isDefault ?: true)
+
+    /**
+     * Whether reading [expr] again later answers what reading it now does: `this`, a function's or a lambda's
+     * parameter, a `val` local, an object or an enum's entry, however qualified (`Suit.SPADES`), and a final `val`
+     * property with no getter of its own read through such a value ([isFixedProperty]). A reference bound to such a
+     * value may read it where it is called; any other receiver - a call, a `var`, a `lateinit` - is the value it had
+     * when the reference was made, and must be held from then. False without analysis.
+     */
+    fun isStableValue(expr: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isStableValue") {
+            when (val value = org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(expr)) {
+                is org.jetbrains.kotlin.psi.KtThisExpression -> true
+                is org.jetbrains.kotlin.psi.KtNameReferenceExpression -> {
+                    val context = contextOf(value) ?: return@count false
+                    when (val target = context[BindingContext.REFERENCE_TARGET, value]) {
+                        is org.jetbrains.kotlin.descriptors.ValueParameterDescriptor -> true
+                        is org.jetbrains.kotlin.descriptors.impl.LocalVariableDescriptor -> !target.isVar
+                        is ClassDescriptor -> true
+                        is org.jetbrains.kotlin.resolve.calls.util.FakeCallableDescriptorForObject -> true
+                        is org.jetbrains.kotlin.descriptors.PackageViewDescriptor -> true
+                        is org.jetbrains.kotlin.descriptors.PropertyDescriptor -> isFixedProperty(target)
+                        else -> false
+                    }
+                }
+                // `Suit.SPADES`, `com.acme.Registry`: an object or an entry, named through what holds it.
+                is org.jetbrains.kotlin.psi.KtDotQualifiedExpression -> {
+                    val selector = value.selectorExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression ?: return@count false
+                    val context = contextOf(selector) ?: return@count false
+                    val named = context[BindingContext.REFERENCE_TARGET, selector]
+                    val fixed =
+                        named is ClassDescriptor ||
+                            named is org.jetbrains.kotlin.resolve.calls.util.FakeCallableDescriptorForObject ||
+                            (named is org.jetbrains.kotlin.descriptors.PropertyDescriptor && isFixedProperty(named))
+                    fixed && isStableValue(value.receiverExpression)
+                }
+                else -> false
+            }
+        }
+
+    /**
      * Everything the lowering needs to REPLACE an unbound `Type::member` reference with the lambda
      * Kotlin defines it as — see [KtoxLoweringPass.rewriteUnboundMemberReferences].
      *
@@ -4060,6 +4188,11 @@ data class StaticOwner(
     val isCompanion: Boolean,
     val instanceLike: Boolean,
     val declaration: KtClassOrObject? = null,
+)
+
+/** What a property reference reads where its value is a function: the property's type ([KtoxAnalysis.propertyReadOfReference]). */
+data class PropertyReferenceRead(
+    val typeFqn: String?,
 )
 
 /**
