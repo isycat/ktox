@@ -6039,6 +6039,8 @@ class JsExpressionTranspiler(
             // Kotlin's `round` is half to EVEN (2.5 is 2.0, 3.5 is 4.0); Math.round is half up. `roundToInt` is
             // half up in Kotlin too, so only this one differs.
             if (calleeName == "round") return "ktox_round($args)"
+            // `log(x, base)`: Math.log takes no base, and dropped it.
+            if (calleeName == "log" && e.valueArguments.size == 2) return "ktox_log($args)"
             return "Math.$jsName($args)"
         }
 

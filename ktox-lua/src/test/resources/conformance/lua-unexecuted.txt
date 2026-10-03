@@ -64,7 +64,6 @@ ktox_math.exp
 ktox_math.expm1
 ktox_math.ln
 ktox_math.ln1p
-ktox_math.log
 ktox_math.log10
 ktox_math.log2
 ktox_math.nextDown

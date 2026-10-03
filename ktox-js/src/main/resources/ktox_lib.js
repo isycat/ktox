@@ -1106,6 +1106,12 @@ function ktox_toInt64(v) {
 }
 
 // Kotlin's round(): half to EVEN, where Math.round is half up (2.5 is 2, 3.5 is 4, -2.5 is -2).
+// kotlin.math's log(x, base): NaN for a base that is not positive or is one, else ln x over ln base. Math.log takes
+// one argument, so `log(8.0, 2.0)` answered ln 8.
+function ktox_log(x, base) {
+    if (base <= 0 || base === 1) return NaN;
+    return Math.log(x) / Math.log(base);
+}
 function ktox_round(v) {
     var r = Math.round(v);
     if (Math.abs(v % 1) === 0.5 && r % 2 !== 0) return r - 1;
@@ -1926,6 +1932,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_roundToInt32 = ktox_roundToInt32;
     globalThis.ktox_roundToInt64 = ktox_roundToInt64;
     globalThis.ktox_round = ktox_round;
+    globalThis.ktox_log = ktox_log;
     globalThis.ktox_rangeUntil = ktox_rangeUntil;
     globalThis.ktox_rangeDownTo = ktox_rangeDownTo;
     globalThis.ktox_rangeStep = ktox_rangeStep;

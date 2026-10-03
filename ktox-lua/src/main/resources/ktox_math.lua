@@ -221,6 +221,8 @@ function ktox_math.log(x, base)
     if type(x) ~= "number" then error("kotlin.math.log: expected number for x, got " .. type(x)) end
     if base == nil then return math.log(x) end
     if type(base) ~= "number" then error("kotlin.math.log: expected number for base, got " .. type(base)) end
+    -- Kotlin's: NaN for a base that is not positive or is one (ln 1 is 0, and x / 0 answered an infinity).
+    if base <= 0 or base == 1 then return 0 / 0 end
     return math.log(x) / math.log(base)
 end
 
