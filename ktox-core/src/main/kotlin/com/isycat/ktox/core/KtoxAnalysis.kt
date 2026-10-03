@@ -416,6 +416,33 @@ object KtoxAnalysis {
             }
         }
 
+    /**
+     * Whether [parameter]'s default reads the scope of [function], the function it belongs to: another of its
+     * parameters, `this`, or anything reached through a receiver the function has - a member of its class, a member of
+     * its extension receiver. Kotlin evaluates a default in the callee, where those are; a call site has none of them.
+     */
+    fun defaultReadsCalleeScope(
+        parameter: org.jetbrains.kotlin.psi.KtParameter,
+        function: org.jetbrains.kotlin.psi.KtNamedFunction,
+    ): Boolean =
+        KtoxTiming.count("KtoxAnalysis.defaultReadsCalleeScope") {
+            val default = parameter.defaultValue ?: return@count false
+            val context = contextOf(default) ?: return@count false
+            val nodes = org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.findChildrenOfType(default, KtElement::class.java) + default
+            if (nodes.any { it is org.jetbrains.kotlin.psi.KtThisExpression }) return@count true
+            val parameters = function.valueParameters.toSet()
+            nodes.filterIsInstance<org.jetbrains.kotlin.psi.KtSimpleNameExpression>().any { reference ->
+                val target = context[BindingContext.REFERENCE_TARGET, reference]
+                val readsParameter =
+                    target is org.jetbrains.kotlin.descriptors.ValueParameterDescriptor &&
+                        org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(target) in parameters
+                val call = reference.getResolvedCall(context)
+                readsParameter ||
+                    call?.dispatchReceiver is org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver ||
+                    call?.extensionReceiver is org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
+            }
+        }
+
     /** Whether every classifier in [type], its arguments' included, has a name a declaration could spell. */
     private fun isDenotable(type: KotlinType): Boolean {
         val descriptor = type.constructor.declarationDescriptor ?: return false

@@ -528,6 +528,8 @@ class CppFileTranspiler(
         params: List<org.jetbrains.kotlin.psi.KtParameter>,
     ): Boolean {
         val default = param.defaultValue ?: return false
+        // A default the callee evaluates ([KtoxLoweringPass.DEFAULT_IN_CALLEE]) rides in the signature as `{}`: not given.
+        if (param.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_IN_CALLEE) == true) return true
         // Only a default C++ spells as Kotlin does rides in the signature; every other is rendered where a call omits it
         // (buildArgList), through the expression transpiler. The raw Kotlin text went into the signature before:
         // `f: (Int) -> Int = { it + 1 }` and `xs: List<Int> = listOf(1, 2)` did not compile.
@@ -585,11 +587,40 @@ class CppFileTranspiler(
                 } else {
                     mapType(rawType)
                 }
+            // A default the callee evaluates ([KtoxLoweringPass.DEFAULT_IN_CALLEE]): the parameter is a ktox::Defaulted, given
+            // or not, and the function's first statement names the value (CppFunctionTranspiler).
+            if (param.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_IN_CALLEE) == true) {
+                val notGiven = if (withDefaults && index >= firstTrailingDefault) " = {}" else ""
+                return@joinToString "ktox::Defaulted<$type> ${calleeDefaultParameterName(name)}$notGiven"
+            }
             // Known limitation (docs/known-limitations.md): raw Kotlin default text — a non-C++-literal
             // default, or one that references another parameter (`b: Int = a * 2`), is ill-formed C++.
             // An out-of-line DEFINITION carries none: the declaration in the class already did.
             val default = param.defaultValue?.takeIf { withDefaults && index >= firstTrailingDefault }?.text?.let { " = $it" } ?: ""
             "$type $name$default"
+        }
+    }
+
+    /** The C++ name of a parameter whose default the callee evaluates: the Kotlin name is the value's, named after it. */
+    fun calleeDefaultParameterName(name: String): String = "__ktox_given_$name"
+
+    /**
+     * The function's first statements: each parameter whose default the callee evaluates
+     * ([KtoxLoweringPass.DEFAULT_IN_CALLEE]) named as Kotlin names it - what the call gave, else the default, evaluated
+     * here, in order, where the parameters before it and the receiver are in scope.
+     */
+    fun writeCalleeDefaults(
+        func: KtNamedFunction,
+        writer: CppWriter,
+        expr: CppExpressionTranspiler,
+        context: com.isycat.ktox.core.TranspilerContext,
+    ) {
+        for (param in func.valueParameters) {
+            if (param.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_IN_CALLEE) != true) continue
+            val name = param.name ?: continue
+            val type = mapType(param.typeReference?.text ?: continue)
+            val default = expr.asExpression(param.defaultValue ?: continue, context)
+            writer.line("$type $name = ${calleeDefaultParameterName(name)}.orElse([&]() -> $type { return $default; });")
         }
     }
 

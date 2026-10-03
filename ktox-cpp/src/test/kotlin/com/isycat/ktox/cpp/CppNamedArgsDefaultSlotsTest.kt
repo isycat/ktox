@@ -106,9 +106,9 @@ class CppNamedArgsDefaultSlotsTest {
     }
 
     @Test
-    fun `a default that references another parameter is materialized in a scope`() {
-        // `b = a * 2` cannot stand at a call site that skips b — `a` is out of scope there — so the call becomes a
-        // lambda whose parameters are the provided arguments, computing b where `a` is in scope. It used to be refused.
+    fun `a default that references another parameter is evaluated by the function`() {
+        // `b = a * 2` cannot stand at a call site that skips b — `a` is out of scope there — so the function evaluates
+        // it: the call passes no value for b, and the function fills the Defaulted it takes in its own scope.
         val file = File(tempDir, "Test.kt")
         file.writeText(
             """
@@ -118,7 +118,8 @@ class CppNamedArgsDefaultSlotsTest {
             """.trimIndent(),
         )
         val cpp = transpiler.transpile(file, allSourceFiles = listOf(file))
-        assertContains(cpp, "([&](auto&& a, auto&& c) { auto b = ktox::mul32(a, 2); return mk(a, b, c); })(1, 3)")
-        assertContains(cpp, "int32_t mk(int32_t a, int32_t b, int32_t c = 9)")
+        assertContains(cpp, "return mk(1, {}, 3);")
+        assertContains(cpp, "int32_t mk(int32_t a, ktox::Defaulted<int32_t> __ktox_given_b = {}, int32_t c = 9)")
+        assertContains(cpp, "int32_t b = __ktox_given_b.orElse([&]() -> int32_t { return ktox::mul32(a, 2); });")
     }
 }

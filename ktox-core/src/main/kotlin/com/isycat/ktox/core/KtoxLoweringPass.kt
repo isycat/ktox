@@ -538,6 +538,15 @@ class KtoxLoweringPass(
          * is not Kotlin's: C++ cannot deduce `T` in `fun <T> attempt(block: () -> T)` from a lambda at all. The
          * frontend already decided, so the call is written with what it decided.
          */
+        /**
+         * On a parameter whose DEFAULT reads its function's own scope ([KtoxAnalysis.defaultReadsCalleeScope]): another
+         * parameter, the receiver, a member of the class. Kotlin evaluates a default in the callee; a target that
+         * writes defaults at the call site cannot evaluate this one there, and has the callee evaluate it. Only a
+         * function nothing overrides: an override takes its defaults from the declaration it overrides.
+         */
+        val DEFAULT_IN_CALLEE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.default.inCallee")
+
         val RESOLVED_TYPE_ARGUMENTS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.typeArguments")
 
@@ -2199,6 +2208,8 @@ class KtoxLoweringPass(
         // And what Kotlin INFERRED a generic call's type arguments to be, since a statically typed target's own
         // inference is not Kotlin's.
         pass("stampResolvedTypeArguments") { stampResolvedTypeArguments(file) }
+        // And which defaults read their function's own scope, which only the callee can evaluate.
+        pass("stampCalleeScopeDefaults") { stampCalleeScopeDefaults(file) }
         // And which arguments are FUNCTION values, and which receivers are Comparators: the same question, for the emitters.
         pass("stampValueKinds") { stampValueKinds(file) }
         // And, while the frontend can still say which argument fills which slot: a call whose NAMED arguments are
@@ -3483,6 +3494,27 @@ class KtoxLoweringPass(
                         .collectDescendantsOfType<KtNameReferenceExpression>()
                         .any { it.getReferencedName() in plainParameters }
                 if (reads) property.putUserData(INITIALIZER_READS_CONSTRUCTOR_PARAMETER, true)
+            }
+        }
+    }
+
+    /** Stamps every parameter whose default only its function can evaluate ([DEFAULT_IN_CALLEE]). */
+    private fun stampCalleeScopeDefaults(file: KtFile) {
+        for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
+            val parameters = function.valueParameters.filter { it.defaultValue != null && !it.isVarArg }
+            if (parameters.isEmpty()) continue
+            // An override takes its defaults from what it overrides, and its signature has to be that one's: only a
+            // function nothing overrides evaluates its own.
+            val owner = function.containingClassOrObject
+            if (function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPEN_KEYWORD) ||
+                function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD) ||
+                function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) ||
+                (owner as? KtClass)?.isInterface() == true
+            ) {
+                continue
+            }
+            for (parameter in parameters) {
+                if (KtoxAnalysis.defaultReadsCalleeScope(parameter, function)) parameter.putUserData(DEFAULT_IN_CALLEE, true)
             }
         }
     }

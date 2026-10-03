@@ -4962,6 +4962,19 @@ struct Comparator {
     }
 };
 
+// A parameter whose Kotlin default reads its function's own scope - another parameter, the receiver - which only the
+// function can evaluate: given by the call, or not (`{}`), in which case the function evaluates the default where Kotlin
+// does. A nullable parameter given null is given: the optional inside holds the null.
+template<typename T>
+struct Defaulted {
+    std::optional<T> given;
+    Defaulted() = default;
+    template<typename V, typename = std::enable_if_t<!std::is_same_v<std::decay_t<V>, Defaulted<T>> && std::is_constructible_v<T, V&&>>>
+    Defaulted(V&& value) : given(std::in_place, std::forward<V>(value)) {}
+    template<typename F>
+    T orElse(F fallback) const { return given.has_value() ? *given : T(fallback()); }
+};
+
 // A Kotlin Comparator<T> held as a VALUE: a parameter, a property or a local typed `Comparator<T>`. Any three-way
 // function over two T's is one - a lambda, the runtime's compareBy / naturalOrder / reverseOrder and what thenBy makes
 // of them - and it answers Kotlin's members: `compare`, and the combinators, each a Comparator<T> again. A function the

@@ -3586,7 +3586,12 @@ class CppExpressionTranspiler(
                 reordered[i] == null && (i < lastProvided || materializeAllDefaults || i < firstSignatureDefault)
             }
         val names = psiParams.mapNotNull { it.name }.toSet()
-        val scoped = omitted.any { i -> psiParams[i].defaultValue?.let { referencesBareName(it, names) } == true }
+        // One the callee evaluates ([KtoxLoweringPass.DEFAULT_IN_CALLEE]) is passed as not given, and needs no names here.
+        val scoped =
+            omitted.any { i ->
+                psiParams[i].getUserData(KtoxLoweringPass.DEFAULT_IN_CALLEE) != true &&
+                    psiParams[i].defaultValue?.let { referencesBareName(it, names) } == true
+            }
         if (!scoped) return render(args())
         val provided = psiParams.indices.filter { reordered[it] != null }
         val lambdaParams = provided.joinToString(", ") { "auto&& ${psiParams[it].name}" }
@@ -3711,8 +3716,12 @@ class CppExpressionTranspiler(
         // A call that passes NOTHING gets no placeholders from the reorderer, so a constructor whose every parameter
         // is defaulted - `C()` for `class C(val base: Int = 10)` - was `std::make_shared<C>()`, and the emitted ctor
         // takes its one argument: a compile error. The declared count pads the slots to materialize.
-        if (materializeAllDefaults && trailingLambda == null) {
-            val declared = psiParams?.size ?: params.size
+        // A function's call that passes nothing has the same need where a default cannot ride in the signature: `fill()`
+        // against `fun fill(count: Int = capacity, label: (Int) -> String = { "#$it" })` went out as `fill()`. Only where
+        // the parameters found are the ones of the callee the frontend bound: a function VALUE's `block()` has none, and
+        // the parameters a class named `block` declares were padded into its call.
+        if (trailingLambda == null) {
+            val declared = if (materializeAllDefaults) psiParams?.size ?: params.size else params.size.takeIf { it == psiParams?.size } ?: 0
             while (reordered.size < declared) reordered.add(null)
         }
         val lambdaSlotIndex = if (trailingLambda != null) reordered.lastIndex else -1
@@ -3756,6 +3765,8 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val default = psiParams?.getOrNull(index)?.defaultValue ?: return "{}"
+        // A default the callee evaluates ([KtoxLoweringPass.DEFAULT_IN_CALLEE]): not given, which `{}` says.
+        if (psiParams[index].getUserData(KtoxLoweringPass.DEFAULT_IN_CALLEE) == true) return "{}"
         val paramNames = psiParams.mapNotNull { it.name }.toSet()
         if (referencesBareName(default, paramNames)) {
             throw KtoxUnsupportedException(

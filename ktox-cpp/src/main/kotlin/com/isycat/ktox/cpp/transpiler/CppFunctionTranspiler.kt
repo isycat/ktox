@@ -155,6 +155,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             val outCtx = context.makeInner(out, outExpr)
             val definition = "${noReturnAttr}inline $returnType $outOfLineOwner::$resolvedName(${fileTranspiler.buildParamList(element, withDefaults = false)})"
             out.beginBlock(definition)
+            fileTranspiler.writeCalleeDefaults(element, out, outExpr, outCtx)
             when (val body = element.bodyExpression) {
                 is KtBlockExpression -> outExpr.transpileBlock(body, outCtx)
                 else -> out.line("return ${outExpr.asExpression(body!!, outCtx)};")
@@ -187,6 +188,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         when (val body = element.bodyExpression) {
             is KtBlockExpression -> {
                 writer.beginBlock(funcSig)
+                fileTranspiler.writeCalleeDefaults(element, writer, bodyExpr, bodyCtx)
                 bodyExpr.transpileBlock(body, bodyCtx)
                 writer.endBlock()
             }
@@ -201,6 +203,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
 
             else -> {
                 writer.beginBlock(funcSig)
+                fileTranspiler.writeCalleeDefaults(element, writer, bodyExpr, bodyCtx)
                 writer.line("return ${bodyExpr.asExpression(body, bodyCtx)};")
                 writer.endBlock()
             }
