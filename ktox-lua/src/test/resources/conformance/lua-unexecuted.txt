@@ -3,8 +3,6 @@
 ktox_Comparator
 ktox_Pair.equals
 ktox_StringBuilder_mt.deleteRange
-ktox_StringBuilder_mt.get
-ktox_StringBuilder_mt.isNotEmpty
 ktox_StringBuilder_mt.lastIndexOf
 ktox_StringBuilder_mt.set
 ktox_StringBuilder_mt.setCharAt

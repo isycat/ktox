@@ -4976,6 +4976,8 @@ public:
     template<typename T>
     const StringBuilder& appendLine(const T& value) const { append(value); return appendLine(); }
     std::string toString() const { return *text_; }
+    // Handed where a CharSequence is taken (a std::string here): the characters it holds as it is handed over.
+    operator std::string() const { return *text_; }
     int32_t size() const { return size32(); }
     bool empty() const { return text_->empty(); }
     bool isEmpty() const { return text_->empty(); }
@@ -5011,6 +5013,8 @@ public:
     }
     std::string substring(int32_t startIndex) const { return ktox::substring(*text_, startIndex); }
     std::string substring(int32_t startIndex, int32_t endIndex) const { return ktox::substring(*text_, startIndex, endIndex); }
+    // subSequence: the characters from startIndex up to (not including) endIndex, as the string a CharSequence is here.
+    std::string subSequence(int32_t startIndex, int32_t endIndex) const { return substring(startIndex, endIndex); }
     void set(int32_t index, char c) const { (*text_)[static_cast<size_t>(index)] = c; }
     void setCharAt(int32_t index, char c) const { set(index, c); }
     const StringBuilder& deleteRange(int32_t startIndex, int32_t endIndex) const {

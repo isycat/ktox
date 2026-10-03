@@ -5,6 +5,7 @@ callablereferences/AnObjectMemberReferenceIsTheObjectSCall  # does not compile: 
 callablereferencescope/ATopLevelFunctionOfTheSameNameDoesNotCaptureAnObjectSReferen  # does not compile: 'Mode' does not refer to a value
 callablereferencescope/AnObjectSOwnMemberWinsOverAnotherObjectSMemberOfTheSameName  # does not compile: 'Mode' does not refer to a value
 calls/ALocalReadsTheMemberItIsNamedLike  # does not compile: a member read is written by its bare name, which the local declared on that line takes (`auto tag = tag + ...`)
+charsequencevalues/ACharSequenceSeesItsBuildersLaterAppends  # answers 3|c|[2, 3]|abc where Kotlin answers 4|b|[2, 4]|abcb: a CharSequence is a std::string here, so one handed a StringBuilder holds a copy of its characters and misses the appends after
 classsimplename/APlainClassAndItsSubclassEachAnswerTheirOwnName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 collectionabstract/Cs015ZipToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'

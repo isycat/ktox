@@ -1636,8 +1636,6 @@ class ktox_StringBuilder {
     append(value) { this._text += ktox_toString(value); return this; }
     appendLine(value) { if (value !== undefined) this.append(value); this._text += "\n"; return this; }
     toString() { return this._text; }
-    isEmpty() { return this._text.length === 0; }
-    isNotEmpty() { return this._text.length > 0; }
     clear() { this._text = ""; return this; }
     insert(index, value) { this._text = this._text.slice(0, index) + ktox_toString(value) + this._text.slice(index); return this; }
     reverse() { this._text = Array.from(this._text).reverse().join(""); return this; }
@@ -1648,6 +1646,8 @@ class ktox_StringBuilder {
     indexOf(s, startIndex) { return this._text.indexOf(s, startIndex === undefined ? 0 : Math.max(0, startIndex)); }
     lastIndexOf(s, startIndex) { return startIndex === undefined ? this._text.lastIndexOf(s) : (startIndex < 0 ? -1 : this._text.lastIndexOf(s, startIndex)); }
     substring(startIndex, endIndex) { return ktox_substring(this._text, startIndex, endIndex); }
+    // subSequence: the characters from startIndex up to (not including) endIndex, as a string.
+    subSequence(startIndex, endIndex) { return ktox_substring(this._text, startIndex, endIndex); }
     set(index, c) { this._text = this._text.slice(0, index) + c + this._text.slice(index + 1); }
     setCharAt(index, c) { this.set(index, c); }
     deleteRange(startIndex, endIndex) { this._text = this._text.slice(0, startIndex) + this._text.slice(endIndex); return this; }

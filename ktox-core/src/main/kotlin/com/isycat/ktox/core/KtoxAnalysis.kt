@@ -376,6 +376,100 @@ object KtoxAnalysis {
         }
 
     /**
+     * The operands a standard-library read at [site] takes as CHARACTERS, where the operand is typed a CharSequence
+     * other than String - a StringBuilder, a program's own CharSequence, a value typed CharSequence - which a target
+     * may hold as an object of its own rather than its string ([KtoxLoweringPass] reads them through `toString()`).
+     * The site is a call, a property read, an index read, a `for` loop's range or an `in` test; what it reads is the
+     * receiver of a function or property CharSequence declares (a member reached through a CharSequence-typed value, or
+     * an extension on CharSequence: `cs.length`, `sb.trim()`, `c in cs`, `cs[i]`), and every argument it takes as a
+     * CharSequence parameter (`"abc".contains(sb)`). A receiver Kotlin takes implicitly is answered as the declaration
+     * whose `this` it is, with whether that is the innermost `this`. Null for a call into the program or the
+     * Kotlin-written runtime, which reads its CharSequence itself, and for a site that reads none.
+     */
+    fun charSequenceTextReadsOf(site: KtExpression): CharSequenceTextReads? =
+        KtoxTiming.count("KtoxAnalysis.charSequenceTextReadsOf") {
+            val context = contextOf(site) ?: return@count null
+            val resolved =
+                when (site) {
+                    is org.jetbrains.kotlin.psi.KtArrayAccessExpression -> context[BindingContext.INDEXED_LVALUE_GET, site]
+                    is org.jetbrains.kotlin.psi.KtForExpression ->
+                        site.loopRange?.let { context[BindingContext.LOOP_RANGE_ITERATOR_RESOLVED_CALL, it] }
+                    is org.jetbrains.kotlin.psi.KtBinaryExpression -> site.operationReference.getResolvedCall(context)
+                    else -> site.getResolvedCall(context)
+                } ?: return@count null
+            if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count null
+            val descriptor = resolved.resultingDescriptor
+            val receiverParameter = descriptor.extensionReceiverParameter ?: descriptor.dispatchReceiverParameter
+            val readsReceiver = receiverParameter != null && isCharSequenceClass(receiverParameter.type)
+            if (!readsReceiver && descriptor.valueParameters.none { isCharSequenceClass(it.varargElementType ?: it.type) }) {
+                return@count null
+            }
+            if (org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor.original) != null) {
+                return@count null
+            }
+            var receiver: KtExpression? = null
+            var implicitOwner: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = null
+            var innermost = false
+            if (readsReceiver) {
+                val value = if (descriptor.extensionReceiverParameter != null) resolved.extensionReceiver else resolved.dispatchReceiver
+                when (value) {
+                    is org.jetbrains.kotlin.resolve.scopes.receivers.ExpressionReceiver ->
+                        if (holdsTextObject(context, value.expression)) receiver = value.expression
+                    is org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver ->
+                        if (fqnOf(value.type)?.removeSuffix("?") != "kotlin.String") {
+                            thisOwnerDeclarationOf(value)?.let { owner ->
+                                implicitOwner = owner
+                                innermost = owner === innermostThisOwnerOf(site, context)
+                            }
+                        }
+                    else -> {}
+                }
+            }
+            val arguments =
+                resolved.valueArguments.flatMap { (parameter, argument) ->
+                    if (!isCharSequenceClass(parameter.varargElementType ?: parameter.type)) return@flatMap emptyList()
+                    argument.arguments.mapNotNull { it.getArgumentExpression() }.filter { holdsTextObject(context, it) }
+                }
+            if (receiver == null && implicitOwner == null && arguments.isEmpty()) return@count null
+            CharSequenceTextReads(receiver, implicitOwner, innermost, arguments)
+        }
+
+    /** What [charSequenceTextReadsOf] answers: the explicit receiver, or the implicit one's owner, and the arguments. */
+    data class CharSequenceTextReads(
+        val receiver: KtExpression?,
+        val implicitOwner: org.jetbrains.kotlin.com.intellij.psi.PsiElement?,
+        val innermost: Boolean,
+        val arguments: List<KtExpression>,
+    )
+
+    /** Whether [type] is CharSequence itself, as Kotlin or Java names it. */
+    private fun isCharSequenceClass(type: KotlinType): Boolean {
+        val fqn = (type.constructor.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString()
+        return fqn == "kotlin.CharSequence" || fqn == "java.lang.CharSequence"
+    }
+
+    /** Whether [expression] is typed (or smart cast) a CharSequence that is not a String. */
+    private fun holdsTextObject(
+        context: BindingContext,
+        expression: KtExpression,
+    ): Boolean {
+        val type = smartCastTypeOf(context, expression) ?: context.getType(expression) ?: return false
+        if (fqnOf(type)?.removeSuffix("?") == "kotlin.String") return false
+        return isCharSequenceClass(type) || org.jetbrains.kotlin.types.TypeUtils.getAllSupertypes(type).any { isCharSequenceClass(it) }
+    }
+
+    /** Whether [access] reads an index of a StringBuilder: its own `get`, which every target's builder carries. */
+    fun isStringBuilderIndexRead(access: org.jetbrains.kotlin.psi.KtArrayAccessExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isStringBuilderIndexRead") {
+            val context = contextOf(access) ?: return@count false
+            context[BindingContext.INDEXED_LVALUE_GET, access] ?: return@count false
+            val type = access.arrayExpression?.let { smartCastTypeOf(context, it) ?: context.getType(it) } ?: return@count false
+            fqnOf(type)?.removeSuffix("?") in STRING_BUILDER_FQNS
+        }
+
+    private val STRING_BUILDER_FQNS = setOf("java.lang.StringBuilder", "kotlin.text.StringBuilder")
+
+    /**
      * Whether [expr]'s value can be `false` at run time: its type is Boolean, or a type a Boolean is assignable to
      * (`Any`, `Comparable<Boolean>`, a type parameter whose bounds admit one). Null without analysis.
      */

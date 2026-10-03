@@ -6879,8 +6879,6 @@ function ktox_StringBuilder_mt:appendLine(value)
     return self:append("\n")
 end
 function ktox_StringBuilder_mt:toString() return self.text end
-function ktox_StringBuilder_mt:isEmpty() return #self.text == 0 end
-function ktox_StringBuilder_mt:isNotEmpty() return #self.text > 0 end
 function ktox_StringBuilder_mt:clear()
     self.text = ""
     self.length = 0
@@ -6910,6 +6908,8 @@ end
 function ktox_StringBuilder_mt:indexOf(s, startIndex) return ktox_indexOf(self.text, s, startIndex) end
 function ktox_StringBuilder_mt:lastIndexOf(s, startIndex) return ktox_lastIndexOf(self.text, s, startIndex) end
 function ktox_StringBuilder_mt:substring(startIndex, endIndex) return ktox_substring(self.text, startIndex, endIndex) end
+-- subSequence: the characters from startIndex up to (not including) endIndex, as a string.
+function ktox_StringBuilder_mt:subSequence(startIndex, endIndex) return ktox_substring(self.text, startIndex, endIndex) end
 -- set / setCharAt: the character at the index replaced.
 function ktox_StringBuilder_mt:set(index, c)
     self.text = self.text:sub(1, index) .. c .. self.text:sub(index + 2)

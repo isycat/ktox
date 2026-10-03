@@ -2064,6 +2064,8 @@ class KtoxLoweringPass(
         pass("lowerSecondaryConstructors") { lowerSecondaryConstructors(file) }
         // And before anything reads a receiver: a nullable receiver Kotlin knows is there is the value it holds,
         pass("writeNullDroppingReceivers") { writeNullDroppingReceivers(file) }
+        // a CharSequence that is no String is read by its characters where the standard library reads them,
+        pass("readCharSequencesAsText") { readCharSequencesAsText(file) }
         // and a container that is no list is read by the receiver it shows.
         pass("writeImplicitContainerReceivers") { writeImplicitContainerReceivers(file) }
         pass("loopMapsByTheirEntries") { loopMapsByTheirEntries(file) }
@@ -4953,6 +4955,93 @@ class KtoxLoweringPass(
                 written.putUserData(SMART_CAST_DROPS_NULL, true)
             }
         }
+    }
+
+    /**
+     * A CharSequence that is not a String - a StringBuilder, a program's own CharSequence, a value typed CharSequence that
+     * holds either - is an object of its own in a target, not the string its string functions take: `cs[0]` on a held
+     * builder threw in lua (`ktox_charAt` got a table) and `cs.trim()` in JS (a builder has no `trim`). Where the
+     * standard library reads its characters ([KtoxAnalysis.charSequenceTextReadsOf]: the receiver of a function or
+     * property CharSequence declares, an argument it takes as a CharSequence) the read takes `toString()` of it at that
+     * moment, which Kotlin's CharSequence contract says is those characters, and which a builder answers with what it
+     * holds then. An implicit receiver is written first (`isEmpty()` in `buildString { }` becomes
+     * `this.toString().isEmpty()`). A StringBuilder's own members stay its own - its length, and an index read, which is
+     * its `get` (`sb[0]` read a raw index, nil in lua and undefined in JS) - and a String is a string already.
+     */
+    private fun readCharSequencesAsText(file: KtFile) {
+        val sites =
+            file.collectDescendantsOfType<KtExpression> { site ->
+                site is KtCallExpression || site is org.jetbrains.kotlin.psi.KtArrayAccessExpression ||
+                    site is org.jetbrains.kotlin.psi.KtForExpression ||
+                    (site is KtBinaryExpression && site.operationToken in CONTAINS_TOKENS) ||
+                    (site is KtNameReferenceExpression && (site.parent as? KtCallExpression)?.calleeExpression !== site)
+            }
+        // Every answer first, from the tree the frontend analyzed; the operands move, so each stays the node it named.
+        val reads = sites.mapNotNull { site -> KtoxAnalysis.charSequenceTextReadsOf(site)?.let { site to it } }
+        val builderIndexes =
+            sites.filterIsInstance<org.jetbrains.kotlin.psi.KtArrayAccessExpression>().filter { access ->
+                val parent = access.parent
+                val written = parent is KtBinaryExpression && parent.left === access && parent.operationToken in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS
+                val stepped =
+                    parent is org.jetbrains.kotlin.psi.KtUnaryExpression &&
+                        (parent.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS ||
+                            parent.operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS)
+                !written && !stepped && KtoxAnalysis.isStringBuilderIndexRead(access)
+            }
+        for ((site, read) in reads) {
+            read.arguments.forEach { readAsText(it) }
+            read.receiver?.let { readAsText(it) }
+            val owner = read.implicitOwner ?: continue
+            val receiver =
+                when {
+                    read.innermost -> "this"
+                    owner is KtNamedDeclaration && owner.name != null -> "this@${owner.name}"
+                    else -> continue
+                }
+            val bare = site.takeIf { it.isValid } ?: continue
+            readAsText(qualifyMoved(bare, receiver).receiverExpression)
+        }
+        for (access in builderIndexes) {
+            if (!access.isValid) continue
+            val builder = access.arrayExpression ?: continue
+            val index = access.indexExpressions.singleOrNull() ?: continue
+            val written = factory.createExpression("__ktox_builder.get(__ktox_index)") as KtDotQualifiedExpression
+            written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Char")
+            access.node.treeParent.replaceChild(access.node, written.node)
+            val call = written.selectorExpression as KtCallExpression
+            val indexSlot = call.valueArguments.single().getArgumentExpression()!!
+            index.node.treeParent.removeChild(index.node)
+            indexSlot.node.treeParent.replaceChild(indexSlot.node, index.node)
+            builder.node.treeParent.removeChild(builder.node)
+            written.receiverExpression.node.treeParent.replaceChild(written.receiverExpression.node, builder.node)
+        }
+    }
+
+    private val CONTAINS_TOKENS = setOf(org.jetbrains.kotlin.lexer.KtTokens.IN_KEYWORD, org.jetbrains.kotlin.lexer.KtTokens.NOT_IN)
+
+    /** Replaces [operand] with `operand.toString()` (`?.` where it may be null), the operand moved in. */
+    private fun readAsText(operand: KtExpression) {
+        if (!operand.isValid) return
+        val parent = operand.parent
+        val nullable =
+            (parent is KtSafeQualifiedExpression && parent.receiverExpression === operand) ||
+                KtoxAnalysis.typeFqnOf(operand)?.endsWith("?") == true
+        val plain =
+            operand is KtNameReferenceExpression || operand is KtThisExpression || operand is KtQualifiedExpression ||
+                operand is KtCallExpression || operand is org.jetbrains.kotlin.psi.KtParenthesizedExpression ||
+                operand is org.jetbrains.kotlin.psi.KtArrayAccessExpression
+        val slot = if (plain) "__ktox_text" else "(__ktox_text)"
+        val written = factory.createExpression(if (nullable) "$slot?.toString()" else "$slot.toString()") as KtQualifiedExpression
+        written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, if (nullable) "kotlin.String?" else "kotlin.String")
+        val type = KtoxAnalysis.typeFqnOf(operand)
+        val node = operand.node
+        node.treeParent.replaceChild(node, written.node)
+        val receiver = written.receiverExpression
+        val placeholder = (receiver as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression ?: receiver
+        if (receiver is org.jetbrains.kotlin.psi.KtParenthesizedExpression && type != null) {
+            receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, type)
+        }
+        placeholder.node.treeParent.replaceChild(placeholder.node, node)
     }
 
     /**
