@@ -2170,3 +2170,43 @@ fun <T> Collection<T>.randomOrNull(random: kotlin.random.Random): T? {
     if (isEmpty()) return null
     return elementAt(random.nextInt(size))
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A sequence's maxBy and minBy, and a text's lines, as the standard library's source answers them.
+// ---------------------------------------------------------------------------------------------------------------------
+
+inline fun <T, R : Comparable<R>> Sequence<T>.maxBy(selector: (T) -> R): T {
+    val iterator = iterator()
+    if (!iterator.hasNext()) throw NoSuchElementException()
+    var best = iterator.next()
+    var bestValue = selector(best)
+    while (iterator.hasNext()) {
+        val element = iterator.next()
+        val value = selector(element)
+        if (bestValue < value) {
+            best = element
+            bestValue = value
+        }
+    }
+    return best
+}
+
+inline fun <T, R : Comparable<R>> Sequence<T>.minBy(selector: (T) -> R): T {
+    val iterator = iterator()
+    if (!iterator.hasNext()) throw NoSuchElementException()
+    var best = iterator.next()
+    var bestValue = selector(best)
+    while (iterator.hasNext()) {
+        val element = iterator.next()
+        val value = selector(element)
+        if (bestValue > value) {
+            best = element
+            bestValue = value
+        }
+    }
+    return best
+}
+
+fun CharSequence.lines(): List<String> = split("\r\n", "\n", "\r")
+
+fun CharSequence.lineSequence(): Sequence<String> = lines().asSequence()

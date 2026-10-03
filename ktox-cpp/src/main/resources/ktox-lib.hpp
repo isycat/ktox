@@ -1954,6 +1954,13 @@ struct ListResultOf<LinkedSet<T>> {
     using type = List<T>;
 };
 
+template<typename T>
+class KtoxSequence;
+template<typename T>
+struct ListResultOf<KtoxSequence<T>> {
+    using type = List<T>;
+};
+
 template<typename C>
 using ListResult = typename ListResultOf<C>::type;
 
@@ -3762,6 +3769,56 @@ auto zipWithNext(const C& container, F transform) {
     return result;
 }
 
+// A sequence's `+` and `-`: lazily, as Kotlin's - the values and then the others; the values without the first equal
+// to an element, or without every one in a collection.
+template<typename T, typename D>
+KtoxSequence<T> plusAll(const KtoxSequence<T>& seq, const D& elements) {
+    return concat(seq, elements);
+}
+template<typename T, typename U>
+KtoxSequence<T> plusElement(const KtoxSequence<T>& seq, const U& element) {
+    return concat(seq, T(element));
+}
+template<typename T, typename U>
+KtoxSequence<T> minusElement(const KtoxSequence<T>& seq, const U& element) {
+    return seq.minus(T(element));
+}
+template<typename T, typename D>
+KtoxSequence<T> minusAll(const KtoxSequence<T>& seq, const D& elements) {
+    std::vector<T> drop(elements.begin(), elements.end());
+    return seq.filter([drop](const T& value) {
+        for (const auto& d : drop) {
+            if (eq(value, d)) return false;
+        }
+        return true;
+    });
+}
+
+// A sequence's maxWith, minWith, their OrNull forms and maxByOrNull / minByOrNull read its values once, as a list: the
+// list helpers search with std::max_element, which walks twice, and a sequence's walk pulls once.
+template<typename T, typename F>
+auto maxWith(const KtoxSequence<T>& seq, F comparator) { return maxWith(seq.toList(), comparator); }
+template<typename T, typename F>
+auto minWith(const KtoxSequence<T>& seq, F comparator) { return minWith(seq.toList(), comparator); }
+template<typename T, typename F>
+auto maxWithOrNull(const KtoxSequence<T>& seq, F comparator) { return maxWithOrNull(seq.toList(), comparator); }
+template<typename T, typename F>
+auto minWithOrNull(const KtoxSequence<T>& seq, F comparator) { return minWithOrNull(seq.toList(), comparator); }
+template<typename T, typename F>
+auto maxByOrNull(const KtoxSequence<T>& seq, F selector) { return maxByOrNull(seq.toList(), selector); }
+template<typename T, typename F>
+auto minByOrNull(const KtoxSequence<T>& seq, F selector) { return minByOrNull(seq.toList(), selector); }
+
+// A sequence's zipWithNext reads its values once, as a list: a second walk of one pipeline would share the first's pull.
+template<typename T>
+auto zipWithNext(const KtoxSequence<T>& seq) {
+    return zipWithNext(seq.toList());
+}
+template<typename T, typename F>
+auto zipWithNext(const KtoxSequence<T>& seq, F transform) {
+    return zipWithNext(seq.toList(), transform);
+}
+
 // unzip: the Pair of the firsts and the seconds.
 template<typename C>
 auto unzip(const C& container) {
@@ -4513,7 +4570,11 @@ public:
             advance();
             return *this;
         }
-        void operator++(int) { advance(); }
+        Walk operator++(int) {
+            Walk before = *this;
+            advance();
+            return before;
+        }
         // Only the end is equal to the end: a walk is over when it has no value left.
         bool operator==(const Walk& other) const { return !current_.has_value() && !other.current_.has_value(); }
         bool operator!=(const Walk& other) const { return !(*this == other); }
@@ -4866,6 +4927,25 @@ public:
 
     KtoxSequence<T> asSequence() const { return *this; }
 
+    // minus(element): the values without the first one equal to it, lazily, as Kotlin's.
+    KtoxSequence<T> minus(const T& element) const {
+        auto factory = _factory;
+        return KtoxSequence<T>([factory, element]() {
+            auto gen = factory();
+            auto removed = std::make_shared<bool>(false);
+            return Generator([gen, element, removed]() mutable -> GenResult {
+                for (auto v = gen(); v.has_value(); v = gen()) {
+                    if (!*removed && eq(*v, element)) {
+                        *removed = true;
+                        continue;
+                    }
+                    return v;
+                }
+                return std::nullopt;
+            });
+        });
+    }
+
 private:
     GenFactory _factory;
 
@@ -4929,6 +5009,68 @@ KtoxSequence<T> asSequence(const Iterator<T>& it) {
             return it.next();
         });
     });
+}
+
+// emptySequence(): a sequence of nothing.
+template<typename T>
+KtoxSequence<T> emptySequence() {
+    return KtoxSequence<T>::of(List<T>{});
+}
+
+// A sequence and an element, or a sequence and more elements (`sq + 4`, `sq.plus(listOf(5))`): lazily, the sequence's
+// values and then the others.
+template<typename T, typename Tail>
+KtoxSequence<T> concatSequence(const KtoxSequence<T>& seq, Tail tail) {
+    return KtoxSequence<T>([seq, tail]() {
+        auto head = std::make_shared<typename KtoxSequence<T>::Generator>(seq.generator());
+        auto rest = std::make_shared<std::optional<std::vector<T>>>();
+        auto at = std::make_shared<std::size_t>(0);
+        return typename KtoxSequence<T>::Generator([head, rest, at, tail]() -> std::optional<T> {
+            if (!rest->has_value()) {
+                auto next = (*head)();
+                if (next.has_value()) return next;
+                rest->emplace(tail());
+            }
+            if (*at >= (**rest).size()) return std::nullopt;
+            return (**rest)[(*at)++];
+        });
+    });
+}
+template<typename T, typename U, typename = std::enable_if_t<std::is_convertible_v<U, T>>>
+KtoxSequence<T> concat(const KtoxSequence<T>& seq, const U& element) {
+    return concatSequence(seq, [element]() { return std::vector<T>{T(element)}; });
+}
+template<typename T, typename C, typename = decltype(std::declval<const C&>().begin()), typename = void>
+KtoxSequence<T> concat(const KtoxSequence<T>& seq, const C& elements) {
+    return concatSequence(seq, [elements]() { return std::vector<T>(elements.begin(), elements.end()); });
+}
+template<typename T>
+KtoxSequence<T> concat(const KtoxSequence<T>& seq, const KtoxSequence<T>& more) {
+    return concatSequence(seq, [more]() { return more.toVector(); });
+}
+
+// asIterable(): the elements as the Iterable a C++ List is - a list itself, a map its entries.
+template<typename T>
+List<T> asIterable(const List<T>& list) {
+    return list;
+}
+template<typename K, typename V>
+List<std::pair<K, V>> asIterable(const LinkedMap<K, V>& map) {
+    return List<std::pair<K, V>>(map.begin(), map.end());
+}
+template<typename C>
+auto asIterable(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    return List<T>(container.begin(), container.end());
+}
+
+// A String's asSequence(): its characters. A sequence's: itself.
+inline KtoxSequence<char> asSequence(const std::string& text) {
+    return KtoxSequence<char>::of(List<char>(text.begin(), text.end()));
+}
+template<typename T>
+KtoxSequence<T> asSequence(const KtoxSequence<T>& seq) {
+    return seq;
 }
 
 // A map's asSequence() and asIterable(): its entries, read as each walk begins (a copy of the map shares its store).

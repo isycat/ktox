@@ -868,6 +868,8 @@ class CppFileTranspiler(
                 "Collection" to "ktox::List",
                 // A MutableCollection is changed THROUGH: the runtime's, which adds to a set as a set and to a list as a list.
                 "MutableCollection" to "ktox::MutableCollection",
+                // A Sequence a program (or the Kotlin-written runtime) names: the runtime's lazy KtoxSequence.
+                "Sequence" to "ktox::KtoxSequence",
                 "Iterator" to "ktox::Iterator",
                 "MutableIterator" to "ktox::Iterator",
                 "MutableList" to "ktox::List",

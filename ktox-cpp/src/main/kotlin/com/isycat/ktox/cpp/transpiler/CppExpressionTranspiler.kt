@@ -2271,8 +2271,13 @@ class CppExpressionTranspiler(
             // Sequence operations — asSequence() wraps the receiver in a lazy KtoxSequence<T>.
             // Subsequent collection operations (filter, map, …) are overloaded in ktox-lib.hpp
             // to accept KtoxSequence<T> and delegate to its lazy methods transparently.
-            "asSequence", "asIterable" -> {
+            "asSequence" -> {
                 "ktox::asSequence($receiver)"
+            }
+
+            // An Iterable view: a List here (a map's, its entries).
+            "asIterable" -> {
+                "ktox::asIterable($receiver)"
             }
 
             "constrainOnce" -> {
@@ -2977,10 +2982,6 @@ class CppExpressionTranspiler(
 
             "removeSuffix" -> {
                 "ktox::remove_suffix($receiver, $args)"
-            }
-
-            "lines" -> {
-                "ktox::split($receiver, \"\\n\")"
             }
 
             "repeat" -> {

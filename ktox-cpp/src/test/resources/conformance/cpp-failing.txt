@@ -9,19 +9,15 @@ charsequencevalues/ACharSequenceSeesItsBuildersLaterAppends  # answers 3|c|[2, 3
 classsimplename/APlainClassAndItsSubclassEachAnswerTheirOwnName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 collectionabstract/Cs015ZipToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
-collectionabstract/Il030WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionabstract/Is045WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionabstract/Ml047ApplyAddToApplyRemoveIf  # does not compile: no template named 'MutableCollection'
 collectionabstract/Ml048ApplyClearToIteratorWhileHasNext  # does not compile: no template named 'MutableCollection'
 collectionabstract/Ms049ApplyAddToApplyRemoveIf  # does not compile: no template named 'MutableCollection'
 collectiongaps/AListIsChangedByTheJvmSNames  # does not compile: no template named 'MutableCollection'
-collectiongaps/AnIteratorAndASequenceHandOverToEachOther  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>'
-collectiongaps/WithIndexAndZipAnswerValuesOfTheirOwn  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>'
 collectioninterfaces/AListIsReadAndWrittenWhateverItIs  # answers [3, 2, 3] where Kotlin answers [3, 2, 1]: `val held = items[i]` of a type parameter's value is a reference to the slot, which the next write changes
 collectioninterfaces/AMapIsReadWhateverItIs  # answers 5 where Kotlin answers 1: `map.put(key, value)` answers the value it put, not the one it replaced, and `remove` the same
 collectioninterfaces/AnArrayIsSearchedAndReducedFromTheRight  # does not compile: no member named 'reduceRightOrNull' in 'ktox::List<std::string>'
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
-collectioninterfaces/AnImplicitReceiverIsASetAMapOrASequence  # does not compile: no template named 'Sequence'
 collectioninterfaces/AnIterableIsWalkedWhateverItIs  # does not compile: use of undeclared identifier 'Entry'
 collectionkind/G001SetOfToSetOfNotNullNull  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp
 collectionkind/G002SetOfNotNullIntNullToIntArrayOfToSet  # does not compile: use of undeclared identifier 'Collection'
@@ -43,11 +39,6 @@ collectionsurface/G028MmApplyPutAllToMMaxByValue  # does not compile: no member 
 collectionsurface/G035EmptySetIntToStringToArrLastIndex  # answers [3, 1, 2] where Kotlin answers [3, 7, 2]: `arr.apply { set(1, 7) }` writes nothing through the array's `set` by name
 collectionsurface/G036ArrContentToStringToIntsApplySort  # does not compile: no member named 'contentEquals' in 'ktox::List<int>'
 collectionsurface/G042DoubleArrayToListToSqLast  # does not compile: no member named 'concatToString' in 'ktox::List<char>'
-collectionsurface/G043SqCountToSqChunkedToList  # does not compile: no member named 'size' in 'ktox::KtoxSequence<int>'
-collectionsurface/G044SqFlatMapSequenceOfToSqToSet  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>'
-collectionsurface/G045SqToMutableListApplyToSqZipWithNextToList  # does not compile: no type named 'value_type' in 'ktox::KtoxSequence<int>'
-collectionsurface/G046SqWithIndexMapToGenerateSequenceNullInt  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>'
-collectionsurface/G047GenerateSequenceIfElseToFirst  # does not compile: expected expression
 collectionsurface/G049StepJoinToStringToToList  # does not compile: no member named 'front' in 'ktox::Range<int>'
 collectionsurface/G050CoerceInToTripleTrueToList  # does not compile: no member named 'begin' in 'std::pair<std::string, int>'
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
@@ -96,7 +87,6 @@ languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # 
 languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v
 loadorder/LoadTimeCodeReadsDeclarationsFurtherDownTheFile  # does not compile: use of undeclared identifier 'Stage'
 localtyping/ALocalIsWhatItsInitializerAnswers  # does not compile: no member named 'has_value' in 'ktox::LinkedMap<int, std::string>'
-mapasiterable/AMapSAsIterableIsItsEntries  # does not compile: no matching function for call to 'asSequence' (a map's asIterable)
 mapkeysfromone/G006MMapOfToMmPutIfAbsent  # answers 90 where Kotlin answers 10: `mm.put(1, 90)` answers the value it put, not the one it replaced
 mapkeysfromone/G007MmApplyPutIfAbsentToMEntriesSortedByDescending  # does not compile: no member named 'maxBy' in 'ktox::LinkedMap<int, int>'
 mapkeysfromone/G012BuildMapPutPutToMutableMapOfApplyThis  # does not compile: use of undeclared identifier 'SortedMap'
@@ -150,13 +140,11 @@ safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member 
 sequencebuilders/ASequenceBuilderYieldsOnlyWhatIsAsked  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AYieldInsideALoopOrAnInlineLambdaYieldsFromTheBuilder  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AnIteratorBuilderAnswersItsYieldsOneByOne  # refused: the `iterator { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
-sequenceterminals/ASequenceAnswersItsTerminalsAndAlgebra  # does not compile: no matching function for call to 'minOfOrNullSelector' (a sequence's)
 sortedcollections/ASortedMapHoldsOneKeyOfWhatItsComparatorCannotTellApart  # does not compile: use of undeclared identifier 'SortedMap'
 sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no template named 'SortedMap'
 sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp
 sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not compile: use of undeclared identifier 'TreeMap'
 statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
-stringindent/ATextIsItsLinesBreakByBreak  # does not compile: no member named 'size' in 'ktox::KtoxSequence<std::string>'
 stringmembers/AStringAndABuilderAnswerTheirLesserMembers  # does not compile: no member named 'has_value' in 'std::string' - isNullOrBlank on a String that is never null reads it as an optional
 tostring/AnObjectWithoutToStringPrintsItsJvmName  # does not compile: an object passed as Any has no string form (ktox::toString of the object's struct)
 unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching function for call to 'keep' (a generic over Unit: C++ types a Unit as void)

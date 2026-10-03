@@ -255,7 +255,7 @@ class KotlinToLuaTranspiler(
                     "toBooleanStrict", "toBooleanStrictOrNull", "toByteOrNull", "toShortOrNull", "digitToChar", "zip",
                     "replaceRange", "removeRange", "prependIndent", "replaceIndent", "replaceIndentByMargin", "findAnyOf",
                     "findLastAnyOf", "regionMatches", "equals", "replaceFirst", "replaceAfter", "replaceAfterLast", "replaceBefore",
-                    "replaceBeforeLast", "commonSuffixWith", "removeSurrounding",
+                    "replaceBeforeLast", "commonSuffixWith", "removeSurrounding", "lines", "lineSequence",
                 ),
             )
 

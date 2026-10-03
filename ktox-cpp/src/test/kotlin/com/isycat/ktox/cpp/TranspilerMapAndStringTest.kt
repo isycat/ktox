@@ -474,7 +474,7 @@ class TranspilerMapAndStringTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `lines maps to ktox-split on newline`() {
+    fun `lines splits at every line break, through the Kotlin-written runtime`() {
         val cpp = transpileSource(
             """
             fun getLines(s: String): List<String> {
@@ -486,10 +486,11 @@ class TranspilerMapAndStringTest {
             cpp,
             """
             ktox::List<std::string> getLines(std::string s) {
-                return ktox::split(s, "\n");
+                return CharSequence_lines(s);
             }
             """.trimIndent(),
         )
+        assertContains(cpp, """return CharSequence_split(self, ktox::List<std::string>{"\r\n", "\n", "\r"});""")
     }
 
     // ------------------------------------------------------------------
