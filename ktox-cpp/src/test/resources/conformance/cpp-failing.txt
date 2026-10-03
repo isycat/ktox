@@ -165,7 +165,6 @@ sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no templat
 sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp
 sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not compile: use of undeclared identifier 'TreeMap'
 statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
-stdlibthrowtype/TheEmptyCollectionAndNegativeCountThrowsCarryTheTypesKotlinT  # answers ...uchElementException/no throw where Kotlin answers ...uchElementException/IllegalArgumentException
 stdlibthrowtype/TheParsingSizeAndLookupThrowsCarryTheTypesKotlinThrows  # does not compile: invalid suffix 'digitToChar' on floating constant
 stringequalsnull/EqualsWithANullOperandAnswersWhatKotlinAnswers  # does not compile: no viable conversion from 'const std::optional<std::string>' (aka 'const optional<basic_string<char>>') to 'const std::string' (aka
 stringignorecaseflag/AnIgnoreCaseHeldInAVariableAnswersWhatKotlinAnswers  # does not compile: no matching function for call to 'contains'

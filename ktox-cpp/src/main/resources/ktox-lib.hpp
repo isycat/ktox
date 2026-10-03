@@ -2986,9 +2986,15 @@ inline List<char> toCharArray(const std::string& s) { return List<char>(s.begin(
 template<typename C, typename = std::enable_if_t<!std::is_convertible_v<const C&, std::string>>>
 List<char> toCharArray(const C& chars) { return List<char>(chars.begin(), chars.end()); }
 
+// Kotlin's take, drop and their ends refuse a negative count, as the standard library requires.
+inline void requireElementCount(std::ptrdiff_t n) {
+    if (n < 0) throw IllegalArgumentException("Requested element count " + std::to_string(n) + " is less than zero.");
+}
+
 // take: first n elements
 template<typename C>
 ListResult<C> take(const C& container, std::ptrdiff_t n) {
+    requireElementCount(n);
     ListResult<C> result;
     auto it = container.begin();
     for (std::ptrdiff_t i = 0; i < n && it != container.end(); ++i, ++it)
@@ -3008,6 +3014,7 @@ std::pair<ListResult<C>, ListResult<C>> partition(const C& container, F predicat
 // takeLast: the last n elements (a String's last n characters), all of them when n is larger.
 template<typename C>
 ListResult<C> takeLast(const C& container, std::ptrdiff_t n) {
+    requireElementCount(n);
     ListResult<C> result;
     auto size = static_cast<std::ptrdiff_t>(container.size());
     auto it = container.begin();
@@ -3222,6 +3229,7 @@ struct ReadOnlyProperty {
 // drop: skip first n elements
 template<typename C>
 ListResult<C> drop(const C& container, std::ptrdiff_t n) {
+    requireElementCount(n);
     ListResult<C> result;
     auto it = container.begin();
     std::advance(it, std::min(n, static_cast<std::ptrdiff_t>(container.size())));
@@ -4595,6 +4603,7 @@ public:
     }
 
     KtoxSequence<T> take(int32_t n) const {
+        requireElementCount(n);
         auto factory = _factory;
         return KtoxSequence<T>([factory, n]() {
             auto gen = factory();
@@ -4623,6 +4632,7 @@ public:
     }
 
     KtoxSequence<T> drop(int32_t n) const {
+        requireElementCount(n);
         auto factory = _factory;
         return KtoxSequence<T>([factory, n]() {
             auto gen = factory();
