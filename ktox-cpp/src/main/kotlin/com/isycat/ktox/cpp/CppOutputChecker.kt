@@ -14,7 +14,8 @@ import java.util.concurrent.TimeUnit
 object CppOutputChecker {
     /**
      * The compiler in the Zig release unpacked at [toolchainDir]. It builds what a target needs once (libc++,
-     * compiler_rt, the C runtime) into [cacheDir], so the first compile takes longer than the rest.
+     * compiler_rt, the C runtime) into [cacheDir], its global cache, so the first compile takes longer than the rest.
+     * Nothing else is kept there: see [run].
      */
     class Toolchain(
         toolchainDir: File,
@@ -57,18 +58,33 @@ object CppOutputChecker {
                 mainCpp.absolutePath, "-o", exe.absolutePath,
             )
 
-        /** Runs [command] with the compiler's cache; answers (exit code, merged output). A run past [timeoutSeconds] is ended. */
+        /**
+         * Runs [command] with the compiler's caches; answers (exit code, merged output). A run past [timeoutSeconds] is
+         * ended.
+         *
+         * What zig builds once per target goes to the shared [cacheDir], its GLOBAL cache, about 100 MB that every
+         * later compile reuses. What it records of the files the run itself compiles - a manifest naming every header
+         * each one read - goes to its LOCAL cache, which is made for the run and deleted with it: every check compiles
+         * files at paths of their own, so no such record is ever asked for again. The local cache used to be [cacheDir]
+         * too, which grew by a manifest per compile without end: 443,000 of them, 38 GB, in two weeks of test runs.
+         */
         fun run(
             command: List<String>,
             workingDir: File?,
             timeoutSeconds: Long,
-        ): Pair<Int, String> =
-            runProcess(
-                command,
-                mapOf("ZIG_GLOBAL_CACHE_DIR" to cacheDir.absolutePath, "ZIG_LOCAL_CACHE_DIR" to cacheDir.absolutePath),
-                workingDir,
-                timeoutSeconds,
-            )
+        ): Pair<Int, String> {
+            val localCache = Files.createTempDirectory("ktox-zig-local").toFile()
+            return try {
+                runProcess(
+                    command,
+                    mapOf("ZIG_GLOBAL_CACHE_DIR" to cacheDir.absolutePath, "ZIG_LOCAL_CACHE_DIR" to localCache.absolutePath),
+                    workingDir,
+                    timeoutSeconds,
+                )
+            } finally {
+                localCache.deleteRecursively()
+            }
+        }
     }
 
     /** The first error line for [file] (checked against [includeRoot] with [standard]), or null when it compiles clean. */
