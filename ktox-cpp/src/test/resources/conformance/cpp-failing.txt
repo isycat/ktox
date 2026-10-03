@@ -43,7 +43,6 @@ collectionsurface/G022ApplyRetainAllToApplySortBy  # does not compile: no member
 collectionsurface/G023ApplySortByDescendingToMZ  # does not compile: no member named 'replaceAll' in 'ktox::List<int>'
 collectionsurface/G027MNoneValueToMmApplyPut  # does not compile: expected expression
 collectionsurface/G028MmApplyPutAllToMMaxByValue  # does not compile: no member named 'maxBy' in 'ktox::LinkedMap<std::string, int>'
-collectionsurface/G029MMinByOrNullValueToMOrEmpty  # does not compile: no member named 'toPair' in 'std::pair<std::string, int>'
 collectionsurface/G035EmptySetIntToStringToArrLastIndex  # answers [3, 1, 2] where Kotlin answers [3, 7, 2]: `arr.apply { set(1, 7) }` writes nothing through the array's `set` by name
 collectionsurface/G036ArrContentToStringToIntsApplySort  # does not compile: no member named 'contentEquals' in 'ktox::List<int>'
 collectionsurface/G042DoubleArrayToListToSqLast  # does not compile: no member named 'concatToString' in 'ktox::List<char>'
@@ -85,7 +84,6 @@ enumgeneric/AReifiedEnumIsListedAndNamed  # does not compile: no member named 'e
 enumgeneric/AnEnumIsReadThroughItsSupertype  # does not compile: unknown type name '__ktox_E0' - the type parameter of the function an `Enum<E>` read became
 extensionimplicitreceivermember/AnExtensionReadsItsBuiltinReceiverSMembersWithoutNamingIt  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'int32_t' (aka 'int'))
 extensionthisvalue/AWhenOnThisInAClassExtensionSExpressionBody2  # does not compile: no member named 'side' in 'conformance::extensionthisvalue::awhenonthisinaclassextensionsexpressionbody2::Shape'
-flatmapanswers/AFlatMapTakesEveryIterableApart  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>' (a sequence's flatMap)
 fold/AStringFoldsAndReducesOverItsCharacters  # does not compile: no member named 'foldRightIndexed' in 'std::string'
 frontendresolution/AMemberCallNeverRoutesToASameNamedExtension  # does not compile: use of undeclared identifier 'label'
 functionvalueinvokearguments/ACallThroughAFunctionValuePassesExactlyItsOwnArguments  # does not compile: no matching function for call to object of type 'const std::function<int32_t (int32_t, std::function<int32_t ()>)>' (aka 'const func
@@ -105,7 +103,6 @@ localtyping/ALocalIsWhatItsInitializerAnswers  # does not compile: no member nam
 mapasiterable/AMapSAsIterableIsItsEntries  # does not compile: no matching function for call to 'asSequence' (a map's asIterable)
 mapkeysfromone/G006MMapOfToMmPutIfAbsent  # answers 90 where Kotlin answers 10: `mm.put(1, 90)` answers the value it put, not the one it replaced
 mapkeysfromone/G007MmApplyPutIfAbsentToMEntriesSortedByDescending  # does not compile: no member named 'maxBy' in 'ktox::LinkedMap<int, int>'
-mapkeysfromone/G008MKeysSortedToMIteratorNext  # does not compile: no member named 'onEach' in 'ktox::LinkedMap<int, int>'
 mapkeysfromone/G012BuildMapPutPutToMutableMapOfApplyThis  # does not compile: use of undeclared identifier 'SortedMap'
 mapnotnullchain/AKeyTheTableDoesNotCarryIsDroppedNotAssertedOn  # does not compile: type 'std::pair<std::string, std::shared_ptr<conformance::mapnotnullchain::akeythetabledoesnotcarryisdroppednotassertedon::Move>>' d
 mapspreadruntime/ASpreadBetweenPlainEntriesKeepsInsertionOrder  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')

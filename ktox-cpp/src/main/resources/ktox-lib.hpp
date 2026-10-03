@@ -4487,7 +4487,50 @@ public:
     using Generator  = std::function<GenResult()>;
     using GenFactory = std::function<Generator()>;
 
+    using value_type = T;
+
     explicit KtoxSequence(GenFactory factory) : _factory(std::move(factory)) {}
+
+    // A walk of the sequence, as a `for` over it and the runtime's container helpers make one: each walk runs the
+    // pipeline afresh and pulls one value at a time, as Kotlin's iterator does.
+    class Walk {
+    public:
+        using iterator_category = std::input_iterator_tag;
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const T*;
+        using reference = const T&;
+        Walk() = default;
+        explicit Walk(Generator generator) : generator_(std::make_shared<Generator>(std::move(generator))) { advance(); }
+        const T& operator*() const { return *current_; }
+        const T* operator->() const { return &*current_; }
+        Walk& operator++() {
+            advance();
+            return *this;
+        }
+        void operator++(int) { advance(); }
+        // Only the end is equal to the end: a walk is over when it has no value left.
+        bool operator==(const Walk& other) const { return !current_.has_value() && !other.current_.has_value(); }
+        bool operator!=(const Walk& other) const { return !(*this == other); }
+
+    private:
+        void advance() {
+            auto next = (*generator_)();
+            current_.reset();
+            if (next.has_value()) current_.emplace(std::move(*next));
+        }
+        std::shared_ptr<Generator> generator_;
+        std::optional<T> current_;
+    };
+    using iterator = Walk;
+    using const_iterator = Walk;
+    Walk begin() const { return Walk(_factory()); }
+    Walk end() const { return Walk(); }
+    // One fresh pull of the values, for what walks the sequence by hand (its iterator(), a flatMap's outer walk).
+    Generator generator() const { return _factory(); }
+    // count() and none() as a container answers them: a walk to the end, and a look for a first value.
+    std::size_t size() const { return static_cast<std::size_t>(count()); }
+    bool empty() const { return !_factory()().has_value(); }
 
     // Wrap a list as a lazy sequence. The sequence and each generator hold the list itself, so nothing they read
     // can dangle, and a change made to the list before a terminal operation runs is seen, as Kotlin's asSequence
@@ -4832,6 +4875,119 @@ private:
 template<typename T>
 KtoxSequence<T> asSequence(const List<T>& v);
 
+// A sequence's iterator(): the values pulled one at a time, the next one looked at only when asked about.
+template<typename T>
+struct SequenceIteratorImpl : Iterator<T>::Impl {
+    typename KtoxSequence<T>::Generator generator;
+    std::optional<T> ahead;
+    bool looked = false;
+    explicit SequenceIteratorImpl(typename KtoxSequence<T>::Generator values) : generator(std::move(values)) {}
+    void look() {
+        if (looked) return;
+        auto next = generator();
+        ahead.reset();
+        if (next.has_value()) ahead.emplace(std::move(*next));
+        looked = true;
+    }
+    bool hasNext() override {
+        look();
+        return ahead.has_value();
+    }
+    T next() override {
+        look();
+        if (!ahead.has_value()) throw NoSuchElementException("the sequence has no next element");
+        looked = false;
+        return *ahead;
+    }
+};
+template<typename T>
+Iterator<T> iterator(const KtoxSequence<T>& seq) {
+    return Iterator<T>{std::make_shared<SequenceIteratorImpl<T>>(seq.generator())};
+}
+
+// Kotlin's Iterator.asSequence(): the values the iterator has left, walked once - a second walk throws, as Kotlin's
+// constrained sequence does.
+template<typename T>
+KtoxSequence<T> asSequence(const Iterator<T>& it) {
+    auto used = std::make_shared<bool>(false);
+    return KtoxSequence<T>([it, used]() {
+        if (*used) throw IllegalStateException("This sequence can be consumed only once.");
+        *used = true;
+        return typename KtoxSequence<T>::Generator([it]() -> std::optional<T> {
+            if (!it.hasNext()) return std::nullopt;
+            return it.next();
+        });
+    });
+}
+
+// A map's asSequence() and asIterable(): its entries, read as each walk begins (a copy of the map shares its store).
+template<typename K, typename V>
+KtoxSequence<std::pair<K, V>> asSequence(const LinkedMap<K, V>& map) {
+    using Entry = std::pair<K, V>;
+    return KtoxSequence<Entry>([map]() {
+        auto entries = std::make_shared<std::vector<Entry>>(map.begin(), map.end());
+        auto next = std::make_shared<std::size_t>(0);
+        return typename KtoxSequence<Entry>::Generator([entries, next]() -> std::optional<Entry> {
+            if (*next >= entries->size()) return std::nullopt;
+            return (*entries)[(*next)++];
+        });
+    });
+}
+
+// A set's: its elements, read as each walk begins.
+template<typename T>
+KtoxSequence<T> asSequence(const LinkedSet<T>& set) {
+    return KtoxSequence<T>([set]() {
+        auto values = std::make_shared<std::vector<T>>(set.begin(), set.end());
+        auto next = std::make_shared<std::size_t>(0);
+        return typename KtoxSequence<T>::Generator([values, next]() -> std::optional<T> {
+            if (*next >= values->size()) return std::nullopt;
+            return (*values)[(*next)++];
+        });
+    });
+}
+
+// A sequence's flatMap and flatten: lazily, the values of each inner sequence or iterable in turn.
+template<typename E, typename T, typename F>
+KtoxSequence<E> flatMapSequence(const KtoxSequence<T>& seq, F block) {
+    return KtoxSequence<E>([seq, block]() {
+        using Inner = std::decay_t<decltype(block(std::declval<const T&>()))>;
+        using At = std::decay_t<decltype(std::declval<const Inner&>().begin())>;
+        auto outer = std::make_shared<typename KtoxSequence<T>::Generator>(seq.generator());
+        auto inner = std::make_shared<std::optional<Inner>>();
+        auto at = std::make_shared<std::optional<At>>();
+        return typename KtoxSequence<E>::Generator([outer, inner, at, block]() -> std::optional<E> {
+            while (true) {
+                if (inner->has_value()) {
+                    At& walk = **at;
+                    if (walk != (**inner).end()) {
+                        E value = *walk;
+                        ++walk;
+                        return value;
+                    }
+                }
+                auto next = (*outer)();
+                if (!next.has_value()) return std::nullopt;
+                inner->reset();
+                inner->emplace(block(*next));
+                at->reset();
+                at->emplace((**inner).begin());
+            }
+        });
+    });
+}
+template<typename T, typename F>
+auto flatMap(const KtoxSequence<T>& seq, F block) {
+    using Inner = std::decay_t<decltype(block(std::declval<const T&>()))>;
+    using E = std::decay_t<decltype(*std::declval<const Inner&>().begin())>;
+    return flatMapSequence<E>(seq, block);
+}
+template<typename Inner>
+auto flatten(const KtoxSequence<Inner>& seq) {
+    using E = std::decay_t<decltype(*std::declval<const Inner&>().begin())>;
+    return flatMapSequence<E>(seq, [](const Inner& inner) { return inner; });
+}
+
 // A range's sequence: its values, lazily as the list's are.
 template<typename T>
 KtoxSequence<T> asSequence(const Range<T>& r) {
@@ -4908,6 +5064,17 @@ bool all(const KtoxSequence<T>& seq, Pred pred) { return seq.all(pred); }
 template<typename T, typename F>
 KtoxSequence<std::decay_t<T>> generateSequence(T seed, F next) {
     return KtoxSequence<std::decay_t<T>>::generate(seed, next);
+}
+// `generateSequence { next }`: what the function answers until it answers null, walked once, as Kotlin's.
+template<typename F>
+auto generateSequence(F next) {
+    using T = typename std::decay_t<decltype(next())>::value_type;
+    auto used = std::make_shared<bool>(false);
+    return KtoxSequence<T>([next, used]() {
+        if (*used) throw IllegalStateException("This sequence can be consumed only once.");
+        *used = true;
+        return typename KtoxSequence<T>::Generator([next]() mutable -> std::optional<T> { return next(); });
+    });
 }
 
 // A sequence's own lazy takeWhile / dropWhile; the list helpers materialized nothing they could read.
