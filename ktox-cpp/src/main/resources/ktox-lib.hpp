@@ -4929,6 +4929,9 @@ struct Comparator {
     F cmp;
     template<typename A, typename B>
     int32_t operator()(const A& a, const B& b) const { return cmp(a, b); }
+    // Kotlin's own name for the call.
+    template<typename A, typename B>
+    int32_t compare(const A& a, const B& b) const { return cmp(a, b); }
     template<typename S>
     auto thenBy(S selector) const {
         auto first = *this;
@@ -4957,6 +4960,53 @@ struct Comparator {
         auto first = *this;
         return makeComparator([=](const auto& a, const auto& b) -> int32_t { return -first(a, b); });
     }
+};
+
+// A Kotlin Comparator<T> held as a VALUE: a parameter, a property or a local typed `Comparator<T>`. Any three-way
+// function over two T's is one - a lambda, the runtime's compareBy / naturalOrder / reverseOrder and what thenBy makes
+// of them - and it answers Kotlin's members: `compare`, and the combinators, each a Comparator<T> again. A function the
+// program wrote over `Comparator<in R>` took the runtime's functor type by its parameter's name, and nothing converted.
+template<typename T>
+class ComparatorOf {
+public:
+    template<typename F, typename = std::enable_if_t<!std::is_same_v<std::decay_t<F>, ComparatorOf<T>> &&
+                                                    std::is_invocable_r_v<int32_t, const F&, const T&, const T&>>>
+    ComparatorOf(F f) : cmp_(std::move(f)) {}
+
+    int32_t operator()(const T& a, const T& b) const { return cmp_(a, b); }
+    int32_t compare(const T& a, const T& b) const { return cmp_(a, b); }
+
+    ComparatorOf<T> reversed() const {
+        auto first = cmp_;
+        return ComparatorOf<T>([first](const T& a, const T& b) -> int32_t { return -first(a, b); });
+    }
+    template<typename S>
+    ComparatorOf<T> thenBy(S selector) const {
+        auto first = cmp_;
+        return ComparatorOf<T>([first, selector](const T& a, const T& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : compareValues(selector(a), selector(b));
+        });
+    }
+    template<typename S>
+    ComparatorOf<T> thenByDescending(S selector) const {
+        auto first = cmp_;
+        return ComparatorOf<T>([first, selector](const T& a, const T& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : compareValues(selector(b), selector(a));
+        });
+    }
+    template<typename O>
+    ComparatorOf<T> thenComparator(O other) const {
+        auto first = cmp_;
+        return ComparatorOf<T>([first, other](const T& a, const T& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : other(a, b);
+        });
+    }
+
+private:
+    std::function<int32_t(const T&, const T&)> cmp_;
 };
 
 template<typename... Fs>

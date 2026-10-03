@@ -848,6 +848,8 @@ class CppFileTranspiler(
                 "Array" to "ktox::List",
                 "Pair" to "std::pair",
                 "Triple" to "ktox::Triple",
+                // A Comparator held as a value: any three-way function over two of its type, with Kotlin's members.
+                "Comparator" to "ktox::ComparatorOf",
                 // A map's entry, as a ktox::LinkedMap iterates them: its key and its value, a std::pair.
                 "Map.Entry" to "std::pair",
                 "MutableMap.MutableEntry" to "std::pair",
