@@ -16,11 +16,4 @@ ktox_WalkingIterator
 ktox_format_exp
 ktox_format_mismatch
 ktox_indexOfBy
-ktox_long_and
-ktox_long_join
-ktox_long_or
-ktox_long_shr
-ktox_long_ushr
-ktox_long_words
-ktox_long_xor
 ktox_samFn

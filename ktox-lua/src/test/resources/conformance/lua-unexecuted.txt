@@ -37,11 +37,6 @@ ktox_isNaN
 ktox_isTripleValue
 ktox_iter
 ktox_joinTo
-ktox_long_and
-ktox_long_or
-ktox_long_shr
-ktox_long_ushr
-ktox_long_xor
 ktox_mapAll
 ktox_mapAny
 ktox_mapCount
