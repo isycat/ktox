@@ -1377,6 +1377,21 @@ object KtoxAnalysis {
             if (KotlinBuiltIns.isUnit(type) || KotlinBuiltIns.isNothing(type)) null else renderType(type)
         }
 
+    /**
+     * What a collection operator [answer] is, in type-reference shape, where Kotlin WIDENED its element type past the
+     * [left] operand's: `listOf(setOf(1)) + setOf(3)` binds `plus(elements)` with T = Any, so the set's elements join
+     * the sets in a List<Any>. Null where the answer holds the left operand's own elements.
+     */
+    fun widenedOperatorType(
+        answer: KtExpression,
+        left: KtExpression,
+    ): String? {
+        val answered = expressionTypeText(answer) ?: return null
+        val own = expressionTypeText(left) ?: return null
+        fun elementOf(type: String) = type.removeSuffix("?").substringAfter('<', "").substringBeforeLast('>', "")
+        return answered.takeIf { elementOf(it).isNotEmpty() && elementOf(own).isNotEmpty() && elementOf(it) != elementOf(own) }
+    }
+
     fun expressionTypeText(expression: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.expressionTypeText") {
             // A lowering that WROTE this expression stamped the type it answers ([SYNTHESIZED_TYPE]); the frontend

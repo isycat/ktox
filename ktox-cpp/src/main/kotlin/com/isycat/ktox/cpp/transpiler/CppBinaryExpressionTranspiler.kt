@@ -139,7 +139,7 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 if (op == "+" && leftIsString(e)) {
                     stringPlus(e, op, left, right) ?: "$left $op $right"
                 } else {
-                    collectionOperator(e, op, left, right) ?: stringPlus(e, op, left, right) ?: "$left $op $right"
+                    collectionOperator(e, op, left, right, expr) ?: stringPlus(e, op, left, right) ?: "$left $op $right"
                 }
             }
 
@@ -186,7 +186,7 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     if (op == "+=" && leftIsString(e)) {
                         stringPlus(e, "+", left, right)?.let { "$left = $it" } ?: "$left $op $right"
                     } else {
-                        collectionOperator(e, op.dropLast(1), left, right)?.let { "$left = $it" }
+                        collectionOperator(e, op.dropLast(1), left, right, expr)?.let { "$left = $it" }
                             ?: stringPlus(e, op.dropLast(1), left, right)?.let { "$left = $it" }
                             ?: "$left $op $right"
                     }
@@ -405,8 +405,21 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         op: String,
         left: String,
         right: String,
+        expr: CppExpressionTranspiler,
     ): String? {
         val leftIsMap = e.left.isMapConstructor || e.left?.resolvesToMapType() == true
+        // The overload the frontend bound, where core says (OPERATOR_OPERAND): `xs + setOf(3)` adds three ELEMENTS,
+        // `listOfSets + setOf(3)` adds ONE, the set - whatever the C++ types of the two look like. The helpers below
+        // chose by those types, and took a set handed to a list's `+` for one element of the list's own type.
+        // Where Kotlin WIDENED the element type (core's OPERATOR_RESULT_TYPE: `listOf(setOf(1)) + setOf(3)` is a
+        // List<Any>), the answer is built as that type.
+        if (!leftIsMap) {
+            val widened = e.getUserData(KtoxLoweringPass.OPERATOR_RESULT_TYPE)?.let { "As<${expr.fileTranspilerRef.mapType(it)}>" } ?: ""
+            when (e.getUserData(KtoxLoweringPass.OPERATOR_OPERAND)) {
+                "elements" -> return "ktox::${if (op == "+") "plusAll" else "minusAll"}$widened($left, $right)"
+                "element" -> return "ktox::${if (op == "+") "plusElement" else "minusElement"}$widened($left, $right)"
+            }
+        }
         val leftIsList = e.left.isListConstructor || e.left?.resolvesToListType() == true
         // A Set held in a value: without this `s + x` stayed a raw `+` on a ktox::LinkedSet. The list helpers append
         // through push_back, which a LinkedSet dedupes, so the answer stays a set.

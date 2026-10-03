@@ -376,6 +376,14 @@ class KtoxLoweringPass(
          * whose own way of adding an element takes a collection apart (JS's `concat`) keeps that way for the elements
          * that cannot be one.
          */
+        /**
+         * Beside [OPERATOR_OPERAND]: what the operator answers, in type-reference shape, where Kotlin WIDENED the element
+         * type past the left operand's ([KtoxAnalysis.widenedOperatorType]) - `listOf(setOf(1)) + setOf(3)` is a
+         * List<Any>. A statically typed target builds that type, not the left operand's.
+         */
+        val OPERATOR_RESULT_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.operatorResultType")
+
         val OPERAND_MAY_BE_COLLECTION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.operandMayBeCollection")
 
@@ -4864,6 +4872,9 @@ class KtoxLoweringPass(
                 if (KtoxAnalysis.takesSetAsElements(selector.parent as KtBinaryExpression)) tested.putUserData(EITHER_COLLECTION_VALUE, true)
                 KtoxAnalysis.collectionOperatorOperand(selector.parent as KtBinaryExpression)?.let {
                     selector.parent.putUserData(OPERATOR_OPERAND, it)
+                    val binary = selector.parent as KtBinaryExpression
+                    binary.left?.let { left -> KtoxAnalysis.widenedOperatorType(binary, left) }
+                        ?.let { widened -> binary.putUserData(OPERATOR_RESULT_TYPE, widened) }
                     KtoxAnalysis.extensionReceiverName(selector)?.let { on -> selector.parent.putUserData(OPERATOR_RECEIVER, on) }
                     if (it == "element" && KtoxAnalysis.mayBeACollection(tested)) selector.parent.putUserData(OPERAND_MAY_BE_COLLECTION, true)
                 }
@@ -7053,6 +7064,7 @@ class KtoxLoweringPass(
                     null
                 }
             val receiver = qualified.receiverExpression
+            val widened = if (operand != null) KtoxAnalysis.widenedOperatorType(qualified, receiver) else null
             val declaredOn = if (operand != null) KtoxAnalysis.extensionReceiverName(callee) else null
             val mayBeACollection = operand == "element" && KtoxAnalysis.mayBeACollection(argument)
             // A set handed over as the elements is walked as the list of them, as the operator's own is.
@@ -7067,6 +7079,7 @@ class KtoxLoweringPass(
                 val written = replaceWithMovedOperands(qualified, "(__ktox_l $operator __ktox_r)", receiver, argument, answered)
                 (written as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression?.let { binary ->
                     if (operand != null) binary.putUserData(OPERATOR_OPERAND, operand)
+                    if (widened != null) binary.putUserData(OPERATOR_RESULT_TYPE, widened)
                     if (declaredOn != null) binary.putUserData(OPERATOR_RECEIVER, declaredOn)
                     if (mayBeACollection) binary.putUserData(OPERAND_MAY_BE_COLLECTION, true)
                 }
@@ -7090,6 +7103,7 @@ class KtoxLoweringPass(
             (body as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, answered.removeSuffix("?"))
             (body as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression?.let { binary ->
                 if (operand != null) binary.putUserData(OPERATOR_OPERAND, operand)
+                if (widened != null) binary.putUserData(OPERATOR_RESULT_TYPE, widened)
                 if (declaredOn != null) binary.putUserData(OPERATOR_RECEIVER, declaredOn)
                 if (mayBeACollection) binary.putUserData(OPERAND_MAY_BE_COLLECTION, true)
             }

@@ -816,7 +816,13 @@ void print(const std::shared_ptr<T>& value) {
 
 template<typename A, typename B>
 bool eq(const A& a, const B& b) {
-    return a == b;
+    // Values of types C++ cannot compare are values of unrelated types, which Kotlin's `==` answers false for (a set
+    // beside an Int in a List<Any>).
+    if constexpr (requires { a == b; }) {
+        return a == b;
+    } else {
+        return false;
+    }
 }
 
 template<typename A, typename B>
@@ -982,6 +988,16 @@ public:
     void addAll(const C& elements) const {
         std::vector<T> incoming(elements.begin(), elements.end());
         items_->insert(items_->end(), incoming.begin(), incoming.end());
+    }
+    // addAll(index, elements): every element inserted at the index, in order; whether any was.
+    template<typename C>
+    bool addAll(int32_t index, const C& elements) const {
+        if (index < 0 || static_cast<size_type>(index) > items_->size()) {
+            throw IndexOutOfBoundsException("Index: " + std::to_string(index) + ", Size: " + std::to_string(items_->size()));
+        }
+        std::vector<T> incoming(elements.begin(), elements.end());
+        items_->insert(items_->begin() + index, incoming.begin(), incoming.end());
+        return !incoming.empty();
     }
 
     template<typename... Args>
@@ -2436,6 +2452,88 @@ C minus(const C& a, const T& element) {
     return result;
 }
 
+// `+` and `-` as the overload the frontend bound (core's OPERATOR_OPERAND): the ELEMENTS of any collection, or ONE
+// element - even one that is itself a collection. The answer is the receiver's kind: a set stays a set, a list or a
+// range's values a list. `-` with elements drops every element equal to one of them, with one element the first equal
+// one, Kotlin's equality deciding (a data class by its equals).
+template<typename C>
+struct SameKindOf {
+    using type = C;
+};
+template<typename T>
+struct SameKindOf<Range<T>> {
+    using type = List<T>;
+};
+template<typename C, typename D>
+typename SameKindOf<C>::type plusAll(const C& a, const D& elements) {
+    typename SameKindOf<C>::type result(a.begin(), a.end());
+    for (const auto& item : elements) result.push_back(item);
+    return result;
+}
+template<typename C, typename T>
+typename SameKindOf<C>::type plusElement(const C& a, const T& element) {
+    typename SameKindOf<C>::type result(a.begin(), a.end());
+    result.push_back(element);
+    return result;
+}
+template<typename C, typename D>
+typename SameKindOf<C>::type minusAll(const C& a, const D& elements) {
+    typename SameKindOf<C>::type result;
+    for (const auto& item : a) {
+        bool dropped = false;
+        for (const auto& other : elements) {
+            if (eq(item, other)) {
+                dropped = true;
+                break;
+            }
+        }
+        if (!dropped) result.push_back(item);
+    }
+    return result;
+}
+template<typename C, typename T>
+typename SameKindOf<C>::type minusElement(const C& a, const T& element) {
+    typename SameKindOf<C>::type result;
+    bool removed = false;
+    for (const auto& item : a) {
+        if (!removed && eq(item, element)) {
+            removed = true;
+            continue;
+        }
+        result.push_back(item);
+    }
+    return result;
+}
+
+// The same four where Kotlin WIDENED the element type (core's OPERATOR_RESULT_TYPE): the answer is R, each element
+// converted to R's - an Any boxing a set or an Int alike.
+template<typename R, typename C, typename D>
+R plusAllAs(const C& a, const D& elements) {
+    R result;
+    for (const auto& item : a) result.push_back(typename R::value_type(item));
+    for (const auto& item : elements) result.push_back(typename R::value_type(item));
+    return result;
+}
+template<typename R, typename C, typename T>
+R plusElementAs(const C& a, const T& element) {
+    R result;
+    for (const auto& item : a) result.push_back(typename R::value_type(item));
+    result.push_back(typename R::value_type(element));
+    return result;
+}
+template<typename R, typename C, typename D>
+R minusAllAs(const C& a, const D& elements) {
+    R result;
+    for (const auto& item : minusAll(a, elements)) result.push_back(typename R::value_type(item));
+    return result;
+}
+template<typename R, typename C, typename T>
+R minusElementAs(const C& a, const T& element) {
+    R result;
+    for (const auto& item : minusElement(a, element)) result.push_back(typename R::value_type(item));
+    return result;
+}
+
 // ---------------------------------------------------------------------------
 // Kotlin's `+=` and `-=` on a MUTABLE collection: plusAssign and minusAssign, which add to and remove from THAT
 // collection, so every name holding it sees the change. (A read-only receiver binds `plus`/`minus` and an
@@ -2510,6 +2608,13 @@ M mapPlus(const M& a, const std::pair<K, V>& entry) {
     result[entry.first] = entry.second;
     return result;
 }
+// A map's `+` with a list of pairs: each put in order, a later key replacing the value.
+template<typename M, typename K, typename V>
+M mapPlus(const M& a, const List<std::pair<K, V>>& entries) {
+    M result(a.begin(), a.end());
+    for (const auto& entry : entries) result[entry.first] = entry.second;
+    return result;
+}
 
 // mapMinus: Kotlin's `-` on a Map, dropping the given key, or every key a list or a set of keys holds.
 template<typename M, typename K>
@@ -2553,6 +2658,17 @@ List<T> flatten(const List<List<T>>& container) {
     List<T> result;
     for (const auto& inner : container) {
         result.insert(result.end(), inner.begin(), inner.end());
+    }
+    return result;
+}
+// flatten over any collection of collections - a list of sets, a set of lists: each one's elements, in order.
+template<typename C>
+auto flatten(const C& container) {
+    using Inner = std::decay_t<decltype(*container.begin())>;
+    using T = std::decay_t<decltype(*std::declval<const Inner&>().begin())>;
+    List<T> result;
+    for (const auto& inner : container) {
+        for (const auto& element : inner) result.push_back(element);
     }
     return result;
 }

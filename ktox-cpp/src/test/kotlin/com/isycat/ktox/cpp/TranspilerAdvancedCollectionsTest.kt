@@ -516,7 +516,7 @@ class TranspilerAdvancedCollectionsTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `plus on collections is the operator's ktox-plus`() {
+    fun `plus of a collection is the operator's ktox-plusAll`() {
         val cpp = transpileSource(
             """
             fun merge(a: List<Int>, b: List<Int>): List<Int> {
@@ -528,7 +528,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             ktox::List<int32_t> merge(ktox::List<int32_t> a, ktox::List<int32_t> b) {
-                return (ktox::plus(a, b));
+                return (ktox::plusAll(a, b));
             }
             """.trimIndent(),
         )
@@ -654,21 +654,21 @@ class TranspilerAdvancedCollectionsTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `List plus element maps to ktox-plus`() {
+    fun `List plus element maps to ktox-plusElement`() {
         val cpp = transpileSource("fun test(xs: List<Int>, x: Int): List<Int> = xs + x")
-        assertContains(cpp, "ktox::plus(xs, x)")
+        assertContains(cpp, "ktox::plusElement(xs, x)")
     }
 
     @Test
-    fun `List plus List maps to ktox-plus`() {
+    fun `List plus List maps to ktox-plusAll`() {
         val cpp = transpileSource("fun test(xs: List<Int>, ys: List<Int>): List<Int> = xs + ys")
-        assertContains(cpp, "ktox::plus(xs, ys)")
+        assertContains(cpp, "ktox::plusAll(xs, ys)")
     }
 
     @Test
-    fun `List minus maps to ktox-minus`() {
+    fun `List minus List maps to ktox-minusAll`() {
         val cpp = transpileSource("fun test(xs: List<Int>, ys: List<Int>): List<Int> = xs - ys")
-        assertContains(cpp, "ktox::minus(xs, ys)")
+        assertContains(cpp, "ktox::minusAll(xs, ys)")
     }
 
     @Test

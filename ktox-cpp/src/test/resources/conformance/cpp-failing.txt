@@ -70,9 +70,6 @@ collectionkind/G006CopyMutableSetOfCopyToSetOfFilterTrue  # does not compile: us
 collectionkind/G007SetOfSortedToSetOfWithIndexToList  # does not compile: use of undeclared identifier 'Collection'
 collectionkind/G008SetOfPartitionFirstToListOfSubList  # does not compile: use of undeclared identifier 'Collection'
 collectionkind/G009ListOfAsReversedToListOfNotNullNull  # does not compile: use of undeclared identifier 'Collection'
-collectionoperators/AMapSOperatorTakesTheOperandItWasBoundTo  # does not compile: no matching function for call to 'mapPlus'
-collectionoperators/ASetIsHandedToAListSMember  # does not compile: no matching member function for call to 'addAll'
-collectionoperators/AnOperatorTakesTheOperandItWasBoundTo  # does not compile: no viable conversion from 'const ktox::LinkedSet<int>' to 'const int'
 collectionsurface/G001FoldRightToSortedBinarySearch  # does not compile: no member named 'foldRightIndexed' in 'ktox::List<int>'
 collectionsurface/G002SortedBinarySearchToIntsSortedArrayDescendingToList  # does not compile: no member named 'binarySearchBy' in 'ktox::List<std::pair<std::string, int>>'
 collectionsurface/G003ArrayOfArrayOfArrayOfToAny  # does not compile: no member named 'contentDeepEquals' in 'ktox::List<ktox::List<int>>'
@@ -99,7 +96,6 @@ collectionsurface/G026MMapKeysKeyToMAllValue  # does not compile: no member name
 collectionsurface/G027MNoneValueToMmApplyPut  # does not compile: expected expression
 collectionsurface/G028MmApplyPutAllToMMaxByValue  # does not compile: no member named 'maxBy' in 'ktox::LinkedMap<std::string, int>'
 collectionsurface/G029MMinByOrNullValueToMOrEmpty  # does not compile: no member named 'toPair' in 'std::pair<std::string, int>'
-collectionsurface/G031BuildSetAddAddToMinus  # does not compile: no viable conversion from 'const ktox::List<int>' to 'const int'
 collectionsurface/G035EmptySetIntToStringToArrLastIndex  # answers [3, 1, 2] where Kotlin answers [3, 7, 2]: `arr.apply { set(1, 7) }` writes nothing through the array's `set` by name
 collectionsurface/G036ArrContentToStringToIntsApplySort  # does not compile: no member named 'contentEquals' in 'ktox::List<int>'
 collectionsurface/G040ArrDropToArrGetOrNull  # does not compile: no member named 'slice' in 'ktox::List<int>'
@@ -120,8 +116,6 @@ comparatorminmax/AMinOrMaxOfTwoValuesByAComparer  # does not compile: no matchin
 conditionalvalues/AConditionalOfTwoTypesIntoAnyKeepsEither  # does not compile: incompatible operand types ('bool' and 'const char *') (a conditional of two types into Any)
 controlflowruntime/ATryUsedAsAValueRunsItsFinally  # does not compile: variable has incomplete type 'const void'
 elementequality/MapMemberContractsAnswerThePreviousValueForAStructuralKey  # answers 2/2/2/2/0 where Kotlin answers 1/2/2/2/0
-elementequality/SetPlusAndMinusOperatorsCompareByValue  # answers 1/2/0 where Kotlin answers 1/1/0
-elementequality/SetPlusKeepsSetSemanticsForScalars  # does not compile: no viable conversion from 'const ktox::List<int>' to 'const int'
 elementequality/SetRemovalsFindTheEqualMember  # answers true/false/true/0 where Kotlin answers true/true/true/0
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordIsThe  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordisthe::Handler') do
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordRides  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordrides::Handler') do
