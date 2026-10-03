@@ -789,6 +789,8 @@ class CppFileTranspiler(
                         "Boolean" to "bool",
                         "Char" to "char",
                         "String" to "std::string",
+                        // A CharSequence a program names is the String it holds here, as in every target.
+                        "CharSequence" to "std::string",
                         "StringBuilder" to "ktox::StringBuilder",
                         "Regex" to "ktox::Regex",
                         "MatchResult" to "ktox::MatchResult",
@@ -846,6 +848,9 @@ class CppFileTranspiler(
                 "Array" to "ktox::List",
                 "Pair" to "std::pair",
                 "Triple" to "ktox::Triple",
+                // A map's entry, as a ktox::LinkedMap iterates them: its key and its value, a std::pair.
+                "Map.Entry" to "std::pair",
+                "MutableMap.MutableEntry" to "std::pair",
             )
 
         /** Kotlin's generic types the runtime answers with ONE type, whatever the arguments (a class literal's KClass). */
