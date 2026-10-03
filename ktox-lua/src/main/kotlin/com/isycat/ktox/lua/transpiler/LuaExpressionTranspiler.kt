@@ -3530,6 +3530,18 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String = "ktox_unbox($rendered)"
 
+    // A lua function answering Unit returns nothing: where its value is read, the runtime's Unit object answers.
+    override fun unitValue(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_unit($rendered)"
+
+    override fun unitObject(
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_Unit"
+
     // A set is the array a list is, and the runtime remembers which arrays are sets: what a set's own functions
     // answer is marked where it is made, and anything else that answers a set is marked here.
     override fun answeredSet(

@@ -60,6 +60,15 @@ ktox_null =
 
 local ktox_null = ktox_null
 
+-- Kotlin's Unit object, where a program reads it as a value: a lua function answering Unit returns nothing, so core
+-- marks the reads and each one answers this. It prints as Kotlin prints it, and is equal to itself alone.
+ktox_Unit = setmetatable({}, { __tostring = function() return "kotlin.Unit" end })
+
+-- What an expression of type Unit answers once evaluated (its argument, the expression, is evaluated by the call).
+function ktox_unit()
+    return ktox_Unit
+end
+
 --- The value that goes INTO a collection slot: a null becomes the sentinel, everything else is itself.
 function ktox_box(v)
     if v == nil then

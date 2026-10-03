@@ -308,6 +308,7 @@ stringsurface/S153AbcSubstringAfterLast  # answers  where Kotlin answers c
 stringsurface/S154SubstringBeforeLastNone  # answers  where Kotlin answers none
 stringsurface/S155SubstringAfterLastNone  # answers  where Kotlin answers none
 tostring/AnObjectWithoutToStringPrintsItsJvmName  # does not compile: an object passed as Any has no string form (ktox::toString of the object's struct)
+unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching function for call to 'keep' (a generic over Unit: C++ types a Unit as void)
 userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorStaysTheO  # answers 1 a|b a>b a|b where Kotlin answers true a|b a>b a|b
 userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorsStayOper  # answers 1 3 a|b a>b a|b where Kotlin answers true 3 a|b a>b a|b
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id

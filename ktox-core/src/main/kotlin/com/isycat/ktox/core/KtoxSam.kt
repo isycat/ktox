@@ -71,7 +71,10 @@ fun KtExpressionTranspiler.withValueStamps(
     context: TranspilerContext,
 ): String {
     e.getUserData(KtoxLoweringPass.NULL_BOUNDARY)?.let { nullBoundary(it, e, context) }
-    val single = if (e.getUserData(KtoxLoweringPass.NATIVE_CALL_VALUE) == true) nativeCallValue(rendered, e, context) else rendered
+    // Kotlin's Unit, read as a value: the object itself, or what an expression of type Unit answers once evaluated.
+    val unitObject = if (e.getUserData(KtoxLoweringPass.UNIT_OBJECT) == true) unitObject(e, context) else rendered
+    val native = if (e.getUserData(KtoxLoweringPass.NATIVE_CALL_VALUE) == true) nativeCallValue(unitObject, e, context) else unitObject
+    val single = if (e.getUserData(KtoxLoweringPass.UNIT_VALUE) == true) unitValue(native, e, context) else native
     // An ASSIGNMENT or a STEP carries the stamp for the value it STORES, which is inside the statement the language
     // writes for it, not around it — rounding here would wrap the assignment itself.
     val storesRatherThanAnswers =

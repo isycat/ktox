@@ -2658,8 +2658,12 @@ public:
 };
 
 // `runCatching { }`: the block's value as a Result, or the exception it threw. A block answering Unit answers a
-// Result over a placeholder.
-struct Unit {};
+// Result over a placeholder. It is Kotlin's Unit object too, where a program reads one as a value: it prints as
+// Kotlin prints it, and is equal to itself.
+struct Unit {
+    bool operator==(const Unit&) const = default;
+};
+inline std::string toString(const Unit&) { return "kotlin.Unit"; }
 template<typename F>
 auto runCatching(F f) {
     using R = std::decay_t<decltype(f())>;

@@ -278,6 +278,31 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         )
 
     /**
+     * Hook for an expression of type Unit whose value the program reads ([KtoxLoweringPass.UNIT_VALUE]): [rendered]
+     * evaluated, answering Kotlin's Unit object. A target with no rendering for it refuses, rather than answer the
+     * nothing its function returned.
+     */
+    fun unitValue(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String =
+        throw KtoxUnsupportedException(
+            "ktox: the Unit '${element.text}' answers (${element.containingKtFile.name} line ${element.kotlinLine()}) is " +
+                "read as a value, and this target has no Unit object to answer it with.",
+        )
+
+    /** Hook for the `Unit` object read as a value ([KtoxLoweringPass.UNIT_OBJECT]): the target's Unit object. */
+    fun unitObject(
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String =
+        throw KtoxUnsupportedException(
+            "ktox: `Unit` (${element.containingKtFile.name} line ${element.kotlinLine()}) is read as a value, and this " +
+                "target has no Unit object to answer it with.",
+        )
+
+    /**
      * Hook for a set a call, an operator or a standard read answers ([KtoxLoweringPass.SET_ANSWERED]): [rendered] as
      * a value that says it is a set. The default hands over the value, which is right for a target whose set is a
      * shape of its own; a target whose set is the array its list is marks it.

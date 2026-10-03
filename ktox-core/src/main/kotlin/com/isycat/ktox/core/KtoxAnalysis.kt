@@ -3,6 +3,7 @@ package com.isycat.ktox.core
 import org.jetbrains.kotlin.builtins.KotlinBuiltIns
 import org.jetbrains.kotlin.builtins.functions.FunctionClassDescriptor
 import org.jetbrains.kotlin.builtins.getReceiverTypeFromFunctionType
+import org.jetbrains.kotlin.builtins.getReturnTypeFromFunctionType
 import org.jetbrains.kotlin.builtins.getValueParameterTypesFromFunctionType
 import org.jetbrains.kotlin.builtins.isBuiltinFunctionalType
 import org.jetbrains.kotlin.builtins.isBuiltinFunctionalTypeOrSubtype
@@ -3331,8 +3332,9 @@ object KtoxAnalysis {
     private fun referenceSlotTypeOf(
         e: KtExpression,
         context: BindingContext,
+        declaredFirst: Boolean = false,
     ): KotlinType? {
-        context[BindingContext.EXPECTED_EXPRESSION_TYPE, e]?.let { return it }
+        if (!declaredFirst) context[BindingContext.EXPECTED_EXPRESSION_TYPE, e]?.let { return it }
         var outer: KtExpression = e
         while (outer.parent is org.jetbrains.kotlin.psi.KtParenthesizedExpression) outer = outer.parent as KtExpression
         val parent = outer.parent
@@ -3347,7 +3349,7 @@ object KtoxAnalysis {
                 }
             if (fills) return parameter.original.type
         }
-        return null
+        return if (declaredFirst) context[BindingContext.EXPECTED_EXPRESSION_TYPE, e] else null
     }
 
     /**
@@ -3381,6 +3383,131 @@ object KtoxAnalysis {
             property.extensionReceiverParameter == null &&
             property.modality == org.jetbrains.kotlin.descriptors.Modality.FINAL &&
             (property.getter?.isDefault ?: true)
+
+    /**
+     * Whether [reference] names Kotlin's `Unit` object itself. False without analysis.
+     */
+    fun isUnitObject(reference: org.jetbrains.kotlin.psi.KtSimpleNameExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isUnitObject") {
+            val context = contextOf(reference) ?: return@count false
+            val target =
+                when (val bound = context[BindingContext.REFERENCE_TARGET, reference]) {
+                    is org.jetbrains.kotlin.resolve.calls.util.FakeCallableDescriptorForObject -> bound.classDescriptor
+                    else -> bound
+                }
+            target is ClassDescriptor && KotlinBuiltIns.isUnit(target.defaultType)
+        }
+
+    /**
+     * Whether what [lambda] answers is a VALUE its caller holds: the function type of the slot it fills - the
+     * parameter's own, unsubstituted (`map`'s `(T) -> R`), else the type it was expected to have - answers something
+     * other than Unit, and the call it is passed to is itself read ([isValueRead]). False where the slot's function
+     * answers Unit (`forEach`'s action), where the call's value nothing reads (`x?.let { log() }` as a statement, or as
+     * the branch of a lambda that is one), and without analysis.
+     */
+    fun lambdaResultIsRead(lambda: org.jetbrains.kotlin.psi.KtLambdaExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.lambdaResultIsRead") {
+            val context = contextOf(lambda) ?: return@count false
+            val slot = referenceSlotTypeOf(lambda, context, declaredFirst = true) ?: return@count false
+            if (!slot.isBuiltinFunctionalType || KotlinBuiltIns.isUnit(slot.getReturnTypeFromFunctionType())) return@count false
+            var argument: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = lambda.parent
+            if (argument is org.jetbrains.kotlin.psi.KtLabeledExpression) argument = argument.parent
+            val call =
+                when (argument) {
+                    is org.jetbrains.kotlin.psi.KtLambdaArgument -> argument.parent as? KtCallExpression
+                    is KtValueArgument -> argument.parent?.parent as? KtCallExpression
+                    else -> return@count true
+                } ?: return@count true
+            valueRead(call, context, 0)
+        }
+
+    /**
+     * Whether the value of [expression] is READ where it ends up: followed up through what only forwards it - its
+     * parentheses or label, the safe or plain call it is the selector of, an elvis's right side, an `if`'s or a
+     * `when`'s branch, a block's last statement, a `try`'s body - to what takes it (a local's initializer, an argument,
+     * an operand, a receiver, a template's entry, an elvis's tested left side, a value-answering function's return or
+     * expression body, a lambda's result its caller reads) or drops it (a statement, a block body's last statement, a
+     * loop's body). The frontend's own flag says "used" for a lambda's last expression whatever the lambda's call is,
+     * which is not transitive: `x?.let { when (m) { A -> y?.let { log() } } }` as a statement reads nothing. Where no
+     * rule applies, the frontend's flag answers. False without analysis.
+     */
+    fun isValueRead(expression: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isValueRead") {
+            valueRead(expression, contextOf(expression) ?: return@count false, 0)
+        }
+
+    private fun valueRead(
+        expression: KtExpression,
+        context: BindingContext,
+        depth: Int,
+    ): Boolean {
+        if (depth > 64) return context[BindingContext.USED_AS_EXPRESSION, expression] == true
+        return when (val parent = expression.parent) {
+            is org.jetbrains.kotlin.psi.KtParenthesizedExpression, is org.jetbrains.kotlin.psi.KtLabeledExpression,
+            is org.jetbrains.kotlin.psi.KtAnnotatedExpression,
+            -> valueRead(parent as KtExpression, context, depth + 1)
+            is org.jetbrains.kotlin.psi.KtQualifiedExpression ->
+                parent.selectorExpression !== expression || valueRead(parent, context, depth + 1)
+            is org.jetbrains.kotlin.psi.KtBinaryExpression ->
+                when (parent.operationToken) {
+                    org.jetbrains.kotlin.lexer.KtTokens.ELVIS -> parent.left === expression || valueRead(parent, context, depth + 1)
+                    org.jetbrains.kotlin.lexer.KtTokens.EQ -> parent.right === expression
+                    else -> true
+                }
+            is org.jetbrains.kotlin.psi.KtProperty -> parent.initializer === expression
+            is KtValueArgument, is org.jetbrains.kotlin.psi.KtStringTemplateEntryWithExpression,
+            is org.jetbrains.kotlin.psi.KtIsExpression, is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS,
+            is org.jetbrains.kotlin.psi.KtThrowExpression,
+            -> true
+            is org.jetbrains.kotlin.psi.KtWhenEntry -> valueRead(parent.parent as KtExpression, context, depth + 1)
+            is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody -> {
+                val construct = parent.parent
+                construct is org.jetbrains.kotlin.psi.KtIfExpression && valueRead(construct, context, depth + 1)
+            }
+            is org.jetbrains.kotlin.psi.KtBlockExpression -> {
+                if (parent.statements.lastOrNull() !== expression) return false
+                when (val holder = parent.parent) {
+                    is org.jetbrains.kotlin.psi.KtFunctionLiteral ->
+                        (holder.parent as? org.jetbrains.kotlin.psi.KtLambdaExpression)?.let { lambdaResultIsRead(it) } ?: false
+                    is org.jetbrains.kotlin.psi.KtDeclarationWithBody -> false
+                    is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody -> {
+                        val construct = holder.parent
+                        construct is org.jetbrains.kotlin.psi.KtIfExpression && valueRead(construct, context, depth + 1)
+                    }
+                    is org.jetbrains.kotlin.psi.KtWhenEntry -> valueRead(holder.parent as KtExpression, context, depth + 1)
+                    is org.jetbrains.kotlin.psi.KtTryExpression -> valueRead(holder, context, depth + 1)
+                    is org.jetbrains.kotlin.psi.KtCatchClause -> (holder.parent as? KtExpression)?.let { valueRead(it, context, depth + 1) } ?: false
+                    is org.jetbrains.kotlin.psi.KtFinallySection -> false
+                    else -> context[BindingContext.USED_AS_EXPRESSION, expression] == true
+                }
+            }
+            is org.jetbrains.kotlin.psi.KtReturnExpression ->
+                parent.getLabelName() != null ||
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                        .getParentOfType(parent, org.jetbrains.kotlin.psi.KtNamedFunction::class.java, org.jetbrains.kotlin.psi.KtPropertyAccessor::class.java)
+                        ?.let { answersAValue(it as org.jetbrains.kotlin.psi.KtDeclarationWithBody) } != false
+            is org.jetbrains.kotlin.psi.KtDeclarationWithBody ->
+                parent is org.jetbrains.kotlin.psi.KtFunctionLiteral || answersAValue(parent) != false
+            else -> context[BindingContext.USED_AS_EXPRESSION, expression] == true
+        }
+    }
+
+    /**
+     * Whether [declaration] - a function or a property accessor - answers something other than Unit: what it returns
+     * is a value its caller reads. Null without analysis.
+     */
+    fun answersAValue(declaration: org.jetbrains.kotlin.psi.KtDeclarationWithBody): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.answersAValue") {
+            val context = contextOf(declaration) ?: return@count null
+            val descriptor =
+                try {
+                    context[BindingContext.DECLARATION_TO_DESCRIPTOR, declaration] as? CallableDescriptor
+                } catch (e: org.jetbrains.kotlin.resolve.lazy.NoDescriptorForDeclarationException) {
+                    null
+                } ?: return@count null
+            val returns = descriptor.returnType ?: return@count null
+            !KotlinBuiltIns.isUnit(returns)
+        }
 
     /**
      * Whether reading [expr] again later answers what reading it now does: `this`, a function's or a lambda's

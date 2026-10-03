@@ -801,6 +801,18 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String = "ktox_fround($rendered)"
 
+    // A JS function answering Unit returns undefined: where its value is read, the runtime's Unit object answers.
+    override fun unitValue(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_unit($rendered)"
+
+    override fun unitObject(
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_Unit"
+
     // A Set has none of an array's methods, so what is read as a list is handed over as one. What was written as an
     // array here - the whole of an `Array.from(...)`, a literal - is one already.
     override fun eitherCollectionAsList(

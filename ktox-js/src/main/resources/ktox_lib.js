@@ -980,6 +980,15 @@ function ktox_split(s, delimiters, ignoreCase, limit) {
 // Rounds a double to the nearest IEEE binary32, the way Kotlin's Float rounds after every operation. Math.fround is
 // exactly that; a Float32Array store is the same rounding for an engine whose V8 predates it. Which one is decided
 // once, at load, rather than on every call.
+// Kotlin's Unit object, where a program reads it as a value: a JS function answering Unit returns undefined, so core
+// marks the reads and each one answers this. It prints as Kotlin prints it, and is equal to itself alone.
+var ktox_Unit = Object.freeze({ toString: function () { return "kotlin.Unit"; } });
+
+// What an expression of type Unit answers once evaluated (its argument, the expression, is evaluated by the call).
+function ktox_unit() {
+    return ktox_Unit;
+}
+
 var ktox_fround_native = Math.fround || null;
 var ktox_fround_cell = ktox_fround_native === null ? new Float32Array(1) : null;
 
@@ -1834,4 +1843,6 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_MatchGroup = ktox_MatchGroup;
     globalThis.ktox_MatchResult = ktox_MatchResult;
     globalThis.ktox_Regex = ktox_Regex;
+    globalThis.ktox_Unit = ktox_Unit;
+    globalThis.ktox_unit = ktox_unit;
 }

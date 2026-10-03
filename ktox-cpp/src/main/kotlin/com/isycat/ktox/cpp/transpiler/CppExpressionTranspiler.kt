@@ -1584,6 +1584,18 @@ class CppExpressionTranspiler(
         return "$holder${if (arrow) "->" else "."}$field.has_value()"
     }
 
+    // A C++ function answering Unit is void: where its value is read, it is evaluated and the runtime's Unit answers.
+    override fun unitValue(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "($rendered, ktox::Unit{})"
+
+    override fun unitObject(
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox::Unit{}"
+
     /**
      * A lateinit property's read (core's LATEINIT_READ): its value out of the optional slot, or Kotlin's
      * UninitializedPropertyAccessException. A read used to unwrap the slot unchecked.

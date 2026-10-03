@@ -1680,6 +1680,18 @@ class KtoxLoweringPass(
         val SET_ANSWERED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.setAnswered")
 
+        /**
+         * An expression of type Unit whose value the program reads - a local's initializer, an argument, an operand, a
+         * receiver, a template's entry, what a function answering a value returns, a lambda's result its caller holds
+         * ([stampUnitValues]): evaluated, it answers Kotlin's Unit object, which a target whose Unit is "nothing" makes.
+         */
+        val UNIT_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.unitValue")
+
+        /** The `Unit` object itself, read as a value ([stampUnitValues]): the target's Unit object. */
+        val UNIT_OBJECT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.unitObject")
+
         /** The members of a collection interface that change the collection, or answer what does. */
         private val COLLECTION_MUTATORS = setOf("add", "addAll", "remove", "removeAll", "retainAll", "clear")
 
@@ -2014,6 +2026,7 @@ class KtoxLoweringPass(
         pass("stampDefaultToStrings") { stampDefaultToStrings(file) }
         pass("stampElementDeepEqualities") { stampElementDeepEqualities(file) }
         pass("lowerUnitStatements") { lowerUnitStatements(file) }
+        pass("stampUnitValues") { stampUnitValues(file) }
         pass("lowerExtensionOperators") { lowerExtensionOperators(file) }
         pass("lowerMemberIndexOperators") { lowerMemberIndexOperators(file) }
         // A val evaluated at load that reads another declaration waits for its first read, as Kotlin's objects do.
@@ -6000,6 +6013,91 @@ class KtoxLoweringPass(
             binary.right?.resolveElementDeepEqualityHelper()?.let { binary.putUserData(ELEMENT_DEEP_EQUALITY, it) }
         }
     }
+
+    /**
+     * Stamps every Unit the program READS: the `Unit` object read as a value ([UNIT_OBJECT]), and an expression of type
+     * Unit whose value something takes ([UNIT_VALUE], [unitValueIsTaken]). Kotlin's Unit is an object - it prints as
+     * "kotlin.Unit" and equals itself - and a lua or JS function answering Unit returns nothing: `val u = log(); "" + u`
+     * printed `null`, a list of such values was empty in lua, and `Unit` itself was an undefined name in JS. A Unit no
+     * one reads (a statement, a branch of an `if` that is one) stays as it is; only where the value is taken does a
+     * target make it. A name of type Unit other than the object is a variable, and holds what its writes were given.
+     */
+    private fun stampUnitValues(file: KtFile) {
+        for (expression in file.collectDescendantsOfType<KtExpression>()) {
+            if (!expression.isValid || !mayBeOfTypeUnit(expression)) continue
+            if (expression is KtNameReferenceExpression) {
+                if (expression.getReferencedName() != "Unit" || KtoxAnalysis.isUsedAsExpression(expression) == false) continue
+                if (KtoxAnalysis.isUnitObject(expression)) expression.putUserData(UNIT_OBJECT, true)
+                continue
+            }
+            if (!unitValueIsTaken(expression)) continue
+            if (KtoxAnalysis.typeFqnOf(expression) != "kotlin.Unit") continue
+            expression.putUserData(UNIT_VALUE, true)
+        }
+    }
+
+    /** Whether [expression] is of a shape that can answer Unit at all: a literal, a lambda or a reference never does. */
+    private fun mayBeOfTypeUnit(expression: KtExpression): Boolean =
+        expression !is org.jetbrains.kotlin.psi.KtConstantExpression &&
+            expression !is org.jetbrains.kotlin.psi.KtStringTemplateExpression &&
+            expression !is org.jetbrains.kotlin.psi.KtLambdaExpression &&
+            expression !is KtThisExpression &&
+            expression !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression &&
+            expression !is org.jetbrains.kotlin.psi.KtClassLiteralExpression &&
+            expression !is org.jetbrains.kotlin.psi.KtObjectLiteralExpression &&
+            expression !is org.jetbrains.kotlin.psi.KtBlockExpression &&
+            expression !is org.jetbrains.kotlin.psi.KtOperationReferenceExpression
+
+    /**
+     * Whether the value of [expression] is TAKEN where it stands: a local's or a property's initializer, an argument, a
+     * read operand (an assignment's right side, `==`, `+`, a named infix call), a receiver, a template's entry, the
+     * operand of `as` and `is`, what a function answering a value returns (by `return` or as its expression body), and
+     * the last expression of a lambda whose result its caller holds ([KtoxAnalysis.lambdaResultIsRead]). A branch of
+     * an `if` or a `when`, a block's last statement and the like forward their value to their parent, which answers
+     * for it.
+     */
+    private fun unitValueIsTaken(expression: KtExpression): Boolean =
+        when (val parent = expression.parent) {
+            is KtProperty -> parent.initializer === expression
+            is org.jetbrains.kotlin.psi.KtValueArgument -> true
+            is KtBinaryExpression -> {
+                val token = parent.operationToken
+                when {
+                    token == org.jetbrains.kotlin.lexer.KtTokens.EQ -> parent.right === expression
+                    token in UNIT_READING_OPERATORS -> true
+                    parent.operationReference.operationSignTokenType == null -> true
+                    else -> false
+                }
+            }
+            is KtQualifiedExpression -> parent.receiverExpression === expression
+            is org.jetbrains.kotlin.psi.KtStringTemplateEntryWithExpression -> true
+            is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS -> parent.left === expression
+            is org.jetbrains.kotlin.psi.KtIsExpression -> parent.leftHandSide === expression
+            is org.jetbrains.kotlin.psi.KtReturnExpression ->
+                parent.getLabelName() == null &&
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                        .getParentOfType(parent, KtNamedFunction::class.java, org.jetbrains.kotlin.psi.KtPropertyAccessor::class.java)
+                        ?.let { KtoxAnalysis.answersAValue(it as org.jetbrains.kotlin.psi.KtDeclarationWithBody) } == true
+            is org.jetbrains.kotlin.psi.KtDeclarationWithBody ->
+                parent !is org.jetbrains.kotlin.psi.KtFunctionLiteral && parent.bodyExpression === expression &&
+                    KtoxAnalysis.answersAValue(parent) == true
+            is org.jetbrains.kotlin.psi.KtBlockExpression -> {
+                val literal = parent.parent as? org.jetbrains.kotlin.psi.KtFunctionLiteral
+                val lambda = literal?.parent as? org.jetbrains.kotlin.psi.KtLambdaExpression
+                lambda != null && parent.statements.lastOrNull() === expression && KtoxAnalysis.lambdaResultIsRead(lambda)
+            }
+            else -> false
+        }
+
+    /** The operators whose operands are values the operation reads (an assignment's right side is answered apart). */
+    private val UNIT_READING_OPERATORS =
+        setOf(
+            org.jetbrains.kotlin.lexer.KtTokens.EQEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.EXCLEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.EQEQEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.EXCLEQEQEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.PLUS,
+        )
 
     /**
      * Removes every `Unit` whose value nothing reads: Kotlin's explicit no-op (`null -> Unit`, a body ending in `Unit`). A
