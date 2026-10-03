@@ -902,6 +902,18 @@ public:
 
     List(std::vector<T> items) : items_(adopt(std::move(items))) {}
 
+    // Kotlin's read-only Collection / Iterable, viewing a SET: the set's own elements, SHARED, so the view answers
+    // what the set holds as the set changes (a read-only interface never changes it). A Boolean list keeps its
+    // elements in a deque where a set keeps a vector, and takes a copy.
+    List(const LinkedSet<T>& set)
+        requires(!std::is_same_v<T, bool>)
+        : items_(set.sharedStore()) {}
+    List(const LinkedSet<T>& set)
+        requires(std::is_same_v<T, bool>)
+        : items_(std::make_shared<Store>(set.begin(), set.end())) {}
+    // And viewing a range: its values, which never change.
+    List(const Range<T>& range) : items_(std::make_shared<Store>(range.begin(), range.end())) {}
+
     // Kotlin's List is covariant (`List<out E>`): a List of a subtype's references stands where a List of the
     // supertype's is declared, as a copy of the references.
     template<typename U>
@@ -1180,6 +1192,9 @@ public:
         }
         return true;
     }
+
+    // The elements themselves, for a read-only Collection's view of the set (List's constructor from a set).
+    const std::shared_ptr<std::vector<T>>& sharedStore() const { return items_; }
 
 private:
     // Every constructor but a copy or a move starts a new, empty set.
