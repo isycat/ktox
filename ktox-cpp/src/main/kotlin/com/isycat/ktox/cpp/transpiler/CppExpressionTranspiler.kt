@@ -3888,7 +3888,6 @@ class CppExpressionTranspiler(
     private fun buildTypeArgString(e: KtCallExpression): String {
         if (e.typeArguments.isEmpty()) {
             return e.getUserData(KtoxLoweringPass.RESOLVED_TYPE_ARGUMENTS)
-                ?.split(",")
                 ?.joinToString(", ") { fileTranspiler.mapType(it) }
                 .orEmpty()
         }

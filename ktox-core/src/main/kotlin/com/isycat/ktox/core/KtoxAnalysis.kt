@@ -408,9 +408,20 @@ object KtoxAnalysis {
             if (parameters.isEmpty()) return@count null
             parameters.map { parameter ->
                 val argument = resolved.typeArguments[parameter] ?: return@count null
-                fqnOf(argument) ?: return@count null
+                val fqn = fqnOf(argument) ?: return@count null
+                // In type-reference shape, its own arguments kept: `MutableList<Int>` is a list of Ints, and the bare
+                // `MutableList` a target wrote for it named no type at all. A type Kotlin cannot denote keeps the
+                // classifier's simple name alone.
+                if (isDenotable(argument)) renderType(argument) else fqn.substringAfterLast('.')
             }
         }
+
+    /** Whether every classifier in [type], its arguments' included, has a name a declaration could spell. */
+    private fun isDenotable(type: KotlinType): Boolean {
+        val descriptor = type.constructor.declarationDescriptor ?: return false
+        if (descriptor.name.isSpecial) return false
+        return type.arguments.all { it.isStarProjection || isDenotable(it.type) }
+    }
 
     fun suppliedArguments(
         call: KtCallExpression,

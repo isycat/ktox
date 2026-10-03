@@ -538,7 +538,7 @@ class KtoxLoweringPass(
          * is not Kotlin's: C++ cannot deduce `T` in `fun <T> attempt(block: () -> T)` from a lambda at all. The
          * frontend already decided, so the call is written with what it decided.
          */
-        val RESOLVED_TYPE_ARGUMENTS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+        val RESOLVED_TYPE_ARGUMENTS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.typeArguments")
 
         /**
@@ -3507,10 +3507,10 @@ class KtoxLoweringPass(
                         callee.getReferencedName() in KotlinMetadata.SET_CONSTRUCTORS ||
                         callee.getReferencedName() in KotlinMetadata.MAP_CONSTRUCTORS)
             if (!emptyCollection && KtoxAnalysis.declarationOfReference(callee) !is org.jetbrains.kotlin.psi.KtNamedFunction) continue
+            // In type-reference shape (simple names, as every other type a stamp carries: emission is flat, and a
+            // package qualifier is a Kotlin spelling no target writes), each argument with its own arguments.
             val arguments = KtoxAnalysis.resolvedTypeArgumentsOf(call) ?: continue
-            // By SIMPLE name, as every other type a stamp carries: emission is flat, and a package qualifier is a
-            // Kotlin spelling no target writes.
-            call.putUserData(RESOLVED_TYPE_ARGUMENTS, arguments.joinToString(",") { it.substringAfterLast('.') })
+            call.putUserData(RESOLVED_TYPE_ARGUMENTS, arguments)
         }
     }
 
