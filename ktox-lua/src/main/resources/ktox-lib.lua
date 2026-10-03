@@ -4528,11 +4528,11 @@ function ktox_mapForEach(m, fn)
     for k, v in ktox_mpairs(m) do fn(unbox(k), unbox(v)) end
 end
 
--- mapFilter: returns a new map keeping entries where fn(key, value) is truthy.
+-- mapFilter: returns a new map keeping entries where fn(key, value) is truthy. The lambda reads a null as null.
 function ktox_mapFilter(m, fn)
     local r = ktox_mapOf()
     for k, v in ktox_mpairs(m) do
-        if fn(k, v) then r[k] = v end
+        if fn(unbox(k), unbox(v)) then r[k] = v end
     end
     return r
 end
@@ -4576,21 +4576,23 @@ function ktox_mapFlatMap(m, fn)
     return r
 end
 
+-- mapAny, mapAll, mapNone and mapCount ask fn(key, value) of the entries in the order they were put, as Kotlin does:
+-- a lambda that records what it is asked, or stops the walk, sees the map's own order.
 -- mapAny: true if fn(key, value) is truthy for at least one entry.
 function ktox_mapAny(m, fn)
-    for k, v in pairs(m) do if fn(unbox(k), unbox(v)) then return true end end
+    for k, v in ktox_mpairs(m) do if fn(unbox(k), unbox(v)) then return true end end
     return false
 end
 
 -- mapAll: true if fn(key, value) is truthy for every entry.
 function ktox_mapAll(m, fn)
-    for k, v in pairs(m) do if not fn(unbox(k), unbox(v)) then return false end end
+    for k, v in ktox_mpairs(m) do if not fn(unbox(k), unbox(v)) then return false end end
     return true
 end
 
 -- mapNone: true if fn(key, value) is falsy for every entry.
 function ktox_mapNone(m, fn)
-    for k, v in pairs(m) do if fn(unbox(k), unbox(v)) then return false end end
+    for k, v in ktox_mpairs(m) do if fn(unbox(k), unbox(v)) then return false end end
     return true
 end
 
@@ -4600,7 +4602,7 @@ function ktox_mapCount(m, fn)
     if fn == nil then
         for _ in pairs(m) do n = n + 1 end
     else
-        for k, v in pairs(m) do if fn(unbox(k), unbox(v)) then n = n + 1 end end
+        for k, v in ktox_mpairs(m) do if fn(unbox(k), unbox(v)) then n = n + 1 end end
     end
     return n
 end
