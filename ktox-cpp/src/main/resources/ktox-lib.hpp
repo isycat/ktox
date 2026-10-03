@@ -3,6 +3,7 @@
 
 #include <string>
 #include <vector>
+#include <array>
 #include <deque>
 #include <unordered_map>
 #include <unordered_set>
@@ -3165,6 +3166,20 @@ struct IndexedValue {
     int32_t index;
     T value;
 };
+
+// A destructured LIST, as a structured binding takes it: its first N elements by position, as Kotlin's
+// component1..componentN read them, and a list shorter than that throws as they do.
+template<size_t N, typename T>
+std::array<T, N> destructure(const List<T>& list) {
+    std::array<T, N> first{};
+    for (size_t i = 0; i < N; ++i) {
+        if (i >= list.size()) {
+            throw IndexOutOfBoundsException("Index " + std::to_string(i) + " out of bounds for length " + std::to_string(list.size()));
+        }
+        first[i] = list[static_cast<int32_t>(i)];
+    }
+    return first;
+}
 
 template<typename C>
 auto withIndex(const C& container) {

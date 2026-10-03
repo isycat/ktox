@@ -428,6 +428,19 @@ function ktox_removeLastOrNull(t) {
 // answered empty. Kotlin's two faces differ: an endpoint outside the list is an
 // IndexOutOfBoundsException, but `from > to` is an IllegalArgumentException. Same contract and same
 // message shape as lua's ktox_subList and cpp's ktox::subList.
+// A list destructured into n names: Kotlin's componentN reads by index, and throws IndexOutOfBoundsException for the
+// first index a short list does not have.
+function ktox_destructure(a, n) {
+    if (a.length < n) {
+        throw ktox_exception(
+            "IndexOutOfBoundsException",
+            "Index " + a.length + " out of bounds for length " + a.length,
+            _KTOX_RUNTIME_SUPERTYPES,
+        );
+    }
+    return a;
+}
+
 function ktox_subList(t, from, to) {
     var len = t.length;
     if (from < 0 || to > len) {
@@ -1826,6 +1839,7 @@ class ktox_Regex {
 // function is hoisted, so a block before `class ktox_StringBuilder` threw at load.
 if (typeof globalThis !== "undefined") {
     globalThis.ktox_sam = ktox_sam;
+    globalThis.ktox_destructure = ktox_destructure;
     globalThis.ktox_samFn = ktox_samFn;
     globalThis.ktox_findAnyOf = ktox_findAnyOf;
     globalThis.ktox_hashCode = ktox_hashCode;

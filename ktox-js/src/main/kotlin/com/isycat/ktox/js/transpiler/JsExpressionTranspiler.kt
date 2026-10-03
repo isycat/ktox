@@ -1004,7 +1004,15 @@ class JsExpressionTranspiler(
                 if (name == null || name == "_") "__ktox_u${++underscoreIdx}" else name
             }
         val rhs = declaration.initializer?.let { asExpression(it, context) } ?: ""
-        writer.line("$keyword [$names] = $rhs;")
+        // A LIST (core's DESTRUCTURED_LIST) shorter than the names throws as Kotlin's componentN does; an array pattern
+        // read the missing ones as undefined.
+        val value =
+            if (declaration.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DESTRUCTURED_LIST) == true) {
+                "ktox_destructure($rhs, ${declaration.entries.size})"
+            } else {
+                rhs
+            }
+        writer.line("$keyword [$names] = $value;")
     }
 
     override fun transpileWhile(

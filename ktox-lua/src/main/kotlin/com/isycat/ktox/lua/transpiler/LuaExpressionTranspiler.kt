@@ -5983,10 +5983,14 @@ class LuaExpressionTranspiler(
         if (entries.isEmpty()) return
 
         val initLua = if (init != null) transpileExpression(init, context) else "nil"
+        // A LIST (core's DESTRUCTURED_LIST) is read through Kotlin's List.get: its element, unboxed, and
+        // IndexOutOfBoundsException for one it does not have.
+        val list = declaration.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DESTRUCTURED_LIST) == true
         if (entries.size == 1) {
-            // Single entry: no temp variable needed; the initializer is accessed once.
+            // Single entry: no temp variable needed; the initializer is accessed once. It is the value's FIRST
+            // component, not the value: `val (first) = listOf(9, 8)` bound the whole list.
             val name = entries[0].name ?: "_"
-            writer.line("local $name = $initLua")
+            writer.line(if (list) "local $name = ktox_get_index($initLua, 0)" else "local $name = ($initLua)[1]")
         } else {
             // Multiple entries: store in a temp so the initializer is evaluated only once.
             // The `__ktox_d` prefix is unlikely to collide with user-defined identifiers
@@ -5995,7 +5999,7 @@ class LuaExpressionTranspiler(
             writer.line("local $tempVar = $initLua")
             for ((index, entry) in entries.withIndex()) {
                 val name = entry.name ?: "_"
-                writer.line("local $name = $tempVar[${index + 1}]")
+                writer.line(if (list) "local $name = ktox_get_index($tempVar, $index)" else "local $name = $tempVar[${index + 1}]")
             }
         }
     }

@@ -448,9 +448,17 @@ class CppExpressionTranspiler(
             }
         val rhs = declaration.initializer?.let { asExpression(it, context) } ?: ""
         // A REFERENCE right-hand side dereferences: structured bindings destructure the pointee's
-        // fields (Kotlin's componentN order is the data class's field order).
+        // fields (Kotlin's componentN order is the data class's field order). A LIST (core's DESTRUCTURED_LIST) is read
+        // by position, which a structured binding cannot do for a size known only when it runs: ktox::destructure takes
+        // its first elements as Kotlin's component1..componentN do, and throws as they do when it is short.
         val deref = if (exprIsPointerish(declaration.initializer)) "*" else ""
-        writer.line("${keyword}auto [$names] = $deref$rhs;")
+        val value =
+            if (declaration.getUserData(KtoxLoweringPass.DESTRUCTURED_LIST) == true) {
+                "ktox::destructure<${declaration.entries.size}>($deref$rhs)"
+            } else {
+                "$deref$rhs"
+            }
+        writer.line("${keyword}auto [$names] = $value;")
     }
 
     override fun transpileWhile(

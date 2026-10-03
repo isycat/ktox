@@ -1238,7 +1238,8 @@ class PocketIssueMatrixTest {
         assertContains(js, "const [a, b] = p;", message = "#248: the pair statement is a pattern: $js")
         assertContains(js, "const [a, b, c] = p;", message = "#248: the triple statement is a pattern: $js")
         assertContains(js, "const [i, s] = v;", message = "#248: IndexedValue is a pattern: $js")
-        assertContains(js, "const [a, b] = xs;", message = "#248: a List is a pattern: $js")
+        // A List is a pattern too, over ktox_destructure: Kotlin's componentN of a list throws for a short one.
+        assertContains(js, "const [a, b] = ktox_destructure(xs, 2);", message = "#248: a List is a pattern: $js")
         assertContains(js, "for (const [k, v] of m)", message = "#248: the entry loop is a pattern: $js")
         assertContains(js, "forEach(([k, v]) =>", message = "#248: the entry callback is a pattern: $js")
     }

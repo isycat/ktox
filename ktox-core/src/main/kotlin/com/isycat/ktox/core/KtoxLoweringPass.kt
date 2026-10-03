@@ -547,6 +547,14 @@ class KtoxLoweringPass(
         val DEFAULT_IN_CALLEE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.default.inCallee")
 
+        /**
+         * On a destructuring declaration whose value is a LIST or an array: read by position as every positional value
+         * is, but through Kotlin's componentN of a list, which reads its K-th element and throws IndexOutOfBoundsException
+         * for a list shorter than that. A pair's, a triple's or an entry's arity is its type's, and never short.
+         */
+        val DESTRUCTURED_LIST: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.destructured.list")
+
         val RESOLVED_TYPE_ARGUMENTS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.typeArguments")
 
@@ -11963,7 +11971,10 @@ class KtoxLoweringPass(
         val destructuring = param.destructuringDeclaration ?: return
         val typeFqn = KtoxAnalysis.destructuredParameterTypeFqn(param)
         if (!destructuresPositionally(typeFqn)) return
-        if (isStandardLibraryCallArgument(lambda)) return
+        // A LIST element is unpacked here too, in a standard library call's lambda as anywhere: by index, a short one
+        // throwing ([DESTRUCTURED_LIST]), which no helper's unpacking of the element did.
+        val list = isDestructuredByIndex(typeFqn)
+        if (!list && isStandardLibraryCallArgument(lambda)) return
         val body = lambda.functionLiteral.bodyExpression ?: return
         val anchor = body.firstChild ?: return
         val paramName = "__ktox_d"
@@ -11971,6 +11982,7 @@ class KtoxLoweringPass(
         val inserted = body.addBefore(declaration, anchor) as? org.jetbrains.kotlin.psi.KtDestructuringDeclaration
         body.addBefore(factory.createNewLine(), anchor)
         if (typeFqn != null) inserted?.initializer?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, typeFqn)
+        if (list) inserted?.putUserData(DESTRUCTURED_LIST, true)
         val typeText = param.typeReference?.text?.let { ": $it" } ?: ""
         val donor = factory.createExpression("{ $paramName$typeText -> 0 }") as org.jetbrains.kotlin.psi.KtLambdaExpression
         param.replace(donor.valueParameters.single())
@@ -12001,13 +12013,43 @@ class KtoxLoweringPass(
         val destructuring = loop.destructuringDeclaration ?: return
         val param = loop.loopParameter ?: return
         val range = loop.loopRange ?: return
-        if (destructuresPositionally(KtoxAnalysis.loopElementTypeFqn(range))) return
+        val elementFqn = KtoxAnalysis.loopElementTypeFqn(range)
+        if (isDestructuredByIndex(elementFqn)) {
+            unpackListElement(loop, param, destructuring, elementFqn)
+            return
+        }
+        if (destructuresPositionally(elementFqn)) return
         val body = loop.body?.let { blockBodyOf(loop, it) } ?: return
         val anchor = body.statements.firstOrNull() ?: return
         val paramName = "__ktox_d"
         insertComponentLocals(destructuring.entries, paramName, body, anchor)
         param.replace(factory.createParameter(paramName))
     }
+
+    /**
+     * `for ((a, b) in lists)` over LIST elements: `for (__ktox_d in lists) { val (a, b) = __ktox_d; ... }`, the statement
+     * form, which reads each element by index and throws for a short one ([DESTRUCTURED_LIST]). The loop's own
+     * positional read took a missing one as null.
+     */
+    private fun unpackListElement(
+        loop: org.jetbrains.kotlin.psi.KtForExpression,
+        param: org.jetbrains.kotlin.psi.KtParameter,
+        destructuring: KtDestructuringDeclaration,
+        elementFqn: String?,
+    ) {
+        val body = loop.body?.let { blockBodyOf(loop, it) } ?: return
+        val anchor = body.statements.firstOrNull() ?: body.lastChild ?: return
+        val paramName = "__ktox_d"
+        val declaration = factory.createDestructuringDeclaration("val ${destructuring.text} = $paramName")
+        val inserted = body.addBefore(declaration, anchor) as? KtDestructuringDeclaration
+        body.addBefore(factory.createNewLine(), anchor)
+        if (elementFqn != null) inserted?.initializer?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, elementFqn)
+        inserted?.putUserData(DESTRUCTURED_LIST, true)
+        param.replace(factory.createParameter(paramName))
+    }
+
+    /** Whether a value of type [fqn] is destructured through a LIST's componentN ([DESTRUCTURED_BY_INDEX]). */
+    private fun isDestructuredByIndex(fqn: String?): Boolean = fqn?.trimEnd('?')?.substringBefore('<')?.trim() in DESTRUCTURED_BY_INDEX
 
     /**
      * [body] as a BLOCK, wrapping a braceless single-expression body (`for (x in xs) total += x`) in
@@ -12053,7 +12095,10 @@ class KtoxLoweringPass(
             val block = decl.parent as? KtBlockExpression ?: continue
             val init = decl.initializer ?: continue
             val initFqn = KtoxAnalysis.typeFqnOf(init)
-            if (destructuresPositionally(initFqn)) continue
+            if (destructuresPositionally(initFqn)) {
+                if (isDestructuredByIndex(initFqn)) decl.putUserData(DESTRUCTURED_LIST, true)
+                continue
+            }
             val entries = decl.entries
             if (entries.isEmpty()) continue
             val tempName = "__ktox_d${++statementDestructuringTemps}"
@@ -12098,6 +12143,14 @@ class KtoxLoweringPass(
             if (receiverFqn != null) qualified?.receiverExpression?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, receiverFqn)
         }
     }
+
+    /** The types Kotlin destructures through a LIST's componentN: by index, a short one throwing ([DESTRUCTURED_LIST]). */
+    private val DESTRUCTURED_BY_INDEX: Set<String> =
+        setOf(
+            "kotlin.collections.List", "kotlin.collections.MutableList", "kotlin.collections.ArrayList", "java.util.ArrayList",
+            "kotlin.Array", "kotlin.IntArray", "kotlin.LongArray", "kotlin.ShortArray", "kotlin.ByteArray", "kotlin.FloatArray",
+            "kotlin.DoubleArray", "kotlin.BooleanArray", "kotlin.CharArray",
+        )
 
     /** Numbers the statement-form destructuring temps within one file — see the rewrite's notes. */
     private var statementDestructuringTemps = 0
