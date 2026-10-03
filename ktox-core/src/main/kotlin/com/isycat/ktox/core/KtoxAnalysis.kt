@@ -4415,6 +4415,21 @@ object KtoxAnalysis {
             (shape.arguments.lastOrNull() ?: return@count null).nullable
         }
 
+    /**
+     * Whether the value [expr]'s container holds MAY BE NULL: its last type argument is nullable, a star, or a type
+     * parameter whose bound admits a null - `List<T>` in `fun <T> f(xs: List<T>)` holds whatever the caller's list
+     * holds, nulls included. [heldValueIsNullable] answers for a type MARKED nullable only. Null when unknown.
+     */
+    fun heldValueMayBeNull(expr: KtExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.heldValueMayBeNull") {
+            if (expr.getUserData(SYNTHESIZED_TYPE) != null) return@count heldValueIsNullable(expr)
+            val type = typeOf(expr) ?: return@count null
+            val shape = shapeOf(type) ?: return@count null
+            if (shape.fqn != "kotlin.Array" && !shape.fqn.startsWith("kotlin.collections.")) return@count false
+            val held = type.arguments.lastOrNull() ?: return@count null
+            held.isStarProjection || org.jetbrains.kotlin.types.TypeUtils.isNullableType(held.type)
+        }
+
     private fun shapeOf(type: KotlinType): TypeShape? {
         // An intersection (`listOf(1, "a", null)` holds `{Comparable<*>? & Serializable?}`) names no classifier: to a
         // container's reader it is an Any, nullable when every member is (the intersection itself is not marked).

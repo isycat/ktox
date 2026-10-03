@@ -3084,10 +3084,14 @@ class KtoxLoweringPass(
      * answers `V?` whatever the map holds, so a read's own type would have every map read boxed. The runtime helpers
      * need no stamp — they see the values they are given — so these are exactly the places the emitted code touches a
      * table itself: a collection LITERAL, an indexed read and write, and the variable a `for` binds.
+     *
+     * A container of a type parameter's values holds whatever the caller's holds ([KtoxAnalysis.heldValueMayBeNull]):
+     * `for (x in xs)` over `List<T>` handed lua's null sentinel on as a value, so a generic function's `x == null` was
+     * false for a null and the Kotlin-written `mapNotNullTo` threw on one.
      */
     private fun stampNullableSlots(file: KtFile) {
         fun holdsNulls(container: KtExpression?): Boolean =
-            container != null && KtoxAnalysis.heldValueIsNullable(container) == true
+            container != null && KtoxAnalysis.heldValueMayBeNull(container) == true
 
         fun canBeNull(value: KtExpression?): Boolean =
             value != null && (value is org.jetbrains.kotlin.psi.KtConstantExpression && value.text == "null" || KtoxAnalysis.typeShapeOf(value)?.nullable == true)
@@ -3096,7 +3100,7 @@ class KtoxLoweringPass(
         for (call in file.collectDescendantsOfType<KtCallExpression>()) {
             if (!call.isValid) continue
             if (call.sourceCalleeName() !in KotlinMetadata.LIST_CONSTRUCTORS) continue
-            if (KtoxAnalysis.heldValueIsNullable(call) != true) continue
+            if (KtoxAnalysis.heldValueMayBeNull(call) != true) continue
             for (argument in call.valueArguments) {
                 val value = argument.getArgumentExpression() ?: continue
                 if (canBeNull(value)) value.putUserData(NULL_SLOT_WRITE, true)
