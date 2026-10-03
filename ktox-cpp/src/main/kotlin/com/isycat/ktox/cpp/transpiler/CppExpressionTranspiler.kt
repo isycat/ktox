@@ -3568,7 +3568,15 @@ class CppExpressionTranspiler(
                 "kotlin.math" -> "std::"
                 else -> "ktox::"
             }
-        return callWithDefaults(e, context, { args }) { "$runtimeScope$callee$typeArgsPart($it)" }
+        // A nullable FUNCTION VALUE the frontend narrowed to non-null (core's SMART_CAST_DROPS_NULL on the callee) is the
+        // function inside its optional: `if (f != null) f(x)` called the optional, which has no call operator.
+        val target =
+            if ((e.calleeExpression as? KtNameReferenceExpression)?.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) {
+                "ktox::unwrap($callee)"
+            } else {
+                callee
+            }
+        return callWithDefaults(e, context, { args }) { "$runtimeScope$target$typeArgsPart($it)" }
     }
 
     /**
