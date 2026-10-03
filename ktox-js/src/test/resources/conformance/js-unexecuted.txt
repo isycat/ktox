@@ -2,6 +2,7 @@
 # listed one a program now executes.
 ktox_IndexedValue
 ktox_Iterator
+ktox_ListIterator
 ktox_MatchGroup
 ktox_MatchResult
 ktox_Pair

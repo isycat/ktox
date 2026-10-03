@@ -2884,6 +2884,70 @@ function ktox_iterator(t)
     return setmetatable({__t = t, __i = 0}, KtoxIterator)
 end
 
+-- `list.listIterator(index)`: Kotlin's ListIterator over a list - Java's cursor BETWEEN elements (`__i` elements lie
+-- before it), walked both ways, its next and previous indices, and the changes made through it: `set` replaces what
+-- next or previous last answered (`__last`, 1-based), `add` inserts at the cursor and steps past it, `remove` takes
+-- out what was last answered.
+local KtoxListIterator = {}
+KtoxListIterator.__index = KtoxListIterator
+
+function ktox_listIterator(t, index)
+    index = index or 0
+    if index < 0 or index > #t then
+        ktox_throw("IndexOutOfBoundsException", "Index: " .. tostring(index) .. ", Size: " .. tostring(#t))
+    end
+    return setmetatable({__t = t, __i = index}, KtoxListIterator)
+end
+
+function KtoxListIterator:hasNext()
+    return self.__i < #self.__t
+end
+
+function KtoxListIterator:hasPrevious()
+    return self.__i > 0
+end
+
+function KtoxListIterator:nextIndex()
+    return self.__i
+end
+
+function KtoxListIterator:previousIndex()
+    return self.__i - 1
+end
+
+function KtoxListIterator:next()
+    if self.__i >= #self.__t then ktox_throw("NoSuchElementException", "the iterator has no next element") end
+    self.__i = self.__i + 1
+    self.__last = self.__i
+    return unbox(self.__t[self.__i])
+end
+
+function KtoxListIterator:previous()
+    if self.__i <= 0 then ktox_throw("NoSuchElementException", "the iterator has no previous element") end
+    self.__last = self.__i
+    self.__i = self.__i - 1
+    return unbox(self.__t[self.__last])
+end
+
+function KtoxListIterator:set(v)
+    if self.__last == nil then ktox_throw("IllegalStateException", "set() needs a next() or a previous() before it") end
+    self.__t[self.__last] = box(v)
+end
+
+function KtoxListIterator:add(v)
+    table.insert(self.__t, self.__i + 1, box(v))
+    self.__i = self.__i + 1
+    self.__last = nil
+end
+
+function KtoxListIterator:remove()
+    local last = self.__last
+    if last == nil then ktox_throw("IllegalStateException", "remove() needs a next() or a previous() before it") end
+    table.remove(self.__t, last)
+    if last <= self.__i then self.__i = self.__i - 1 end
+    self.__last = nil
+end
+
 function ktox_mapIterator(m)
     return setmetatable({__t = ktox_entries(m), __i = 0, __map = m}, KtoxIterator)
 end

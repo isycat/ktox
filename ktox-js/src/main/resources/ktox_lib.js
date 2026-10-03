@@ -284,6 +284,54 @@ class ktox_Iterator {
     }
 }
 
+// `list.listIterator(index)`: Kotlin's ListIterator over an array - Java's cursor BETWEEN elements, walked both ways,
+// its next and previous indices, and the changes made through it: `set` replaces what next or previous last answered,
+// `add` inserts at the cursor (and steps past it), `remove` takes out what was last answered.
+class ktox_ListIterator {
+    constructor(a, index) {
+        if (index < 0 || index > a.length) {
+            throw ktox_exception("IndexOutOfBoundsException", "Index: " + index + ", Size: " + a.length, _KTOX_RUNTIME_SUPERTYPES);
+        }
+        this.a = a;
+        this.i = index;
+        this.last = -1;
+    }
+    hasNext() { return this.i < this.a.length; }
+    hasPrevious() { return this.i > 0; }
+    nextIndex() { return this.i; }
+    previousIndex() { return this.i - 1; }
+    next() {
+        if (this.i >= this.a.length) throw ktox_exception("NoSuchElementException", "the iterator has no next element", _KTOX_RUNTIME_SUPERTYPES);
+        this.last = this.i;
+        return this.a[this.i++];
+    }
+    previous() {
+        if (this.i <= 0) throw ktox_exception("NoSuchElementException", "the iterator has no previous element", _KTOX_RUNTIME_SUPERTYPES);
+        this.i--;
+        this.last = this.i;
+        return this.a[this.i];
+    }
+    set(v) {
+        if (this.last < 0) throw ktox_exception("IllegalStateException", "set() needs a next() or a previous() before it", _KTOX_RUNTIME_SUPERTYPES);
+        this.a[this.last] = v;
+    }
+    add(v) {
+        this.a.splice(this.i, 0, v);
+        this.i++;
+        this.last = -1;
+    }
+    remove() {
+        if (this.last < 0) throw ktox_exception("IllegalStateException", "remove() needs a next() or a previous() before it", _KTOX_RUNTIME_SUPERTYPES);
+        this.a.splice(this.last, 1);
+        if (this.last < this.i) this.i--;
+        this.last = -1;
+    }
+}
+
+function ktox_listIterator(a, index) {
+    return new ktox_ListIterator(a, index === undefined ? 0 : index);
+}
+
 // An iterator over what is no array - a sequence, or any other iterable: it takes each element when asked for it.
 class ktox_WalkingIterator {
     constructor(source) {
@@ -1881,4 +1929,6 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_unit = ktox_unit;
     globalThis.ktox_sortedCopy = ktox_sortedCopy;
     globalThis.ktox_addEach = ktox_addEach;
+    globalThis.ktox_ListIterator = ktox_ListIterator;
+    globalThis.ktox_listIterator = ktox_listIterator;
 }

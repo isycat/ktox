@@ -211,6 +211,7 @@ object KotlinMetadata {
     val ITERABLE_FUNCTIONS: Set<String> =
         setOf(
             "iterator",
+            "listIterator",
             "forEach",
             "forEachIndexed",
             "map",
@@ -828,9 +829,14 @@ object KotlinMetadata {
      * The types of an Iterator value as the frontend names them: what `list.iterator()` answers and a program's
      * `operator fun iterator()` declares. Its members (`hasNext`, `next`, a MutableIterator's `remove`) are the
      * runtime's iterator object's own ([KtoxLoweringPass.RUNTIME_CLASS_MEMBER]): `it.remove()` lowered by name
-     * removed an element from a list, and the iterator has none.
+     * removed an element from a list, and the iterator has none. A ListIterator's (`hasPrevious`, `previous`, the
+     * indices, `set`, `add`) are its runtime list iterator's own the same way.
      */
-    val ITERATOR_FQNS: Set<String> = setOf("kotlin.collections.Iterator", "kotlin.collections.MutableIterator")
+    val ITERATOR_FQNS: Set<String> =
+        setOf(
+            "kotlin.collections.Iterator", "kotlin.collections.MutableIterator",
+            "kotlin.collections.ListIterator", "kotlin.collections.MutableListIterator",
+        )
 
     /**
      * The type of a Kotlin Result value: what `runCatching { }` answers. A runtime class in every target: its members
