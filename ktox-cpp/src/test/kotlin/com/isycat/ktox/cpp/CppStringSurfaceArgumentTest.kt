@@ -116,7 +116,6 @@ class CppStringSurfaceArgumentTest {
             """"abcdef".dropLast(0)""",
             """"a1b".takeLastWhile { it.isLetter() }""",
             """"a1b".dropLastWhile { it.isLetter() }""",
-            """"abc".getOrElse(9) { 'z' }.toString()""",
             """"ab".zip("cd").size""",
             """7.digitToChar().toString()""",
             """"abc".startsWith('a')""",

@@ -103,7 +103,6 @@ collectionsurface/G031BuildSetAddAddToMinus  # does not compile: no viable conve
 collectionsurface/G035EmptySetIntToStringToArrLastIndex  # answers [3, 1, 2] where Kotlin answers [3, 7, 2]: `arr.apply { set(1, 7) }` writes nothing through the array's `set` by name
 collectionsurface/G036ArrContentToStringToIntsApplySort  # does not compile: no member named 'contentEquals' in 'ktox::List<int>'
 collectionsurface/G040ArrDropToArrGetOrNull  # does not compile: no member named 'slice' in 'ktox::List<int>'
-collectionsurface/G041ArrGetOrElseToBooleanArrayToList  # does not compile: no matching function for call to 'getOrElse'
 collectionsurface/G042DoubleArrayToListToSqLast  # does not compile: no member named 'concatToString' in 'ktox::List<char>'
 collectionsurface/G043SqCountToSqChunkedToList  # does not compile: no member named 'size' in 'ktox::KtoxSequence<int>'
 collectionsurface/G044SqFlatMapSequenceOfToSqToSet  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>'
@@ -274,7 +273,6 @@ stringsurface/S095AbcdefDropLast  # does not compile: no member named 'dropLast'
 stringsurface/S097AbcdefDropLast  # does not compile: no member named 'dropLast' in 'std::string'
 stringsurface/S100ABTakeLastWhileItIsLetter  # does not compile: no member named 'takeLastWhile' in 'std::string'
 stringsurface/S101ABDropLastWhileItIsLetter  # does not compile: no member named 'dropLastWhile' in 'std::string'
-stringsurface/S113AbcGetOrElseZToString  # does not compile: no matching function for call to 'getOrElse'
 stringsurface/S114AbZipCdSize  # does not compile: type 'char3' cannot be used prior to '::' because it has no members
 stringsurface/S127DigitToCharToString  # does not compile: invalid suffix 'digitToChar' on floating constant
 stringsurface/S129AbcStartsWithA  # does not compile: no matching function for call to 'starts_with'

@@ -3819,6 +3819,27 @@ V getOrElse(const LinkedMap<K, V>& map, const KP& key, F defaultBlock) {
     return it != map.end() ? it->second : defaultBlock();
 }
 
+// A list's and a String's getOrElse: the element at the index, else the default lambda's answer, given the index (a
+// lambda that names none takes nothing). Only a map's was answered.
+template<typename T, typename F>
+T getOrElse(const List<T>& list, int32_t index, F defaultValue) {
+    if (index >= 0 && static_cast<size_t>(index) < list.size()) return list[static_cast<size_t>(index)];
+    if constexpr (std::is_invocable_v<F, int32_t>) {
+        return T(defaultValue(index));
+    } else {
+        return T(defaultValue());
+    }
+}
+template<typename F>
+char getOrElse(const std::string& s, int32_t index, F defaultValue) {
+    if (index >= 0 && static_cast<size_t>(index) < s.size()) return s[static_cast<size_t>(index)];
+    if constexpr (std::is_invocable_v<F, int32_t>) {
+        return static_cast<char>(defaultValue(index));
+    } else {
+        return static_cast<char>(defaultValue());
+    }
+}
+
 // mapValues / mapKeys: the transform takes the ENTRY (`it.value`, `it.key`), as Kotlin's does. It took the value
 // alone, so `mapValues { it.value.size }` did not compile.
 template<typename K, typename V, typename F>

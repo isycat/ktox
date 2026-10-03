@@ -742,7 +742,10 @@ class LuaExpressionTranspiler(
                     if (index in op.charSequenceArguments) "ktox_toCharArray($rendered)" else rendered
                 }
             }.joinToString(", ")
-        val applied = ktoxCall(op.name, "ktox_toCharArray($receiver)", args)
+        // The characters are a LIST, and a list's getOrElse is by index (ktox_getOrElseIndex, as for any list): the
+        // map helper of the name read the characters at a raw key and called the default with no index.
+        val helper = if (op.name == "getOrElse") "getOrElseIndex" else op.name
+        val applied = ktoxCall(helper, "ktox_toCharArray($receiver)", args)
         return when (op.resultShape) {
             com.isycat.ktox.core.KtoxStringSurface.ResultShape.STRING -> "table.concat($applied)"
             com.isycat.ktox.core.KtoxStringSurface.ResultShape.STRING_LIST ->
