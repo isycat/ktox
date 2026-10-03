@@ -4207,7 +4207,15 @@ object KtoxAnalysis {
             val nullable = if (type.isMarkedNullable || members.all { it.isMarkedNullable }) "?" else ""
             return (member?.let { renderType(it).removeSuffix("?") } ?: "Any") + nullable
         }
-        val name = type.constructor.declarationDescriptor?.name?.takeUnless { it.isSpecial }?.asString() ?: "Any"
+        val descriptor = type.constructor.declarationDescriptor
+        // A map's entry keeps its owner's name, `Map.Entry`: alone, `Entry` names no type a target maps (a program's own
+        // nested class is named flat, as the targets hoist it).
+        val name =
+            when (descriptor?.fqNameSafe?.asString()) {
+                "kotlin.collections.Map.Entry" -> "Map.Entry"
+                "kotlin.collections.MutableMap.MutableEntry" -> "MutableMap.MutableEntry"
+                else -> descriptor?.name?.takeUnless { it.isSpecial }?.asString() ?: "Any"
+            }
         val arguments =
             if (type.arguments.isEmpty()) {
                 ""
