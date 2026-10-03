@@ -3170,6 +3170,16 @@ struct IndexedValue {
     int32_t index;
     T value;
 };
+// Kotlin's IndexedValue is a data class: printed as one - `IndexedValue(index=0, value=a)` - and equal by its two
+// properties. Neither was answered: printing one did not compile.
+template<typename T>
+std::string toString(const IndexedValue<T>& v) {
+    return "IndexedValue(index=" + std::to_string(v.index) + ", value=" + toString(v.value) + ")";
+}
+template<typename T>
+bool operator==(const IndexedValue<T>& a, const IndexedValue<T>& b) { return a.index == b.index && eq(a.value, b.value); }
+template<typename T>
+bool operator!=(const IndexedValue<T>& a, const IndexedValue<T>& b) { return !(a == b); }
 
 // A destructured LIST, as a structured binding takes it: its first N elements by position, as Kotlin's
 // component1..componentN read them, and a list shorter than that throws as they do.

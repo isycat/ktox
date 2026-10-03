@@ -19,7 +19,6 @@ collectionabstract/Cs009MaxByToMinByOrNull  # does not compile: no member named 
 collectionabstract/Cs010MinOfToMinusElement  # does not compile: no member named 'minOfWith' in 'ktox::List<std::string>'
 collectionabstract/Cs011OnEachToReversed  # does not compile: no member named 'onEach' in 'ktox::List<int>'
 collectionabstract/Cs012RunningFoldToSortedByDescending  # does not compile: no member named 'runningFoldIndexed' in 'ktox::List<int>'
-collectionabstract/Cs014ToListToZip  # does not compile: invalid operands to binary expression ('std::ostringstream' and 'const ktox::IndexedValue<int>')
 collectionabstract/Cs015ZipToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionabstract/Cs016SortedWithCompareByLengthToIndicesReversedToList  # does not compile: no member named 'asSequence' in 'ktox::Iterator<int>'
 collectionabstract/Il017ToCollectionMutableListOfToAny  # does not compile: no member named 'toCollection' in 'ktox::List<int>'
