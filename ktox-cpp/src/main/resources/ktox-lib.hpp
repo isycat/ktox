@@ -2808,6 +2808,10 @@ double average(const C& container) {
 
 // toCharArray: a String's chars as a list.
 inline List<char> toCharArray(const std::string& s) { return List<char>(s.begin(), s.end()); }
+// A Collection<Char>'s toCharArray: a NEW CharArray of its characters, in order. It reached the String's only, and a
+// list of chars converts to no String.
+template<typename C, typename = std::enable_if_t<!std::is_convertible_v<const C&, std::string>>>
+List<char> toCharArray(const C& chars) { return List<char>(chars.begin(), chars.end()); }
 
 // take: first n elements
 template<typename C>
