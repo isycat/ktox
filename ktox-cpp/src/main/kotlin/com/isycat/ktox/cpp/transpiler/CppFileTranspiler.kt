@@ -595,9 +595,12 @@ class CppFileTranspiler(
      * Build a parameter list for an extension function, prepending `ReceiverType self`
      * as the first parameter.
      */
-    fun buildExtensionParamList(func: KtNamedFunction): String {
+    fun buildExtensionParamList(
+        func: KtNamedFunction,
+        withDefaults: Boolean = true,
+    ): String {
         val receiverType = func.receiverTypeReference?.text?.let { mapType(it) } ?: "auto"
-        val params = buildParamList(func)
+        val params = buildParamList(func, withDefaults)
         return if (params.isEmpty()) "$receiverType self" else "$receiverType self, $params"
     }
 
@@ -636,8 +639,7 @@ class CppFileTranspiler(
         emittedDeclarations.withIndex().mapNotNull { (index, declaration) ->
             (declaration as? KtNamedFunction)
                 ?.takeIf {
-                    it.receiverTypeReference == null && it.name != "main" &&
-                        it.getUserData(com.isycat.ktox.core.KtoxLoweringPass.SYNTHESIZED_DECLARATION) != true
+                    it.name != "main" && it.getUserData(com.isycat.ktox.core.KtoxLoweringPass.SYNTHESIZED_DECLARATION) != true
                 }?.let { index to it }
         }
     }
@@ -645,7 +647,8 @@ class CppFileTranspiler(
     /**
      * Kotlin resolves a top-level function from anywhere in its file; a C++ translation unit is read in order, and a
      * function is callable only once declared. Every top-level function [declaration] (at [index]) names that is
-     * DEFINED later - `isEven` calling `isOdd`, a class's member calling a helper below it - is declared here first.
+     * DEFINED later - `isEven` calling `isOdd`, a class's member calling a helper below it, an extension declared under
+     * the code that calls it - is declared here first.
      */
     private fun emitPrototypesFor(
         declaration: org.jetbrains.kotlin.psi.KtDeclaration,
@@ -658,7 +661,10 @@ class CppFileTranspiler(
                 .collectElementsOfType(declaration, org.jetbrains.kotlin.psi.KtNameReferenceExpression::class.java)
                 .mapTo(HashSet()) { it.getReferencedName() }
         for ((_, function) in later) {
-            if (function.name !in referenced) continue
+            // A call to an extension on a standard type is written with the free name core stamped on it
+            // (`Iterable_collectIndexed`), not the Kotlin one.
+            val names = listOfNotNull(function.name, function.getUserData(com.isycat.ktox.core.KtoxLoweringPass.EXTENSION_FREE_NAME))
+            if (names.none { it in referenced }) continue
             prototypeMode = true
             try {
                 transpileElement(function)

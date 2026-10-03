@@ -64,7 +64,8 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         }
         val params =
             if (receiverTypeRef != null) {
-                fileTranspiler.buildExtensionParamList(element)
+                // A function declared ahead carries its defaults THERE; C++ takes them once.
+                fileTranspiler.buildExtensionParamList(element, withDefaults = !fileTranspiler.isPrototyped(element))
             } else {
                 // A function declared ahead carries its defaults THERE; C++ takes them once.
                 fileTranspiler.buildParamList(element, withDefaults = !fileTranspiler.isPrototyped(element))
