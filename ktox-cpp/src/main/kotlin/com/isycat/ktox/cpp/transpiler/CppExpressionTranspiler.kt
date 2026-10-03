@@ -1754,9 +1754,12 @@ class CppExpressionTranspiler(
                 }
                 // If this is a same-file extension function, emit as free call: funcName(receiver, args). Not a call the
                 // frontend bound to a member, nor a member's accessor a property read was rewritten to: the name alone
-                // routed `o.move`'s `getMove()` to an unrelated `fun Unit2.getMove(i: Int)`.
+                // routed `o.move`'s `getMove()` to an unrelated `fun Unit2.getMove(i: Int)`. Only a call the frontend bound
+                // to the program's extension itself, then: `numbers.sum()`, the standard library's, beside the program's
+                // `fun List<Int>.sum(offset: Int)` went to the program's, one argument short.
+                val boundCallee = selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)
                 if (funcName in fileTranspiler.extensionFunctions &&
-                    selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension != false &&
+                    boundCallee != null && boundCallee.isExtension && boundCallee.declaration != null &&
                     selector.getUserData(KtoxLoweringPass.MEMBER_ACCESSOR_CALL) != true
                 ) {
                     val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
