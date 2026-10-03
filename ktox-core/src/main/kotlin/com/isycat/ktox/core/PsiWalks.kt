@@ -1,9 +1,11 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.com.intellij.lang.ASTNode
+import org.jetbrains.kotlin.com.intellij.openapi.util.Key
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.impl.source.tree.LeafElement
 import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtFile
 
 /**
  * Every descendant of this element that is a [T] and satisfies [predicate], the element itself included, in
@@ -15,13 +17,18 @@ import org.jetbrains.kotlin.psi.KtElement
  * comment — and the leaves outnumber the composites. A [KtElement] is never a leaf, so a walk asking for one
  * steps over the leaves without visiting them; a walk asking for anything else visits every node, as the
  * original does. Same elements, same order: `PsiWalksTest` pins both against the original over the corpus.
+ *
+ * A whole FILE's walk for a Kotlin element is answered from [PsiWalks.ofType]: the file's elements of that type as
+ * they stand at its current modification stamp, walked once per stamp however many passes ask in between.
  */
-inline fun <reified T : PsiElement> PsiElement.collectDescendantsOfType(
-    noinline predicate: (T) -> Boolean = { true },
-): List<T> {
+inline fun <reified T : PsiElement> PsiElement.collectDescendantsOfType(noinline predicate: ((T) -> Boolean)? = null): List<T> {
+    if (this is KtFile && KtElement::class.java.isAssignableFrom(T::class.java)) {
+        val all = PsiWalks.ofType(this, T::class.java)
+        return if (predicate == null) all else all.filter(predicate)
+    }
     val result = ArrayList<T>()
     PsiWalks.postOrder(this, visitLeaves = !KtElement::class.java.isAssignableFrom(T::class.java)) { element ->
-        if (element is T && predicate(element)) result.add(element)
+        if (element is T && (predicate == null || predicate(element))) result.add(element)
     }
     return result
 }
@@ -56,4 +63,42 @@ object PsiWalks {
         }
         action(node.psi)
     }
+
+    /**
+     * The elements of [file] that are a [type] (a Kotlin element), in walk order, as the file stands now. Every change
+     * to a file's tree advances its modification stamp - a node replaced, added, removed or moved, by the PSI or by its
+     * AST alike (ktox makes no raw edit, which would not) - so what was collected at one stamp is the answer for as
+     * long as the stamp holds: the file's composite elements are walked once per stamp, and each type is picked from
+     * them once. The lowering's stamping passes change nothing, and ran a walk each over the same tree. Safe from the
+     * parallel emission workers: a stamp's lists are only read once made, and emission changes no tree.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun <T : PsiElement> ofType(
+        file: KtFile,
+        type: Class<T>,
+    ): List<T> {
+        val stamp = file.modificationStamp
+        val cache =
+            file.getUserData(WALK_CACHE)?.takeIf { it.stamp == stamp }
+                ?: synchronized(file) {
+                    file.getUserData(WALK_CACHE)?.takeIf { it.stamp == stamp }
+                        ?: WalkCache(stamp, file).also { file.putUserData(WALK_CACHE, it) }
+                }
+        return cache.byType.computeIfAbsent(type) { cache.elements.filter { type.isInstance(it) } } as List<T>
+    }
+
+    /** One stamp's walk of a file: its composite elements in walk order, and each type asked for picked from them. */
+    class WalkCache(
+        val stamp: Long,
+        file: KtFile,
+    ) {
+        val elements: List<PsiElement> by lazy {
+            val all = ArrayList<PsiElement>()
+            postOrder(file, visitLeaves = false) { all.add(it) }
+            all
+        }
+        val byType = java.util.concurrent.ConcurrentHashMap<Class<*>, List<PsiElement>>()
+    }
+
+    private val WALK_CACHE: Key<WalkCache> = Key.create("ktox.walkCache")
 }
