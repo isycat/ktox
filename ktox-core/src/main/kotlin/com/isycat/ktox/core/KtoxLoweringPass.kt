@@ -479,6 +479,11 @@ class KtoxLoweringPass(
          * themselves collections: the runtime's deep comparer that decides element equality
          * ([resolveElementDeepEqualityHelper], `deepEquals` or `deepEqualsUnordered`). A collection's equality is its
          * contents; an identity search answers false for `listOf(listOf(1)).contains(listOf(1))`.
+         *
+         * Also on the VALUE whose elements any equality-deciding operation compares - the receiver and the result of
+         * `remove`, `minus`, `distinct`, `toSet`, a set's `add` and their kin, both operands of `-`, `+`, `in`, `union`,
+         * `intersect` and `subtract`, a `when`'s `in` range, a set built by `setOf(...)` - so a target that compares
+         * elements wherever it holds such a value reads it there.
          */
         val ELEMENT_DEEP_EQUALITY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.elementDeepEquality")
@@ -6084,10 +6089,56 @@ class KtoxLoweringPass(
         for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
             if (!binary.isValid) continue
             val token = binary.operationToken
-            if (token != org.jetbrains.kotlin.lexer.KtTokens.IN_KEYWORD && token != org.jetbrains.kotlin.lexer.KtTokens.NOT_IN) continue
-            binary.right?.resolveElementDeepEqualityHelper()?.let { binary.putUserData(ELEMENT_DEEP_EQUALITY, it) }
+            if (token == org.jetbrains.kotlin.lexer.KtTokens.IN_KEYWORD || token == org.jetbrains.kotlin.lexer.KtTokens.NOT_IN) {
+                binary.right?.resolveElementDeepEqualityHelper()?.let { binary.putUserData(ELEMENT_DEEP_EQUALITY, it) }
+            }
+            val named = (binary.operationReference as? org.jetbrains.kotlin.psi.KtOperationReferenceExpression)?.getReferencedName()
+            if (token in ELEMENT_EQUALITY_OPERATORS || named in ELEMENT_EQUALITY_INFIXES) {
+                for (value in listOfNotNull(binary.left, binary.right, binary)) stampDeepElements(value)
+            }
+        }
+        // The values whose elements an operation compares: a call's receiver and what it answers, a set built bare.
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (!call.isValid) continue
+            val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: continue
+            val qualified = (call.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression === call }
+            when {
+                qualified != null && name in ELEMENT_EQUALITY_MEMBERS -> {
+                    stampDeepElements(qualified.receiverExpression)
+                    stampDeepElements(qualified)
+                }
+                qualified == null && name in KotlinMetadata.SET_CONSTRUCTORS -> stampDeepElements(call)
+            }
+        }
+        for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionInRange>()) {
+            if (condition.isValid) condition.rangeExpression?.let { stampDeepElements(it) }
         }
     }
+
+    /** [value]'s [ELEMENT_DEEP_EQUALITY], when it is a list or a set whose elements are themselves collections. */
+    private fun stampDeepElements(value: KtExpression) {
+        if (value.getUserData(ELEMENT_DEEP_EQUALITY) != null) return
+        value.resolveElementDeepEqualityHelper()?.let { value.putUserData(ELEMENT_DEEP_EQUALITY, it) }
+    }
+
+    /** The members of a list or a set whose answer depends on which of its elements are EQUAL. */
+    private val ELEMENT_EQUALITY_MEMBERS: Set<String> =
+        setOf(
+            "contains", "containsAll", "indexOf", "lastIndexOf", "remove", "removeAll", "retainAll", "add", "addAll",
+            "minus", "minusElement", "plus", "plusElement", "distinct", "toSet", "toMutableSet", "toHashSet",
+            "union", "intersect", "subtract",
+        )
+
+    /** The operators whose answer depends on which elements of a list or a set are EQUAL. */
+    private val ELEMENT_EQUALITY_OPERATORS =
+        setOf(
+            org.jetbrains.kotlin.lexer.KtTokens.MINUS, org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.PLUS, org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ,
+            org.jetbrains.kotlin.lexer.KtTokens.IN_KEYWORD, org.jetbrains.kotlin.lexer.KtTokens.NOT_IN,
+        )
+
+    /** The named infix calls whose answer depends on which elements are EQUAL. */
+    private val ELEMENT_EQUALITY_INFIXES = setOf("union", "intersect", "subtract")
 
     /**
      * Stamps every Unit the program READS: the `Unit` object read as a value ([UNIT_OBJECT]), and an expression of type

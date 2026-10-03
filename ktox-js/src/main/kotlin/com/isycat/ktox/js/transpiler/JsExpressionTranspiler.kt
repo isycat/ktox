@@ -1955,10 +1955,15 @@ class JsExpressionTranspiler(
     /**
      * The class whose structural comparer decides ELEMENT equality for [receiver], or null when
      * identity already agrees with Kotlin — see [com.isycat.ktox.core.resolveElementComparerClass],
-     * which is where the narrowness of that answer is argued.
+     * which is where the narrowness of that answer is argued. An element that is itself a collection
+     * (core's ELEMENT_DEEP_EQUALITY) compares by its contents through the runtime's deep comparer, in
+     * the same shape: `listOf(listOf(1), listOf(2)) - listOf(listOf(2))` removed nothing by identity.
      */
-    private fun elementComparer(receiver: KtExpression?): String? =
+    internal fun elementComparer(receiver: KtExpression?): String? =
         receiver?.resolveElementComparerClass(fileTranspiler?.resolution)
+            ?: receiver?.getUserData(KtoxLoweringPass.ELEMENT_DEEP_EQUALITY)?.let {
+                if (it == "deepEqualsUnordered") "ktox_DeepUnorderedElements" else "ktox_DeepElements"
+            }
 
     /** The KEY-equality half of [elementComparer], for a Map-typed [receiver]. */
     private fun keyComparer(receiver: KtExpression?): String? =
@@ -4611,6 +4616,11 @@ class JsExpressionTranspiler(
                             "{ __s.delete(__e); return true; } return false; })($receiver, $args)"
                     }
                     "$receiver.delete($args)"
+                } else if (elementComparer(receiverExpr) != null) {
+                    // A list removes the first element EQUAL to the argument: by its comparer for a data class or
+                    // a collection, which indexOf's identity never found (`xs.remove(P(1))` answered false).
+                    "((__a, __v) => { const __i = __a.findIndex((__e) => ${elementComparer(receiverExpr)}.__ktox_eq(__e, __v)); " +
+                        "if (__i < 0) return false; __a.splice(__i, 1); return true; })($receiver, $args)"
                 } else if (call.isDiscardedStatement()) {
                     "((__a, __v) => { const __i = __a.indexOf(__v); if (__i >= 0) __a.splice(__i, 1); })" +
                         "($receiver, $args)"

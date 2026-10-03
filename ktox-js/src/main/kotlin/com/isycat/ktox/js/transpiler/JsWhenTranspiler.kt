@@ -4,7 +4,6 @@ import com.isycat.ktox.core.whenSubjectComparer
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.resolveElementComparerClass
 import com.isycat.ktox.core.resolveKeyComparerClass
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSetType
@@ -108,7 +107,7 @@ object JsWhenTranspiler : KtWhenTranspiler {
                             val keyEq =
                                 if (isMap) rangeExpr?.resolveKeyComparerClass(expr.resolution()) else null
                             val elementEq =
-                                if (!isMap) rangeExpr?.resolveElementComparerClass(expr.resolution()) else null
+                                if (!isMap) expr.elementComparer(rangeExpr) else null
                             when {
                                 subject == null -> null
                                 keyEq != null -> {

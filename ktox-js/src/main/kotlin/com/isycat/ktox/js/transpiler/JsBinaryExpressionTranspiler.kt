@@ -1,6 +1,5 @@
 package com.isycat.ktox.js.transpiler
 
-import com.isycat.ktox.core.resolveElementComparerClass
 import com.isycat.ktox.core.resolveKeyComparerClass
 import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
@@ -346,7 +345,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         "(ktox_entryBy($right, $left, $eq.__ktox_eq) !== undefined)"
                     }
                 } else {
-                    e.right?.resolveElementComparerClass(expr.resolution())?.let { eq ->
+                    expr.elementComparer(e.right)?.let { eq ->
                         "ktox_hasBy($right, $left, $eq.__ktox_eq)"
                     } ?: e.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ELEMENT_DEEP_EQUALITY)?.let { helper ->
                         // An element that is itself a collection compares by its contents (core's ELEMENT_DEEP_EQUALITY).
@@ -374,7 +373,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // structural, where that wrap IS the identity lookup this cluster exists to stop: the
         // operand then iterates as-is and both the filter and the result dedupe by comparer.
         if (op == "union" || op == "intersect" || op == "subtract") {
-            val eq = e.resolveElementComparerClass(expr.resolution())
+            val eq = expr.elementComparer(e)
             return when {
                 op == "union" && eq != null ->
                     "new Set(ktox_dedupeBy([...$left, ...$right], $eq.__ktox_eq))"
@@ -566,7 +565,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             // emitted `const`, the assignment threw `TypeError: Assignment to constant variable`.
             if (e.left?.resolvesToMutableListType() == true) {
                 val operandIsCollection = e.right?.resolvesToCollectionType() == true
-                val eq = e.left?.resolveElementComparerClass(expr.resolution())
+                val eq = expr.elementComparer(e.left)
                 val dropOne =
                     eq?.let { "const __i = ktox_indexOfBy(__a, __v, $it.__ktox_eq); if (__i >= 0) __a.splice(__i, 1);" }
                         ?: "const __i = __a.indexOf(__v); if (__i >= 0) __a.splice(__i, 1);"
@@ -582,7 +581,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 val operandIsCollection = e.right?.resolvesToCollectionType() == true
                 // Same gate, element-keyed: `add` must not double-insert a structural equal, and
                 // `delete` must find the EQUAL member it could never look up by identity.
-                e.left?.resolveElementComparerClass(expr.resolution())?.let { eq ->
+                expr.elementComparer(e.left)?.let { eq ->
                     val add = "if (!ktox_hasBy(__s, __v, $eq.__ktox_eq)) __s.add(__v);"
                     val drop = "for (const __e of [...__s]) if ($eq.__ktox_eq(__e, __v)) __s.delete(__e);"
                     return when {
@@ -611,7 +610,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // first, which is right for a List and merely coincidental for a set-shaped array).
         if (leftIsSet && !leftIsMap) {
             val operandIsCollection = e.takesElements() ?: (e.right?.resolvesToCollectionType() == true)
-            val eq = e.left?.resolveElementComparerClass(expr.resolution())
+            val eq = expr.elementComparer(e.left)
             // A read-only set's `+=` and `-=` assign what the operator answers.
             val assigned = if (e.operationToken == KtTokens.PLUSEQ || e.operationToken == KtTokens.MINUSEQ) "$left = " else ""
             when (e.operationToken) {
@@ -690,7 +689,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         if (leftIsMap) {
             e.left?.resolveKeyComparerClass(expr.resolution())
         } else {
-            e.left?.resolveElementComparerClass(expr.resolution())
+            expr.elementComparer(e.left)
         }
 
     /**

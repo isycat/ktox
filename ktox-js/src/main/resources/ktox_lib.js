@@ -586,6 +586,11 @@ function ktox_deepEquals(a, b) {
  * @param {*} b
  * @returns {boolean}
  */
+// The comparer of an element that is ITSELF a collection, in the shape a class's own comparer takes (`__ktox_eq`): a
+// list's and a map's contents, a set's members in any order, as Kotlin's equals compares them.
+const ktox_DeepElements = { __ktox_eq: (a, b) => ktox_deepEquals(a, b) };
+const ktox_DeepUnorderedElements = { __ktox_eq: (a, b) => ktox_deepEqualsUnordered(a, b) };
+
 function ktox_anyEquals(a, b) {
     if (a === b) return true;
     if (a == null || b == null) return a == null && b == null;
@@ -1839,6 +1844,8 @@ class ktox_Regex {
 // function is hoisted, so a block before `class ktox_StringBuilder` threw at load.
 if (typeof globalThis !== "undefined") {
     globalThis.ktox_sam = ktox_sam;
+    globalThis.ktox_DeepElements = ktox_DeepElements;
+    globalThis.ktox_DeepUnorderedElements = ktox_DeepUnorderedElements;
     globalThis.ktox_destructure = ktox_destructure;
     globalThis.ktox_samFn = ktox_samFn;
     globalThis.ktox_findAnyOf = ktox_findAnyOf;
