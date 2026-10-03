@@ -455,6 +455,11 @@ class CppFileTranspiler(
             return "std::optional<${mapType(t.dropLast(1), wrapPointer)}>"
         }
         withoutRedundantParens(t)?.let { return mapType(it, wrapPointer) }
+        // A standard library type written with its package (`kotlin.random.Random`, as the Kotlin-written runtime spells
+        // a type it cannot import): the type its simple name is.
+        if (t.startsWith("kotlin.") && !t.contains('<') && t.substringAfterLast('.') in KOTLIN_TYPE_TO_CPP) {
+            return mapType(t.substringAfterLast('.'), wrapPointer)
+        }
         flattenedNestedTypeName(t)?.let { return mapType(it, wrapPointer) }
         // A value class is its underlying value: the type it erases to, in every position.
         typeModel.valueClassUnderlying(t)?.let { return mapType(it, wrapPointer) }
@@ -823,6 +828,8 @@ class CppFileTranspiler(
                         // A CharSequence a program names is the String it holds here, as in every target.
                         "CharSequence" to "std::string",
                         "StringBuilder" to "ktox::StringBuilder",
+                        // kotlin.random's Random, seeded or the default: the runtime's XorWow Random.
+                        "Random" to "ktox::Random",
                         "Regex" to "ktox::Regex",
                         "MatchResult" to "ktox::MatchResult",
                         "MatchGroup" to "ktox::MatchGroup",

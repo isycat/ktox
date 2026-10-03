@@ -929,6 +929,9 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String = "this->$nativePropName = $rhs"
 
+    // The default Random, as a value or a receiver (core's DEFAULT_RANDOM): the runtime's one shared generator.
+    override fun defaultRandomValue(element: KtExpression): String = "ktox::defaultRandom()"
+
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,
@@ -2195,6 +2198,12 @@ class CppExpressionTranspiler(
             "filter" -> {
                 val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::filter($receiver, $lambda)"
+            }
+
+            // The no-argument forms draw from the default Random; the forms taking a Random are the Kotlin-written
+            // runtime's, which a call reaches before this.
+            "random", "randomOrNull", "shuffled", "shuffle" -> {
+                if (args.isEmpty()) "ktox::$funcName($receiver)" else "ktox::$funcName($receiver, $args)"
             }
 
             "filterNotNull" -> {
@@ -3970,6 +3979,11 @@ class CppExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.REGEX_VALUE)?.let { flags ->
             val pattern = e.valueArguments.firstOrNull()?.getArgumentExpression()?.let { asExpression(it, context) } ?: "\"\""
             return "ktox::Regex($pattern${if (flags.isEmpty()) "" else ", \"$flags\""})"
+        }
+        // kotlin.random's Random(seed) (core's SEEDED_RANDOM): the runtime's XorWow Random, the JVM's sequence for the seed.
+        if (e.getUserData(KtoxLoweringPass.SEEDED_RANDOM) == true) {
+            val seed = e.valueArguments.singleOrNull()?.getArgumentExpression()?.let { asExpression(it, context) } ?: "0"
+            return "ktox::Random($seed)"
         }
         sizedFactoryCall(e, callee, context)?.let { return it }
         // A generated C++ constructor carries no default parameter values (unlike a function), so

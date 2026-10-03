@@ -18,7 +18,6 @@ collectionabstract/Ml047ApplyAddToApplyRemoveIf  # does not compile: no template
 collectionabstract/Ml048ApplyClearToIteratorWhileHasNext  # does not compile: no template named 'MutableCollection'
 collectionabstract/Ms049ApplyAddToApplyRemoveIf  # does not compile: no template named 'MutableCollection'
 collectiongaps/AListIsChangedByTheJvmSNames  # does not compile: no template named 'MutableCollection'
-collectiongaps/AnElementIsTakenAtRandom  # does not compile: no member named 'shuffle' in 'ktox::List<int>'
 collectiongaps/AnIteratorAndASequenceHandOverToEachOther  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>'
 collectiongaps/WithIndexAndZipAnswerValuesOfTheirOwn  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>'
 collectioninterfaces/AListIsReadAndWrittenWhateverItIs  # answers [3, 2, 3] where Kotlin answers [3, 2, 1]: `val held = items[i]` of a type parameter's value is a reference to the slot, which the next write changes
@@ -39,7 +38,6 @@ collectionkind/G009ListOfAsReversedToListOfNotNullNull  # does not compile: use 
 collectionsurface/G003ArrayOfArrayOfArrayOfToAny  # does not compile: no member named 'contentDeepEquals' in 'ktox::List<ktox::List<int>>'
 collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not compile: expected expression
 collectionsurface/G016EmptyListIntReduceOrNullToSingle  # does not compile: no member named 'reduceOrNull' in 'ktox::List<int>'
-collectionsurface/G020WindowedTrueToEmptyListIntRandomOrNull  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionsurface/G021ApplyAddToApplyRemoveAllListOf  # does not compile: no matching function for call to 'toString'
 collectionsurface/G022ApplyRetainAllToApplySortBy  # does not compile: no member named 'removeIf' in 'ktox::List<int>'
 collectionsurface/G023ApplySortByDescendingToMZ  # does not compile: no member named 'replaceAll' in 'ktox::List<int>'
@@ -54,7 +52,6 @@ collectionsurface/G044SqFlatMapSequenceOfToSqToSet  # does not compile: no membe
 collectionsurface/G045SqToMutableListApplyToSqZipWithNextToList  # does not compile: no type named 'value_type' in 'ktox::KtoxSequence<int>'
 collectionsurface/G046SqWithIndexMapToGenerateSequenceNullInt  # does not compile: no member named 'begin' in 'ktox::KtoxSequence<int>'
 collectionsurface/G047GenerateSequenceIfElseToFirst  # does not compile: expected expression
-collectionsurface/G048StepLastToToList  # does not compile: no member named 'random' in 'ktox::Range<int>'
 collectionsurface/G049StepJoinToStringToToList  # does not compile: no member named 'front' in 'ktox::Range<int>'
 collectionsurface/G050CoerceInToTripleTrueToList  # does not compile: no member named 'begin' in 'std::pair<std::string, int>'
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
@@ -152,13 +149,10 @@ propertydelegation/TopLevelObservableAndNotNullDelegatesWork  # does not compile
 propertyreferences/ABoundReferenceHoldsTheReceiverItWasMadeWith  # does not compile: the lambda a held receiver's `let` answers is not callable as one (no matching function for call to 'decltype(block(obj))')
 propertyreferences/AReferenceToANameSharedByAPropertyAndAFunctionNamesTheOneItsTypeTakes  # does not compile: 'Cfg' does not refer to a value (an object's member as a value, as callablereferences/AnObjectMemberReference...)
 qualifiedstandardlibrary/StandardLibraryCallsSpelledWithTheirPackageReachTheStandardL  # does not compile: use of undeclared identifier 'Random'
-randomvalues/ASeededRandomAnswersKotlinsSequence  # does not compile: use of undeclared identifier 'Random' - C++ has no kotlin.random.Random
-randomvalues/TheDefaultRandomAnswersWithinItsBounds  # does not compile: use of undeclared identifier 'Random' - C++ has no kotlin.random.Random
 runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte::Doubler'
 runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte2  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte2::Doubler
 runtimeownedmember/AStdlibTypedMemberReadKeepsTheCollectionLoweringBesideAUserM  # does not compile: use of undeclared identifier 'kotlin'
 runtimeownedmember/AnExplicitInvokeOnAFunctionValueIsTheValueSCallAndADelegateS  # does not compile: no template named 'KFunction1'
-runtimeownedmember/TheStdlibRandomObjectSOverloadedNextIntKeepsItsLowering  # does not compile: use of undeclared identifier 'Random'
 safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member named 'invoke' in 'conformance::safefalseresult::anoperatorinvokethroughasafecall::Pred'
 sequencebuilders/ASequenceBuilderYieldsOnlyWhatIsAsked  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AYieldInsideALoopOrAnInlineLambdaYieldsFromTheBuilder  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet

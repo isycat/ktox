@@ -307,9 +307,9 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.seededRandom")
 
         /**
-         * A bare `Random` naming kotlin.random's default Random as a VALUE (`val r: Random = Random`, `xs.shuffled(Random)`),
-         * on the reference: the target's default Random object, which answers what a seeded one does. `Random.nextInt()`
-         * names it as a receiver and keeps its own route.
+         * A bare `Random` naming kotlin.random's default Random (`val r: Random = Random`, `xs.shuffled(Random)`,
+         * `Random.nextInt()`), on the reference: the target's default Random object, which answers what a seeded one does.
+         * lua and JS route a call on it (`Random.nextInt()`) before they render the receiver.
          */
         val DEFAULT_RANDOM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.defaultRandom")
@@ -3743,7 +3743,6 @@ class KtoxLoweringPass(
                 if (KtoxAnalysis.resolvedCallableFqn(name) == "kotlin.random.Random") parent.putUserData(SEEDED_RANDOM, true)
                 continue
             }
-            if (parent is KtQualifiedExpression && parent.receiverExpression === name) continue
             if (KtoxAnalysis.typeFqnOf(name)?.removeSuffix("?") == "kotlin.random.Random.Default") name.putUserData(DEFAULT_RANDOM, true)
         }
     }

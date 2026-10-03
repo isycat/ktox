@@ -33,6 +33,7 @@
 #include <utility>
 #include <iterator>
 #include <regex>
+#include <chrono>
 
 namespace ktox {
 
@@ -4963,6 +4964,202 @@ auto toList(const C& elements) {
 // StringBuilder: Kotlin's, with its members under their Kotlin names. The text is shared like a List's store, so a
 // `val` holding one (a const here) still appends; `length` is kept in step with the text for the property read.
 // `buildString { }` lowers to one (core).
+// kotlin.random's Random. A seeded one is XorWowRandom(seed.toInt(), (seed shr 32).toInt()), bit for bit, and each
+// member is kotlin.random.Random's own algorithm over it, so a seeded program answers the JVM's values; C++'s int64_t
+// holds every Long, so nextLong is exact too. The default Random is one such generator seeded from the clock, shared by
+// every use. A copy shares its state, as a Kotlin reference does.
+class Random {
+public:
+    explicit Random(int64_t seed) : state_(std::make_shared<State>()) {
+        const int32_t seed1 = static_cast<int32_t>(seed);
+        const int32_t seed2 = static_cast<int32_t>(seed >> 32);
+        State& s = *state_;
+        s.x = seed1;
+        s.y = seed2;
+        s.z = 0;
+        s.w = 0;
+        s.v = ~seed1;
+        s.addend = static_cast<int32_t>((static_cast<uint32_t>(seed1) << 10) ^ (static_cast<uint32_t>(seed2) >> 4));
+        if ((s.x | s.y | s.z | s.w | s.v) == 0) throw IllegalArgumentException("Initial state must have at least one non-zero element.");
+        for (int i = 0; i < 64; ++i) nextInt();
+    }
+
+    int32_t nextInt() const {
+        State& s = *state_;
+        uint32_t t = static_cast<uint32_t>(s.x);
+        t = t ^ (t >> 2);
+        s.x = s.y;
+        s.y = s.z;
+        s.z = s.w;
+        const uint32_t v0 = static_cast<uint32_t>(s.v);
+        s.w = static_cast<int32_t>(v0);
+        t = (t ^ (t << 1)) ^ v0 ^ (v0 << 4);
+        s.v = static_cast<int32_t>(t);
+        s.addend = static_cast<int32_t>(static_cast<uint32_t>(s.addend) + 362437u);
+        return static_cast<int32_t>(t + static_cast<uint32_t>(s.addend));
+    }
+    int32_t nextBits(int32_t bitCount) const {
+        const int32_t r = nextInt();
+        if (bitCount == 0) return 0;
+        if (bitCount >= 32) return r;
+        return static_cast<int32_t>(static_cast<uint32_t>(r) >> (32 - bitCount));
+    }
+    int32_t nextInt(int32_t until) const { return nextInt(0, until); }
+    int32_t nextInt(int32_t from, int32_t until) const {
+        if (!(until > from)) throw IllegalArgumentException(rangeEmpty(std::to_string(from), std::to_string(until)));
+        const int32_t n = static_cast<int32_t>(static_cast<uint32_t>(until) - static_cast<uint32_t>(from));
+        if (n > 0 || n == INT32_MIN) {
+            int32_t rnd;
+            const uint32_t un = static_cast<uint32_t>(n);
+            if ((un & (0u - un)) == un) {
+                rnd = nextBits(fastLog2(n));
+            } else {
+                int32_t v;
+                int32_t bits;
+                do {
+                    bits = static_cast<int32_t>(static_cast<uint32_t>(nextInt()) >> 1);
+                    v = bits % n;
+                } while (static_cast<int32_t>(static_cast<uint32_t>(bits) - static_cast<uint32_t>(v) + static_cast<uint32_t>(n - 1)) < 0);
+                rnd = v;
+            }
+            return static_cast<int32_t>(static_cast<uint32_t>(from) + static_cast<uint32_t>(rnd));
+        }
+        for (;;) {
+            const int32_t rnd = nextInt();
+            if (rnd >= from && rnd < until) return rnd;
+        }
+    }
+    int64_t nextLong() const {
+        const int64_t hi = nextInt();
+        const int64_t lo = nextInt();
+        return static_cast<int64_t>((static_cast<uint64_t>(hi) << 32) + static_cast<uint64_t>(lo));
+    }
+    int64_t nextLong(int64_t until) const { return nextLong(0, until); }
+    int64_t nextLong(int64_t from, int64_t until) const {
+        if (!(until > from)) throw IllegalArgumentException(rangeEmpty(std::to_string(from), std::to_string(until)));
+        const int64_t n = static_cast<int64_t>(static_cast<uint64_t>(until) - static_cast<uint64_t>(from));
+        if (n > 0) {
+            int64_t rnd;
+            const uint64_t un = static_cast<uint64_t>(n);
+            if ((un & (0u - un)) == un) {
+                const int32_t nLow = static_cast<int32_t>(n);
+                const int32_t nHigh = static_cast<int32_t>(static_cast<uint64_t>(n) >> 32);
+                if (nLow != 0) {
+                    rnd = static_cast<int64_t>(static_cast<uint32_t>(nextBits(fastLog2(nLow))));
+                } else if (nHigh == 1) {
+                    rnd = static_cast<int64_t>(static_cast<uint32_t>(nextInt()));
+                } else {
+                    rnd = (static_cast<int64_t>(nextBits(fastLog2(nHigh))) << 32) + static_cast<int64_t>(static_cast<uint32_t>(nextInt()));
+                }
+            } else {
+                int64_t v;
+                int64_t bits;
+                do {
+                    bits = static_cast<int64_t>(static_cast<uint64_t>(nextLong()) >> 1);
+                    v = bits % n;
+                } while (static_cast<int64_t>(static_cast<uint64_t>(bits) - static_cast<uint64_t>(v) + static_cast<uint64_t>(n - 1)) < 0);
+                rnd = v;
+            }
+            return static_cast<int64_t>(static_cast<uint64_t>(from) + static_cast<uint64_t>(rnd));
+        }
+        for (;;) {
+            const int64_t rnd = nextLong();
+            if (rnd >= from && rnd < until) return rnd;
+        }
+    }
+    bool nextBoolean() const { return nextBits(1) != 0; }
+    float nextFloat() const { return static_cast<float>(nextBits(24)) / static_cast<float>(1 << 24); }
+    double nextDouble() const {
+        const int64_t high = nextBits(26);
+        const int64_t low = nextBits(27);
+        return static_cast<double>((high << 27) + low) / static_cast<double>(int64_t(1) << 53);
+    }
+    double nextDouble(double until) const { return nextDouble(0.0, until); }
+    double nextDouble(double from, double until) const {
+        if (!(until > from)) throw IllegalArgumentException(rangeEmpty(ktox::toString(from), ktox::toString(until)));
+        const double size = until - from;
+        double r;
+        if (std::isinf(size) && std::isfinite(from) && std::isfinite(until)) {
+            const double r1 = nextDouble() * (until / 2 - from / 2);
+            r = from + r1 + r1;
+        } else {
+            r = from + nextDouble() * size;
+        }
+        return r >= until ? std::nextafter(until, -std::numeric_limits<double>::infinity()) : r;
+    }
+    List<int8_t> nextBytes(int32_t size) const {
+        List<int8_t> bytes;
+        int32_t position = 0;
+        for (int32_t step = 0; step < size / 4; ++step) {
+            const uint32_t value = static_cast<uint32_t>(nextInt());
+            for (int k = 0; k < 4; ++k) bytes.push_back(static_cast<int8_t>(value >> (8 * k)));
+            position += 4;
+        }
+        const int32_t remainder = size - position;
+        const uint32_t last = static_cast<uint32_t>(nextBits(remainder * 8));
+        for (int32_t i = 0; i < remainder; ++i) bytes.push_back(static_cast<int8_t>(last >> (i * 8)));
+        return bytes;
+    }
+
+private:
+    struct State {
+        int32_t x, y, z, w, v, addend;
+    };
+    std::shared_ptr<State> state_;
+
+    static int32_t fastLog2(int32_t value) {
+        if (value < 0) return 31;
+        int32_t r = -1;
+        while (value > 0) {
+            value >>= 1;
+            ++r;
+        }
+        return r;
+    }
+    static std::string rangeEmpty(const std::string& from, const std::string& until) {
+        return "Random range is empty: [" + from + ", " + until + ").";
+    }
+};
+
+// The default Random: one generator seeded from the clock, shared by every use.
+inline const Random& defaultRandom() {
+    static const Random instance(static_cast<int64_t>(std::chrono::high_resolution_clock::now().time_since_epoch().count()));
+    return instance;
+}
+
+// The no-argument random, randomOrNull, shuffled and shuffle: drawn from the default Random. The forms taking a Random
+// are the Kotlin-written runtime's, which draw as the JVM draws.
+template<typename C>
+auto random(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    std::vector<T> values(container.begin(), container.end());
+    if (values.empty()) throw NoSuchElementException("Collection is empty.");
+    return values[static_cast<std::size_t>(defaultRandom().nextInt(static_cast<int32_t>(values.size())))];
+}
+template<typename C>
+auto randomOrNull(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    std::vector<T> values(container.begin(), container.end());
+    if (values.empty()) return std::optional<T>();
+    return std::optional<T>(values[static_cast<std::size_t>(defaultRandom().nextInt(static_cast<int32_t>(values.size())))]);
+}
+template<typename T>
+void shuffle(const List<T>& list) {
+    for (int32_t i = static_cast<int32_t>(list.size()) - 1; i >= 1; --i) {
+        const int32_t j = defaultRandom().nextInt(i + 1);
+        T held = list[static_cast<std::size_t>(j)];
+        list[static_cast<std::size_t>(j)] = list[static_cast<std::size_t>(i)];
+        list[static_cast<std::size_t>(i)] = held;
+    }
+}
+template<typename C>
+auto shuffled(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    List<T> out(container.begin(), container.end());
+    shuffle(out);
+    return out;
+}
+
 class StringBuilder {
 public:
     StringBuilder() : text_(std::make_shared<std::string>()) {}
