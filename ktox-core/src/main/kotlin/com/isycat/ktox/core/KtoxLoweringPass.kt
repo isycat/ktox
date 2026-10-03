@@ -2062,7 +2062,9 @@ class KtoxLoweringPass(
         // And before anything resolves a callee by name: a SECONDARY constructor is a factory function from here on,
         // and every call that reached the constructor reaches the factory.
         pass("lowerSecondaryConstructors") { lowerSecondaryConstructors(file) }
-        // And before anything reads a receiver: a container that is no list is read by the receiver it shows.
+        // And before anything reads a receiver: a nullable receiver Kotlin knows is there is the value it holds,
+        pass("writeNullDroppingReceivers") { writeNullDroppingReceivers(file) }
+        // and a container that is no list is read by the receiver it shows.
         pass("writeImplicitContainerReceivers") { writeImplicitContainerReceivers(file) }
         pass("loopMapsByTheirEntries") { loopMapsByTheirEntries(file) }
         // A member extension is the member taking its extension receiver as its first argument.
@@ -3673,6 +3675,11 @@ class KtoxLoweringPass(
                 reference.putUserData(SMART_CAST_VIA_INTERFACE, true)
             }
         }
+        // A nullable receiver's `this`, read where Kotlin knows it is there ([writeNullDroppingReceivers]).
+        for (written in file.collectDescendantsOfType<KtThisExpression>()) {
+            if (!written.isValid || !KtoxAnalysis.thisSmartCastDropsNull(written)) continue
+            written.putUserData(SMART_CAST_DROPS_NULL, true)
+        }
         stampAnyValues(file)
         stampLateinitChecks(file)
         stampInferredReturnTypes(file)
@@ -4913,6 +4920,38 @@ class KtoxLoweringPass(
             // A MutableCollection's `iterator()` answers what removes from it; a Collection's only reads.
             val changes = member in COLLECTION_MUTATORS || (member == "iterator" && KtoxAnalysis.isMutableCollection(receiver))
             receiver.putUserData(if (changes) EITHER_COLLECTION_TARGET else EITHER_COLLECTION_VALUE, true)
+        }
+    }
+
+    /**
+     * A nullable receiver Kotlin knows is there (`fun String?.f() = if (this != null) length else 0`) is the value, not
+     * the nullable holding it, as a nullable name is after its null check ([SMART_CAST_DROPS_NULL]). The implicit one a
+     * bare call or read takes is written, `length` becoming `this.length` (the call moves, its bindings with it), and
+     * stamped with the type it is narrowed to; a `this` the program wrote is stamped with the other smart casts
+     * ([stampSmartCasts]). A dynamic target reads the same value either way; C++ holds a nullable in an optional and
+     * takes the value out of it.
+     */
+    private fun writeNullDroppingReceivers(file: KtFile) {
+        val callees =
+            file.collectDescendantsOfType<KtNameReferenceExpression> { name ->
+                val owner = (name.parent as? KtCallExpression)?.takeIf { it.calleeExpression === name } ?: name
+                (owner.parent as? KtQualifiedExpression)?.selectorExpression !== owner &&
+                    owner.parent !is org.jetbrains.kotlin.psi.KtInstanceExpressionWithLabel
+            }
+        for (callee in callees) {
+            if (!callee.isValid) continue
+            val (owner, innermost, narrowed) = KtoxAnalysis.nullDroppingImplicitReceiverOf(callee) ?: continue
+            val receiver =
+                when {
+                    innermost -> "this"
+                    owner is KtNamedDeclaration && owner.name != null -> "this@${owner.name}"
+                    else -> continue
+                }
+            val expression = (callee.parent as? KtCallExpression)?.takeIf { it.calleeExpression === callee } ?: callee
+            qualifyMoved(expression, receiver).receiverExpression.also { written ->
+                written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, narrowed)
+                written.putUserData(SMART_CAST_DROPS_NULL, true)
+            }
         }
     }
 

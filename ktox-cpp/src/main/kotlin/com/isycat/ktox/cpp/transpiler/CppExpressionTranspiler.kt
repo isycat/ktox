@@ -933,7 +933,10 @@ class CppExpressionTranspiler(
         e: KtThisExpression,
         context: TranspilerContext,
     ): String {
-        receiverAlias?.let { return it }
+        // A nullable receiver Kotlin knows is there (core's SMART_CAST_DROPS_NULL): the value out of its optional.
+        receiverAlias?.let { alias ->
+            return if (e.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) "ktox::unwrap($alias)" else alias
+        }
         // Receiver position (`this.member`) stays the raw pointer — the arrow is chosen there.
         val parent = e.parent
         if (parent is KtQualifiedExpression && parent.receiverExpression === e) return "this"

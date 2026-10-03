@@ -345,6 +345,37 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether Kotlin's smart cast of a `this` here DROPS ITS NULL: the receiver is declared nullable and read where it
+     * is known to be there (`fun String?.f() = if (this == null) "" else this`), as [smartCastDropsNull] says of a name.
+     */
+    fun thisSmartCastDropsNull(expression: org.jetbrains.kotlin.psi.KtThisExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.thisSmartCastDropsNull") {
+            val context = contextOf(expression) ?: return@count false
+            val narrowed = smartCastTypeOf(context, expression) ?: return@count false
+            if (narrowed.isMarkedNullable) return@count false
+            // The receiver as declared: the type a receiver read takes is the narrowed one.
+            val owner = context[BindingContext.REFERENCE_TARGET, expression.instanceReference] as? CallableDescriptor
+            owner?.extensionReceiverParameter?.type?.isMarkedNullable == true
+        }
+
+    /**
+     * The implicit receiver a bare call or read takes ([callee] is its name) when Kotlin smart casts it from a NULLABLE
+     * type to its non-null one here (`fun String?.f() = if (this != null) length else 0`): the declaration whose `this`
+     * it is, whether it is the innermost `this`, and the type it is narrowed to. Null when no such cast is recorded.
+     */
+    fun nullDroppingImplicitReceiverOf(
+        callee: KtExpression,
+    ): Triple<org.jetbrains.kotlin.com.intellij.psi.PsiElement, Boolean, String>? =
+        KtoxTiming.count("KtoxAnalysis.nullDroppingImplicitReceiverOf") {
+            val context = contextOf(callee) ?: return@count null
+            val casts = context[BindingContext.IMPLICIT_RECEIVER_SMARTCAST, callee] ?: return@count null
+            val (receiver, narrowed) = casts.receiverTypes.entries.singleOrNull() ?: return@count null
+            if (!receiver.type.isMarkedNullable || narrowed.isMarkedNullable) return@count null
+            val owner = thisOwnerDeclarationOf(receiver) ?: return@count null
+            Triple(owner, owner === innermostThisOwnerOf(callee, context), renderType(narrowed))
+        }
+
+    /**
      * Whether [expr]'s value can be `false` at run time: its type is Boolean, or a type a Boolean is assignable to
      * (`Any`, `Comparable<Boolean>`, a type parameter whose bounds admit one). Null without analysis.
      */
