@@ -404,10 +404,15 @@ open class KotlinParser(
     private fun topLevelDeclarationOf(
         element: org.jetbrains.kotlin.psi.KtElement,
     ): org.jetbrains.kotlin.psi.KtDeclaration? {
-        var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = element
-        while (current != null) {
-            if (current is org.jetbrains.kotlin.psi.KtDeclaration && current.parent is KtFile) return current
-            current = current.parent
+        // By AST parents: the node whose parent is the file's is the one, and only its PSI is asked for. A stub-based
+        // element's getParent() makes stub checks on the way (a thread-local read each).
+        var node: org.jetbrains.kotlin.com.intellij.lang.ASTNode? = element.node
+        while (node != null) {
+            val parent = node.treeParent ?: return null
+            if (parent is org.jetbrains.kotlin.com.intellij.psi.impl.source.tree.FileElement) {
+                return node.psi as? org.jetbrains.kotlin.psi.KtDeclaration
+            }
+            node = parent
         }
         return null
     }

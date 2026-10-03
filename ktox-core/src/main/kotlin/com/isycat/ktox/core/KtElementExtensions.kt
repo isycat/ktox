@@ -429,22 +429,18 @@ val KtExpression?.isMapConstructor: Boolean
  * [name] is a local variable rather than a named function.
  */
 fun KtExpression.isLocalVariableName(name: String): Boolean {
+    // The block's statements BEFORE the one holding this expression, by sibling order - what comparing every
+    // statement's text offset with this one's answered, with no offset (a walk to the file's root each) and no list.
+    var child: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = null
     var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this
     while (current != null) {
         when (current) {
             is KtBlockExpression -> {
-                for (stmt in current.statements) {
-                    if (stmt.textOffset >= textOffset) break
-                    // `val x = <init>` does not shadow references WITHIN its own initializer
-                    // (`val parent = parent.valid` reads the MEMBER accessor on the RHS).
-                    if (stmt is KtProperty && stmt.name == name &&
-                        !stmt.textRange.contains(textOffset)
-                    ) {
-                        return true
-                    }
-                    if (stmt is KtDestructuringDeclaration && stmt.entries.any { it.name == name }) {
-                        return true
-                    }
+                if (child != null) {
+                    if (precedingStatementBinds(child, name)) return true
+                    // `val x = <init>` does not shadow references WITHIN its own initializer (`val parent = parent.valid`
+                    // reads the MEMBER accessor on the RHS); a destructuring one holding this expression always counted.
+                    if (child is KtDestructuringDeclaration && child.entries.any { it.name == name }) return true
                 }
             }
             is KtFunctionLiteral -> {
@@ -477,7 +473,37 @@ fun KtExpression.isLocalVariableName(name: String): Boolean {
                 if (current.valueParameters.any { it.name == name }) return true
             }
         }
-        current = current.parent
+        child = current
+        current = astParentOf(current)
+    }
+    return false
+}
+
+/**
+ * The PSI parent of [element], read off its AST node: the same parent as `element.parent`, without the stub checks a
+ * stub-based element's `getParent()` makes on the way (a thread-local read each, millions of them a module, for the
+ * scope walks below). A file's parent is its directory, which no scope walk reads.
+ */
+internal fun astParentOf(element: org.jetbrains.kotlin.com.intellij.psi.PsiElement): org.jetbrains.kotlin.com.intellij.psi.PsiElement? {
+    if (element is org.jetbrains.kotlin.com.intellij.psi.PsiFile) return null
+    return element.node?.treeParent?.psi ?: element.parent
+}
+
+/**
+ * Whether a statement before [statement] in its block - a local `val`/`var`, or a destructuring declaration - binds
+ * [name]: the sibling order a block's statements are in, read backwards from [statement].
+ */
+private fun precedingStatementBinds(
+    statement: org.jetbrains.kotlin.com.intellij.psi.PsiElement,
+    name: String,
+): Boolean {
+    var node = statement.node?.treePrev
+    while (node != null) {
+        when (val earlier = node.psi) {
+            is KtProperty -> if (earlier.name == name) return true
+            is KtDestructuringDeclaration -> if (earlier.entries.any { it.name == name }) return true
+        }
+        node = node.treePrev
     }
     return false
 }
@@ -842,18 +868,18 @@ private fun KtExpression.computePropertyInferredType(
 }
 
 private fun KtExpression.resolveLocalVariableTypeInner(varName: String): String? {
-    // 1. Scan enclosing blocks for local properties.
+    // 1. Scan enclosing blocks for local properties: the statements BEFORE the one holding this expression, by sibling
+    // order. The local is not in scope within its OWN initializer - the reference there reads the outer binding (member
+    // accessor / outer local) - and a block declares a name once, so the nearest is the one.
+    var child: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = null
     var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this
     while (current != null) {
         if (current is KtBlockExpression) {
-            for (stmt in current.statements) {
-                if (stmt.textOffset >= textOffset) break
-                val prop = stmt as? KtProperty ?: continue
-                if (prop.name != varName) continue
-                // The local is not in scope within its OWN initializer — the reference there
-                // reads the outer binding (member accessor / outer local), never this one.
-                if (prop.textRange.contains(textOffset)) continue
-                propertyInferredType(prop, varName)?.let { return it }
+            var node = child?.node?.treePrev
+            while (node != null) {
+                val prop = node.psi as? KtProperty
+                if (prop != null && prop.name == varName) propertyInferredType(prop, varName)?.let { return it }
+                node = node.treePrev
             }
         } else if (current is KtFunctionLiteral) {
             // Explicitly typed lambda parameters: { hero: PlayerController -> hero.prop }
@@ -926,7 +952,8 @@ private fun KtExpression.resolveLocalVariableTypeInner(varName: String): String?
                 }
             }
         }
-        current = current.parent
+        child = current
+        current = astParentOf(current)
     }
     // Fallback: search anywhere in the project files for declarations (symbol resolution)
     val file = this.containingKtFile
@@ -3064,24 +3091,14 @@ fun KtNamedDeclaration.enclosingClassSimpleName(): String? {
 }
 
 fun KtExpression.isShadowedByLocalBinding(name: String): Boolean {
-    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
+    var child: org.jetbrains.kotlin.com.intellij.psi.PsiElement = this
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = astParentOf(this)
     while (current != null) {
         when (current) {
             is KtClassOrObject -> return false // stop at class boundary — never shadowed by a member
-            is KtBlockExpression -> {
-                for (stmt in current.statements) {
-                    if (stmt.textOffset >= textOffset) break
-                    // `val x = <init>` does not shadow references WITHIN its own initializer
-                    // (`val parent = parent.valid()` reads the member accessor on the RHS).
-                    if (stmt.textRange.contains(textOffset)) continue
-                    if (stmt is KtProperty && stmt.name == name) return true
-                    if (stmt is KtDestructuringDeclaration &&
-                        stmt.entries.any { it.name == name }
-                    ) {
-                        return true
-                    }
-                }
-            }
+            // The statements before the one holding this expression: `val x = <init>` does not shadow references
+            // WITHIN its own initializer (`val parent = parent.valid()` reads the member accessor on the RHS).
+            is KtBlockExpression -> if (precedingStatementBinds(child, name)) return true
             is KtNamedFunction -> if (current.valueParameters.any { it.name == name }) return true
             is KtFunctionLiteral -> if (current.valueParameters.any { it.name == name }) return true
             is org.jetbrains.kotlin.psi.KtPropertyAccessor -> if (current.parameter?.name == name) return true
@@ -3093,7 +3110,8 @@ fun KtExpression.isShadowedByLocalBinding(name: String): Boolean {
             }
             is KtCatchClause -> if (current.catchParameter?.name == name) return true
         }
-        current = current.parent
+        child = current
+        current = astParentOf(current)
     }
     return false
 }
