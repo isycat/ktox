@@ -44,6 +44,8 @@ collectionsurface/G050CoerceInToTripleTrueToList  # does not compile: no member 
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
 comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no template named 'Comparable'
 comparatorminmax/AMinOrMaxOfTwoValuesByAComparer  # does not compile: no matching conversion from 'const ktox::Comparator<...>' to 'std::string' (maxOf with a comparer)
+compoundoperators/ABareStepThroughAGetterOfItsOwnReadsItAgain  # does not compile: binding reference of type 'int32_t' to value of type 'const int32_t' drops 'const' qualifier - a getter is emitted const, and its body writes a member
+compoundoperators/AnEnumEntrysPropertyTakesWhatTheOperatorAnswers  # does not compile: unknown type name 'Rack' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
 conditionalvalues/AConditionalOfTwoTypesIntoAnyKeepsEither  # does not compile: incompatible operand types ('bool' and 'const char *') (a conditional of two types into Any)
 controlflowruntime/ATryUsedAsAValueRunsItsFinally  # does not compile: variable has incomplete type 'const void'
 elementequality/MapMemberContractsAnswerThePreviousValueForAStructuralKey  # answers 2/2/2/2/0 where Kotlin answers 1/2/2/2/0

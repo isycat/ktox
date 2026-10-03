@@ -3488,12 +3488,15 @@ class KtoxLoweringPass(
         }
 
     /**
-     * The arithmetic stamps of [original] — an Int's wrap ([INT_ARITHMETIC]), a Float's rounding ([FLOAT_PRECISION])
-     * — carried onto [synthesized], the operation a rewrite wrote to compute the same value. The frontend never typed
-     * the synthesized node, so nothing else would stamp it, and an accessor-backed Int (`h.hp += 5`, `h.hp++`, written
-     * as `SetHp(GetHp() + 5)`) went unwrapped. A step becomes the addition or subtraction it is.
+     * What [original] - a compound assignment or a step - was stamped with as an operation, carried onto [synthesized],
+     * the operation a rewrite wrote to compute the value it stores. The frontend never typed the synthesized node, so
+     * nothing else would stamp it: an accessor-backed Int (`h.hp += 5`, `h.hp++`, written as `SetHp(GetHp() + 5)`) went
+     * unwrapped, and an accessor-backed list's `items += "a"` was a number's `+`. An Int's wrap ([INT_ARITHMETIC]) and a
+     * Float's rounding ([FLOAT_PRECISION]) go over, a step's becoming the addition or subtraction it is; so do a Long's
+     * division, a floating remainder, a Char's arithmetic and the collection overload the frontend bound
+     * ([OPERATOR_OPERAND] and what goes beside it). The value stored is of the type the target is.
      */
-    private fun carryArithmeticStamps(
+    private fun carryOperatorStamps(
         original: KtExpression,
         synthesized: KtExpression,
     ) {
@@ -3508,6 +3511,52 @@ class KtoxLoweringPass(
             )
         }
         original.getUserData(FLOAT_PRECISION)?.let { synthesized.putUserData(FLOAT_PRECISION, it) }
+        original.getUserData(LONG_DIVISION)?.let { synthesized.putUserData(LONG_DIVISION, it) }
+        original.getUserData(OPERATOR_OPERAND)?.let { synthesized.putUserData(OPERATOR_OPERAND, it) }
+        original.getUserData(OPERATOR_RECEIVER)?.let { synthesized.putUserData(OPERATOR_RECEIVER, it) }
+        original.getUserData(OPERATOR_RESULT_TYPE)?.let { synthesized.putUserData(OPERATOR_RESULT_TYPE, it) }
+        original.getUserData(OPERAND_MAY_BE_COLLECTION)?.let { synthesized.putUserData(OPERAND_MAY_BE_COLLECTION, it) }
+        val target =
+            when (original) {
+                is KtBinaryExpression -> original.left
+                is KtUnaryExpression -> original.baseExpression
+                else -> null
+            }
+        val type = target?.let { KtoxAnalysis.typeFqnOf(it) }?.removeSuffix("?")
+        // An assignment (a step re-expressed as `+= 1`) answers nothing; an operation answers what the target holds.
+        val assigns = (synthesized as? KtBinaryExpression)?.operationToken in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS
+        if (!assigns) type?.let { synthesized.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        // A Char's `c += 2` and `c++` are the Char plus an Int; a floating `%=` is the floating remainder.
+        val charStep =
+            when (val kind = original.getUserData(CHAR_ARITHMETIC)) {
+                "inc" -> "charPlus"
+                "dec" -> "charMinus"
+                else -> kind
+            }
+        val charCompound =
+            (original as? KtBinaryExpression)?.takeIf {
+                type == "kotlin.Char" && it.right?.let { right -> KtoxAnalysis.typeFqnOf(right)?.removeSuffix("?") } == "kotlin.Int"
+            }?.let {
+                when (it.operationToken) {
+                    org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ -> "charPlus"
+                    org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ -> "charMinus"
+                    else -> null
+                }
+            }
+        (charStep ?: charCompound)?.let { synthesized.putUserData(CHAR_ARITHMETIC, it) }
+        if ((original as? KtBinaryExpression)?.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PERCEQ &&
+            (type == "kotlin.Double" || type == "kotlin.Float")
+        ) {
+            synthesized.putUserData(FLOATING_REMAINDER, true)
+        }
+    }
+
+    /** The read of [target] a rewrite wrote, given the type the frontend gave [target]. */
+    private fun typedLike(
+        read: KtExpression,
+        target: KtExpression?,
+    ) {
+        target?.let { KtoxAnalysis.typeFqnOf(it) }?.removeSuffix("?")?.let { read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
     }
 
     /**
@@ -9956,7 +10005,7 @@ class KtoxLoweringPass(
                         stamped(factory.createExpression(if (compound == null) "${stem}_set(__ktox_v)" else "${stem}_set(${read()} $compound __ktox_v)"))
                     val slot = written.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_v" }.single()
                     (slot.parent as? KtBinaryExpression)?.let { sum ->
-                        carryArithmeticStamps(assignment, sum)
+                        carryOperatorStamps(assignment, sum)
                         valueType?.let { sum.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
                     }
                     val valueNode = value.node
@@ -9977,7 +10026,7 @@ class KtoxLoweringPass(
                     val written = stamped(factory.createExpression(text))
                     for (sum in (listOf(written) + written.collectDescendantsOfType<KtBinaryExpression>()).filterIsInstance<KtBinaryExpression>()) {
                         if (sum.operationReference.text != op) continue
-                        carryArithmeticStamps(step, sum)
+                        carryOperatorStamps(step, sum)
                         valueType?.let { sum.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
                     }
                     valueType?.let { written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
@@ -12518,6 +12567,7 @@ class KtoxLoweringPass(
         val compoundOp = COMPOUND_OPS[bin.operationToken]
         if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.EQ && compoundOp == null) return null
         if (compoundOp != null && topLevelAccessorPropertyOf(bin.left) != null) return writeOutTopLevelCompound(bin, compoundOp)
+        if (compoundOp != null) writeOutCompoundThroughSetter(bin, compoundOp)?.let { return it }
         val lhs = (bin.left as? KtQualifiedExpression) ?: qualifyBareMemberWrite(bin, owner) ?: return null
         if (lhs.getUserData(BACKING_FIELD_REF) != null) return null
         val safe = lhs is KtSafeQualifiedExpression
@@ -12589,7 +12639,8 @@ class KtoxLoweringPass(
                     ?: return null
             val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
             val vPlaceholder = argBinary.right ?: return null
-            carryArithmeticStamps(bin, argBinary)
+            carryOperatorStamps(bin, argBinary)
+            typedLike(getterQualified, bin.left)
             receiverNode.treeParent.removeChild(receiverNode)
             bin.node.removeChild(rhsNode)
             skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
@@ -12608,7 +12659,8 @@ class KtoxLoweringPass(
         val rhsBinary = skeleton.right as? KtBinaryExpression ?: return null
         val getterQualified = rhsBinary.left as? KtDotQualifiedExpression ?: return null
         val vPlaceholder = rhsBinary.right ?: return null
-        carryArithmeticStamps(bin, rhsBinary)
+        carryOperatorStamps(bin, rhsBinary)
+        typedLike(getterQualified, bin.left)
         receiverNode.treeParent.removeChild(receiverNode)
         bin.node.removeChild(rhsNode)
         writeLhs.node.replaceChild(writeLhs.receiverExpression.node, receiverNode)
@@ -12642,6 +12694,64 @@ class KtoxLoweringPass(
     }
 
     /**
+     * `items += name`, where `items` is a bare property written through a setter of its own (a member's, an object's or
+     * a companion's) or a property an enum keeps for its entries ([ENUM_PROPERTY_READ]), is `items = items + name`: the
+     * assignment Kotlin defines it as, which every target already writes through that setter or into that slot. The
+     * read is the target as written, MOVED, so the frontend's binding and what was stamped on it come along, and the
+     * operation carries what the compound was stamped with ([carryOperatorStamps]). Each target computed the value
+     * itself and guessed: a list's `+` was a number's in lua and a String's in JS. A compound the frontend bound to an
+     * `...Assign` operator changes its target in place and is no assignment.
+     */
+    private fun writeOutCompoundThroughSetter(
+        bin: KtBinaryExpression,
+        op: String,
+    ): PsiElement? {
+        val target = bin.left ?: return null
+        val value = bin.right ?: return null
+        if (KtoxAnalysis.resolvedCallableFqn(bin.operationReference)?.endsWith("Assign") == true) return null
+        // Read before the shape checks below narrow `target`.
+        val targetNode = target.node
+        val valueNode = value.node
+        val written: KtExpression =
+            when {
+                target is KtDotQualifiedExpression && target.getUserData(ENUM_PROPERTY_READ) != null -> {
+                    val copy = target.copy() as KtDotQualifiedExpression
+                    copy.putUserData(ENUM_PROPERTY_READ, target.getUserData(ENUM_PROPERTY_READ))
+                    // A copy carries none of what the lowering stamped on the original: what the receiver may hold goes with it.
+                    target.receiverExpression.getUserData(ENUM_ENTRY_RECEIVER)?.let { copy.receiverExpression.putUserData(ENUM_ENTRY_RECEIVER, it) }
+                    KtoxAnalysis.typeFqnOf(target.receiverExpression)?.let { copy.receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+                    copy
+                }
+                target is KtNameReferenceExpression && writesThroughBareSetter(target) -> factory.createExpression(target.getReferencedName())
+                else -> return null
+            }
+        val skeleton = factory.createExpression("__ktox_t = __ktox_g $op __ktox_v") as KtBinaryExpression
+        val operation = skeleton.right as? KtBinaryExpression ?: return null
+        carryOperatorStamps(bin, operation)
+        bin.node.removeChild(targetNode)
+        bin.node.removeChild(valueNode)
+        skeleton.node.replaceChild(skeleton.left!!.node, written.node)
+        operation.node.replaceChild(operation.left!!.node, targetNode)
+        operation.node.replaceChild(operation.right!!.node, valueNode)
+        bin.parent.node.replaceChild(bin.node, skeleton.node)
+        return skeleton
+    }
+
+    /**
+     * Whether [ref], a bare name the frontend bound to a member property of a class or an object (not a local, not a
+     * top-level property, not a classpath one), is written through a setter call: the one that property's accessor
+     * matrix answers, as the plain assignment's own path asks it.
+     */
+    private fun writesThroughBareSetter(ref: KtNameReferenceExpression): Boolean {
+        val name = ref.getReferencedName()
+        if (ref.isLocalVariableName(name) || ref.isShadowedByLocalBinding(name)) return false
+        val declaration = KtoxAnalysis.declarationOfReference(ref) as? org.jetbrains.kotlin.psi.KtNamedDeclaration ?: return false
+        if (declaration !is KtProperty && declaration !is org.jetbrains.kotlin.psi.KtParameter) return false
+        if (declaration.parent is KtFile || (declaration as? KtProperty)?.isLocal == true) return false
+        return resolvePropertyAccess(declaration, name, null, isSetter = true, file = ref.containingKtFile).isFunctionCall
+    }
+
+    /**
      * `total += 3` on a top-level property read and written through its accessors is `total = total + 3`, the sum
      * carrying what the compound's arithmetic is (an Int's wraps). Each target wrote the accessors' calls itself and
      * left the arithmetic plain.
@@ -12654,7 +12764,7 @@ class KtoxLoweringPass(
         val value = bin.right ?: return null
         val skeleton = factory.createExpression("__ktox_l = __ktox_g $op __ktox_v") as KtBinaryExpression
         val sum = skeleton.right as? KtBinaryExpression ?: return null
-        carryArithmeticStamps(bin, sum)
+        carryOperatorStamps(bin, sum)
         KtoxAnalysis.typeFqnOf(written)?.let { sum.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
         val read = topLevelRead(written)
         sum.node.replaceChild(sum.left!!.node, read.node)
@@ -12669,10 +12779,12 @@ class KtoxLoweringPass(
     }
 
     /**
-     * `total++` on a top-level property read and written through its accessors: `total = total + 1` where the value is
-     * not read, and through `let` where it is. The value of `total++` is the one read before the write; the value of
-     * `++total` is READ AGAIN after it, as Kotlin does whether or not anything takes it, so a getter that counts its
-     * calls counts that one. It was written as an assignment to the getter's call, which no target loads.
+     * `total++` on a top-level property read and written through its accessors, or on a bare member's, an object's or a
+     * companion's property written through a setter of its own ([writesThroughBareSetter]): `total = total + 1` where
+     * the value is not read, and through `let` where it is. The value of `total++` is the one read before the write; the
+     * value of `++total` is READ AGAIN after it, as Kotlin does whether or not anything takes it, so a getter that counts
+     * its calls counts that one. A top-level one was written as an assignment to the getter's call, which no target
+     * loads; a member's stored into its field and never ran the setter.
      */
     private fun stepTopLevelProperty(
         unary: KtUnaryExpression,
@@ -12690,7 +12802,10 @@ class KtoxLoweringPass(
                 else -> "($name $op 1).let { __ktox_new -> $name = __ktox_new; $name }"
             }
         val skeleton = factory.createExpression(text)
-        if (!valueRead && !postfix) {
+        // A getter of the property's own is called once more after the write; a field read again does nothing, and a
+        // read alone is no statement in every target.
+        val readsThroughGetter = (KtoxAnalysis.declarationOfReference(written) as? KtProperty)?.getter?.bodyExpression != null
+        if (!valueRead && !postfix && readsThroughGetter) {
             // The read Kotlin makes after the write, as a statement of its own behind it.
             val block = (unary.parent as? KtBlockExpression) ?: braced(unary)
             val read = factory.createExpression(name)
@@ -12701,7 +12816,7 @@ class KtoxLoweringPass(
         }
         for (step in (listOf(skeleton) + skeleton.collectDescendantsOfType<KtBinaryExpression>()).filterIsInstance<KtBinaryExpression>()) {
             if (step.operationReference.text != op) continue
-            carryArithmeticStamps(unary, step)
+            carryOperatorStamps(unary, step)
             type?.let { step.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
         }
         for (read in skeleton.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == name }) {
@@ -12723,6 +12838,9 @@ class KtoxLoweringPass(
                 else -> return null
             }
         if (topLevelAccessorPropertyOf(unary.baseExpression) != null) return stepTopLevelProperty(unary, op)
+        if ((unary.baseExpression as? KtNameReferenceExpression)?.let { writesThroughBareSetter(it) } == true) {
+            return stepTopLevelProperty(unary, op)
+        }
         val lhs = unary.baseExpression as? KtDotQualifiedExpression ?: return null
         if (lhs.getUserData(BACKING_FIELD_REF) != null) return null
         val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
@@ -12741,7 +12859,7 @@ class KtoxLoweringPass(
         val valueRead = unary.getUserData(STEP_VALUE_READ) == true
         if ((!setter.isFunctionCall || !getter.isFunctionCall) && !valueRead) {
             val skeleton = factory.createExpression("__ktox_l ${op}= 1") as KtBinaryExpression
-            carryArithmeticStamps(unary, skeleton)
+            carryOperatorStamps(unary, skeleton)
             val skeletonLhs = skeleton.left ?: return null
             val lhsNode = lhs.node
             unary.node.removeChild(lhsNode)
@@ -12768,7 +12886,7 @@ class KtoxLoweringPass(
                 skeletonCall.valueArguments.single().getArgumentExpression() as? KtBinaryExpression
                     ?: return null
             val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
-            carryArithmeticStamps(unary, argBinary)
+            carryOperatorStamps(unary, argBinary)
             val receiverCopy = effectiveReceiver.copy()
             val receiverNode = effectiveReceiver.node
             receiverNode.treeParent.removeChild(receiverNode)
@@ -12840,7 +12958,7 @@ class KtoxLoweringPass(
             } else {
                 (skeleton.receiverExpression as? org.jetbrains.kotlin.psi.KtParenthesizedExpression)?.expression as? KtBinaryExpression
             }
-        stepping?.let { carryArithmeticStamps(unary, it) }
+        stepping?.let { carryOperatorStamps(unary, it) }
         val receiverCopy = effectiveReceiver.copy()
         val receiverNode = effectiveReceiver.node
         lhs.node.removeChild(receiverNode)
