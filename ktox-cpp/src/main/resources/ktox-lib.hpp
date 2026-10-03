@@ -2735,6 +2735,9 @@ auto flatten(const C& container) {
 // its implementation, so `it.hasNext()` / `it.next()` / `it.remove()` read as members whatever built it; a `for` over
 // a program's own iterator is lowered to the first two calls.
 template<typename T>
+class KtoxSequence;
+
+template<typename T>
 class Iterator {
 public:
     struct Impl {
@@ -2749,6 +2752,8 @@ public:
     bool hasNext() const { return impl->hasNext(); }
     T next() const { return impl->next(); }
     void remove() const { impl->remove(); }
+    // Kotlin's Iterator.asSequence(): the values it has left, walked once (defined beside KtoxSequence).
+    KtoxSequence<T> asSequence() const;
 };
 
 // Kotlin's Result: what runCatching answers - the value, or the exception the block threw, kept as an exception_ptr
@@ -4908,6 +4913,12 @@ Iterator<T> iterator(const KtoxSequence<T>& seq) {
 // Kotlin's Iterator.asSequence(): the values the iterator has left, walked once - a second walk throws, as Kotlin's
 // constrained sequence does.
 template<typename T>
+KtoxSequence<T> asSequence(const Iterator<T>& it);
+template<typename T>
+KtoxSequence<T> Iterator<T>::asSequence() const {
+    return ktox::asSequence(*this);
+}
+template<typename T>
 KtoxSequence<T> asSequence(const Iterator<T>& it) {
     auto used = std::make_shared<bool>(false);
     return KtoxSequence<T>([it, used]() {
@@ -4996,10 +5007,24 @@ KtoxSequence<T> asSequence(const Range<T>& r) {
     return asSequence(values);
 }
 
-// sequenceOf(a, b, c): the values, as a sequence.
+// sequenceOf(a, b, c): the values, as a sequence. A string literal's element is the String it writes: the type deduced
+// from `"a"` is a char array, which no sequence can hold.
+template<typename T>
+struct SequenceElementOf {
+    using type = std::decay_t<T>;
+};
+template<std::size_t N>
+struct SequenceElementOf<char[N]> {
+    using type = std::string;
+};
+template<>
+struct SequenceElementOf<const char*> {
+    using type = std::string;
+};
 template<typename T, typename... Rest>
-KtoxSequence<T> sequenceOf(const T& first, const Rest&... rest) {
-    return asSequence(List<T>{first, static_cast<T>(rest)...});
+KtoxSequence<typename SequenceElementOf<T>::type> sequenceOf(const T& first, const Rest&... rest) {
+    using E = typename SequenceElementOf<T>::type;
+    return asSequence(List<E>{E(first), static_cast<E>(rest)...});
 }
 
 template<typename T>

@@ -3425,7 +3425,9 @@ class CppExpressionTranspiler(
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             // `generateSequence(seed) { next }`: the runtime's lazy generator (ktox::generateSequence).
             if (lambdaArg != null && callee == "generateSequence") {
-                return "ktox::generateSequence($regularArgs, ${asExpression(lambdaArg, context)})"
+                // Without a seed the function alone, which the runtime walks once: it rendered `generateSequence(, f)`.
+                val next = asExpression(lambdaArg, context)
+                return if (regularArgs.isBlank()) "ktox::generateSequence($next)" else "ktox::generateSequence($regularArgs, $next)"
             }
             if (lambdaArg != null && callee == "runCatching") {
                 val innerWriter = writer.createInnerWriter()

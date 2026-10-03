@@ -9,11 +9,8 @@ charsequencevalues/ACharSequenceSeesItsBuildersLaterAppends  # answers 3|c|[2, 3
 classsimplename/APlainClassAndItsSubclassEachAnswerTheirOwnName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 collectionabstract/Cs015ZipToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
-collectionabstract/Cs016SortedWithCompareByLengthToIndicesReversedToList  # does not compile: no member named 'asSequence' in 'ktox::Iterator<int>'
 collectionabstract/Il030WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
-collectionabstract/Il031SortedWithCompareByLengthToWithIndexMaxByValue  # does not compile: no member named 'asSequence' in 'ktox::Iterator<int>'
 collectionabstract/Is045WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
-collectionabstract/Is046SortedWithCompareByLengthToWithIndexMaxByValue  # does not compile: no member named 'asSequence' in 'ktox::Iterator<int>'
 collectionabstract/Ml047ApplyAddToApplyRemoveIf  # does not compile: no template named 'MutableCollection'
 collectionabstract/Ml048ApplyClearToIteratorWhileHasNext  # does not compile: no template named 'MutableCollection'
 collectionabstract/Ms049ApplyAddToApplyRemoveIf  # does not compile: no template named 'MutableCollection'
@@ -54,7 +51,6 @@ collectionsurface/G047GenerateSequenceIfElseToFirst  # does not compile: expecte
 collectionsurface/G049StepJoinToStringToToList  # does not compile: no member named 'front' in 'ktox::Range<int>'
 collectionsurface/G050CoerceInToTripleTrueToList  # does not compile: no member named 'begin' in 'std::pair<std::string, int>'
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
-collectionsurface/G055SortedWithCompareByLengthToForInIndices  # does not compile: no member named 'asSequence' in 'ktox::Iterator<int>'
 comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no template named 'Comparable'
 comparatorminmax/AMinOrMaxOfTwoValuesByAComparer  # does not compile: no matching conversion from 'const ktox::Comparator<...>' to 'std::string' (maxOf with a comparer)
 conditionalvalues/AConditionalOfTwoTypesIntoAnyKeepsEither  # does not compile: incompatible operand types ('bool' and 'const char *') (a conditional of two types into Any)
