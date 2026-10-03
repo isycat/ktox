@@ -437,6 +437,19 @@ class CppFileTranspiler(
         // optional of the runtime's Null, which converts to any optional. `Nothing` itself stays void, a function
         // that never returns; std::optional<void> is no type at all.
         if (t == "Nothing?") return "std::optional<ktox::Null>"
+        // Function type: (A, B) -> C → std::function<C(A, B)>. Before the nullable form: in `(T) -> R?` the `?` is the
+        // RESULT's, and the function itself is no optional (a nullable function type is parenthesized, `((T) -> R)?`).
+        // A parameter's name (`(index: Int, T) -> R`) is documentation, and no part of the C++ type.
+        functionTypeParts(t)?.let { (paramsStr, returnStr) ->
+            val params =
+                if (paramsStr.isBlank()) {
+                    ""
+                } else {
+                    splitTypeArgs(paramsStr).joinToString(", ") { mapType(functionTypeParameter(it)) }
+                }
+            val returnType = if (returnStr == "Unit") "void" else mapType(returnStr)
+            return "std::function<$returnType($params)>"
+        }
         // Nullable: T? → std::optional<T> (the wrapped pointee for a POINTER T).
         if (t.endsWith("?")) {
             return "std::optional<${mapType(t.dropLast(1), wrapPointer)}>"
@@ -445,17 +458,6 @@ class CppFileTranspiler(
         flattenedNestedTypeName(t)?.let { return mapType(it, wrapPointer) }
         // A value class is its underlying value: the type it erases to, in every position.
         typeModel.valueClassUnderlying(t)?.let { return mapType(it, wrapPointer) }
-        // Function type: (A, B) -> C → std::function<C(A, B)>
-        functionTypeParts(t)?.let { (paramsStr, returnStr) ->
-            val params =
-                if (paramsStr.isBlank()) {
-                    ""
-                } else {
-                    splitTypeArgs(paramsStr).joinToString(", ") { mapType(it) }
-                }
-            val returnType = if (returnStr == "Unit") "void" else mapType(returnStr)
-            return "std::function<$returnType($params)>"
-        }
         // Generic type: Name<...>
         val angleBracket = t.indexOf('<')
         if (angleBracket > 0 && t.endsWith('>')) {
@@ -909,12 +911,29 @@ class CppFileTranspiler(
             return if (owner.firstOrNull()?.isUpperCase() == true) segments.last() else null
         }
 
+        /** A function type's parameter as its TYPE: `index: Int` is an Int, the name only documentation. */
+        private fun functionTypeParameter(parameter: String): String = parameter.replaceFirst(FUNCTION_TYPE_PARAMETER_NAME, "")
+
+        private val FUNCTION_TYPE_PARAMETER_NAME = Regex("""^\s*[A-Za-z_][A-Za-z0-9_]*\s*:\s*""")
+
         /** [t] with the redundant parentheses around a whole type removed — `(() -> Boolean)` is what is inside. */
         private fun withoutRedundantParens(t: String): String? =
             if (t.startsWith("(") && matchingParen(t, 0) == t.length - 1) t.substring(1, t.length - 1).trim() else null
 
         fun kotlinTypeToCpp(kotlinType: String): String {
             val t = kotlinType.trim()
+            // Function type: (A, B) -> C → std::function<C(A, B)>, before the nullable form, as in mapType: the `?` of
+            // `(T) -> R?` is the result's, and a parameter's name is no part of the type.
+            functionTypeParts(t)?.let { (paramsStr, returnStr) ->
+                val params =
+                    if (paramsStr.isBlank()) {
+                        ""
+                    } else {
+                        splitTypeArgs(paramsStr).joinToString(", ") { kotlinTypeToCpp(functionTypeParameter(it)) }
+                    }
+                val returnType = if (returnStr == "Unit") "void" else kotlinTypeToCpp(returnStr)
+                return "std::function<$returnType($params)>"
+            }
             // Nullable: T? → std::optional<T>
             if (t.endsWith("?")) {
                 val inner = kotlinTypeToCpp(t.dropLast(1))
@@ -922,17 +941,6 @@ class CppFileTranspiler(
             }
             withoutRedundantParens(t)?.let { return kotlinTypeToCpp(it) }
             flattenedNestedTypeName(t)?.let { return kotlinTypeToCpp(it) }
-            // Function type: (A, B) -> C → std::function<C(A, B)>
-            functionTypeParts(t)?.let { (paramsStr, returnStr) ->
-                val params =
-                    if (paramsStr.isBlank()) {
-                        ""
-                    } else {
-                        splitTypeArgs(paramsStr).joinToString(", ") { kotlinTypeToCpp(it) }
-                    }
-                val returnType = if (returnStr == "Unit") "void" else kotlinTypeToCpp(returnStr)
-                return "std::function<$returnType($params)>"
-            }
             // Generic type: Name<...>
             val angleBracket = t.indexOf('<')
             if (angleBracket > 0 && t.endsWith('>')) {
