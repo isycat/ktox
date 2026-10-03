@@ -172,6 +172,7 @@ funinterfaceshapes/AConversionToAFunInterfaceWithDefaultMembersIsRefused  # refu
 funinterfaceshapes/Probe  # refused: fun interface conversion: C++ builds a conformance.funinterfaceshapes.probe.Greeter object only for a source fun interface with no default me
 innerclass/AnInnerClassOfAnInnerClassReachesTheOutermost  # does not compile: member access into incomplete type (an inner class is defined before the outer it reads through)
 innerclass/InnerClassesReachEveryOuterInstance  # does not compile: use of undeclared identifier (an inner class is defined before the outer it reads through)
+instancefilters/AFilterIsInstanceToAddsToItsDestination  # does not compile: no member named 'filterIsInstanceTo' in 'ktox::List<ktox::Any>'
 interfacecompanion/AnInterfacesCompanionHoldsItsMembers  # does not compile: an interface's companion members are declared outside the interface's class
 iteratorremove/AnIteratorRemovesFromTheCollectionItWalks  # does not compile: no template named 'MutableCollection'
 languageshapes7/AnEnumOverridingAnInterfaceSMemberAnswersThroughTheInterface  # refused: ktox: 'labelled' is the receiver of a member call and may hold an entry of the enum Suit, which implements its type. This target does not reach an enum's members through a supertype yet

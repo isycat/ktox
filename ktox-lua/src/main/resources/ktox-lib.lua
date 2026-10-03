@@ -2929,7 +2929,16 @@ end
 -- Its reified R is inferred from the DESTINATION (`filterIsInstanceTo(mutableListOf<Move>())`), so the
 -- classifier was missing from every call site — and the `cls == nil` arm below copied EVERYTHING, the
 -- exact silent-wrong #237 is about. The shared test decides, kinds included.
+--
+-- A SET destination holds what it holds once (ktox_addUnique, which also keeps a sorted one sorted); appending to it
+-- held an element twice that the set already had.
 function ktox_filterIsInstanceTo(t, dst, cls, ...)
+    if _ktox_sets[dst] then
+        for i = 1, #t do
+            if ktox_isinstance_of(t[i], cls, ...) then ktox_addUnique(dst, unbox(t[i])) end
+        end
+        return dst
+    end
     local n = #dst
     for i = 1, #t do
         if ktox_isinstance_of(t[i], cls, ...) then n = n + 1; dst[n] = t[i] end

@@ -3309,7 +3309,7 @@ class JsExpressionTranspiler(
             // `filterIsInstance<T>()`: T is a reified TYPE argument, and what it means at runtime is core's
             // (INSTANCE_FILTER_KIND for a primitive kind, INSTANCE_FILTER_TABLE for a class or an interface) - the
             // same answer `is` renders. Refused before, as a name with no lowering.
-            "filterIsInstance" -> {
+            "filterIsInstance", "filterIsInstanceTo" -> {
                 val check =
                     call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_REIFIED)?.let { "ktox_isOfType(__v, $it)" }
                         ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_KIND)?.let { "ktox_isKind(__v, \"$it\")" }
@@ -3317,8 +3317,17 @@ class JsExpressionTranspiler(
                         ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)?.let {
                             jsIsCheck("__v", it, call.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())
                         }
-                        ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, "filterIsInstance")
-                "$listReceiver.filter((__v) => $check)"
+                        ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, funcName)
+                val filtered = "$listReceiver.filter((__v) => $check)"
+                if (funcName == "filterIsInstance") {
+                    filtered
+                } else {
+                    // The destination takes what passes, each the way it adds - a list appends, a set holds what it
+                    // holds once, structurally where its elements' equality is their own: the runtime tells them apart.
+                    val destination = call.valueArguments.firstOrNull()?.getArgumentExpression()
+                    val eq = elementComparer(destination)
+                    "ktox_addEach(${destination?.let { asExpression(it, context) }}, $filtered${eq?.let { ", $it.__ktox_eq" }.orEmpty()})"
+                }
             }
 
             "mapNotNull" -> {

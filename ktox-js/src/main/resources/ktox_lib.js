@@ -734,6 +734,17 @@ function ktox_coll_clear(c) {
     else c.length = 0;
 }
 
+// What a `...To` function adds to its destination: a list (an array) appends each value, a set holds each once - by
+// `eq` where its elements' equality is their own. Answers the destination, as Kotlin's do.
+function ktox_addEach(dst, values, eq) {
+    if (dst instanceof Set) {
+        for (const v of values) if (eq === undefined ? !dst.has(v) : !ktox_hasBy(dst, v, eq)) dst.add(v);
+    } else {
+        for (const v of values) dst.push(v);
+    }
+    return dst;
+}
+
 function ktox_hasBy(c, v, eq) {
     if (typeof c.has === "function" && c.has(v)) return true;
     for (var e of c) {
@@ -1869,4 +1880,5 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_Unit = ktox_Unit;
     globalThis.ktox_unit = ktox_unit;
     globalThis.ktox_sortedCopy = ktox_sortedCopy;
+    globalThis.ktox_addEach = ktox_addEach;
 }

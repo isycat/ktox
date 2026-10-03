@@ -31,7 +31,6 @@ ktox_datetime.datetime_time
 ktox_defer_base
 ktox_defer_global_install
 ktox_filterIndexedTo
-ktox_filterIsInstanceTo
 ktox_filterNotNullTo
 ktox_filterNotTo
 ktox_filterTo
