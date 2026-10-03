@@ -1681,6 +1681,30 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.setAnswered")
 
         /**
+         * A `sequence { }` / `iterator { }` builder call ([stampSequenceBuilders]): "sequence" or "iterator", what the
+         * frontend bound. Its block runs lazily, a step to each value the walk asks for, which each target renders as
+         * the suspension it has: a coroutine in lua, a generator in JS.
+         */
+        val SEQUENCE_BUILDER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.sequenceBuilder")
+
+        /** The block of a [SEQUENCE_BUILDER] call. */
+        val SEQUENCE_BUILDER_BLOCK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.sequenceBuilderBlock")
+
+        /** A builder's `yield(v)` / `yieldAll(xs)` ([stampSequenceBuilders]): "yield" or "yieldAll". */
+        val SEQUENCE_YIELD: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.sequenceYield")
+
+        /**
+         * A builder's yield that lies inside a function of its own within the block - a lambda the lowering could not
+         * write as the loop it inlines to ([lowerYieldingInlineLambdas]): a target whose suspension is lexical (a JS
+         * generator) has no way to yield from there.
+         */
+        val SEQUENCE_YIELD_NESTED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.sequenceYieldNested")
+
+        /**
          * An expression of type Unit whose value the program reads - a local's initializer, an argument, an operand, a
          * receiver, a template's entry, what a function answering a value returns, a lambda's result its caller holds
          * ([stampUnitValues]): evaluated, it answers Kotlin's Unit object, which a target whose Unit is "nothing" makes.
@@ -2055,6 +2079,8 @@ class KtoxLoweringPass(
         // A `tailrec` function is the loop Kotlin compiles it to.
         pass("lowerTailrecFunctions") { lowerTailrecFunctions(file) }
         pass("stampResolvedTargets") { stampResolvedTargets(file) }
+        pass("stampSequenceBuilders") { stampSequenceBuilders(file) }
+        pass("lowerYieldingInlineLambdas") { lowerYieldingInlineLambdas(file) }
         // A SAM constructor call is its one converted argument.
         pass("lowerSamConstructorCalls") { lowerSamConstructorCalls(file) }
         pass("stampSafeResultsThatCanBeFalse") { stampSafeResultsThatCanBeFalse(file) }
@@ -6041,6 +6067,107 @@ class KtoxLoweringPass(
             if (!unitValueIsTaken(expression)) continue
             if (KtoxAnalysis.typeFqnOf(expression) != "kotlin.Unit") continue
             expression.putUserData(UNIT_VALUE, true)
+        }
+    }
+
+    /**
+     * Stamps every `sequence { }` / `iterator { }` builder the frontend bound to the standard library's
+     * ([SEQUENCE_BUILDER]) and every `yield` / `yieldAll` it bound to SequenceScope's ([SEQUENCE_YIELD]). Every target
+     * refused them as standard-library functions with no lowering; a builder's block runs a step at a time, and only
+     * the target's own suspension can run it so.
+     */
+    private fun stampSequenceBuilders(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            when (callee.getReferencedName()) {
+                "sequence", "iterator" -> {
+                    val kind =
+                        when (KtoxAnalysis.resolvedCallableFqn(callee)) {
+                            "kotlin.sequences.sequence" -> "sequence"
+                            "kotlin.sequences.iterator" -> "iterator"
+                            else -> continue
+                        }
+                    val block = call.lambdaArguments.singleOrNull()?.getLambdaExpression() ?: continue
+                    call.putUserData(SEQUENCE_BUILDER, kind)
+                    block.putUserData(SEQUENCE_BUILDER_BLOCK, true)
+                }
+                "yield", "yieldAll" ->
+                    when (KtoxAnalysis.resolvedCallableFqn(callee)) {
+                        "kotlin.sequences.SequenceScope.yield" -> call.putUserData(SEQUENCE_YIELD, "yield")
+                        "kotlin.sequences.SequenceScope.yieldAll" -> call.putUserData(SEQUENCE_YIELD, "yieldAll")
+                    }
+            }
+        }
+    }
+
+    /**
+     * Writes a `forEach`, a `forEachIndexed` or a `repeat` whose lambda YIELDS from a builder as the loop Kotlin inlines
+     * it to - `xs.forEach { yield(it) }` is `for (it in xs) { yield(it) }` - so the yield stands in the builder's block
+     * itself, where a target with lexical suspension (a JS generator) can yield. Kotlin allows a yield inside an inline
+     * lambda; JS has no yield inside a function of its own. A lambda a labelled `return` leaves is left as it is. Then
+     * stamps each yield still inside a function of its own within its block ([SEQUENCE_YIELD_NESTED]).
+     */
+    private fun lowerYieldingInlineLambdas(file: KtFile) {
+        val loops =
+            mapOf(
+                "kotlin.collections.forEach" to "forEach", "kotlin.sequences.forEach" to "forEach",
+                "kotlin.collections.forEachIndexed" to "forEachIndexed", "kotlin.sequences.forEachIndexed" to "forEachIndexed",
+                "kotlin.repeat" to "repeat",
+            )
+        val calls = file.collectDescendantsOfType<KtCallExpression> { it.getUserData(SEQUENCE_YIELD) != null }
+        if (calls.isEmpty()) return
+        for (call in file.collectDescendantsOfType<KtCallExpression>().sortedByDescending { it.depthInTree() }) {
+            if (!call.isValid) continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            val kind = loops[KtoxAnalysis.resolvedCallableFqn(callee) ?: continue] ?: continue
+            val lambda = call.lambdaArguments.singleOrNull()?.getLambdaExpression() ?: continue
+            if (lambda.collectDescendantsOfType<KtCallExpression> { it.getUserData(SEQUENCE_YIELD) != null }.isEmpty()) continue
+            if (lambda.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtReturnExpression>().any { it.getLabelName() != null }) continue
+            val statement = (call.parent as? KtDotQualifiedExpression)?.takeIf { it.selectorExpression === call } ?: call
+            if (statement.parent !is org.jetbrains.kotlin.psi.KtBlockExpression) continue
+            val parameters = lambda.valueParameters
+            val loopHead =
+                when (kind) {
+                    "forEach" -> "for (${parameters.singleOrNull()?.text ?: "it"} in __ktox_r) {\n}"
+                    "forEachIndexed" -> {
+                        if (parameters.size != 2) continue
+                        "for ((${parameters[0].text}, ${parameters[1].text}) in __ktox_r.withIndex()) {\n}"
+                    }
+                    else -> "for (${parameters.singleOrNull()?.text ?: "it"} in 0 until __ktox_r) {\n}"
+                }
+            val source =
+                when (kind) {
+                    "repeat" -> call.valueArgumentList?.arguments?.singleOrNull()?.getArgumentExpression()
+                    else -> (statement as? KtDotQualifiedExpression)?.receiverExpression
+                } ?: continue
+            val loop = factory.createExpression(loopHead) as? org.jetbrains.kotlin.psi.KtForExpression ?: continue
+            val slot = loop.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_r" }.single()
+            val sourceNode = source.node
+            sourceNode.treeParent.removeChild(sourceNode)
+            slot.node.treeParent.replaceChild(slot.node, sourceNode)
+            val loopBody = loop.body as org.jetbrains.kotlin.psi.KtBlockExpression
+            val closing = loopBody.rBrace ?: continue
+            for (moved in lambda.bodyExpression?.statements.orEmpty()) {
+                val node = moved.node
+                node.treeParent.removeChild(node)
+                loopBody.node.addChild(node, closing.node)
+                loopBody.node.addChild(factory.createNewLine().node, closing.node)
+            }
+            statement.node.treeParent.replaceChild(statement.node, loop.node)
+        }
+        for (call in file.collectDescendantsOfType<KtCallExpression> { it.getUserData(SEQUENCE_YIELD) != null }) {
+            var current: PsiElement? = call.parent
+            while (current != null) {
+                if (current is org.jetbrains.kotlin.psi.KtLambdaExpression) {
+                    if (current.getUserData(SEQUENCE_BUILDER_BLOCK) != true) call.putUserData(SEQUENCE_YIELD_NESTED, true)
+                    break
+                }
+                if (current is KtNamedFunction || current is org.jetbrains.kotlin.psi.KtObjectLiteralExpression) {
+                    call.putUserData(SEQUENCE_YIELD_NESTED, true)
+                    break
+                }
+                current = current.parent
+            }
         }
     }
 
@@ -13698,6 +13825,8 @@ class KtoxLoweringPass(
         owner: KtClassOrObject?,
     ): PsiElement? {
         if ((call.parent as? KtQualifiedExpression)?.selectorExpression == call) return null
+        // A builder's yield is the suspension its target writes (SEQUENCE_YIELD), on no receiver.
+        if (call.getUserData(SEQUENCE_YIELD) != null) return null
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return null
         val source = calleeRef.getReferencedName()
         val callee = call.getUserData(RESOLVED_CALLEE)

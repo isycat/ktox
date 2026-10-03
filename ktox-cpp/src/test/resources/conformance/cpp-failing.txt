@@ -240,6 +240,9 @@ runtimeownedmember/AStdlibTypedMemberReadKeepsTheCollectionLoweringBesideAUserM 
 runtimeownedmember/AnExplicitInvokeOnAFunctionValueIsTheValueSCallAndADelegateS  # does not compile: no template named 'KFunction1'
 runtimeownedmember/TheStdlibRandomObjectSOverloadedNextIntKeepsItsLowering  # does not compile: use of undeclared identifier 'Random'
 safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member named 'invoke' in 'conformance::safefalseresult::anoperatorinvokethroughasafecall::Pred'
+sequencebuilders/ASequenceBuilderYieldsOnlyWhatIsAsked  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
+sequencebuilders/AYieldInsideALoopOrAnInlineLambdaYieldsFromTheBuilder  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
+sequencebuilders/AnIteratorBuilderAnswersItsYieldsOneByOne  # refused: the `iterator { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequenceterminals/ASequenceAnswersItsTerminalsAndAlgebra  # does not compile: no matching function for call to 'minOfOrNullSelector' (a sequence's)
 sortedcollections/ASortedMapHoldsOneKeyOfWhatItsComparatorCannotTellApart  # does not compile: use of undeclared identifier 'SortedMap'
 sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no template named 'SortedMap'

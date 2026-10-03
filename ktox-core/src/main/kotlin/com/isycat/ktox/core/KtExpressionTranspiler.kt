@@ -278,6 +278,38 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         )
 
     /**
+     * Hook for a `sequence { }` / `iterator { }` builder ([KtoxLoweringPass.SEQUENCE_BUILDER], [kind] "sequence" or
+     * "iterator"): the sequence or iterator whose walk runs [block] a step at a time. A target with no suspension
+     * refuses.
+     */
+    fun transpileSequenceBuilder(
+        e: KtCallExpression,
+        kind: String,
+        block: org.jetbrains.kotlin.psi.KtLambdaExpression,
+        context: TranspilerContext,
+    ): String =
+        throw KtoxUnsupportedException(
+            "ktox: the `$kind { }` builder (${e.containingKtFile.name} line ${e.kotlinLine()}) runs its block a step at a " +
+                "time, and this target has no suspension to run it with.",
+        )
+
+    /**
+     * Hook for a builder's `yield(v)` / `yieldAll(xs)` ([KtoxLoweringPass.SEQUENCE_YIELD], [kind]), [nested] when it lies
+     * in a function of its own within the block ([KtoxLoweringPass.SEQUENCE_YIELD_NESTED]).
+     */
+    fun transpileSequenceYield(
+        e: KtCallExpression,
+        kind: String,
+        value: KtExpression,
+        nested: Boolean,
+        context: TranspilerContext,
+    ): String =
+        throw KtoxUnsupportedException(
+            "ktox: `$kind` (${e.containingKtFile.name} line ${e.kotlinLine()}) suspends a builder, and this target has " +
+                "no suspension.",
+        )
+
+    /**
      * Hook for an expression of type Unit whose value the program reads ([KtoxLoweringPass.UNIT_VALUE]): [rendered]
      * evaluated, answering Kotlin's Unit object. A target with no rendering for it refuses, rather than answer the
      * nothing its function returned.
@@ -2065,6 +2097,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
+        // A `sequence { }` / `iterator { }` builder and its yields: the target's own suspension (core's stamps).
+        e.getUserData(KtoxLoweringPass.SEQUENCE_BUILDER)?.let { kind ->
+            val block = e.lambdaArguments.single().getLambdaExpression()!!
+            return transpileSequenceBuilder(e, kind, block, context)
+        }
+        e.getUserData(KtoxLoweringPass.SEQUENCE_YIELD)?.let { kind ->
+            val value = e.valueArguments.single().getArgumentExpression()!!
+            return transpileSequenceYield(e, kind, value, e.getUserData(KtoxLoweringPass.SEQUENCE_YIELD_NESTED) == true, context)
+        }
         // The SOURCE callee name (the lowering stamps it when renaming the tree): constructor detection,
         // value-class/typealias unwrapping and class-transpiler overrides are all keyed on source names.
         val callee = e.sourceCalleeName()

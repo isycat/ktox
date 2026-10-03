@@ -801,6 +801,43 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String = "ktox_fround($rendered)"
 
+    // A builder's block is a GENERATOR function, bound to the `this` around it as the arrow a lambda is would be, and
+    // each yield the generator's own. A generator's suspension is lexical: a yield inside a function of its own within
+    // the block (core's SEQUENCE_YIELD_NESTED - a lambda the lowering could not write as its loop) has none.
+    override fun transpileSequenceBuilder(
+        e: KtCallExpression,
+        kind: String,
+        block: KtLambdaExpression,
+        context: TranspilerContext,
+    ): String {
+        val innerWriter = writer.createInnerWriter().also { it.indent() }
+        val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+        val innerCtx = context.makeInner(innerWriter, innerExpr)
+        val stmts = block.bodyExpression?.statements.orEmpty()
+        stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+        stmts.lastOrNull()?.let { innerExpr.transpile(it, innerCtx) }
+        val closingIndent = writer.indentOf(writer.currentIndent)
+        return "ktox_${kind}Builder(function* (self) {\n$innerWriter$closingIndent}.bind(this))"
+    }
+
+    override fun transpileSequenceYield(
+        e: KtCallExpression,
+        kind: String,
+        value: KtExpression,
+        nested: Boolean,
+        context: TranspilerContext,
+    ): String {
+        if (nested) {
+            throw KtoxUnsupportedException(
+                "ktox: `$kind` (${e.containingKtFile.name} line ${e.kotlinLine()}) yields from a lambda inside its " +
+                    "builder, and a JS generator yields only from its own body. Write the loop with `for` (a `forEach`, " +
+                    "a `forEachIndexed` and a `repeat` are written so already).",
+            )
+        }
+        val rendered = asExpression(value, context)
+        return if (kind == "yield") "(yield $rendered)" else "(yield* ktox_yieldable($rendered))"
+    }
+
     // A JS function answering Unit returns undefined: where its value is read, the runtime's Unit object answers.
     override fun unitValue(
         rendered: String,

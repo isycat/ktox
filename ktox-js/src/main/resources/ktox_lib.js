@@ -284,6 +284,28 @@ class ktox_Iterator {
     }
 }
 
+// `sequence { }` / `iterator { }`: the builder's block is a generator function, run a step to each value its walk
+// asks for, so `sequence { while (true) yield(x) }.take(3)` runs three steps; each walk of a sequence runs it anew.
+function ktox_sequenceBuilder(gen) {
+    return new KtoxSequence(function () {
+        const g = gen(undefined);
+        return function () { return g.next(); };
+    });
+}
+
+function ktox_iteratorBuilder(gen) {
+    return new ktox_WalkingIterator({ [Symbol.iterator]: function () { return gen(undefined); } });
+}
+
+// What a builder's yieldAll walks: a list, a set, a sequence (iterable each), or an iterator (hasNext / next).
+function ktox_yieldable(xs) {
+    if (xs !== null && xs !== undefined && typeof xs[Symbol.iterator] === "function") return xs;
+    if (xs !== null && xs !== undefined && typeof xs.hasNext === "function") {
+        return { [Symbol.iterator]: function* () { while (xs.hasNext()) yield xs.next(); } };
+    }
+    return xs;
+}
+
 // `list.listIterator(index)`: Kotlin's ListIterator over an array - Java's cursor BETWEEN elements, walked both ways,
 // its next and previous indices, and the changes made through it: `set` replaces what next or previous last answered,
 // `add` inserts at the cursor (and steps past it), `remove` takes out what was last answered.
@@ -1931,4 +1953,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_addEach = ktox_addEach;
     globalThis.ktox_ListIterator = ktox_ListIterator;
     globalThis.ktox_listIterator = ktox_listIterator;
+    globalThis.ktox_sequenceBuilder = ktox_sequenceBuilder;
+    globalThis.ktox_iteratorBuilder = ktox_iteratorBuilder;
+    globalThis.ktox_yieldable = ktox_yieldable;
 }

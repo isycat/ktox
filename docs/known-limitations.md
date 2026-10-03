@@ -391,6 +391,12 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   `init`, its entries' bodies, its operators and its member extensions are lua's and panorama's too
   (`ktox-cpp/src/test/resources/conformance/cpp-failing.txt` names what stops each in C++).
 
+- **panorama: a `yield` inside a lambda within a `sequence { }` / `iterator { }` builder that is no loop** — a
+  builder's block is a JS generator, and a generator yields only from its own body. Kotlin inlines a `forEach`, a
+  `forEachIndexed` and a `repeat`, and core writes a yielding one as the loop it is; a yield in any other lambda
+  (`xs.map { yield(it) }`) fails the build naming the line. lua runs the block in a coroutine, where a yield
+  suspends from anywhere; C++ has no builder yet (`cpp-failing.txt`).
+
 - **`super.property` read in lua / JS, of a base property with no getter body** — those targets keep
   fields on the INSTANCE, where an override that stores its own value shares the slot, so the base's
   value is gone. A base property WITH a getter body is its getter's super call on every target, as is

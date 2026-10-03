@@ -2884,6 +2884,80 @@ function ktox_iterator(t)
     return setmetatable({__t = t, __i = 0}, KtoxIterator)
 end
 
+-- `sequence { }` / `iterator { }`: the builder's block runs in a coroutine, a step to each value its walk asks for, so
+-- `sequence { while (true) yield(x) }.take(3)` runs three steps. A yield anywhere in the block suspends it - lua's
+-- coroutines are the call stack's own. Values travel boxed, as a list's do, so a null element is one.
+local function _ktox_builderStep(co)
+    if coroutine.status(co) == "dead" then return nil end
+    local ok, v = coroutine.resume(co)
+    if not ok then error(v, 0) end
+    if coroutine.status(co) == "dead" then return nil end
+    return v
+end
+
+function ktox_sequenceBuilder(block)
+    if not _G.ktox_sequence_loaded then require("ktox_sequence") end
+    return KtoxSequence.walking(function()
+        local co = coroutine.create(function() block(nil) end)
+        return function() return _ktox_builderStep(co) end
+    end)
+end
+
+local KtoxBuilderIterator = {}
+KtoxBuilderIterator.__index = KtoxBuilderIterator
+
+function ktox_iteratorBuilder(block)
+    return setmetatable({__co = coroutine.create(function() block(nil) end)}, KtoxBuilderIterator)
+end
+
+function KtoxBuilderIterator:hasNext()
+    if self.__ahead == nil then self.__ahead = _ktox_builderStep(self.__co) end
+    return self.__ahead ~= nil
+end
+
+function KtoxBuilderIterator:next()
+    if not self:hasNext() then ktox_throw("NoSuchElementException", "the iterator has no next element") end
+    local v = self.__ahead
+    self.__ahead = nil
+    return unbox(v)
+end
+
+function KtoxBuilderIterator:asSequence()
+    local it = self
+    if not _G.ktox_sequence_loaded then require("ktox_sequence") end
+    return KtoxSequence.walking(function()
+        return function()
+            if not it:hasNext() then return nil end
+            local v = it.__ahead
+            it.__ahead = nil
+            return v
+        end
+    end)
+end
+
+-- A builder's yield: the value, boxed, out of the coroutine running the block.
+function ktox_yield(v)
+    coroutine.yield(box(v))
+end
+
+-- And yieldAll: each value of a list, a sequence or an iterator, in turn.
+function ktox_yieldAll(xs)
+    if type(xs) == "table" and type(xs.hasNext) == "function" then
+        while xs:hasNext() do coroutine.yield(box(xs:next())) end
+        return
+    end
+    if getmetatable(xs) == _G.KtoxSequence then
+        local gen = xs._gen()
+        local v = gen()
+        while v ~= nil do
+            coroutine.yield(v)
+            v = gen()
+        end
+        return
+    end
+    for i = 1, #xs do coroutine.yield(xs[i]) end
+end
+
 -- `list.listIterator(index)`: Kotlin's ListIterator over a list - Java's cursor BETWEEN elements (`__i` elements lie
 -- before it), walked both ways, its next and previous indices, and the changes made through it: `set` replaces what
 -- next or previous last answered (`__last`, 1-based), `add` inserts at the cursor and steps past it, `remove` takes

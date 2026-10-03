@@ -3530,6 +3530,23 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String = "ktox_unbox($rendered)"
 
+    // A builder's block runs in a coroutine (lua's suspension is the call stack's own, so a yield anywhere in the block
+    // suspends it), and each yield is the coroutine's.
+    override fun transpileSequenceBuilder(
+        e: KtCallExpression,
+        kind: String,
+        block: KtLambdaExpression,
+        context: TranspilerContext,
+    ): String = "ktox_${kind}Builder(${transpileLambda(block, context)})"
+
+    override fun transpileSequenceYield(
+        e: KtCallExpression,
+        kind: String,
+        value: KtExpression,
+        nested: Boolean,
+        context: TranspilerContext,
+    ): String = "ktox_$kind(${transpileExpression(value, context)})"
+
     // A lua function answering Unit returns nothing: where its value is read, the runtime's Unit object answers.
     override fun unitValue(
         rendered: String,
