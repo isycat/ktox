@@ -125,7 +125,6 @@ elementequality/MapMemberContractsAnswerThePreviousValueForAStructuralKey  # ans
 elementequality/SetPlusAndMinusOperatorsCompareByValue  # answers 1/2/0 where Kotlin answers 1/1/0
 elementequality/SetPlusKeepsSetSemanticsForScalars  # does not compile: no viable conversion from 'const ktox::List<int>' to 'const int'
 elementequality/SetRemovalsFindTheEqualMember  # answers true/false/true/0 where Kotlin answers true/true/true/0
-emittercalleerule/ACallBoundToTheStandardLibrarySScopeFunctionIsNeverClaimedBy  # does not compile: no matching function for call to 'let'
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordIsThe  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordisthe::Handler') do
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordRides  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordrides::Handler') do
 enumbody/ABoundReferenceToAComputedEntryHoldsTheEntry  # does not compile: the lambda a held receiver's `let` answers is not callable as one (no matching function for call to 'decltype(block(obj))')
@@ -220,8 +219,6 @@ propertyreferences/AReferenceToANameSharedByAPropertyAndAFunctionNamesTheOneItsT
 qualifiedstandardlibrary/StandardLibraryCallsSpelledWithTheirPackageReachTheStandardL  # does not compile: use of undeclared identifier 'Random'
 runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte::Doubler'
 runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte2  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte2::Doubler
-runtimeownedmember/AReceiverFunctionValueCalledBareInAnExtensionBodyTakesTheExt  # does not compile: no matching function for call to 'Ctx_dsl'
-runtimeownedmember/AReceiverFunctionValueCalledBareInAnExtensionBodyTakesTheExt2  # does not compile: no matching function for call to 'Ctx_dsl'
 runtimeownedmember/AStdlibTypedMemberReadKeepsTheCollectionLoweringBesideAUserM  # does not compile: use of undeclared identifier 'kotlin'
 runtimeownedmember/AnExplicitInvokeOnAFunctionValueIsTheValueSCallAndADelegateS  # does not compile: no template named 'KFunction1'
 runtimeownedmember/TheStdlibRandomObjectSOverloadedNextIntKeepsItsLowering  # does not compile: use of undeclared identifier 'Random'
@@ -305,6 +302,5 @@ unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching funct
 userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorStaysTheO  # answers 1 a|b a>b a|b where Kotlin answers true a|b a>b a|b
 userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorsStayOper  # answers 1 3 a|b a>b a|b where Kotlin answers true 3 a|b a>b a|b
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
-userinfixresolution/OverloadsOnOneReceiverAreToldApartByAFunctionTypeParameter  # does not compile: no matching function for call to 'Speaker_says_Fn0'
 useroperator/AnImplicitInvokeCallsTheMember  # does not compile: no member named 'invoke' in 'conformance::useroperator::animplicitinvokecallsthemember::Doubler'
 whensubjectequality/ADataClassSubjectMatchesAnEqualValue  # answers miss where Kotlin answers hit

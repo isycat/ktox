@@ -1746,7 +1746,7 @@ class CppExpressionTranspiler(
                 // ARGUMENT. The tree looks like a method call; rendering it as one names a member
                 // the struct does not have (#247).
                 if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
-                    val freeArgs = buildCallArgList(selector, context)
+                    val freeArgs = buildArgList(selector, context)
                     // With the type arguments Kotlin inferred: C++ cannot deduce `T` of `fun <T> T?.orDefault(d: T)` from an
                     // optional and a literal.
                     val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
@@ -1760,7 +1760,7 @@ class CppExpressionTranspiler(
                     selector.getUserData(KtoxLoweringPass.MEMBER_ACCESSOR_CALL) != true
                 ) {
                     val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
-                    val args = buildCallArgList(selector, context)
+                    val args = buildArgList(selector, context)
                     // With its type arguments: a REIFIED parameter (`mixed.only<String>()`) appears in no argument, and C++
                     // cannot deduce it.
                     val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
@@ -1768,7 +1768,7 @@ class CppExpressionTranspiler(
                 }
                 // An enum's synthetic statics are the free functions emitted beside it: Color.values() → Color_values()
                 if (receiver in fileTranspiler.enumClassNames && (funcName == "values" || funcName == "valueOf")) {
-                    val cppArgs = buildCallArgList(selector, context)
+                    val cppArgs = buildArgList(selector, context)
                     return "${receiver}_$funcName($cppArgs)"
                 }
                 // Object singleton: Obj.func() → Obj::instance().func(); a reference object's through its pointer.
@@ -1784,12 +1784,12 @@ class CppExpressionTranspiler(
                 // An ENUM's companion member (core's ENUM_COMPANION_MEMBER): the free face beside the enum.
                 (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER)
-                    ?.let { enumName -> return "${enumName}_$funcName(${buildCallArgList(selector, context)})" }
+                    ?.let { enumName -> return "${enumName}_$funcName(${buildArgList(selector, context)})" }
                 // Companion class static method: Config.foo() → Config::foo(); a GENERIC class's companion is its own
                 // struct (`Box_Companion::of(21)`).
                 if (receiver in fileTranspiler.companionClasses) {
                     val owner = if (receiver in fileTranspiler.genericCompanionClasses) "${receiver}_Companion" else receiver
-                    val cppArgs = buildCallArgList(selector, context)
+                    val cppArgs = buildArgList(selector, context)
                     val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
                     return if (cppArgs.isEmpty()) {
                         "$owner::$funcName$typeArgs()"
@@ -1941,7 +1941,7 @@ class CppExpressionTranspiler(
         // `value.fn(args)` on a function VALUE typed `T.() -> R` (core's RECEIVER_FUNCTION_VALUE_CALL): the qualifier
         // is the function's first argument. The member form named a member the class does not have.
         if (call.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
-            val passed = buildCallArgList(call, context)
+            val passed = buildArgList(call, context)
             return if (passed.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $passed)"
         }
         // A Grouping's member (core's GROUPING_MEMBER): the runtime Grouping's own, every argument in its place - a lambda
@@ -3188,6 +3188,11 @@ class CppExpressionTranspiler(
         }
     }
 
+    /**
+     * The arguments but the lambdas, for a call that renders its lambda itself (`repeat`, `runCatching`,
+     * `generateSequence`). Every other call takes [buildArgList], which keeps them: a call to the program's own
+     * extension or companion function went out without its lambda, and C++ found too few arguments.
+     */
     private fun buildCallArgList(
         call: KtCallExpression,
         context: TranspilerContext,
@@ -3214,7 +3219,7 @@ class CppExpressionTranspiler(
                 // argument (an enum member lowered to one, an extension-property read). A method call on the unwrapped
                 // value names a member it does not have.
                 if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
-                    val freeArgs = buildCallArgList(selector, context)
+                    val freeArgs = buildArgList(selector, context)
                     val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
                     val call = if (freeArgs.isEmpty()) "$funcName$typeArgs(__it)" else "$funcName$typeArgs(__it, $freeArgs)"
                     return "ktox::safe_call($receiver, [&](auto&& __it) { return $call; })"
