@@ -2439,3 +2439,17 @@ fun <C : MutableCollection<in Char>> CharSequence.toCollection(destination: C): 
     for (element in this) destination.add(element)
     return destination
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A Double's and a Float's mod: the remainder with the divisor's sign, as Kotlin's source answers it.
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun Double.mod(other: Double): Double {
+    val remainder = this % other
+    return if (remainder != 0.0 && (remainder < 0.0) != (other < 0.0)) remainder + other else remainder
+}
+
+fun Float.mod(other: Float): Float {
+    val remainder = this % other
+    return if (remainder != 0.0f && (remainder < 0.0f) != (other < 0.0f)) remainder + other else remainder
+}

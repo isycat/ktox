@@ -108,7 +108,6 @@ memberoverloadfaces/AnOverrideWithRootsOfDifferentEmittedNamesAnswersToEveryRoot
 memberoverloadfaces/DelegatingAnInterfaceForwardsEveryOverload  # does not compile: no member named 'toString_String' (an overloaded member keeps its Kotlin name in C++)
 memberoverloadfaces/InterfaceDefaultOverloadsMaterializeInAnImplementorUnderThei  # does not compile: no member named 'f_Int' in 'conformance::memberoverloadfaces::interfacedefaultoverloadsmaterializeinanimplementorunderthei::I'
 memberoverloadfaces/TheBareFaceInsideTheClassAndTheCompanionFaceRun  # does not compile: use of undeclared identifier 'make'
-numericsemantics/NamedRemainderFunctions  # does not compile: invalid operands to binary expression ('double' and 'double')
 objectexpression/AMemberBodyWritesItsEnclosingInstance  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/APropertyInitializerReadsASiblingMember  # does not compile: use of undeclared identifier (a designated initialiser cannot read the member before it)
 objectexpression/ASiblingReadBuildsEachPropertyInOrder  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
