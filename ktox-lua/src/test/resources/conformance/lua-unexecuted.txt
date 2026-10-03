@@ -69,12 +69,9 @@ ktox_sumByDouble
 ktox_swap
 ktox_time.timeMark_elapsedNow
 ktox_time.timeMark_hasPassedMs
-ktox_toByteArray
 ktox_toCollection
-ktox_toFloatArray
 ktox_toLowerCase
 ktox_toMutableMap
-ktox_toShortArray
 ktox_toUpperCase
 ktox_traceback_message  # the sourcemap traceback's; no Kotlin program asks for a traceback
 ktox_uuid.parse
