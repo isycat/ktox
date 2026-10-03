@@ -2225,8 +2225,12 @@ class CppExpressionTranspiler(
             }
 
             "any" -> {
-                val lambda = lambdaStr("auto&& it", implicitReturn = true)
-                "ktox::any($receiver, $lambda)"
+                // `any()` without a predicate asks whether there is an element; it rendered `ktox::any(xs, )`.
+                if (functionArgument == null) {
+                    "ktox::any($receiver)"
+                } else {
+                    "ktox::any($receiver, ${lambdaStr("auto&& it", implicitReturn = true)})"
+                }
             }
 
             "all" -> {

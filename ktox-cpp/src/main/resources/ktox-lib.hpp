@@ -1895,6 +1895,11 @@ template<typename C, typename F>
 bool any(const C& container, F predicate) {
     return std::any_of(container.begin(), container.end(), predicate);
 }
+// any() without a predicate: whether there is an element at all.
+template<typename C>
+bool any(const C& container) {
+    return container.begin() != container.end();
+}
 
 template<typename C, typename F>
 bool all(const C& container, F predicate) {
@@ -4653,6 +4658,9 @@ T reduce(const KtoxSequence<T>& seq, Op op) { return seq.reduce(op); }
 
 template<typename T, typename Pred>
 bool any(const KtoxSequence<T>& seq, Pred pred) { return seq.any(pred); }
+// A sequence's any(): whether it yields a first value, which is all it computes.
+template<typename T>
+bool any(const KtoxSequence<T>& seq) { return seq.any([](const T&) { return true; }); }
 
 template<typename T, typename Pred>
 bool all(const KtoxSequence<T>& seq, Pred pred) { return seq.all(pred); }
