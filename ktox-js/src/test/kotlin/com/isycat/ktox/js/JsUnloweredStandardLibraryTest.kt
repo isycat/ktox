@@ -40,11 +40,13 @@ class JsUnloweredStandardLibraryTest {
 
     @Test
     fun `a java util Comparator member fails the build naming Kotlin's own spelling`() {
-        // `thenComparing` binds to the JDK's Comparator on the JVM, and reached the emitters as a member call: a nil
-        // method in lua, a missing one in JS, at RUN time. Kotlin's `then`/`thenBy` are what every target renders.
+        // A JDK Comparator member binds on the JVM, where Kotlin's Comparator IS java.util.Comparator. Core spells the
+        // one-argument `thenComparing` / `thenComparingInt` as Kotlin's `thenComparator` / `thenBy`; the two-argument
+        // `thenComparing(key, comparator)` has no Kotlin spelling, and reached the emitters as a member call: a nil
+        // method in lua, a missing one in JS, at RUN time.
         val refusal =
             assertFailsWith<KtoxUnsupportedException> {
-                transpile("listOf(\"b\", \"a\").sortedWith(compareBy<String> { it.length }.thenComparing { a, b -> b.compareTo(a) })")
+                transpile("listOf(\"b\", \"a\").sortedWith(compareBy<String> { it.length }.thenComparing({ s: String -> s.first() }, reverseOrder()))")
             }
         assertTrue("`thenComparing` is java.util.Comparator's" in refusal.message.orEmpty(), refusal.message)
         assertTrue("`then`" in refusal.message.orEmpty() && "`thenBy`" in refusal.message.orEmpty(), refusal.message)

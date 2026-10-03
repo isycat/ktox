@@ -3385,6 +3385,31 @@ object KtoxAnalysis {
             (property.getter?.isDefault ?: true)
 
     /**
+     * Kotlin's own spelling of a java.util.Comparator combinator [call] binds, or null: `thenComparing` taking a
+     * Comparator is `thenComparator` (which chains on a comparer, a lambda's or a value's alike), taking a key function
+     * is `thenBy`, and so are `thenComparingInt` / `Long` / `Double`. The two-argument `thenComparing(key, comparator)`
+     * and every other member answer null. Null without analysis.
+     */
+    fun kotlinComparatorCombinatorOf(call: KtCallExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.kotlinComparatorCombinatorOf") {
+            val context = contextOf(call) ?: return@count null
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val owner = (descriptor.containingDeclaration as? ClassDescriptor)?.fqNameSafe?.asString()
+            if (owner != "java.util.Comparator") return@count null
+            val parameter = descriptor.valueParameters.singleOrNull() ?: return@count null
+            when (descriptor.name.asString()) {
+                "thenComparing" ->
+                    when (parameter.type.constructor.declarationDescriptor?.fqNameSafe?.asString()) {
+                        "java.util.Comparator", "kotlin.Comparator" -> "thenComparator"
+                        "java.util.function.Function" -> "thenBy"
+                        else -> null
+                    }
+                "thenComparingInt", "thenComparingLong", "thenComparingDouble" -> "thenBy"
+                else -> null
+            }
+        }
+
+    /**
      * What a `java.util.TreeMap` / `java.util.TreeSet` constructor call builds, by the constructor the frontend bound:
      * a sorted map or set, empty, ordered by a comparator, or a copy - ordered naturally, or by the source's own
      * comparator where the overload taking a SORTED source was bound. Null for any other call, and without analysis.

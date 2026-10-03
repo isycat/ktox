@@ -2079,6 +2079,7 @@ class KtoxLoweringPass(
         // A `tailrec` function is the loop Kotlin compiles it to.
         pass("lowerTailrecFunctions") { lowerTailrecFunctions(file) }
         pass("stampResolvedTargets") { stampResolvedTargets(file) }
+        pass("lowerJdkComparatorCombinators") { lowerJdkComparatorCombinators(file) }
         pass("stampSequenceBuilders") { stampSequenceBuilders(file) }
         pass("lowerYieldingInlineLambdas") { lowerYieldingInlineLambdas(file) }
         // A SAM constructor call is its one converted argument.
@@ -6067,6 +6068,22 @@ class KtoxLoweringPass(
             if (!unitValueIsTaken(expression)) continue
             if (KtoxAnalysis.typeFqnOf(expression) != "kotlin.Unit") continue
             expression.putUserData(UNIT_VALUE, true)
+        }
+    }
+
+    /**
+     * Spells a java.util.Comparator combinator the frontend bound as Kotlin's own ([KtoxAnalysis.kotlinComparatorCombinatorOf]):
+     * `cmp.thenComparing { a, b -> b.compareTo(a) }` is `cmp.thenComparator { ... }`, `thenComparing(other)` too,
+     * `thenComparingInt { it.age }` is `thenBy { ... }`. On the JVM Kotlin's Comparator IS java.util.Comparator, so
+     * code written there calls the JDK's members; no target has them, and they were refused
+     * ([refuseJdkComparatorMember], which still refuses what has no Kotlin spelling). Each target renders Kotlin's.
+     */
+    private fun lowerJdkComparatorCombinators(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (!callee.getReferencedName().startsWith("thenComparing")) continue
+            val kotlin = KtoxAnalysis.kotlinComparatorCombinatorOf(call) ?: continue
+            callee.replace(factory.createSimpleName(kotlin))
         }
     }
 
