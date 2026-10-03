@@ -1387,3 +1387,272 @@ fun <T> Array<out T>?.contentDeepToString(): String {
     }
     return text.append("]").toString()
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Refusing, choosing by a selector, and walking with an action
+// ---------------------------------------------------------------------------------------------------------------------
+
+inline fun <T> Iterable<T>.filterNot(predicate: (T) -> Boolean): List<T> {
+    val result = mutableListOf<T>()
+    for (item in this) if (!predicate(item)) result.add(item)
+    return result
+}
+
+inline fun <K, V> Map<out K, V>.filterNot(predicate: (Map.Entry<K, V>) -> Boolean): Map<K, V> {
+    val result = mutableMapOf<K, V>()
+    for (entry in this) if (!predicate(entry)) result.put(entry.key, entry.value)
+    return result
+}
+
+inline fun String.filterNot(predicate: (Char) -> Boolean): String {
+    val result = StringBuilder()
+    for (c in this) if (!predicate(c)) result.append(c)
+    return result.toString()
+}
+
+inline fun <T, R : Comparable<R>> Iterable<T>.maxBy(selector: (T) -> R): T {
+    val iterator = iterator()
+    if (!iterator.hasNext()) throw NoSuchElementException()
+    var best = iterator.next()
+    var bestValue = selector(best)
+    while (iterator.hasNext()) {
+        val item = iterator.next()
+        val value = selector(item)
+        if (compareValues(bestValue, value) < 0) {
+            best = item
+            bestValue = value
+        }
+    }
+    return best
+}
+
+inline fun <T, R : Comparable<R>> Iterable<T>.minBy(selector: (T) -> R): T {
+    val iterator = iterator()
+    if (!iterator.hasNext()) throw NoSuchElementException()
+    var best = iterator.next()
+    var bestValue = selector(best)
+    while (iterator.hasNext()) {
+        val item = iterator.next()
+        val value = selector(item)
+        if (compareValues(bestValue, value) > 0) {
+            best = item
+            bestValue = value
+        }
+    }
+    return best
+}
+
+inline fun <K, V, R : Comparable<R>> Map<out K, V>.maxBy(selector: (Map.Entry<K, V>) -> R): Map.Entry<K, V> = entries.maxBy(selector)
+
+inline fun <K, V, R : Comparable<R>> Map<out K, V>.minBy(selector: (Map.Entry<K, V>) -> R): Map.Entry<K, V> = entries.minBy(selector)
+
+inline fun <T, C : Iterable<T>> C.onEach(action: (T) -> Unit): C {
+    for (item in this) action(item)
+    return this
+}
+
+inline fun <T, C : Iterable<T>> C.onEachIndexed(action: (index: Int, T) -> Unit): C {
+    var index = 0
+    for (item in this) {
+        action(index, item)
+        index += 1
+    }
+    return this
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reducing and running
+// ---------------------------------------------------------------------------------------------------------------------
+
+inline fun <S, T : S> Iterable<T>.reduceOrNull(operation: (acc: S, T) -> S): S? {
+    val iterator = iterator()
+    if (!iterator.hasNext()) return null
+    var accumulator: S = iterator.next()
+    while (iterator.hasNext()) accumulator = operation(accumulator, iterator.next())
+    return accumulator
+}
+
+inline fun <S, T : S> Iterable<T>.reduceIndexedOrNull(operation: (index: Int, acc: S, T) -> S): S? {
+    val iterator = iterator()
+    if (!iterator.hasNext()) return null
+    var index = 1
+    var accumulator: S = iterator.next()
+    while (iterator.hasNext()) {
+        accumulator = operation(index, accumulator, iterator.next())
+        index += 1
+    }
+    return accumulator
+}
+
+inline fun <T, R> Iterable<T>.runningFoldIndexed(initial: R, operation: (index: Int, acc: R, T) -> R): List<R> {
+    val result = mutableListOf(initial)
+    var accumulator = initial
+    var index = 0
+    for (item in this) {
+        accumulator = operation(index, accumulator, item)
+        result.add(accumulator)
+        index += 1
+    }
+    return result
+}
+
+inline fun <T, R> Iterable<T>.scanIndexed(initial: R, operation: (index: Int, acc: R, T) -> R): List<R> =
+    runningFoldIndexed(initial, operation)
+
+inline fun <S, T : S> Iterable<T>.runningReduceIndexed(operation: (index: Int, acc: S, T) -> S): List<S> {
+    val iterator = iterator()
+    if (!iterator.hasNext()) return listOf()
+    var accumulator: S = iterator.next()
+    val result = mutableListOf(accumulator)
+    var index = 1
+    while (iterator.hasNext()) {
+        accumulator = operation(index, accumulator, iterator.next())
+        result.add(accumulator)
+        index += 1
+    }
+    return result
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// From the end, and by index
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun <T> List<T>.dropLast(n: Int): List<T> {
+    if (n < 0) throw IllegalArgumentException("Requested element count " + n + " is less than zero.")
+    val kept = size - n
+    return take(if (kept < 0) 0 else kept)
+}
+
+fun String.dropLast(n: Int): String {
+    if (n < 0) throw IllegalArgumentException("Requested character count " + n + " is less than zero.")
+    val kept = length - n
+    return take(if (kept < 0) 0 else kept)
+}
+
+inline fun <T> List<T>.dropLastWhile(predicate: (T) -> Boolean): List<T> {
+    var index = size - 1
+    while (index >= 0) {
+        if (!predicate(get(index))) return take(index + 1)
+        index -= 1
+    }
+    return listOf()
+}
+
+inline fun String.dropLastWhile(predicate: (Char) -> Boolean): String {
+    var index = length - 1
+    while (index >= 0) {
+        if (!predicate(this[index])) return substring(0, index + 1)
+        index -= 1
+    }
+    return ""
+}
+
+inline fun <T> List<T>.takeLastWhile(predicate: (T) -> Boolean): List<T> {
+    var index = size - 1
+    while (index >= 0) {
+        if (!predicate(get(index))) return drop(index + 1)
+        index -= 1
+    }
+    return toList()
+}
+
+inline fun String.takeLastWhile(predicate: (Char) -> Boolean): String {
+    var index = length - 1
+    while (index >= 0) {
+        if (!predicate(this[index])) return substring(index + 1)
+        index -= 1
+    }
+    return this
+}
+
+fun <T> List<T>.slice(indices: IntRange): List<T> {
+    if (indices.isEmpty()) return listOf()
+    return subList(indices.first, indices.last + 1).toList()
+}
+
+fun <T> List<T>.slice(indices: Iterable<Int>): List<T> {
+    val result = mutableListOf<T>()
+    for (index in indices) result.add(get(index))
+    return result
+}
+
+fun String.slice(indices: IntRange): String {
+    if (indices.isEmpty()) return ""
+    return substring(indices.first, indices.last + 1)
+}
+
+fun CharArray.concatToString(): String {
+    val result = StringBuilder()
+    for (c in this) result.append(c)
+    return result.toString()
+}
+
+fun CharArray.concatToString(startIndex: Int = 0, endIndex: Int = this.size): String {
+    if (startIndex < 0 || endIndex > size || startIndex > endIndex) {
+        throw IndexOutOfBoundsException("startIndex: " + startIndex + ", endIndex: " + endIndex + ", size: " + size)
+    }
+    val result = StringBuilder()
+    var index = startIndex
+    while (index < endIndex) {
+        result.append(this[index])
+        index += 1
+    }
+    return result.toString()
+}
+
+fun <K, V> Map<out K, V>.toMutableMap(): MutableMap<K, V> {
+    val result = mutableMapOf<K, V>()
+    for (entry in this) result.put(entry.key, entry.value)
+    return result
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Finding, and the array and String faces of what lists have above
+// ---------------------------------------------------------------------------------------------------------------------
+
+inline fun <T> Iterable<T>.find(predicate: (T) -> Boolean): T? {
+    for (item in this) if (predicate(item)) return item
+    return null
+}
+
+inline fun <T> Iterable<T>.findLast(predicate: (T) -> Boolean): T? {
+    var last: T? = null
+    for (item in this) if (predicate(item)) last = item
+    return last
+}
+
+inline fun <R> CharSequence.foldRightIndexed(initial: R, operation: (index: Int, Char, acc: R) -> R): R {
+    var accumulator = initial
+    var index = length - 1
+    while (index >= 0) {
+        accumulator = operation(index, this[index], accumulator)
+        index -= 1
+    }
+    return accumulator
+}
+
+fun <T> Array<out T>.slice(indices: IntRange): List<T> {
+    if (indices.isEmpty()) return listOf()
+    val result = mutableListOf<T>()
+    for (index in indices) result.add(this[index])
+    return result
+}
+
+fun IntArray.slice(indices: IntRange): List<Int> {
+    if (indices.isEmpty()) return listOf()
+    val result = mutableListOf<Int>()
+    for (index in indices) result.add(this[index])
+    return result
+}
+
+inline fun <S, T : S> Array<out T>.reduceRightOrNull(operation: (T, acc: S) -> S): S? {
+    if (isEmpty()) return null
+    var index = size - 1
+    var accumulator: S = this[index]
+    index -= 1
+    while (index >= 0) {
+        accumulator = operation(this[index], accumulator)
+        index -= 1
+    }
+    return accumulator
+}

@@ -14,7 +14,7 @@ class KotlinToCppTranspiler(
      * error message.  Set to `false` to restore the legacy `/* unsupported */` comment behaviour.
      */
     val failOnUnsupported: Boolean = true,
-) : KotlinParser(classpath) {
+) : KotlinParser(classpath, KOTLIN_RUNTIME) {
     fun transpile(
         sourceFile: File,
         skipIncludePackages: Set<String> = CppFileTranspiler.DEFAULT_SKIP_INCLUDE_PACKAGES,
@@ -57,4 +57,20 @@ class KotlinToCppTranspiler(
                 failOnUnsupported = failOnUnsupported,
             ).transpileWithMapping()
         }
+
+    companion object {
+        /**
+         * What C++ takes of the standard library written in Kotlin: every function the runtime declares but the ones
+         * ktox-lib.hpp answers as Kotlin does.
+         */
+        val KOTLIN_RUNTIME: com.isycat.ktox.core.KtoxKotlinRuntime =
+            com.isycat.ktox.core.KtoxKotlinRuntime.allBut(
+                setOf(
+                    "Iterable.toHashSet", "Array.toHashSet",
+                    "List.foldRight", "List.reduceRight", "List.binarySearch",
+                    "Map.flatMap", "MutableMap.putAll", "Map.ifEmpty", "Map.orEmpty",
+                    "contentToString", "contentDeepToString",
+                ),
+            )
+    }
 }

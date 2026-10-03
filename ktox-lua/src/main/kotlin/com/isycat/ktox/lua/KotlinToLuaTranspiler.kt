@@ -245,6 +245,10 @@ class KotlinToLuaTranspiler(
                     "contentToString", "contentDeepToString",
                     "List.foldRight", "List.foldRightIndexed", "List.reduceRight", "List.reduceRightIndexed",
                     "List.reduceRightOrNull", "List.reduceRightIndexedOrNull",
+                    // Answered by ktox-lib as Kotlin does, and so kept: the runtime writes them for a target that has none.
+                    "filterNot", "maxBy", "minBy", "reduceOrNull", "reduceIndexedOrNull", "runningFoldIndexed", "scanIndexed",
+                    "runningReduceIndexed", "dropLast", "dropLastWhile", "takeLastWhile", "slice", "concatToString", "toMutableMap",
+                    "C.onEach", "C.onEachIndexed", "find", "findLast", "CharSequence.foldRightIndexed", "Array.reduceRightOrNull",
                 ),
             )
 

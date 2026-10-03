@@ -3906,6 +3906,11 @@ LinkedMap<K, V> toMap(const List<std::pair<K, V>>& pairs) {
     for (const auto& p : pairs) result[p.first] = p.second;
     return result;
 }
+// A map's toMap: a NEW map of the same entries, in order.
+template<typename K, typename V>
+LinkedMap<K, V> toMap(const LinkedMap<K, V>& map) {
+    return LinkedMap<K, V>(map.begin(), map.end());
+}
 
 // with scope function: execute block with obj, return block result.
 // Uses a universal reference (T&&) to avoid copies for lvalues while still accepting rvalues.
