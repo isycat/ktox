@@ -2492,6 +2492,16 @@ class JsExpressionTranspiler(
                     else -> "((from, until) => from + Math.random() * (until - from))(${args[0]}, ${args[1]})"
                 }
             "nextBoolean" -> "(Math.random() < 0.5)"
+            // A Long below a bound, or from one bound up to another; JS's number holds a Long only to 2^53 (documented).
+            "nextLong" ->
+                when (args.size) {
+                    0 -> "ktox_randomLong()"
+                    1 -> "Math.floor(Math.random() * (${args[0]}))"
+                    else -> "((from, until) => from + Math.floor(Math.random() * (until - from)))(${args[0]}, ${args[1]})"
+                }
+            // The low `bitCount` bits random, as an Int; and an array of random bytes.
+            "nextBits" -> args.singleOrNull()?.let { "ktox_randomBits($it)" }
+            "nextBytes" -> args.singleOrNull()?.let { "ktox_randomBytes($it)" }
             else -> null
         }
     }

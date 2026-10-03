@@ -665,6 +665,20 @@ class ktox_IndexedValue extends Array {
 ktox_IndexedValue.__ktox_eq = ktox_Pair.__ktox_eq;
 
 // `random`, `randomOrNull`, `shuffled` and `shuffle`, by the host's own generator.
+// The default Random's Long, its random bits and its random bytes. A Long is a JS number here, exact only to 2^53.
+function ktox_randomLong() {
+    return Math.floor(Math.random() * 9007199254740992) - 4503599627370496;
+}
+function ktox_randomBits(bitCount) {
+    if (bitCount <= 0) return 0;
+    const word = Math.floor(Math.random() * 4294967296);
+    return bitCount >= 32 ? word | 0 : word >>> (32 - bitCount);
+}
+function ktox_randomBytes(size) {
+    const bytes = [];
+    for (let i = 0; i < size; i++) bytes.push(Math.floor(Math.random() * 256) - 128);
+    return bytes;
+}
 function ktox_random(a) {
     if (a.length === 0) throw ktox_exception("NoSuchElementException", "Collection is empty.", _KTOX_RUNTIME_SUPERTYPES);
     return a[Math.floor(Math.random() * a.length)];
@@ -1953,6 +1967,9 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_random = ktox_random;
     globalThis.ktox_randomOrNull = ktox_randomOrNull;
     globalThis.ktox_shuffle = ktox_shuffle;
+    globalThis.ktox_randomLong = ktox_randomLong;
+    globalThis.ktox_randomBits = ktox_randomBits;
+    globalThis.ktox_randomBytes = ktox_randomBytes;
     globalThis.ktox_shuffled = ktox_shuffled;
     globalThis.ktox_Triple = ktox_Triple;
     globalThis.ktox_substring = ktox_substring;

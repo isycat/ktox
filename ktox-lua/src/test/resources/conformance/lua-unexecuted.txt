@@ -59,12 +59,6 @@ ktox_minus
 ktox_mod
 ktox_plusElement
 ktox_putAllPairs
-ktox_random.nextBits
-ktox_random.nextBoolean
-ktox_random.nextBytes
-ktox_random.nextDouble
-ktox_random.nextFloat
-ktox_random.nextLong
 ktox_random.shuffle
 ktox_random_new
 ktox_sam_fn

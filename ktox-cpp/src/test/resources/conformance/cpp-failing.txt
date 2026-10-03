@@ -152,6 +152,7 @@ propertydelegation/TopLevelObservableAndNotNullDelegatesWork  # does not compile
 propertyreferences/ABoundReferenceHoldsTheReceiverItWasMadeWith  # does not compile: the lambda a held receiver's `let` answers is not callable as one (no matching function for call to 'decltype(block(obj))')
 propertyreferences/AReferenceToANameSharedByAPropertyAndAFunctionNamesTheOneItsTypeTakes  # does not compile: 'Cfg' does not refer to a value (an object's member as a value, as callablereferences/AnObjectMemberReference...)
 qualifiedstandardlibrary/StandardLibraryCallsSpelledWithTheirPackageReachTheStandardL  # does not compile: use of undeclared identifier 'Random'
+randomvalues/TheDefaultRandomAnswersWithinItsBounds  # does not compile: use of undeclared identifier 'Random' - C++ has no kotlin.random.Random
 runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte::Doubler'
 runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte2  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte2::Doubler
 runtimeownedmember/AStdlibTypedMemberReadKeepsTheCollectionLoweringBesideAUserM  # does not compile: use of undeclared identifier 'kotlin'
