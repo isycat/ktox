@@ -337,47 +337,58 @@ ktox_math.NaN = 0 / 0
 -- Float / double manipulation
 -- -------------------------------------------------------------------------
 
--- nextUp: next representable value towards +infinity.
--- Lua numbers are IEEE 754 doubles; we approximate with a minimal epsilon step.
-function ktox_math.nextUp(x)
-    if type(x) ~= "number" then error("kotlin.math.nextUp: expected number, got " .. type(x)) end
-    if x ~= x then return x end           -- NaN
-    if x == math.huge then return x end    -- already +inf
-    -- Add the smallest representable delta by manipulating the mantissa.
-    -- For doubles, the ULP of x is math.abs(x) * 2^-52 when x is normal.
-    if x == 0 then return 5e-324 end       -- smallest positive subnormal
-    local delta = math.abs(x) * 2.220446049250313e-16
-    if delta == 0 then delta = 5e-324 end
-    return x + delta
-end
+-- The neighbours of a double and its ulp, read from its exponent as Java's Math.nextUp, nextDown and ulp answer them:
+-- x in [2^(e-1), 2^e) has neighbours 2^(e-53) apart, except that a power of two's lower neighbour is half that far,
+-- and every subnormal is MIN from the next. Adding |x| * 2^-52 was right at a power of two only: 1.5 stepped over its
+-- neighbour, and 1.0 stepped down a whole ulp, past 0.9999999999999999.
+local KTOX_DOUBLE_MIN = 4.9406564584124654e-324
+local KTOX_DOUBLE_MIN_NORMAL = 2.2250738585072014e-308
 
--- nextDown: next representable value towards -infinity.
-function ktox_math.nextDown(x)
-    if type(x) ~= "number" then error("kotlin.math.nextDown: expected number, got " .. type(x)) end
-    if x ~= x then return x end
-    if x == -math.huge then return x end
-    if x == 0 then return -5e-324 end
-    local delta = math.abs(x) * 2.220446049250313e-16
-    if delta == 0 then delta = 5e-324 end
-    return x - delta
-end
-
--- nextTowards: next representable value from x in the direction of y.
-function ktox_math.nextTowards(x, y)
-    if type(x) ~= "number" then error("kotlin.math.nextTowards: expected number for x, got " .. type(x)) end
-    if type(y) ~= "number" then error("kotlin.math.nextTowards: expected number for y, got " .. type(y)) end
-    if x == y then return y end
-    if x < y then return ktox_math.nextUp(x) end
-    return ktox_math.nextDown(x)
-end
-
--- ulp: unit in the last place of x.
+-- ulp: the distance from |x| to the next double away from zero.
 function ktox_math.ulp(x)
     if type(x) ~= "number" then error("kotlin.math.ulp: expected number, got " .. type(x)) end
     if x ~= x then return x end
-    if x == math.huge or x == -math.huge then return math.huge end
-    if x == 0 then return 5e-324 end
-    return math.abs(x) * 2.220446049250313e-16
+    x = math.abs(x)
+    if x == math.huge then return math.huge end
+    if x < KTOX_DOUBLE_MIN_NORMAL then return KTOX_DOUBLE_MIN end
+    local _, e = math.frexp(x)
+    return math.ldexp(1, e - 53)
+end
+
+-- The next double below a positive finite y.
+local function ktox_next_down_positive(y)
+    if y <= KTOX_DOUBLE_MIN_NORMAL then return y - KTOX_DOUBLE_MIN end
+    local m, e = math.frexp(y)
+    if m == 0.5 then return y - math.ldexp(1, e - 54) end
+    return y - math.ldexp(1, e - 53)
+end
+
+-- nextUp: the next representable value towards +infinity.
+function ktox_math.nextUp(x)
+    if type(x) ~= "number" then error("kotlin.math.nextUp: expected number, got " .. type(x)) end
+    if x ~= x or x == math.huge then return x end
+    if x == 0 then return KTOX_DOUBLE_MIN end
+    if x > 0 then return x + ktox_math.ulp(x) end
+    return -ktox_next_down_positive(-x)
+end
+
+-- nextDown: the next representable value towards -infinity.
+function ktox_math.nextDown(x)
+    if type(x) ~= "number" then error("kotlin.math.nextDown: expected number, got " .. type(x)) end
+    if x ~= x or x == -math.huge then return x end
+    if x == 0 then return -KTOX_DOUBLE_MIN end
+    if x > 0 then return ktox_next_down_positive(x) end
+    return x - ktox_math.ulp(x)
+end
+
+-- nextTowards: the next representable value from x in the direction of y.
+function ktox_math.nextTowards(x, y)
+    if type(x) ~= "number" then error("kotlin.math.nextTowards: expected number for x, got " .. type(x)) end
+    if type(y) ~= "number" then error("kotlin.math.nextTowards: expected number for y, got " .. type(y)) end
+    if x ~= x or y ~= y then return 0 / 0 end
+    if x == y then return y end
+    if x < y then return ktox_math.nextUp(x) end
+    return ktox_math.nextDown(x)
 end
 
 -- withSign(magnitude, sign): returns magnitude with the sign of sign.

@@ -879,8 +879,8 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.numericConversionFrom")
 
         /**
-         * A call of one of `kotlin.math`'s RECEIVER extensions - `x.roundToInt()`, `x.pow(y)`, `x.absoluteValue` -
-         * on the call, naming the function. The same names are ordinary member names anywhere else (a program's
+         * A call of one of `kotlin.math`'s RECEIVER extensions - `x.roundToInt()`, `x.pow(y)` - on the call, naming the
+         * function, and a read of one of its extension PROPERTIES - `x.absoluteValue`, `x.sign`, `x.ulp` - on the read. The same names are ordinary member names anywhere else (a program's
          * `fun Vec.pow(n)`), so which calls are Kotlin's is the frontend's answer, and a target that rendered them by
          * name hijacked the program's; one that did not render them at all wrote `x.roundToInt()` on a double.
          */
@@ -3942,6 +3942,14 @@ class KtoxLoweringPass(
         }
         for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
             if (!qualified.isValid) continue
+            // A kotlin.math extension PROPERTY the frontend bound (`x.ulp`, `x.sign`, `x.absoluteValue`), on the read:
+            // lua read it as a field of a number, which does not exist.
+            (qualified.selectorExpression as? KtNameReferenceExpression)?.let { name ->
+                val bound = KtoxAnalysis.resolvedCallableFqn(name)
+                if (bound != null && bound.startsWith("kotlin.math.") && bound.substringAfterLast('.') == name.getReferencedName()) {
+                    qualified.putUserData(MATH_EXTENSION, name.getReferencedName())
+                }
+            }
             val call = qualified.selectorExpression as? KtCallExpression ?: continue
             // A kotlin.math receiver extension the frontend bound ([MATH_EXTENSION]).
             (call.calleeExpression as? KtNameReferenceExpression)?.let { callee ->

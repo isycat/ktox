@@ -1112,6 +1112,56 @@ function ktox_log(x, base) {
     if (base <= 0 || base === 1) return NaN;
     return Math.log(x) / Math.log(base);
 }
+// The neighbours of a double, its ulp, its sign copied from another and its IEEE remainder, as Java's Math.nextUp,
+// nextDown, nextAfter, ulp, copySign and IEEEremainder answer them, which is what kotlin.math calls. A neighbour is
+// read through the double's bits.
+const ktox_doubleBits = new Float64Array(1);
+const ktox_doubleWords = new Uint32Array(ktox_doubleBits.buffer);
+const ktox_lowWord = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1 ? 0 : 1;
+function ktox_nextUp(x) {
+    if (Number.isNaN(x) || x === Infinity) return x;
+    if (x === 0) return Number.MIN_VALUE;
+    ktox_doubleBits[0] = x;
+    const lo = ktox_lowWord;
+    const hi = 1 - ktox_lowWord;
+    if (x > 0) {
+        ktox_doubleWords[lo] = (ktox_doubleWords[lo] + 1) >>> 0;
+        if (ktox_doubleWords[lo] === 0) ktox_doubleWords[hi] += 1;
+    } else {
+        if (ktox_doubleWords[lo] === 0) ktox_doubleWords[hi] -= 1;
+        ktox_doubleWords[lo] = (ktox_doubleWords[lo] - 1) >>> 0;
+    }
+    return ktox_doubleBits[0];
+}
+function ktox_nextDown(x) {
+    return -ktox_nextUp(-x);
+}
+function ktox_nextTowards(x, to) {
+    if (Number.isNaN(x) || Number.isNaN(to)) return NaN;
+    if (x === to) return to;
+    return to > x ? ktox_nextUp(x) : ktox_nextDown(x);
+}
+function ktox_ulp(x) {
+    if (Number.isNaN(x)) return NaN;
+    x = Math.abs(x);
+    if (x === Infinity) return Infinity;
+    if (x === Number.MAX_VALUE) return x - ktox_nextDown(x);
+    return ktox_nextUp(x) - x;
+}
+function ktox_withSign(magnitude, sign) {
+    const negative = sign < 0 || Object.is(sign, -0);
+    return negative ? -Math.abs(magnitude) : Math.abs(magnitude);
+}
+function ktox_IEEErem(x, y) {
+    if (Number.isNaN(x) || Number.isNaN(y) || !Number.isFinite(x) || y === 0) return NaN;
+    if (!Number.isFinite(y)) return x;
+    const q = x / y;
+    let n = Math.round(q);
+    // Halfway: the even quotient, as IEEE rounds.
+    if (Math.abs(q - Math.trunc(q)) === 0.5) n = 2 * Math.round(q / 2);
+    const r = x - n * y;
+    return r === 0 ? (x < 0 || Object.is(x, -0) ? -0 : 0) : r;
+}
 function ktox_round(v) {
     var r = Math.round(v);
     if (Math.abs(v % 1) === 0.5 && r % 2 !== 0) return r - 1;
@@ -1932,6 +1982,12 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_roundToInt32 = ktox_roundToInt32;
     globalThis.ktox_roundToInt64 = ktox_roundToInt64;
     globalThis.ktox_round = ktox_round;
+    globalThis.ktox_nextUp = ktox_nextUp;
+    globalThis.ktox_nextDown = ktox_nextDown;
+    globalThis.ktox_nextTowards = ktox_nextTowards;
+    globalThis.ktox_ulp = ktox_ulp;
+    globalThis.ktox_withSign = ktox_withSign;
+    globalThis.ktox_IEEErem = ktox_IEEErem;
     globalThis.ktox_log = ktox_log;
     globalThis.ktox_rangeUntil = ktox_rangeUntil;
     globalThis.ktox_rangeDownTo = ktox_rangeDownTo;

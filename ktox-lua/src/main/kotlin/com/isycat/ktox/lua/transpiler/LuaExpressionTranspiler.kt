@@ -4118,6 +4118,10 @@ class LuaExpressionTranspiler(
         e.charMember()?.let { member ->
             return ktoxCall(CHAR_MEMBER_HELPERS[member] ?: member, receiver, "")
         }
+        // A kotlin.math extension property (core's MATH_EXTENSION on the read): the runtime's function of the number.
+        e.getUserData(KtoxLoweringPass.MATH_EXTENSION)?.let { property ->
+            return "ktox_math.${if (property == "absoluteValue") "abs" else property}($receiver)"
+        }
         return when {
             // A range's `first` / `last` / `step` (core's RANGE_BOUND_READ): the bounds the runtime marked the
             // range's table with. `step` read a field the table has not got (nil), and `last` read the table's

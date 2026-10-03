@@ -2830,6 +2830,13 @@ class JsExpressionTranspiler(
                 // Half up like Math.round, but SATURATED and refusing NaN (Kotlin throws IllegalArgumentException).
                 "roundToInt" -> if (call.valueArguments.isEmpty()) return "ktox_roundToInt32($receiver)"
                 "roundToLong" -> if (call.valueArguments.isEmpty()) return "ktox_roundToInt64($receiver)"
+                // A double's neighbours, its sign copied from another, its IEEE remainder: the runtime's, which read
+                // the double's bits; JS's Math has none of them.
+                "nextUp", "nextDown" -> if (call.valueArguments.isEmpty()) return "ktox_$funcName($receiver)"
+                "nextTowards", "withSign", "IEEErem" ->
+                    call.valueArguments.singleOrNull()?.getArgumentExpression()?.let { other ->
+                        return "ktox_$funcName($receiver, ${asExpression(other, context)})"
+                    }
             }
         }
         // Individual-argument transpile for lowerings that place args in distinct slots. NEVER
@@ -5643,6 +5650,10 @@ class JsExpressionTranspiler(
         (receiverExpr?.parent as? KtQualifiedExpression)
             ?.takeIf { it.receiverExpression === receiverExpr && it.getUserData(KtoxLoweringPass.RANGE_BOUND_READ) == true }
             ?.let { return "${RANGE_BOUND_HELPERS.getValue(propName)}($receiver)" }
+        // A double's ulp (core's MATH_EXTENSION on the read): the runtime's; JS's Math has none.
+        (receiverExpr?.parent as? KtQualifiedExpression)
+            ?.takeIf { it.receiverExpression === receiverExpr && it.getUserData(KtoxLoweringPass.MATH_EXTENSION) == "ulp" }
+            ?.let { return "ktox_ulp($receiver)" }
         return when (propName) {
             // JS Maps/Sets expose `.size`; arrays and strings expose `.length`.
             "size" -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size" else "$receiver.length"

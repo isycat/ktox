@@ -1698,6 +1698,9 @@ object KotlinMetadata {
                 "pow",
                 "withSign",
                 "IEEErem",
+                "nextUp",
+                "nextDown",
+                "nextTowards",
             )
 
     /**
