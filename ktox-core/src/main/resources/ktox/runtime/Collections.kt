@@ -2120,3 +2120,21 @@ fun String.replaceIndentByMargin(newIndent: String = "", marginPrefix: String = 
     }
     return result.toString()
 }
+
+fun CharSequence.commonSuffixWith(other: CharSequence, ignoreCase: Boolean = false): String {
+    val thisLength = length
+    val otherLength = other.length
+    val shortest = if (thisLength < otherLength) thisLength else otherLength
+    var index = 0
+    while (index < shortest && ktoxCharEquals(this[thisLength - index - 1], other[otherLength - index - 1], ignoreCase)) index += 1
+    return toString().substring(thisLength - index)
+}
+
+fun String.removeSurrounding(prefix: CharSequence, suffix: CharSequence): String {
+    if (length >= prefix.length + suffix.length && startsWith(prefix.toString()) && endsWith(suffix.toString())) {
+        return substring(prefix.length, length - suffix.length)
+    }
+    return this
+}
+
+fun String.removeSurrounding(delimiter: CharSequence): String = removeSurrounding(delimiter, delimiter)

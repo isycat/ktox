@@ -160,7 +160,7 @@ class KotlinToJsTranspiler(
                     "toBooleanStrict", "toBooleanStrictOrNull", "toByteOrNull", "toShortOrNull", "digitToChar", "zip",
                     "replaceRange", "removeRange", "prependIndent", "replaceIndent", "replaceIndentByMargin", "findAnyOf",
                     "findLastAnyOf", "regionMatches", "equals", "replaceFirst", "replaceAfter", "replaceAfterLast", "replaceBefore",
-                    "replaceBeforeLast",
+                    "replaceBeforeLast", "commonSuffixWith", "removeSurrounding",
                 ),
             )
 

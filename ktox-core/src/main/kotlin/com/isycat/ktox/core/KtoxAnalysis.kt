@@ -458,11 +458,13 @@ object KtoxAnalysis {
         return isCharSequenceClass(type) || org.jetbrains.kotlin.types.TypeUtils.getAllSupertypes(type).any { isCharSequenceClass(it) }
     }
 
-    /** Whether [access] reads an index of a StringBuilder: its own `get`, which every target's builder carries. */
-    fun isStringBuilderIndexRead(access: org.jetbrains.kotlin.psi.KtArrayAccessExpression): Boolean =
-        KtoxTiming.count("KtoxAnalysis.isStringBuilderIndexRead") {
+    /**
+     * Whether [access] indexes a StringBuilder: a read is its own `get` and a write its `set`, which every target's
+     * builder carries.
+     */
+    fun isStringBuilderIndex(access: org.jetbrains.kotlin.psi.KtArrayAccessExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.isStringBuilderIndex") {
             val context = contextOf(access) ?: return@count false
-            context[BindingContext.INDEXED_LVALUE_GET, access] ?: return@count false
             val type = access.arrayExpression?.let { smartCastTypeOf(context, it) ?: context.getType(it) } ?: return@count false
             fqnOf(type)?.removeSuffix("?") in STRING_BUILDER_FQNS
         }

@@ -4969,8 +4969,9 @@ class KtoxLoweringPass(
      * property CharSequence declares, an argument it takes as a CharSequence) the read takes `toString()` of it at that
      * moment, which Kotlin's CharSequence contract says is those characters, and which a builder answers with what it
      * holds then. An implicit receiver is written first (`isEmpty()` in `buildString { }` becomes
-     * `this.toString().isEmpty()`). A StringBuilder's own members stay its own - its length, and an index read, which is
-     * its `get` (`sb[0]` read a raw index, nil in lua and undefined in JS) - and a String is a string already.
+     * `this.toString().isEmpty()`). A StringBuilder's own members stay its own - its length, an index read, which is
+     * its `get` (`sb[0]` read a raw index, nil in lua and undefined in JS), and an index write, which is its `set`
+     * (`sb[1] = 'O'` wrote a table field or a property and left the text as it was) - and a String is a string already.
      */
     private fun readCharSequencesAsText(file: KtFile) {
         val sites =
@@ -4982,15 +4983,18 @@ class KtoxLoweringPass(
             }
         // Every answer first, from the tree the frontend analyzed; the operands move, so each stays the node it named.
         val reads = sites.mapNotNull { site -> KtoxAnalysis.charSequenceTextReadsOf(site)?.let { site to it } }
+        // A builder's index reads and plain writes; a compound assignment or a step keeps its own route.
         val builderIndexes =
             sites.filterIsInstance<org.jetbrains.kotlin.psi.KtArrayAccessExpression>().filter { access ->
                 val parent = access.parent
-                val written = parent is KtBinaryExpression && parent.left === access && parent.operationToken in org.jetbrains.kotlin.lexer.KtTokens.ALL_ASSIGNMENTS
+                val compound =
+                    parent is KtBinaryExpression && parent.left === access &&
+                        parent.operationToken in org.jetbrains.kotlin.lexer.KtTokens.AUGMENTED_ASSIGNMENTS
                 val stepped =
                     parent is org.jetbrains.kotlin.psi.KtUnaryExpression &&
                         (parent.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUSPLUS ||
                             parent.operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUSMINUS)
-                !written && !stepped && KtoxAnalysis.isStringBuilderIndexRead(access)
+                !compound && !stepped && KtoxAnalysis.isStringBuilderIndex(access)
             }
         for ((site, read) in reads) {
             read.arguments.forEach { readAsText(it) }
@@ -5009,13 +5013,23 @@ class KtoxLoweringPass(
             if (!access.isValid) continue
             val builder = access.arrayExpression ?: continue
             val index = access.indexExpressions.singleOrNull() ?: continue
-            val written = factory.createExpression("__ktox_builder.get(__ktox_index)") as KtDotQualifiedExpression
-            written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Char")
-            access.node.treeParent.replaceChild(access.node, written.node)
-            val call = written.selectorExpression as KtCallExpression
-            val indexSlot = call.valueArguments.single().getArgumentExpression()!!
-            index.node.treeParent.removeChild(index.node)
-            indexSlot.node.treeParent.replaceChild(indexSlot.node, index.node)
+            val assignment =
+                (access.parent as? KtBinaryExpression)
+                    ?.takeIf { it.left === access && it.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ }
+            val value = assignment?.right
+            if (assignment != null && value == null) continue
+            val replaced: KtExpression = assignment ?: access
+            val written =
+                factory.createExpression(
+                    if (value != null) "__ktox_builder.set(__ktox_index, __ktox_value)" else "__ktox_builder.get(__ktox_index)",
+                ) as KtDotQualifiedExpression
+            written.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, if (value != null) "kotlin.Unit" else "kotlin.Char")
+            replaced.node.treeParent.replaceChild(replaced.node, written.node)
+            val slots = (written.selectorExpression as KtCallExpression).valueArguments.map { it.getArgumentExpression()!! }
+            for ((slot, moved) in slots.zip(listOfNotNull(index, value))) {
+                moved.node.treeParent.removeChild(moved.node)
+                slot.node.treeParent.replaceChild(slot.node, moved.node)
+            }
             builder.node.treeParent.removeChild(builder.node)
             written.receiverExpression.node.treeParent.replaceChild(written.receiverExpression.node, builder.node)
         }

@@ -2,16 +2,10 @@
 # listed one a program now executes.
 ktox_Comparator
 ktox_Pair.equals
-ktox_StringBuilder_mt.deleteRange
-ktox_StringBuilder_mt.lastIndexOf
-ktox_StringBuilder_mt.set
-ktox_StringBuilder_mt.setCharAt
-ktox_StringBuilder_mt.substring
 ktox_Triple.equals
 ktox_associateByTo
 ktox_associateTo
 ktox_associateWithTo
-ktox_commonSuffixWith
 ktox_constrainOnce
 ktox_current_module
 ktox_datetime.date_dayOfMonth
@@ -40,8 +34,6 @@ ktox_heal_deferred_bases
 ktox_isFinite
 ktox_isInfinite
 ktox_isNaN
-ktox_isNotBlank
-ktox_isNullOrBlank
 ktox_isTripleValue
 ktox_iter
 ktox_joinTo
@@ -106,7 +98,6 @@ ktox_random.nextFloat
 ktox_random.nextLong
 ktox_random.shuffle
 ktox_random_new
-ktox_removeSurrounding
 ktox_sam_fn
 ktox_settle_faces
 ktox_slotEq
@@ -118,7 +109,6 @@ ktox_time.timeMark_hasPassedMs
 ktox_toByteArray
 ktox_toCollection
 ktox_toFloatArray
-ktox_toFloatOrNull
 ktox_toLowerCase
 ktox_toMutableMap
 ktox_toShortArray

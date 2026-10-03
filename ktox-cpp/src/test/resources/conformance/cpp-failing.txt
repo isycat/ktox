@@ -167,6 +167,7 @@ sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSe
 sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not compile: use of undeclared identifier 'TreeMap'
 statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
 stringindent/ATextIsItsLinesBreakByBreak  # does not compile: no member named 'size' in 'ktox::KtoxSequence<std::string>'
+stringmembers/AStringAndABuilderAnswerTheirLesserMembers  # does not compile: no member named 'has_value' in 'std::string' - isNullOrBlank on a String that is never null reads it as an optional
 tostring/AnObjectWithoutToStringPrintsItsJvmName  # does not compile: an object passed as Any has no string form (ktox::toString of the object's struct)
 unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching function for call to 'keep' (a generic over Unit: C++ types a Unit as void)
 userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorStaysTheO  # answers 1 a|b a>b a|b where Kotlin answers true a|b a>b a|b
