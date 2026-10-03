@@ -3017,6 +3017,9 @@ class LuaExpressionTranspiler(
      * members are DOT-emitted with no self parameter, so an explicit `this.member` must
      * render as `Object.member` — a literal `self` there is a nil global read.
      */
+    // The default Random as a value: the runtime's ktox_random module, whose members take an instance call too.
+    override fun defaultRandomValue(element: KtExpression): String = "ktox_random"
+
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,

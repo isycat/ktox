@@ -679,6 +679,218 @@ function ktox_randomBytes(size) {
     for (let i = 0; i < size; i++) bytes.push(Math.floor(Math.random() * 256) - 128);
     return bytes;
 }
+// kotlin.random's Random(seed): XorWowRandom(seed.toInt(), (seed shr 32).toInt()), bit for bit, with each member
+// kotlin.random.Random's own algorithm over it, so a seeded program answers the sequence the JVM answers for that
+// seed. A Long is a JS number, exact to 2^53 (documented): nextLong() is exact while it fits, and nextLong(bound) reads
+// the 64 bits it draws in halves, exact for a bound below 2^37.
+function ktox_randomRangeError(from, until) {
+    return ktox_exception("IllegalArgumentException", "Random range is empty: [" + from + ", " + until + ").");
+}
+class ktox_SeededRandom {
+    constructor(seed) {
+        const seed1 = seed | 0;
+        const seed2 = Math.floor(seed / 4294967296) | 0;
+        this.x = seed1;
+        this.y = seed2;
+        this.z = 0;
+        this.w = 0;
+        this.v = ~seed1;
+        this.addend = (seed1 << 10) ^ (seed2 >>> 4);
+        if ((this.x | this.y | this.z | this.w | this.v) === 0) {
+            throw ktox_exception("IllegalArgumentException", "Initial state must have at least one non-zero element.");
+        }
+        for (let i = 0; i < 64; i++) this.next32();
+    }
+    next32() {
+        let t = this.x;
+        t = t ^ (t >>> 2);
+        this.x = this.y;
+        this.y = this.z;
+        this.z = this.w;
+        const v0 = this.v;
+        this.w = v0;
+        t = (t ^ (t << 1)) ^ v0 ^ (v0 << 4);
+        this.v = t;
+        this.addend = (this.addend + 362437) | 0;
+        return (t + this.addend) | 0;
+    }
+    nextBits(bitCount) {
+        const r = this.next32();
+        if (bitCount === 0) return 0;
+        return bitCount >= 32 ? r : r >>> (32 - bitCount);
+    }
+    nextInt(a, b) {
+        if (a === undefined) return this.next32();
+        return b === undefined ? this.intRange(0, a) : this.intRange(a, b);
+    }
+    intRange(from, until) {
+        if (!(until > from)) throw ktox_randomRangeError(from, until);
+        const n = (until - from) | 0;
+        if (n > 0 || n === -2147483648) {
+            let rnd;
+            if ((n & -n) === n) {
+                rnd = this.nextBits(31 - Math.clz32(n));
+            } else {
+                let v;
+                let bits;
+                do {
+                    bits = this.next32() >>> 1;
+                    v = bits % n;
+                } while (((bits - v + (n - 1)) | 0) < 0);
+                rnd = v;
+            }
+            return (from + rnd) | 0;
+        }
+        for (;;) {
+            const rnd = this.next32();
+            if (rnd >= from && rnd < until) return rnd;
+        }
+    }
+    nextLong(a, b) {
+        if (a === undefined) return this.next64();
+        return b === undefined ? this.longRange(0, a) : this.longRange(a, b);
+    }
+    next64() {
+        const hi = this.next32();
+        const lo = this.next32();
+        return hi * 4294967296 + lo;
+    }
+    longRange(from, until) {
+        if (!(until > from)) throw ktox_randomRangeError(from, until);
+        const n = until - from;
+        if (n > 0) {
+            let rnd;
+            const nLow = n % 4294967296;
+            const nHigh = Math.floor(n / 4294967296);
+            const powerOfTwo = nLow === 0 ? nHigh > 0 && (nHigh & (nHigh - 1)) === 0 : nHigh === 0 && ((nLow | 0) & ((nLow - 1) | 0)) === 0;
+            if (powerOfTwo) {
+                if (nLow !== 0) rnd = this.nextBits(31 - Math.clz32(nLow | 0)) >>> 0;
+                else if (nHigh === 1) rnd = this.next32() >>> 0;
+                else rnd = this.nextBits(31 - Math.clz32(nHigh)) * 4294967296 + (this.next32() >>> 0);
+            } else {
+                let v;
+                for (;;) {
+                    const hi = this.next32();
+                    const lo = this.next32();
+                    // (hi:lo) ushr 1, as two unsigned words, and its remainder by n in halves.
+                    const bitsHi = hi >>> 1;
+                    const bitsLo = (hi & 1) * 2147483648 + (lo >>> 1);
+                    let r = bitsHi % n;
+                    r = (r * 65536 + Math.floor(bitsLo / 65536)) % n;
+                    v = (r * 65536 + (bitsLo % 65536)) % n;
+                    // Kotlin draws again while bits - v + (n - 1) overflows a Long: bits at or past 2^63 - (n - 1 - v).
+                    const d = n - 1 - v;
+                    let overflow = false;
+                    if (d >= 1) {
+                        const high = 2147483647 - Math.floor((d - 1) / 4294967296);
+                        const low = 4294967296 - 1 - ((d - 1) % 4294967296);
+                        overflow = bitsHi > high || (bitsHi === high && bitsLo >= low);
+                    }
+                    if (!overflow) break;
+                }
+                rnd = v;
+            }
+            return from + rnd;
+        }
+        for (;;) {
+            const rnd = this.next64();
+            if (rnd >= from && rnd < until) return rnd;
+        }
+    }
+    nextBoolean() {
+        return this.nextBits(1) !== 0;
+    }
+    nextFloat() {
+        return this.nextBits(24) / 16777216;
+    }
+    double01() {
+        const high = this.nextBits(26);
+        return (high * 134217728 + this.nextBits(27)) / 9007199254740992;
+    }
+    nextDouble(a, b) {
+        if (a === undefined) return this.double01();
+        let from = a;
+        let until = b;
+        if (b === undefined) {
+            from = 0;
+            until = a;
+        }
+        if (!(until > from)) throw ktox_randomRangeError(from, until);
+        const size = until - from;
+        let r;
+        if (!Number.isFinite(size) && Number.isFinite(from) && Number.isFinite(until)) {
+            const r1 = this.double01() * (until / 2 - from / 2);
+            r = from + r1 + r1;
+        } else {
+            r = from + this.double01() * size;
+        }
+        return r >= until ? ktox_nextDown(until) : r;
+    }
+    nextBytes(size) {
+        const bytes = new Array(size);
+        let position = 0;
+        const steps = Math.floor(size / 4);
+        for (let s = 0; s < steps; s++) {
+            const value = this.next32();
+            for (let k = 0; k < 4; k++) bytes[position + k] = ((value >>> (8 * k)) << 24) >> 24;
+            position += 4;
+        }
+        const remainder = size - position;
+        const last = this.nextBits(remainder * 8);
+        for (let i = 0; i < remainder; i++) bytes[position + i] = ((last >>> (i * 8)) << 24) >> 24;
+        return bytes;
+    }
+    // MutableList.shuffle(random): from the last index down, each element swapped with one drawn below it.
+    shuffle(list) {
+        for (let i = list.length - 1; i >= 1; i--) {
+            const j = this.intRange(0, i + 1);
+            const held = list[j];
+            list[j] = list[i];
+            list[i] = held;
+        }
+        return list;
+    }
+}
+// The default Random held as a value (`val r: Random = Random`, a Random parameter handed the default): the same
+// members, over Math.random.
+const ktox_defaultRandom = {
+    nextInt(a, b) {
+        if (a === undefined) return Math.floor(Math.random() * 4294967296) - 2147483648;
+        const from = b === undefined ? 0 : a;
+        const until = b === undefined ? a : b;
+        if (!(until > from)) throw ktox_randomRangeError(from, until);
+        return from + Math.floor(Math.random() * (until - from));
+    },
+    nextLong(a, b) {
+        if (a === undefined) return ktox_randomLong();
+        const from = b === undefined ? 0 : a;
+        const until = b === undefined ? a : b;
+        if (!(until > from)) throw ktox_randomRangeError(from, until);
+        return from + Math.floor(Math.random() * (until - from));
+    },
+    nextBits(bitCount) {
+        return ktox_randomBits(bitCount);
+    },
+    nextBoolean() {
+        return Math.random() < 0.5;
+    },
+    nextFloat() {
+        return Math.random();
+    },
+    nextDouble(a, b) {
+        if (a === undefined) return Math.random();
+        const from = b === undefined ? 0 : a;
+        const until = b === undefined ? a : b;
+        if (!(until > from)) throw ktox_randomRangeError(from, until);
+        return from + Math.random() * (until - from);
+    },
+    nextBytes(size) {
+        return ktox_randomBytes(size);
+    },
+    shuffle(list) {
+        return ktox_shuffle(list);
+    },
+};
 function ktox_random(a) {
     if (a.length === 0) throw ktox_exception("NoSuchElementException", "Collection is empty.", _KTOX_RUNTIME_SUPERTYPES);
     return a[Math.floor(Math.random() * a.length)];
@@ -1970,6 +2182,9 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_randomLong = ktox_randomLong;
     globalThis.ktox_randomBits = ktox_randomBits;
     globalThis.ktox_randomBytes = ktox_randomBytes;
+    globalThis.ktox_randomRangeError = ktox_randomRangeError;
+    globalThis.ktox_SeededRandom = ktox_SeededRandom;
+    globalThis.ktox_defaultRandom = ktox_defaultRandom;
     globalThis.ktox_shuffled = ktox_shuffled;
     globalThis.ktox_Triple = ktox_Triple;
     globalThis.ktox_substring = ktox_substring;

@@ -856,7 +856,13 @@ object KotlinMetadata {
             "kotlin.text.MatchNamedGroupCollection", "kotlin.text.MatchGroup",
         )
 
-    val RUNTIME_CLASS_FQNS: Set<String> = STRING_BUILDER_FQNS + ITERATOR_FQNS + RESULT_FQNS + REGEX_FQNS
+    /**
+     * A Random VALUE - `Random(seed)`, or the default held as a Random: a runtime class in every target, whose members are
+     * its own. The default object itself, `Random.nextInt()`, is `kotlin.random.Random.Default` and keeps its own route.
+     */
+    val RANDOM_FQNS: Set<String> = setOf("kotlin.random.Random")
+
+    val RUNTIME_CLASS_FQNS: Set<String> = STRING_BUILDER_FQNS + ITERATOR_FQNS + RESULT_FQNS + REGEX_FQNS + RANDOM_FQNS
 
     /** The types a Kotlin MAP value has, as the frontend names them (the JVM classes the aliases resolve to too). */
     val MAP_TYPE_FQNS: Set<String> =

@@ -2138,3 +2138,35 @@ fun String.removeSurrounding(prefix: CharSequence, suffix: CharSequence): String
 }
 
 fun String.removeSurrounding(delimiter: CharSequence): String = removeSurrounding(delimiter, delimiter)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The forms that take a Random: drawn from the Random given, as the standard library's source draws, so a seeded
+// Random shuffles and picks as the JVM does.
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun <T> MutableList<T>.shuffle(random: kotlin.random.Random) {
+    var i = size - 1
+    while (i >= 1) {
+        val j = random.nextInt(i + 1)
+        val held = this[j]
+        this[j] = this[i]
+        this[i] = held
+        i -= 1
+    }
+}
+
+fun <T> Iterable<T>.shuffled(random: kotlin.random.Random): List<T> {
+    val list = toMutableList()
+    list.shuffle(random)
+    return list
+}
+
+fun <T> Collection<T>.random(random: kotlin.random.Random): T {
+    if (isEmpty()) throw NoSuchElementException("Collection is empty.")
+    return elementAt(random.nextInt(size))
+}
+
+fun <T> Collection<T>.randomOrNull(random: kotlin.random.Random): T? {
+    if (isEmpty()) return null
+    return elementAt(random.nextInt(size))
+}

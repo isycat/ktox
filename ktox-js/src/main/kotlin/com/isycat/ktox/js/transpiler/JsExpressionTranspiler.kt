@@ -1562,6 +1562,9 @@ class JsExpressionTranspiler(
         }
     }
 
+    // The default Random as a value: the runtime's default Random object.
+    override fun defaultRandomValue(element: KtExpression): String = "ktox_defaultRandom"
+
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,
@@ -6161,6 +6164,13 @@ class JsExpressionTranspiler(
         // `[1, 2]` — two spellings of one value disagreeing, and every `p.first` read (`[0]`/`[1]`)
         // assumes the literal shape. The arities live in a registry both emitters read.
         tupleLiteral(e, rawCallee, context)?.let { return it }
+
+        // kotlin.random's Random(seed) (core's SEEDED_RANDOM): the runtime's XorWow Random, which answers the sequence the
+        // JVM answers for that seed. No JS global of the name exists.
+        if (e.getUserData(KtoxLoweringPass.SEEDED_RANDOM) == true) {
+            val seed = e.valueArguments.singleOrNull()?.getArgumentExpression()?.let { asExpression(it, context) } ?: "0"
+            return "new ktox_SeededRandom($seed)"
+        }
 
         // Kotlin's SIZED collection FACTORIES — `List(n) { init }`, `MutableList(n) { … }`,
         // `Array(n) { … }`, `IntArray(n)`. They LOOK like constructors and are not, so they reached

@@ -300,6 +300,21 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.regexValue")
 
         /**
+         * A call of kotlin.random's `Random(seed)`, on the call: a seeded Random, which every target's runtime answers
+         * with Kotlin's XorWow sequence for the seed. A program's own `Random(...)` is not stamped.
+         */
+        val SEEDED_RANDOM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.seededRandom")
+
+        /**
+         * A bare `Random` naming kotlin.random's default Random as a VALUE (`val r: Random = Random`, `xs.shuffled(Random)`),
+         * on the reference: the target's default Random object, which answers what a seeded one does. `Random.nextInt()`
+         * names it as a receiver and keeps its own route.
+         */
+        val DEFAULT_RANDOM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.defaultRandom")
+
+        /**
          * An expression the frontend types as a Sequence, on it: the receiver of a lazy chain step. A target that keeps
          * a sequence as an object of its own (lua's KtoxSequence) calls that object's methods on it, where its list
          * helpers walk an array part the object does not have.
@@ -2257,6 +2272,7 @@ class KtoxLoweringPass(
         pass("stampUserSteps") { stampUserSteps(file) }
         // And every Regex built: the runtime's Regex value, with its options as flags.
         pass("stampRegexValues") { stampRegexValues(file) }
+        pass("stampSeededRandoms") { stampSeededRandoms(file) }
         // And every receiver the frontend types as a Sequence.
         pass("stampSequenceValues") { stampSequenceValues(file) }
         // Which `copy` calls are a data class's, and in what order its properties come.
@@ -3712,6 +3728,23 @@ class KtoxLoweringPass(
                 }
             val option = call.valueArguments.getOrNull(optionIndex)?.getArgumentExpression()
             call.putUserData(REGEX_VALUE, option?.let { regexFlagsOf(call, it) } ?: "")
+        }
+    }
+
+    /**
+     * Stamps every call of kotlin.random's `Random(seed)` ([SEEDED_RANDOM]), as the frontend bound it, and every bare
+     * `Random` naming the default Random as a value ([DEFAULT_RANDOM]).
+     */
+    private fun stampSeededRandoms(file: KtFile) {
+        for (name in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (!name.isValid || name.getReferencedName() != "Random") continue
+            val parent = name.parent
+            if (parent is KtCallExpression && parent.calleeExpression === name) {
+                if (KtoxAnalysis.resolvedCallableFqn(name) == "kotlin.random.Random") parent.putUserData(SEEDED_RANDOM, true)
+                continue
+            }
+            if (parent is KtQualifiedExpression && parent.receiverExpression === name) continue
+            if (KtoxAnalysis.typeFqnOf(name)?.removeSuffix("?") == "kotlin.random.Random.Default") name.putUserData(DEFAULT_RANDOM, true)
         }
     }
 

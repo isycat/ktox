@@ -646,6 +646,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             return transpileResolvedName(expression, name, context)
         }
 
+        // The default Random as a value (core's DEFAULT_RANDOM): the target's default Random object.
+        if (expression.getUserData(KtoxLoweringPass.DEFAULT_RANDOM) == true) defaultRandomValue(expression)?.let { return it }
+
         // Core: @ReplaceReferencesWithLiteral substitution (PSI map – current source files).
         getReplaceReferencesMap()[name]?.let { return renderReplacementLiteral(it) }
 
@@ -1692,6 +1695,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         transpileResolvedMemberRead(e, context)?.let { return it }
         return transpileDotFallback(e, context)
     }
+
+    /**
+     * Hook for kotlin.random's default Random named as a VALUE ([KtoxLoweringPass.DEFAULT_RANDOM]): the target's default
+     * Random object, whose members are a seeded Random's. Null where the target has none, which renders the name.
+     */
+    open fun defaultRandomValue(element: KtExpression): String? = null
 
     /**
      * Hook for a numeric type's CONSTANT ([KtoxLoweringPass.NUMERIC_CONSTANT]): writes the value core resolved.

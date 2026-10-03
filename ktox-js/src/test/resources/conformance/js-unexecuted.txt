@@ -8,6 +8,7 @@ ktox_MatchResult
 ktox_Pair
 ktox_Regex
 ktox_Result
+ktox_SeededRandom
 ktox_SortedMap
 ktox_SortedSet
 ktox_StringBuilder
