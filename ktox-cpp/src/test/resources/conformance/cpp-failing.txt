@@ -31,7 +31,6 @@ collectionabstract/Il024MapIndexedToMutableListOfIntToMaxOrNull  # does not comp
 collectionabstract/Il025MaxWithCompareByToMinWithOrNullCompareBy  # does not compile: no member named 'minBy' in 'ktox::List<int>'
 collectionabstract/Il026MinusToReduce  # does not compile: no member named 'onEach' in 'ktox::List<int>'
 collectionabstract/Il027ReduceIndexedToSingleOrNull  # does not compile: no member named 'reduceOrNull' in 'ktox::List<int>'
-collectionabstract/Il029TakeToWithIndexMapIndex  # answers wrong: windowed(2) { it.sum() } answers the windows, the transform ignored (ktox::List::windowed)
 collectionabstract/Il030WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionabstract/Il031SortedWithCompareByLengthToWithIndexMaxByValue  # does not compile: no member named 'asSequence' in 'ktox::Iterator<int>'
 collectionabstract/Is032ToCollectionMutableListOfToAny  # does not compile: no member named 'toCollection' in 'ktox::List<int>'
@@ -43,7 +42,6 @@ collectionabstract/Is039MapIndexedToMutableListOfIntToMaxOrNull  # does not comp
 collectionabstract/Is040MaxWithCompareByToMinWithOrNullCompareBy  # does not compile: no member named 'minBy' in 'ktox::List<int>'
 collectionabstract/Is041MinusToReduce  # does not compile: no member named 'onEach' in 'ktox::List<int>'
 collectionabstract/Is042ReduceIndexedToSingleOrNull  # does not compile: no member named 'reduceOrNull' in 'ktox::List<int>'
-collectionabstract/Is044TakeToWithIndexMapIndex  # answers wrong: windowed(2) { it.sum() } answers the windows, the transform ignored (ktox::List::windowed)
 collectionabstract/Is045WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionabstract/Is046SortedWithCompareByLengthToWithIndexMaxByValue  # does not compile: no member named 'asSequence' in 'ktox::Iterator<int>'
 collectionabstract/Ml047ApplyAddToApplyRemoveIf  # does not compile: no template named 'MutableCollection'

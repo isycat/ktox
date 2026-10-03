@@ -2857,6 +2857,14 @@ List<ListResult<C>> windowed(const C& container, int32_t size, int32_t step = 1,
 }
 template<typename C>
 List<ListResult<C>> chunked(const C& container, int32_t size) { return windowed(container, size, size, true); }
+// windowed(size, step, partialWindows) { transform }: each window's transform, in order (the transform was dropped).
+template<typename C, typename F>
+auto windowedWith(const C& container, F transform, int32_t size, int32_t step = 1, bool partialWindows = false) {
+    using R = std::decay_t<decltype(transform(std::declval<const ListResult<C>&>()))>;
+    List<R> result;
+    for (const auto& window : windowed(container, size, step, partialWindows)) result.push_back(transform(window));
+    return result;
+}
 // chunked(size) { transform }: each chunk's transform, in order (the transform was dropped).
 template<typename C, typename F>
 auto chunked(const C& container, int32_t size, F transform) {

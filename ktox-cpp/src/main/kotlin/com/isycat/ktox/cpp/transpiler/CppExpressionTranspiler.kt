@@ -2554,8 +2554,14 @@ class CppExpressionTranspiler(
                 "ktox::partition($receiver, $lambda)"
             }
 
+            // With its transform (`windowed(2) { it.sum() }`), which the rendering dropped as it did chunked's: the windows
+            // were answered, not their transforms.
             "windowed" -> {
-                "ktox::windowed($receiver, $args)"
+                if (call.lambdaArguments.isNotEmpty()) {
+                    "ktox::windowedWith($receiver, ${lambdaStr("auto&& it", implicitReturn = true)}${if (args.isEmpty()) "" else ", $args"})"
+                } else {
+                    "ktox::windowed($receiver, $args)"
+                }
             }
 
             // With its transform (`chunked(3) { it.sum() }`), which the rendering used to drop.
