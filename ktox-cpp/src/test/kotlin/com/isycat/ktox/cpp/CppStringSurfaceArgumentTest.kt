@@ -91,43 +91,7 @@ class CppStringSurfaceArgumentTest {
 
     private companion object {
         /** The expressions whose C++ does not compile today. Only shrinks. */
-        val UNCOMPILED: Set<String> =
-            setOf(
-            """"true".toBoolean()""",
-            """"aXbXc".lastIndexOf("x", ignoreCase = true)""",
-            """"abc".contains("B", ignoreCase = true)""",
-            """"abc".equals("abc")""",
-            """"abc".compareTo("ABC", ignoreCase = true)""",
-            """"abcdef".subSequence(1, 3).toString()""",
-            """"a\nb".prependIndent("--")""",
-            """"  a\n  b".replaceIndent("--")""",
-            """"abcdef".replaceRange(1, 3, "X")""",
-            """"abcdef".removeRange(1, 3)""",
-            """"abc".indexOfAny(listOf("c", "b"))""",
-            """"abc".lastIndexOfAny(listOf("a", "b"))""",
-            """"12".toByteOrNull()""",
-            """"999".toByteOrNull()""",
-            """"12".toShortOrNull()""",
-            """"true".toBooleanStrict()""",
-            """"yes".toBooleanStrictOrNull()""",
-            """"ab".zip("cd").size""",
-            """7.digitToChar().toString()""",
-            """"abc".startsWith('a')""",
-            """"abc".startsWith('b')""",
-            """"abc".endsWith('c')""",
-            """"abc".endsWith('b')""",
-            """"abc".startsWith('A', ignoreCase = true)""",
-            """"abc".startsWith('Z', ignoreCase = true)""",
-            """"abc".endsWith('C', ignoreCase = true)""",
-            """"abc".endsWith('Z', ignoreCase = true)""",
-            """"abc".contains('B', ignoreCase = true)""",
-            """"abc".contains('Z', ignoreCase = true)""",
-            """"abc".indexOf('b', 2)""",
-            """"aXbXc".indexOf('x', ignoreCase = true)""",
-            """"aXbX".replace('X', '-')""",
-            """"a.b".split('.').joinToString("|")""",
-            """"a1b2c".split('1', '2').joinToString("|")""",
-            )
+        val UNCOMPILED: Set<String> = emptySet()
 
         /** Every member the expression names — a rejection must cite at least one. */
         fun membersOf(expr: String): List<String> =

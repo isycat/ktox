@@ -249,6 +249,13 @@ class KotlinToLuaTranspiler(
                     "filterNot", "maxBy", "minBy", "reduceOrNull", "reduceIndexedOrNull", "runningFoldIndexed", "scanIndexed",
                     "runningReduceIndexed", "dropLast", "dropLastWhile", "takeLastWhile", "slice", "concatToString", "toMutableMap",
                     "C.onEach", "C.onEachIndexed", "find", "findLast", "CharSequence.foldRightIndexed", "Array.reduceRightOrNull",
+                    // A String's own functions, which ktox-lib answers: the runtime writes them for a target that does not.
+                    "startsWith", "endsWith", "indexOf", "lastIndexOf", "contains", "indexOfAny", "lastIndexOfAny", "compareTo",
+                    "replace", "split", "substringBeforeLast", "substringAfterLast", "trim", "trimStart", "trimEnd", "toBoolean",
+                    "toBooleanStrict", "toBooleanStrictOrNull", "toByteOrNull", "toShortOrNull", "digitToChar", "zip",
+                    "replaceRange", "removeRange", "prependIndent", "replaceIndent", "replaceIndentByMargin", "findAnyOf",
+                    "findLastAnyOf", "regionMatches", "equals", "replaceFirst", "replaceAfter", "replaceAfterLast", "replaceBefore",
+                    "replaceBeforeLast",
                 ),
             )
 

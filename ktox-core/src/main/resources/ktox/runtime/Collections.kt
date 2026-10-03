@@ -1656,3 +1656,467 @@ inline fun <S, T : S> Array<out T>.reduceRightOrNull(operation: (T, acc: S) -> S
     }
     return accumulator
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Strings: the overloads a target's own string helpers may not have - a Char where a String was, a start index,
+// ignoreCase - and the parsing, indenting and range edits, each as the standard library's source answers it.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Whether [other] stands in [text] at [offset], character by character, case-insensitively where [ignoreCase] says. */
+fun ktoxRegionMatches(text: String, offset: Int, other: String, ignoreCase: Boolean): Boolean {
+    if (offset < 0 || offset + other.length > text.length) return false
+    var index = 0
+    while (index < other.length) {
+        if (!ktoxCharEquals(text[offset + index], other[index], ignoreCase)) return false
+        index += 1
+    }
+    return true
+}
+
+/** Kotlin's Char.equals(other, ignoreCase): the same character, or the same in either case. */
+fun ktoxCharEquals(a: Char, b: Char, ignoreCase: Boolean): Boolean {
+    if (a == b) return true
+    if (!ignoreCase) return false
+    return a.uppercaseChar() == b.uppercaseChar() || a.lowercaseChar() == b.lowercaseChar()
+}
+
+fun String.startsWith(prefix: String, startIndex: Int, ignoreCase: Boolean = false): Boolean =
+    ktoxRegionMatches(this, startIndex, prefix, ignoreCase)
+
+fun CharSequence.startsWith(char: Char, ignoreCase: Boolean = false): Boolean =
+    length > 0 && ktoxCharEquals(this[0], char, ignoreCase)
+
+fun CharSequence.endsWith(char: Char, ignoreCase: Boolean = false): Boolean =
+    length > 0 && ktoxCharEquals(this[length - 1], char, ignoreCase)
+
+// Where case matters Kotlin answers a String's search through Java's String.indexOf and lastIndexOf, which start a
+// start past the end at the end and a last search no later than where the string fits; its own search, which
+// ignoreCase takes, starts no later than the last index and finds nothing from past the end.
+fun String.indexOf(string: String, startIndex: Int = 0, ignoreCase: Boolean = false): Int {
+    var index = if (startIndex < 0) 0 else if (!ignoreCase && startIndex > length) length else startIndex
+    while (index <= length - string.length) {
+        if (ktoxRegionMatches(this, index, string, ignoreCase)) return index
+        index += 1
+    }
+    return -1
+}
+
+fun String.indexOf(char: Char, startIndex: Int = 0, ignoreCase: Boolean = false): Int {
+    var index = if (startIndex < 0) 0 else startIndex
+    while (index < length) {
+        if (ktoxCharEquals(this[index], char, ignoreCase)) return index
+        index += 1
+    }
+    return -1
+}
+
+fun String.lastIndexOf(string: String, startIndex: Int = length - 1, ignoreCase: Boolean = false): Int {
+    val latest = if (ignoreCase) length - 1 else length - string.length
+    var index = if (startIndex > latest) latest else startIndex
+    while (index >= 0) {
+        if (ktoxRegionMatches(this, index, string, ignoreCase)) return index
+        index -= 1
+    }
+    return -1
+}
+
+fun String.lastIndexOf(char: Char, startIndex: Int = length - 1, ignoreCase: Boolean = false): Int {
+    var index = if (startIndex > length - 1) length - 1 else startIndex
+    while (index >= 0) {
+        if (ktoxCharEquals(this[index], char, ignoreCase)) return index
+        index -= 1
+    }
+    return -1
+}
+
+fun CharSequence.contains(other: CharSequence, ignoreCase: Boolean = false): Boolean =
+    toString().indexOf(other.toString(), 0, ignoreCase) >= 0
+
+fun CharSequence.contains(char: Char, ignoreCase: Boolean = false): Boolean = toString().indexOf(char, 0, ignoreCase) >= 0
+
+/**
+ * The first of [strings] found in [text] from [startIndex] (the last, searching back, where [last] says), with where it
+ * was found. A single string where case matters is the plain search of it, as Kotlin's own findAnyOf answers.
+ */
+fun ktoxFindAnyOf(text: String, strings: Collection<String>, startIndex: Int, ignoreCase: Boolean, last: Boolean): Pair<Int, String>? {
+    if (!ignoreCase && strings.size == 1) {
+        val string = strings.first()
+        val found = if (last) text.lastIndexOf(string, startIndex) else text.indexOf(string, startIndex)
+        return if (found < 0) null else Pair(found, string)
+    }
+    if (last) {
+        var index = if (startIndex > text.length - 1) text.length - 1 else startIndex
+        while (index >= 0) {
+            for (candidate in strings) if (ktoxRegionMatches(text, index, candidate, ignoreCase)) return Pair(index, candidate)
+            index -= 1
+        }
+    } else {
+        var index = if (startIndex < 0) 0 else startIndex
+        while (index <= text.length) {
+            for (candidate in strings) if (ktoxRegionMatches(text, index, candidate, ignoreCase)) return Pair(index, candidate)
+            index += 1
+        }
+    }
+    return null
+}
+
+fun CharSequence.findAnyOf(strings: Collection<String>, startIndex: Int = 0, ignoreCase: Boolean = false): Pair<Int, String>? =
+    ktoxFindAnyOf(toString(), strings, startIndex, ignoreCase, false)
+
+fun CharSequence.findLastAnyOf(strings: Collection<String>, startIndex: Int = length - 1, ignoreCase: Boolean = false): Pair<Int, String>? =
+    ktoxFindAnyOf(toString(), strings, startIndex, ignoreCase, true)
+
+fun CharSequence.indexOfAny(strings: Collection<String>, startIndex: Int = 0, ignoreCase: Boolean = false): Int =
+    ktoxFindAnyOf(toString(), strings, startIndex, ignoreCase, false)?.first ?: -1
+
+fun CharSequence.lastIndexOfAny(strings: Collection<String>, startIndex: Int = length - 1, ignoreCase: Boolean = false): Int =
+    ktoxFindAnyOf(toString(), strings, startIndex, ignoreCase, true)?.first ?: -1
+
+fun String.regionMatches(thisOffset: Int, other: String, otherOffset: Int, length: Int, ignoreCase: Boolean = false): Boolean {
+    if (otherOffset < 0 || thisOffset < 0 || thisOffset > this.length - length || otherOffset > other.length - length) return false
+    var index = 0
+    while (index < length) {
+        if (!ktoxCharEquals(this[thisOffset + index], other[otherOffset + index], ignoreCase)) return false
+        index += 1
+    }
+    return true
+}
+
+fun String?.equals(other: String?, ignoreCase: Boolean = false): Boolean {
+    if (this == null) return other == null
+    if (other == null || this.length != other.length) return false
+    return ktoxRegionMatches(this, 0, other, ignoreCase)
+}
+
+fun CharSequence.indexOfAny(chars: CharArray, startIndex: Int = 0, ignoreCase: Boolean = false): Int {
+    var index = if (startIndex < 0) 0 else startIndex
+    while (index < length) {
+        for (c in chars) if (ktoxCharEquals(this[index], c, ignoreCase)) return index
+        index += 1
+    }
+    return -1
+}
+
+fun CharSequence.lastIndexOfAny(chars: CharArray, startIndex: Int = length - 1, ignoreCase: Boolean = false): Int {
+    var index = if (startIndex > length - 1) length - 1 else startIndex
+    while (index >= 0) {
+        for (c in chars) if (ktoxCharEquals(this[index], c, ignoreCase)) return index
+        index -= 1
+    }
+    return -1
+}
+
+fun String.compareTo(other: String, ignoreCase: Boolean = false): Int {
+    if (!ignoreCase) return compareTo(other)
+    val shorter = if (length < other.length) length else other.length
+    var index = 0
+    while (index < shorter) {
+        var a = this[index]
+        var b = other[index]
+        if (a != b) {
+            a = a.uppercaseChar()
+            b = b.uppercaseChar()
+            if (a != b) {
+                a = a.lowercaseChar()
+                b = b.lowercaseChar()
+                if (a != b) return a.compareTo(b)
+            }
+        }
+        index += 1
+    }
+    return length - other.length
+}
+
+fun String.replace(oldValue: String, newValue: String, ignoreCase: Boolean = false): String {
+    var occurrence = indexOf(oldValue, 0, ignoreCase)
+    if (occurrence < 0) return this
+    // An empty string is found between every two characters, so the search steps on by one at least.
+    val step = if (oldValue.length < 1) 1 else oldValue.length
+    val result = StringBuilder()
+    var copied = 0
+    while (true) {
+        result.append(substring(copied, occurrence))
+        result.append(newValue)
+        copied = occurrence + oldValue.length
+        if (occurrence >= length) break
+        occurrence = indexOf(oldValue, occurrence + step, ignoreCase)
+        if (occurrence <= 0) break
+    }
+    result.append(substring(copied))
+    return result.toString()
+}
+
+fun String.replaceFirst(oldValue: String, newValue: String, ignoreCase: Boolean = false): String {
+    val index = indexOf(oldValue, 0, ignoreCase)
+    return if (index < 0) this else replaceRange(index, index + oldValue.length, newValue)
+}
+
+fun String.replaceFirst(oldChar: Char, newChar: Char, ignoreCase: Boolean = false): String {
+    val index = indexOf(oldChar, 0, ignoreCase)
+    return if (index < 0) this else replaceRange(index, index + 1, newChar.toString())
+}
+
+fun String.replaceAfter(delimiter: String, replacement: String, missingDelimiterValue: String = this): String {
+    val index = indexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else replaceRange(index + delimiter.length, length, replacement)
+}
+
+fun String.replaceAfter(delimiter: Char, replacement: String, missingDelimiterValue: String = this): String {
+    val index = indexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else replaceRange(index + 1, length, replacement)
+}
+
+fun String.replaceAfterLast(delimiter: String, replacement: String, missingDelimiterValue: String = this): String {
+    val index = lastIndexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else replaceRange(index + delimiter.length, length, replacement)
+}
+
+fun String.replaceAfterLast(delimiter: Char, replacement: String, missingDelimiterValue: String = this): String {
+    val index = lastIndexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else replaceRange(index + 1, length, replacement)
+}
+
+fun String.replaceBefore(delimiter: String, replacement: String, missingDelimiterValue: String = this): String {
+    val index = indexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else replaceRange(0, index, replacement)
+}
+
+fun String.replaceBefore(delimiter: Char, replacement: String, missingDelimiterValue: String = this): String {
+    val index = indexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else replaceRange(0, index, replacement)
+}
+
+fun String.replaceBeforeLast(delimiter: String, replacement: String, missingDelimiterValue: String = this): String {
+    val index = lastIndexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else replaceRange(0, index, replacement)
+}
+
+fun String.replaceBeforeLast(delimiter: Char, replacement: String, missingDelimiterValue: String = this): String {
+    val index = lastIndexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else replaceRange(0, index, replacement)
+}
+
+fun String.replace(oldChar: Char, newChar: Char, ignoreCase: Boolean = false): String {
+    val result = StringBuilder()
+    for (c in this) result.append(if (ktoxCharEquals(c, oldChar, ignoreCase)) newChar else c)
+    return result.toString()
+}
+
+fun CharSequence.split(vararg delimiters: Char, ignoreCase: Boolean = false, limit: Int = 0): List<String> {
+    if (limit < 0) throw IllegalArgumentException("Limit must be non-negative, but was " + limit)
+    val text = toString()
+    val result = mutableListOf<String>()
+    var start = 0
+    var index = 0
+    while (index < text.length) {
+        if (limit > 0 && result.size == limit - 1) break
+        var matched = false
+        for (d in delimiters) if (ktoxCharEquals(text[index], d, ignoreCase)) matched = true
+        if (matched) {
+            result.add(text.substring(start, index))
+            start = index + 1
+        }
+        index += 1
+    }
+    result.add(text.substring(start))
+    return result
+}
+
+fun CharSequence.split(vararg delimiters: String, ignoreCase: Boolean = false, limit: Int = 0): List<String> {
+    if (limit < 0) throw IllegalArgumentException("Limit must be non-negative, but was " + limit)
+    val text = toString()
+    val result = mutableListOf<String>()
+    if (delimiters.size == 1 && delimiters[0].isNotEmpty()) {
+        // One delimiter: each piece up to the next one.
+        val delimiter = delimiters[0]
+        var current = 0
+        var next = text.indexOf(delimiter, current, ignoreCase)
+        if (next == -1 || limit == 1) return listOf(text)
+        while (next != -1) {
+            result.add(text.substring(current, next))
+            current = next + delimiter.length
+            if (limit > 0 && result.size == limit - 1) break
+            next = text.indexOf(delimiter, current, ignoreCase)
+        }
+        result.add(text.substring(current))
+        return result
+    }
+    // Several, or an empty one: the earliest of them each time, an empty match stepping on by one character.
+    val strings = delimiters.toList()
+    var start = 0
+    var search = 0
+    var counted = 0
+    while (true) {
+        counted += 1
+        if ((limit > 0 && counted >= limit) || search > text.length) break
+        val match = ktoxFindAnyOf(text, strings, search, ignoreCase, false) ?: break
+        result.add(text.substring(start, match.first))
+        start = match.first + match.second.length
+        search = start + if (match.second.isEmpty()) 1 else 0
+    }
+    result.add(text.substring(start))
+    return result
+}
+
+fun String.substringBeforeLast(delimiter: String, missingDelimiterValue: String = this): String {
+    val index = lastIndexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else substring(0, index)
+}
+
+fun String.substringAfterLast(delimiter: String, missingDelimiterValue: String = this): String {
+    val index = lastIndexOf(delimiter)
+    return if (index == -1) missingDelimiterValue else substring(index + delimiter.length)
+}
+
+inline fun String.trim(predicate: (Char) -> Boolean): String {
+    var start = 0
+    var end = length - 1
+    while (start <= end && predicate(this[start])) start += 1
+    while (end >= start && predicate(this[end])) end -= 1
+    return substring(start, end + 1)
+}
+
+inline fun String.trimStart(predicate: (Char) -> Boolean): String {
+    var start = 0
+    while (start < length && predicate(this[start])) start += 1
+    return substring(start)
+}
+
+inline fun String.trimEnd(predicate: (Char) -> Boolean): String {
+    var end = length - 1
+    while (end >= 0 && predicate(this[end])) end -= 1
+    return substring(0, end + 1)
+}
+
+inline fun CharSequence.trim(predicate: (Char) -> Boolean): CharSequence = toString().trim(predicate)
+
+inline fun CharSequence.trimStart(predicate: (Char) -> Boolean): CharSequence = toString().trimStart(predicate)
+
+inline fun CharSequence.trimEnd(predicate: (Char) -> Boolean): CharSequence = toString().trimEnd(predicate)
+
+fun String?.toBoolean(): Boolean = this != null && this.lowercase() == "true"
+
+fun String.toBooleanStrict(): Boolean =
+    when (this) {
+        "true" -> true
+        "false" -> false
+        else -> throw IllegalArgumentException("The string doesn't represent a boolean value: " + this)
+    }
+
+fun String.toBooleanStrictOrNull(): Boolean? =
+    when (this) {
+        "true" -> true
+        "false" -> false
+        else -> null
+    }
+
+fun String.toByteOrNull(): Byte? {
+    val value = toIntOrNull() ?: return null
+    if (value < -128 || value > 127) return null
+    return value.toByte()
+}
+
+fun String.toShortOrNull(): Short? {
+    val value = toIntOrNull() ?: return null
+    if (value < -32768 || value > 32767) return null
+    return value.toShort()
+}
+
+fun Int.digitToChar(): Char {
+    if (this < 0 || this > 9) throw IllegalArgumentException("Int " + this + " is not a decimal digit")
+    return '0' + this
+}
+
+infix fun CharSequence.zip(other: CharSequence): List<Pair<Char, Char>> {
+    val size = if (length < other.length) length else other.length
+    val result = mutableListOf<Pair<Char, Char>>()
+    var index = 0
+    while (index < size) {
+        result.add(Pair(this[index], other[index]))
+        index += 1
+    }
+    return result
+}
+
+fun String.replaceRange(startIndex: Int, endIndex: Int, replacement: CharSequence): String {
+    if (endIndex < startIndex) throw IndexOutOfBoundsException("End index (" + endIndex + ") is less than start index (" + startIndex + ").")
+    return substring(0, startIndex) + replacement.toString() + substring(endIndex)
+}
+
+fun String.replaceRange(range: IntRange, replacement: CharSequence): String = replaceRange(range.first, range.last + 1, replacement)
+
+fun String.removeRange(startIndex: Int, endIndex: Int): String {
+    if (endIndex < startIndex) throw IndexOutOfBoundsException("End index (" + endIndex + ") is less than start index (" + startIndex + ").")
+    return substring(0, startIndex) + substring(endIndex)
+}
+
+fun String.removeRange(range: IntRange): String = removeRange(range.first, range.last + 1)
+
+fun String.prependIndent(indent: String = "    "): String {
+    val result = StringBuilder()
+    var first = true
+    for (line in lines()) {
+        if (!first) result.append("\n")
+        first = false
+        if (line.isBlank()) {
+            result.append(if (line.length < indent.length) indent else line)
+        } else {
+            result.append(indent + line)
+        }
+    }
+    return result.toString()
+}
+
+/** The width of a line's leading whitespace, its whole length when it is all whitespace. */
+fun ktoxIndentWidth(line: String): Int {
+    var index = 0
+    while (index < line.length && line[index].isWhitespace()) index += 1
+    return index
+}
+
+fun String.replaceIndent(newIndent: String = ""): String {
+    val lines = lines()
+    var minimum = -1
+    for (line in lines) {
+        if (line.isNotBlank()) {
+            val width = ktoxIndentWidth(line)
+            if (minimum == -1 || width < minimum) minimum = width
+        }
+    }
+    if (minimum == -1) minimum = 0
+    val result = StringBuilder()
+    var first = true
+    var index = 0
+    for (line in lines) {
+        val edge = index == 0 || index == lines.size - 1
+        index += 1
+        if (edge && line.isBlank()) continue
+        if (!first) result.append("\n")
+        first = false
+        val cut = if (line.length >= minimum) line.substring(minimum) else ""
+        result.append(newIndent + cut)
+    }
+    return result.toString()
+}
+
+fun String.replaceIndentByMargin(newIndent: String = "", marginPrefix: String = "|"): String {
+    if (marginPrefix.isBlank()) throw IllegalArgumentException("marginPrefix must be non-blank string.")
+    val lines = lines()
+    val result = StringBuilder()
+    var first = true
+    var index = 0
+    for (line in lines) {
+        val edge = index == 0 || index == lines.size - 1
+        index += 1
+        if (edge && line.isBlank()) continue
+        if (!first) result.append("\n")
+        first = false
+        val start = ktoxIndentWidth(line)
+        if (start < line.length && ktoxRegionMatches(line, start, marginPrefix, false)) {
+            result.append(newIndent + line.substring(start + marginPrefix.length))
+        } else {
+            result.append(line)
+        }
+    }
+    return result.toString()
+}

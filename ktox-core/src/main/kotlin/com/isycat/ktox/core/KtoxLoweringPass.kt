@@ -5238,6 +5238,9 @@ class KtoxLoweringPass(
             val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: continue
             val twoInt = STRING_RANGE_OVERLOADS[name] ?: continue
             if (qualified is KtSafeQualifiedExpression) continue
+            // Only the standard library's: a function written in Kotlin - the program's own, or the runtime's a target
+            // takes - is called as Kotlin bound it.
+            if (KtoxAnalysis.resolvedCallee(call)?.declaration != null) continue
             val arguments = call.valueArguments
             if (arguments.isEmpty() || call.lambdaArguments.isNotEmpty()) continue
             val rangeArgument = arguments.first().getArgumentExpression() ?: continue

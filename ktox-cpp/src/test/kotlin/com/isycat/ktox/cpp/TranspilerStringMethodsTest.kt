@@ -181,7 +181,7 @@ class TranspilerStringMethodsTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `replace maps to ktox-replace_all`() {
+    fun `replace is the Kotlin-written runtime's`() {
         val cpp = transpileSource(
             """
             fun swapChars(s: String): String {
@@ -193,14 +193,14 @@ class TranspilerStringMethodsTest {
             cpp,
             """
             std::string swapChars(std::string s) {
-                return ktox::replace_all(s, "a", "b");
+                return replace(s, "a", "b");
             }
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `split maps to ktox-split returning vector of strings`() {
+    fun `split is the Kotlin-written runtime's, answering a list of strings`() {
         val cpp = transpileSource(
             """
             fun tokenize(s: String): List<String> {
@@ -212,7 +212,7 @@ class TranspilerStringMethodsTest {
             cpp,
             """
             ktox::List<std::string> tokenize(std::string s) {
-                return ktox::split(s, ",");
+                return CharSequence_split(s, ktox::List<std::string>{","});
             }
             """.trimIndent(),
         )

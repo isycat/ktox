@@ -2111,9 +2111,10 @@ class CppExpressionTranspiler(
         call.charMember()?.let { member ->
             if (member in CHAR_RUNTIME_MEMBERS) return "ktox::$member($receiver${if (args.isNotEmpty()) ", $args" else ""})"
         }
-        // A String's `equals(other, ignoreCase = true)`: std::string has no such member.
-        if (funcName == "equals" && call.valueArguments.size == 2 && call.getUserData(KtoxStringSurface.CHAR_SEQUENCE_RECEIVER) == true) {
-            return "ktox::equals($receiver, $args)"
+        // A String's plain `equals(other)`, the member every value has: Kotlin's equality, a value of another type unequal.
+        // std::string has no such member. (Its `equals(other, ignoreCase)` is the Kotlin-written runtime's.)
+        if (funcName == "equals" && call.valueArguments.size == 1 && call.getUserData(KtoxStringSurface.CHAR_SEQUENCE_RECEIVER) == true) {
+            return "ktox::eq($receiver, $args)"
         }
         // A DATA CLASS's copy: the emitted copy takes every property as an optional, in declaration order, and a
         // call names the ones it changes - C++ has no named arguments, so each slot is filled from the argument
@@ -2932,7 +2933,8 @@ class CppExpressionTranspiler(
 
             // Through the runtime: Kotlin's bounds are checked (StringIndexOutOfBoundsException), where std::string's
             // substr clamped the end and threw std::out_of_range for a start past it.
-            "substring" -> {
+            // A String's subSequence is its substring: the member of CharSequence, which an extension cannot stand for.
+            "substring", "subSequence" -> {
                 "ktox::substring($receiver, $args)"
             }
 

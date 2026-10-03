@@ -165,63 +165,7 @@ sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no templat
 sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp
 sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not compile: use of undeclared identifier 'TreeMap'
 statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
-stdlibthrowtype/TheParsingSizeAndLookupThrowsCarryTheTypesKotlinThrows  # does not compile: invalid suffix 'digitToChar' on floating constant
-stringequalsnull/EqualsWithANullOperandAnswersWhatKotlinAnswers  # does not compile: no viable conversion from 'const std::optional<std::string>' (aka 'const optional<basic_string<char>>') to 'const std::string' (aka
-stringignorecaseflag/AnIgnoreCaseHeldInAVariableAnswersWhatKotlinAnswers  # does not compile: no matching function for call to 'contains'
-stringindent/AMarginIsCutLineByLine  # does not compile: no member named 'replaceIndentByMargin' in 'std::string'
 stringindent/ATextIsItsLinesBreakByBreak  # does not compile: no member named 'size' in 'ktox::KtoxSequence<std::string>'
-stringindent/AnIndentIsCutAndReplacedLineByLine  # does not compile: no member named 'replaceIndent' in 'std::string'
-stringranges/AStringIsEditedByARange  # does not compile: no member named 'replaceRange' in 'std::string'
-stringreplaceedge/ReplaceAndReplaceFirstAnswerWhatKotlinAnswersAtTheEdges  # does not compile: no matching function for call to 'replace_all'
-stringreplacefind/TheReplaceFamilyRegionMatchesAndFindAnyOfAnswerWhatKotlinAns  # does not compile: no member named 'replaceAfter' in 'std::string'
-stringsearchedge/IndexOfAnyAndLastIndexOfAnyTakeIgnoreCase  # does not compile: no matching function for call to 'lastIndexOfElement'
-stringsearchedge/IndexOfAnyAndLastIndexOfAnyTakeIgnoreCase2  # does not compile: no member named 'lastIndexOfAny' in 'std::string'
-stringsearchedge/IndexOfAnyAndLastIndexOfAnyTakeIgnoreCase3  # does not compile: no member named 'indexOfAny' in 'std::string'
-stringsplitedge/SplitTakesIgnoreCase  # does not compile: no matching function for call to 'split'
-stringsplitedge/SplitTakesIgnoreCase2  # does not compile: no matching function for call to 'split'
-stringsurface/S016TrueToBoolean  # does not compile: no member named 'toBoolean' in 'std::string'
-stringsurface/S028XxaxxTrimItX  # refused: ktox: `trim` with a PREDICATE has no C++ rendering — wrap it in a lambda over a loop instead ().
-stringsurface/S031XxaxxTrimStartItX  # refused: ktox: `trimStart` with a PREDICATE has no C++ rendering — wrap it in a lambda over a loop instead ().
-stringsurface/S032XxaxxTrimEndItX  # refused: ktox: `trimEnd` with a PREDICATE has no C++ rendering — wrap it in a lambda over a loop instead ().
-stringsurface/S033AXbXcIndexOfXIgnoreCaseTrue  # answers -1 where Kotlin answers 1
-stringsurface/S034AXbXcLastIndexOfXIgnoreCaseTrue  # does not compile: no matching function for call to 'lastIndexOfElement'
-stringsurface/S037AbcStartsWithBc  # answers false where Kotlin answers true
-stringsurface/S039AbcContainsBIgnoreCaseTrue  # does not compile: no matching function for call to 'contains'
-stringsurface/S048AbcEqualsAbc  # does not compile: no member named 'equals' in 'std::string'
-stringsurface/S050AbcCompareToABCIgnoreCaseTrue  # does not compile: too many arguments to function call, expected 2, have 3
-stringsurface/S052AbcdefSubSequenceToString  # does not compile: no member named 'subSequence' in 'std::string'
-stringsurface/S053ANbPrependIndent  # does not compile: no member named 'prependIndent' in 'std::string'
-stringsurface/S054ANBReplaceIndent  # does not compile: no member named 'replaceIndent' in 'std::string'
-stringsurface/S057AbcdefReplaceRangeX  # does not compile: no member named 'replaceRange' in 'std::string'
-stringsurface/S058AbcdefRemoveRange  # does not compile: no member named 'removeRange' in 'std::string'
-stringsurface/S060AbcIndexOfAnyListOfCB  # does not compile: no member named 'indexOfAny' in 'std::string'
-stringsurface/S061AbcLastIndexOfAnyListOfAB  # does not compile: no member named 'lastIndexOfAny' in 'std::string'
-stringsurface/S062ToByteOrNull  # does not compile: no member named 'toByteOrNull' in 'std::string'
-stringsurface/S063ToByteOrNull  # does not compile: no member named 'toByteOrNull' in 'std::string'
-stringsurface/S064ToShortOrNull  # does not compile: no member named 'toShortOrNull' in 'std::string'
-stringsurface/S065TrueToBooleanStrict  # does not compile: no member named 'toBooleanStrict' in 'std::string'
-stringsurface/S066YesToBooleanStrictOrNull  # does not compile: no member named 'toBooleanStrictOrNull' in 'std::string'
-stringsurface/S114AbZipCdSize  # does not compile: type 'char3' cannot be used prior to '::' because it has no members
-stringsurface/S127DigitToCharToString  # does not compile: invalid suffix 'digitToChar' on floating constant
-stringsurface/S129AbcStartsWithA  # does not compile: no matching function for call to 'starts_with'
-stringsurface/S130AbcStartsWithB  # does not compile: no matching function for call to 'starts_with'
-stringsurface/S131AbcEndsWithC  # does not compile: no matching function for call to 'ends_with'
-stringsurface/S132AbcEndsWithB  # does not compile: no matching function for call to 'ends_with'
-stringsurface/S135AbcStartsWithAIgnoreCaseTrue  # does not compile: no matching function for call to 'starts_with'
-stringsurface/S136AbcStartsWithZIgnoreCaseTrue  # does not compile: no matching function for call to 'starts_with'
-stringsurface/S137AbcEndsWithCIgnoreCaseTrue  # does not compile: no matching function for call to 'ends_with'
-stringsurface/S138AbcEndsWithZIgnoreCaseTrue  # does not compile: no matching function for call to 'ends_with'
-stringsurface/S139AbcContainsBIgnoreCaseTrue  # does not compile: no matching function for call to 'contains'
-stringsurface/S140AbcContainsZIgnoreCaseTrue  # does not compile: no matching function for call to 'contains'
-stringsurface/S143AbcIndexOfB  # does not compile: no matching function for call to 'indexOfElement'
-stringsurface/S144AXbXcIndexOfXIgnoreCaseTrue  # does not compile: no matching function for call to 'indexOfElement'
-stringsurface/S145AXbXReplaceX  # does not compile: no matching function for call to 'replace_all'
-stringsurface/S146ABSplitJoinToString  # does not compile: no matching function for call to 'split'
-stringsurface/S147ABCSplitJoinToString  # does not compile: no matching function for call to 'split'
-stringsurface/S152AbcSubstringBeforeLast  # answers abc where Kotlin answers ab
-stringsurface/S153AbcSubstringAfterLast  # answers  where Kotlin answers c
-stringsurface/S154SubstringBeforeLastNone  # answers  where Kotlin answers none
-stringsurface/S155SubstringAfterLastNone  # answers  where Kotlin answers none
 tostring/AnObjectWithoutToStringPrintsItsJvmName  # does not compile: an object passed as Any has no string form (ktox::toString of the object's struct)
 unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching function for call to 'keep' (a generic over Unit: C++ types a Unit as void)
 userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorStaysTheO  # answers 1 a|b a>b a|b where Kotlin answers true a|b a>b a|b
