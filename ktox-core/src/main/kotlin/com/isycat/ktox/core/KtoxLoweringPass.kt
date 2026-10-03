@@ -3736,6 +3736,21 @@ class KtoxLoweringPass(
      * `Random` naming the default Random as a value ([DEFAULT_RANDOM]).
      */
     private fun stampSeededRandoms(file: KtFile) {
+        // `Random.Default` is the default Random the bare `Random` names: written as it (the receiver moves, its binding
+        // with it), so every target meets one spelling. JS refused `Random.Default.nextInt(3)` at transpile.
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val receiver = qualified.receiverExpression as? KtNameReferenceExpression ?: continue
+            val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: continue
+            if (receiver.getReferencedName() != "Random" || selector.getReferencedName() != "Default") continue
+            if (KtoxAnalysis.typeFqnOf(qualified)?.removeSuffix("?") != "kotlin.random.Random.Default") continue
+            // `Random` there is the class's name, which the frontend gave no value type: the written default is stamped.
+            val node = receiver.node
+            node.treeParent.removeChild(node)
+            qualified.node.treeParent.replaceChild(qualified.node, node)
+            receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.random.Random.Default")
+            receiver.putUserData(DEFAULT_RANDOM, true)
+        }
         for (name in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
             if (!name.isValid || name.getReferencedName() != "Random") continue
             val parent = name.parent

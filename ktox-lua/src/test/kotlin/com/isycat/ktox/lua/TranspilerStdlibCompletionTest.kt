@@ -224,7 +224,7 @@ class TranspilerStdlibCompletionTest {
     }
 
     @Test
-    fun `Random Default routes to ktox_random dot Default`() {
+    fun `Random Default is the default Random, ktox_random`() {
         val lua = transpileSource(
             """
             import kotlin.random.Random
@@ -235,7 +235,7 @@ class TranspilerStdlibCompletionTest {
             lua,
             """
             function test()
-                return ktox_random.Default.nextInt(10)
+                return ktox_random.nextInt(10)
             end
             """.trimIndent(),
         )
