@@ -2210,3 +2210,232 @@ inline fun <T, R : Comparable<R>> Sequence<T>.minBy(selector: (T) -> R): T {
 fun CharSequence.lines(): List<String> = split("\r\n", "\n", "\r")
 
 fun CharSequence.lineSequence(): Sequence<String> = lines().asSequence()
+
+// ---------------------------------------------------------------------------------------------------------------------
+// An array's and a CharSequence's `...To` functions: what each answers added to the destination given, as the
+// standard library's source adds it - a set destination keeps one of each, an Appendable takes each character.
+// ---------------------------------------------------------------------------------------------------------------------
+
+inline fun <T, C : MutableCollection<in T>> Array<out T>.filterTo(destination: C, predicate: (T) -> Boolean): C {
+    for (element in this) if (predicate(element)) destination.add(element)
+    return destination
+}
+
+inline fun <T, C : MutableCollection<in T>> Array<out T>.filterNotTo(destination: C, predicate: (T) -> Boolean): C {
+    for (element in this) if (!predicate(element)) destination.add(element)
+    return destination
+}
+
+fun <C : MutableCollection<in T>, T : Any> Array<out T?>.filterNotNullTo(destination: C): C {
+    for (element in this) if (element != null) destination.add(element)
+    return destination
+}
+
+inline fun <T, C : MutableCollection<in T>> Array<out T>.filterIndexedTo(destination: C, predicate: (index: Int, T) -> Boolean): C {
+    var index = 0
+    for (element in this) {
+        if (predicate(index, element)) destination.add(element)
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Array<out T>.mapTo(destination: C, transform: (T) -> R): C {
+    for (element in this) destination.add(transform(element))
+    return destination
+}
+
+inline fun <T, R : Any, C : MutableCollection<in R>> Array<out T>.mapNotNullTo(destination: C, transform: (T) -> R?): C {
+    for (element in this) {
+        val mapped = transform(element)
+        if (mapped != null) destination.add(mapped)
+    }
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Array<out T>.mapIndexedTo(destination: C, transform: (index: Int, T) -> R): C {
+    var index = 0
+    for (element in this) {
+        destination.add(transform(index, element))
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, R : Any, C : MutableCollection<in R>> Array<out T>.mapIndexedNotNullTo(
+    destination: C,
+    transform: (index: Int, T) -> R?,
+): C {
+    var index = 0
+    for (element in this) {
+        val mapped = transform(index, element)
+        if (mapped != null) destination.add(mapped)
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Array<out T>.flatMapTo(destination: C, transform: (T) -> Iterable<R>): C {
+    for (element in this) for (inner in transform(element)) destination.add(inner)
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Array<out T>.flatMapIndexedTo(
+    destination: C,
+    transform: (index: Int, T) -> Iterable<R>,
+): C {
+    var index = 0
+    for (element in this) {
+        for (inner in transform(index, element)) destination.add(inner)
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, K, V, M : MutableMap<in K, in V>> Array<out T>.associateTo(destination: M, transform: (T) -> Pair<K, V>): M {
+    for (element in this) {
+        val pair = transform(element)
+        destination.put(pair.first, pair.second)
+    }
+    return destination
+}
+
+inline fun <T, K, M : MutableMap<in K, in T>> Array<out T>.associateByTo(destination: M, keySelector: (T) -> K): M {
+    for (element in this) destination.put(keySelector(element), element)
+    return destination
+}
+
+inline fun <T, K, V, M : MutableMap<in K, in V>> Array<out T>.associateByTo(
+    destination: M,
+    keySelector: (T) -> K,
+    valueTransform: (T) -> V,
+): M {
+    for (element in this) destination.put(keySelector(element), valueTransform(element))
+    return destination
+}
+
+inline fun <K, V, M : MutableMap<in K, in V>> Array<out K>.associateWithTo(destination: M, valueSelector: (K) -> V): M {
+    for (element in this) destination.put(element, valueSelector(element))
+    return destination
+}
+
+inline fun <T, K, M : MutableMap<in K, MutableList<T>>> Array<out T>.groupByTo(destination: M, keySelector: (T) -> K): M {
+    for (element in this) {
+        val key = keySelector(element)
+        val held = destination.get(key)
+        if (held == null) {
+            val list = mutableListOf<T>()
+            destination.put(key, list)
+            list.add(element)
+        } else {
+            held.add(element)
+        }
+    }
+    return destination
+}
+
+fun <T, A : Appendable> Array<out T>.joinTo(
+    buffer: A,
+    separator: CharSequence = ", ",
+    prefix: CharSequence = "",
+    postfix: CharSequence = "",
+    limit: Int = -1,
+    truncated: CharSequence = "...",
+    transform: ((T) -> CharSequence)? = null,
+): A {
+    buffer.append(prefix)
+    var count = 0
+    for (element in this) {
+        count++
+        if (count > 1) buffer.append(separator)
+        if (limit >= 0 && count > limit) break
+        if (transform != null) buffer.append(transform(element)) else buffer.append(element.toString())
+    }
+    if (limit >= 0 && count > limit) buffer.append(truncated)
+    buffer.append(postfix)
+    return buffer
+}
+
+inline fun <C : Appendable> CharSequence.filterTo(destination: C, predicate: (Char) -> Boolean): C {
+    for (element in this) if (predicate(element)) destination.append(element)
+    return destination
+}
+
+inline fun <C : Appendable> CharSequence.filterNotTo(destination: C, predicate: (Char) -> Boolean): C {
+    for (element in this) if (!predicate(element)) destination.append(element)
+    return destination
+}
+
+inline fun <C : Appendable> CharSequence.filterIndexedTo(destination: C, predicate: (index: Int, Char) -> Boolean): C {
+    var index = 0
+    for (element in this) {
+        if (predicate(index, element)) destination.append(element)
+        index += 1
+    }
+    return destination
+}
+
+inline fun <R, C : MutableCollection<in R>> CharSequence.mapTo(destination: C, transform: (Char) -> R): C {
+    for (element in this) destination.add(transform(element))
+    return destination
+}
+
+inline fun <R : Any, C : MutableCollection<in R>> CharSequence.mapNotNullTo(destination: C, transform: (Char) -> R?): C {
+    for (element in this) {
+        val mapped = transform(element)
+        if (mapped != null) destination.add(mapped)
+    }
+    return destination
+}
+
+inline fun <R, C : MutableCollection<in R>> CharSequence.mapIndexedTo(destination: C, transform: (index: Int, Char) -> R): C {
+    var index = 0
+    for (element in this) {
+        destination.add(transform(index, element))
+        index += 1
+    }
+    return destination
+}
+
+inline fun <R, C : MutableCollection<in R>> CharSequence.flatMapTo(destination: C, transform: (Char) -> Iterable<R>): C {
+    for (element in this) for (inner in transform(element)) destination.add(inner)
+    return destination
+}
+
+inline fun <K, V, M : MutableMap<in K, in V>> CharSequence.associateTo(destination: M, transform: (Char) -> Pair<K, V>): M {
+    for (element in this) {
+        val pair = transform(element)
+        destination.put(pair.first, pair.second)
+    }
+    return destination
+}
+
+inline fun <K, M : MutableMap<in K, in Char>> CharSequence.associateByTo(destination: M, keySelector: (Char) -> K): M {
+    for (element in this) destination.put(keySelector(element), element)
+    return destination
+}
+
+inline fun <V, M : MutableMap<in Char, in V>> CharSequence.associateWithTo(destination: M, valueSelector: (Char) -> V): M {
+    for (element in this) destination.put(element, valueSelector(element))
+    return destination
+}
+
+inline fun <K, M : MutableMap<in K, MutableList<Char>>> CharSequence.groupByTo(destination: M, keySelector: (Char) -> K): M {
+    for (element in this) {
+        val key = keySelector(element)
+        val held = destination.get(key)
+        if (held == null) {
+            val list = mutableListOf<Char>()
+            destination.put(key, list)
+            list.add(element)
+        } else {
+            held.add(element)
+        }
+    }
+    return destination
+}
+
+fun <C : MutableCollection<in Char>> CharSequence.toCollection(destination: C): C {
+    for (element in this) destination.add(element)
+    return destination
+}
