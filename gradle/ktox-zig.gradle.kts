@@ -159,7 +159,46 @@ val unpackKtoxZig =
         marker.set(ktoxZigDir.map { it.file(".ktox-unpacked") })
     }
 
+// The shared cache holds what zig builds once per target - libc++, compiler_rt and the C runtime for each set of flags, a
+// few hundred megabytes - and nothing a test compiles: each compile keeps its own work in a temporary cache it deletes
+// (CppOutputChecker). After every test task, a test compile left in the shared cache, or a shared cache past its cap,
+// fails the build: 314 GB of compiled tests once piled up there, and nothing said so.
+// `-Pktox.zig.cacheCapMb=<n>` sets another cap, which is how the check itself is tried.
+val ktoxZigCacheCapBytes: Long = ((findProperty("ktox.zig.cacheCapMb") as String?)?.toLong() ?: 4096L) shl 20
+val ktoxZigBuildStart: Long = System.currentTimeMillis()
+val ktoxZigTestObject = Regex("""(main|Test|good|ktox-lib|[A-Z][A-Za-z0-9_]*)\.obj""")
+
+val checkKtoxZigCache =
+    tasks.register("checkKtoxZigCache") {
+        description = "Fails when a test run left a compiled test in the shared zig cache, or the cache outgrew its cap."
+        doLast {
+            val objects = ktoxZigCache.resolve("o")
+            val leaked =
+                (objects.listFiles() ?: emptyArray()).filter { entry ->
+                    val files = entry.listFiles() ?: emptyArray()
+                    entry.lastModified() >= ktoxZigBuildStart && files.size == 1 && ktoxZigTestObject.matches(files[0].name)
+                }
+            if (leaked.isNotEmpty()) {
+                throw GradleException(
+                    "this build left ${leaked.size} compiled test(s) in the shared zig cache $objects (" +
+                        leaked.take(3).joinToString { it.listFiles()!!.first().name } +
+                        "): a compile ran without its own temporary cache",
+                )
+            }
+            fun sizeOf(file: File): Long = file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val size = sizeOf(ktoxZigCache)
+            if (size > ktoxZigCacheCapBytes) {
+                val parts = (ktoxZigCache.listFiles() ?: emptyArray()).joinToString { "${it.name} ${sizeOf(it) shr 20} MB" }
+                throw GradleException(
+                    "the shared zig cache $ktoxZigCache holds ${size shr 20} MB, past its cap of ${ktoxZigCacheCapBytes shr 20} MB " +
+                        "($parts): find what is growing before raising the cap",
+                )
+            }
+        }
+    }
+
 tasks.withType<Test>().configureEach {
+    finalizedBy(checkKtoxZigCache)
     dependsOn(unpackKtoxZig)
     systemProperty("ktox.zig.dir", ktoxZigDir.get().asFile.absolutePath)
     systemProperty("ktox.zig.cache", ktoxZigCache.absolutePath)
