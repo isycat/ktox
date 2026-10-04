@@ -135,8 +135,23 @@ local _KTOX_RUNTIME_SUPERTYPES = {RuntimeException = true, Exception = true, Thr
 -- for every clause except Exception/Throwable — so `try { xs.first() } catch (e: NoSuchElementException)`
 -- did NOT catch, and the error escaped past the handler the author wrote. Every helper below that
 -- Kotlin documents as throwing raises through here instead.
+--
+-- Each type carries its own supertype chain: a NumberFormatException is an IllegalArgumentException too, so a clause
+-- naming that takes a failed parse. Every chain other than the RuntimeException one is below, as core's
+-- KotlinMetadata.EXCEPTION_SUPERTYPES keeps them (LuaRuntimeThrowChainTest holds the two to one another).
+local _KTOX_THROWN_SUPERTYPES = {
+    Throwable = {},
+    Exception = {Throwable = true},
+    Error = {Throwable = true},
+    NotImplementedError = {Error = true, Throwable = true},
+    RuntimeException = {Exception = true, Throwable = true},
+    NumberFormatException = {IllegalArgumentException = true, RuntimeException = true, Exception = true, Throwable = true},
+    ArrayIndexOutOfBoundsException = {IndexOutOfBoundsException = true, RuntimeException = true, Exception = true, Throwable = true},
+    StringIndexOutOfBoundsException = {IndexOutOfBoundsException = true, RuntimeException = true, Exception = true, Throwable = true},
+}
+
 function ktox_throw(typeName, message)
-    error(ktox_exception(typeName, message, _KTOX_RUNTIME_SUPERTYPES), 2)
+    error(ktox_exception(typeName, message, _KTOX_THROWN_SUPERTYPES[typeName] or _KTOX_RUNTIME_SUPERTYPES), 2)
 end
 
 -- Kotlin's Result: what `runCatching { }` answers - the value, or the exception the block raised. A runtime class:
