@@ -23,6 +23,9 @@ class JsEmissionVerifier : KtoxEmissionVerifier {
         val dir = Files.createTempDirectory("ktox-js-emission").toFile()
         try {
             val emitted = File(dir, file.sourceName.substringBeforeLast('.') + ".js").apply { writeText(file.text) }
+            // A script is parsed by the test JVM's one runner ([V8Session]); one that does not parse is asked again of a
+            // runner of its own, which says where.
+            if (!modules && V8Session.parses(emitted) == true) return null
             return JsOutputChecker.checkFile(V8TestEngine.engineDir, emitted, modules)
         } finally {
             dir.deleteRecursively()

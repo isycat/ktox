@@ -27,7 +27,7 @@ object V8TestEngine {
         try {
             val preludeFile = File(dir, "prelude.js").apply { writeText(PRELUDE) }
             val scriptFile = File(dir, "probe.js").apply { writeText(script) }
-            return V8Engine.run(engineDir, listOf(preludeFile.absolutePath, scriptFile.absolutePath))
+            return V8Session.run(listOf(preludeFile, scriptFile))
         } finally {
             dir.deleteRecursively()
         }

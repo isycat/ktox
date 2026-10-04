@@ -3,7 +3,6 @@ package com.isycat.ktox.js
 import com.isycat.ktox.conformance.ConformanceCorpus
 import com.isycat.ktox.conformance.ConformanceLedger
 import com.isycat.ktox.conformance.ConformanceProgram
-import com.isycat.ktox.js.engine.V8Engine
 import org.junit.AfterClass
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,8 +97,9 @@ abstract class JsConformanceTest(
                         WRAP,
                         STRICT + KtoxJsRuntime.panorama,
                         STRICT + js + "\n" + ASK,
-                    ).mapIndexed { i, text -> File(dir, "part$i.js").apply { writeText(text) }.absolutePath }
-                val result = V8Engine.run(V8TestEngine.engineDir, scripts)
+                    ).mapIndexed { i, text -> File(dir, "part$i.js").apply { writeText(text) } }
+                // The JVM's one runner, each program in a global scope of its own ([V8Session]).
+                val result = V8Session.run(scripts)
                 val lines = result.output.lines()
                 fun field(marker: String): String? = lines.firstOrNull { it.startsWith(marker) }?.removePrefix(marker)?.let { URLDecoder.decode(it, "UTF-8") }
                 field("__ktox_defined:")?.let { d -> defined.addAll(d.split('\n').filter { it.isNotEmpty() }) }
