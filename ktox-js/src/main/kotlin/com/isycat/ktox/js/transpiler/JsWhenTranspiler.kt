@@ -131,6 +131,8 @@ object JsWhenTranspiler : KtWhenTranspiler {
                                             ?.let { "ktox_isOfType(${subject ?: "it"}, $it)" }
                                             ?: cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.VALUE_CLASS_KIND)
                                                 ?.let { "ktox_isKind(${subject ?: "it"}, \"$it\")" }
+                                            ?: cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.STDLIB_EXCEPTION_CHECK)
+                                                ?.let { "ktox_isException(${subject ?: "it"}, \"$it\")" }
                                             ?: tr.enumCheck(subject ?: "it", cond)
                                             ?: tr.jsIsCheck(
                                                 subject ?: "it",

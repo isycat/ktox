@@ -189,6 +189,17 @@ function ktox_toFloatOrNull(s) {
     return n === null ? null : ktox_fround(n);
 }
 
+// `v is <a standard library exception>` (core's STDLIB_EXCEPTION_CHECK). A thrown one answers from its name and its
+// supertype chain, as a catch clause does, and a program's class extending one from the chain on its prototype. Unlike
+// a catch clause, which is handed only what was thrown, a check is handed any value: one with no chain is no Kotlin
+// exception at all, Exception and Throwable included.
+function ktox_isException(v, typeName) {
+    if (v === null || v === undefined || typeof v !== "object" || v.__ktox_exit !== undefined) return false;
+    var supers = v.__supertypes;
+    if (supers === null || supers === undefined) return false;
+    return typeName === "Throwable" || v.__ktox_exception === typeName || supers[typeName] === true;
+}
+
 // A plain `as` to a built-in kind: the value when it is of the kind, Kotlin's ClassCastException when it is not, and
 // its NullPointerException for a null into a non-null type. `as?` answers null instead (the typeof guard the emitter
 // writes inline). A plain cast used to answer the value unchecked.
@@ -2284,6 +2295,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_sizedList = ktox_sizedList;
     globalThis.ktox_exception = ktox_exception;
     globalThis.ktox_exception_matches = ktox_exception_matches;
+    globalThis.ktox_isException = ktox_isException;
     globalThis.ktox_parseDouble = ktox_parseDouble;
     globalThis.ktox_toDouble = ktox_toDouble;
     globalThis.ktox_toFloat = ktox_toFloat;

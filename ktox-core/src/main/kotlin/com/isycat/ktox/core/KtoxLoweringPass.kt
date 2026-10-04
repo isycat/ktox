@@ -713,6 +713,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.stdlibExceptionArguments")
 
         /**
+         * An `is` or a when-branch `is` against a standard library exception type, on the check (or condition): the
+         * type's name. A dynamic target has no class to test such a value against - it holds the exception's name and
+         * its supertype chain ([KotlinMetadata.EXCEPTION_SUPERTYPES]) - so `e is NoSuchElementException` was a test
+         * against an undefined name: a ReferenceError in JS and false in lua, whatever `e` was.
+         */
+        val STDLIB_EXCEPTION_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.stdlibExceptionCheck")
+
+        /**
          * An `is` or a when-branch `is` against a program VALUE class, on the check (or condition): the runtime kind of its
          * underlying value - an Int-backed one the whole-number kind, as its `as?` already was. `2.5 is Meters` answered
          * true on the number type alone.
@@ -4907,6 +4916,18 @@ class KtoxLoweringPass(
                 }
             }
             call.putUserData(STDLIB_EXCEPTION_ARGUMENTS, ExceptionArguments(message, cause))
+        }
+        // The checks against one ([STDLIB_EXCEPTION_CHECK]): the same names, which no class of the program's shadows.
+        fun stdlibException(type: org.jetbrains.kotlin.psi.KtTypeReference?): String? {
+            val name = type?.text?.removeSuffix("?")?.substringAfterLast('.') ?: return null
+            if (name !in KotlinMetadata.EXCEPTION_SUPERTYPES) return null
+            return name.takeIf { resolution.resolveSymbols(name).none { it is KtClass } }
+        }
+        for (check in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIsExpression>()) {
+            stdlibException(check.typeReference)?.let { check.putUserData(STDLIB_EXCEPTION_CHECK, it) }
+        }
+        for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionIsPattern>()) {
+            stdlibException(condition.typeReference)?.let { condition.putUserData(STDLIB_EXCEPTION_CHECK, it) }
         }
     }
 

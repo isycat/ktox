@@ -1896,6 +1896,8 @@ class JsExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { return "${neg}ktox_isOfType($expr, $it)" }
         // Against a value class (core's VALUE_CLASS_KIND): its underlying value's kind.
         e.getUserData(KtoxLoweringPass.VALUE_CLASS_KIND)?.let { return "${neg}ktox_isKind($expr, \"$it\")" }
+        // Against a standard library exception (core's STDLIB_EXCEPTION_CHECK): its name and supertype chain.
+        e.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_CHECK)?.let { return "${neg}ktox_isException($expr, \"$it\")" }
         enumCheck(expr, e)?.let { return "$neg$it" }
         return "$neg${jsIsCheck(expr, e.typeReference?.text ?: "Object", e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())}"
     }

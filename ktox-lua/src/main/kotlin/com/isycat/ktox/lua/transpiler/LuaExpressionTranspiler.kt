@@ -5777,6 +5777,7 @@ class LuaExpressionTranspiler(
         val check =
             e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { "ktox_isinstance_of($operand, $it)" }
                 ?: e.getUserData(KtoxLoweringPass.VALUE_CLASS_KIND)?.let { "ktox_isKind($operand, \"$it\")" }
+                ?: e.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_CHECK)?.let { "ktox_isException($operand, \"$it\")" }
                 ?: enumCheck(operand, e)
                 ?: luaIsCheck(operand, e.typeReference?.text ?: "?", e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())
         return if (e.isNegated) "not ($check)" else check

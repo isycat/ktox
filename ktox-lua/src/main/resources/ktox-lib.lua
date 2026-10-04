@@ -281,6 +281,21 @@ function ktox_exception_matches(err, typeName)
     return false
 end
 
+-- `v is <a standard library exception>` (core's STDLIB_EXCEPTION_CHECK). A thrown one answers from its name and its
+-- supertype chain, as a catch clause does; a program's own exception class from its class, built on the root below.
+-- Unlike a catch clause, which is handed only what was thrown, a check is handed any value: a string, a table of any
+-- other kind or nil is no exception at all, Exception and Throwable included. The fields are read raw, so a value
+-- whose metatable answers every key (or throws for one) answers for itself alone.
+function ktox_isException(v, typeName)
+    if type(v) ~= "table" or rawget(v, "__ktox_exit") ~= nil then return false end
+    local name = rawget(v, "__ktox_exception")
+    if name ~= nil then
+        return typeName == "Throwable" or name == typeName or rawget(v, "__supertypes")[typeName] == true
+    end
+    local cls = rawget(_G, typeName)
+    return cls ~= nil and ktox_isinstance(v, cls)
+end
+
 -- Normalizes a caught error for the catch parameter: table errors pass through; plain-string
 -- lua errors gain a .message (and tostring) so Kotlin `e.message` reads work.
 function ktox_exception_wrap(err)
