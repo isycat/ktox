@@ -2734,3 +2734,28 @@ fun <T, R> Sequence<T>.flatMapIndexed(transform: (index: Int, T) -> Sequence<R>)
 
 fun <T : Any> Sequence<T?>.requireNoNulls(): Sequence<T> =
     map { it ?: throw IllegalArgumentException("null element found in $this.") }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A Long's bit counts, single bits and rotations, Kotlin's, from its two 32-bit halves and the Int's own: a target
+// whose Long is a double holds each half, and each power of two, exactly.
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun Long.countOneBits(): Int = (this ushr 32).toInt().countOneBits() + this.toInt().countOneBits()
+
+fun Long.countLeadingZeroBits(): Int {
+    val high = (this ushr 32).toInt()
+    return if (high != 0) high.countLeadingZeroBits() else 32 + this.toInt().countLeadingZeroBits()
+}
+
+fun Long.countTrailingZeroBits(): Int {
+    val low = this.toInt()
+    return if (low != 0) low.countTrailingZeroBits() else 32 + (this ushr 32).toInt().countTrailingZeroBits()
+}
+
+fun Long.takeHighestOneBit(): Long = if (this == 0L) 0L else 1L shl (63 - countLeadingZeroBits())
+
+fun Long.takeLowestOneBit(): Long = if (this == 0L) 0L else 1L shl countTrailingZeroBits()
+
+fun Long.rotateLeft(bitCount: Int): Long = (this shl bitCount) or (this ushr (64 - bitCount))
+
+fun Long.rotateRight(bitCount: Int): Long = (this ushr bitCount) or (this shl (64 - bitCount))

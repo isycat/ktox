@@ -1,6 +1,7 @@
 # Conformance programs cpp does not answer as the JVM does yet, each with its first symptom. Only shrinks:
 # CppConformanceTest fails for an unlisted program that fails and for a listed one that passes.
 arrayslice/ASliceArrayIsASlice  # does not compile: no member named 'sliceArray' in 'ktox::List<int>' (the Kotlin-written runtime is lua's and JS's)
+bitfunctions/ALongsBitCountsSingleBitsAndRotationsAnswerKotlins  # does not compile: member reference base type 'int' is not a structure or union (a bit function called as a member of an int)
 callablereferences/AnObjectMemberReferenceIsTheObjectSCall  # does not compile: 'Reg' does not refer to a value: a reference to an object's member function
 callablereferencescope/ATopLevelFunctionOfTheSameNameDoesNotCaptureAnObjectSReferen  # does not compile: 'Mode' does not refer to a value
 callablereferencescope/AnObjectSOwnMemberWinsOverAnotherObjectSMemberOfTheSameName  # does not compile: 'Mode' does not refer to a value
