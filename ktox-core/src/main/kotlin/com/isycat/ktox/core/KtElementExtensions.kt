@@ -4078,8 +4078,12 @@ fun KtClass.externInterfaceDefaultMembers(
 /**
  * A member's parameter types as a name-safe suffix (`(index: Int)` → `_Int`), for the free-function
  * face where overloads must not collapse onto one name. Empty for a member with no parameters.
+ *
+ * [withFunctionResults] also writes what each function-typed parameter answers (`_Fn1Iterable`): two overloads
+ * that differ only there (`flatMapTo(destination, (T) -> Iterable<R>)` and `(T) -> Sequence<R>`) shape alike
+ * otherwise, and are asked for it only then, so every other name stays as it was.
  */
-fun KtNamedFunction.parameterTypeSuffix(): String =
+fun KtNamedFunction.parameterTypeSuffix(withFunctionResults: Boolean = false): String =
     valueParameters.joinToString("") { param ->
         var element = param.typeReference?.typeElement
         if (element is org.jetbrains.kotlin.psi.KtNullableType) element = element.innerType
@@ -4093,7 +4097,17 @@ fun KtNamedFunction.parameterTypeSuffix(): String =
                 // `says(() -> String)` are different overloads, and both read `String` from the
                 // text — one emitted name for two bodies, refused as colliding.
                 is org.jetbrains.kotlin.psi.KtFunctionType ->
-                    "Fn" + element.parameters.size + (if (element.receiverTypeReference != null) "R" else "")
+                    "Fn" + element.parameters.size + (if (element.receiverTypeReference != null) "R" else "") +
+                        if (withFunctionResults) {
+                            element.returnTypeReference
+                                ?.text
+                                ?.substringBefore('<')
+                                ?.substringAfterLast('.')
+                                ?.filter { it.isLetterOrDigit() || it == '_' }
+                                .orEmpty()
+                        } else {
+                            ""
+                        }
                 else ->
                     param.typeReference
                         ?.text

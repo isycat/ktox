@@ -2613,7 +2613,11 @@ class KtoxResolution(
                 .filter { it.parent is org.jetbrains.kotlin.psi.KtFile }
                 .filter { it.extensionReceiverBaseName() == receiver }
                 .distinctBy { it.containingKtFile.name to it.textOffset }
-        return if (peers.size > 1) decl.parameterTypeSuffix() else ""
+        if (peers.size < 2) return ""
+        val suffix = decl.parameterTypeSuffix()
+        // Two overloads apart only in what a function parameter answers shape alike; both then write that in.
+        val alike = peers.count { it.parameterTypeSuffix() == suffix } > 1
+        return if (alike) decl.parameterTypeSuffix(withFunctionResults = true) else suffix
     }
 
     /** [iface] and every extern interface below it, nearest first. */
