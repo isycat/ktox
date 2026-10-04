@@ -2101,6 +2101,7 @@ class KtoxLoweringPass(
         pass("lowerCollectionCompoundAssignments") { lowerCollectionCompoundAssignments(file) }
         // And `key in map` is the map's test of a KEY, which the frontend can still say here.
         pass("lowerMapKeyTests") { lowerMapKeyTests(file) }
+        pass("lowerStandardLibraryEquals") { lowerStandardLibraryEquals(file) }
         // An operator bound to an EXTENSION operator the program declares is the call of that extension - on the pristine
         // tree too, while the frontend can still say which operator function each one is.
         pass("stampDefaultToStrings") { stampDefaultToStrings(file) }
@@ -6174,6 +6175,47 @@ class KtoxLoweringPass(
      * Kotlin evaluates the key before the map, and the call names the map first: where neither is a plain read, the
      * key is held by a `let`.
      */
+    /**
+     * `a.equals(b)` bound to the standard library's `equals` is `a == b`, which is what Kotlin's `==` is on a value that
+     * is there; every target answers `==` structurally, by the operands' types. JS wrote the String rule `a === b` for
+     * every receiver, an identity, so `(1 to "a").equals(1 to "a")` and `listOf(1).equals(listOf(1))` answered false.
+     * The operands move, so they keep the frontend's types. A number's, a Char's and a Boolean's `equals` stays the call
+     * it is - a boxed Double's is not its `==` (`0.0.equals(-0.0)` is false, `NaN.equals(NaN)` true) - and so do a safe
+     * call, which answers null for a null receiver, and the String form that takes ignoreCase.
+     */
+    private fun lowerStandardLibraryEquals(file: KtFile) {
+        for (qualified in file.collectDescendantsOfType<KtDotQualifiedExpression>()) {
+            if (!qualified.isValid) continue
+            val call = qualified.selectorExpression as? KtCallExpression ?: continue
+            val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
+            if (callee.getReferencedName() != "equals" || call.lambdaArguments.isNotEmpty()) continue
+            val argument =
+                call.valueArguments.singleOrNull()?.takeIf { it.getArgumentName() == null }?.getArgumentExpression() ?: continue
+            if (KtoxAnalysis.resolvedCallableFqn(callee)?.startsWith("kotlin.") != true) continue
+            val receiver = qualified.receiverExpression
+            val receiverType = KtoxAnalysis.typeFqnOf(receiver)?.removeSuffix("?") ?: continue
+            if (receiverType in VALUE_EQUALS_TYPES) continue
+            val rewritten = factory.createExpression("(__ktox_l == __ktox_r)") as org.jetbrains.kotlin.psi.KtParenthesizedExpression
+            val comparison = rewritten.expression as KtBinaryExpression
+            rewritten.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Boolean")
+            comparison.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Boolean")
+            val receiverNode = receiver.node
+            val argumentNode = argument.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            argumentNode.treeParent.removeChild(argumentNode)
+            comparison.node.replaceChild(comparison.left!!.node, receiverNode)
+            comparison.node.replaceChild(comparison.right!!.node, argumentNode)
+            qualified.node.treeParent.replaceChild(qualified.node, rewritten.node)
+        }
+    }
+
+    /** The types whose `equals` is not their `==`: a boxed number's compares its kind and bits. */
+    private val VALUE_EQUALS_TYPES =
+        setOf(
+            "kotlin.Int", "kotlin.Long", "kotlin.Short", "kotlin.Byte", "kotlin.Double", "kotlin.Float", "kotlin.Char",
+            "kotlin.Boolean", "kotlin.UInt", "kotlin.ULong", "kotlin.UShort", "kotlin.UByte",
+        )
+
     private fun lowerMapKeyTests(file: KtFile) {
         fun written(
             target: KtExpression,
