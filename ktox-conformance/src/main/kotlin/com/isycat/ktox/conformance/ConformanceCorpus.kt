@@ -56,6 +56,34 @@ object ConformanceCorpus {
     }
 
     /**
+     * How many test classes a backend splits the corpus into, each a class Gradle hands its own test JVM: one JVM
+     * transpiling, running and comparing every program in turn was most of each backend's suite.
+     */
+    const val SHARDS = 4
+
+    /**
+     * The programs of shard [shard] of [SHARDS]: every SHARDS-th [block] of programs in the corpus's order, so each
+     * holds programs of every kind. A backend that compiles programs together passes the size of what it compiles
+     * together, and its blocks stay whole.
+     */
+    fun shard(
+        shard: Int,
+        block: Int = 1,
+    ): List<ConformanceProgram> = programs.filterIndexed { i, _ -> (i / block) % SHARDS == shard }
+
+    /** Which [block] of [program]'s in the corpus's order: what a backend compiling blocks together compiles it with. */
+    fun blockOf(
+        program: ConformanceProgram,
+        block: Int,
+    ): Int = programs.indexOf(program) / block
+
+    /** Which shard [program] is in, for shards of [block]s. */
+    fun shardOf(
+        program: ConformanceProgram,
+        block: Int = 1,
+    ): Int = blockOf(program, block) % SHARDS
+
+    /**
      * The classpath a backend transpiles a program against: the test JVM's, without this module's own classes. A
      * transpiler given none analyses against the process classpath, where every program's declarations would also be
      * there compiled, under the very names its source declares.

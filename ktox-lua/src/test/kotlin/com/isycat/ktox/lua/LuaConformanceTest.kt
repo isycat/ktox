@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua
 
 import com.isycat.ktox.conformance.ConformanceCorpus
+import com.isycat.ktox.conformance.ConformanceLedger
 import com.isycat.ktox.conformance.ConformanceProgram
 import org.junit.AfterClass
 import org.junit.Test
@@ -14,7 +15,6 @@ import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * Every program of the conformance corpus (ktox-conformance), transpiled to lua and run in LuaJIT 2.1 - the VM Dota runs -
@@ -27,10 +27,10 @@ import kotlin.test.fail
  * - `conformance/lua-unexecuted.txt` names the runtime functions no program executes. Every function the runtime defines
  *   is wrapped to record its calls; one no program reaches is a function whose behaviour nothing holds. A runtime
  *   function that is defined twice, whose second definition replaced the first, is one the corpus reaches only through
- *   the survivor, and the program exercising the other fails. The list is checked when the whole corpus ran.
+ *   the survivor, and the program exercising the other fails. The build's checkConformanceLedger holds the list to
+ *   what every shard's JVM recorded, once the whole corpus ran.
  */
-@RunWith(Parameterized::class)
-class LuaConformanceTest(
+abstract class LuaConformanceTest(
     private val program: ConformanceProgram,
 ) {
     @Test
@@ -50,10 +50,6 @@ class LuaConformanceTest(
     }
 
     companion object {
-        @JvmStatic
-        @Parameterized.Parameters(name = "{0}")
-        fun programs(): List<Array<Any>> = ConformanceCorpus.programs.map { arrayOf<Any>(it) }
-
         private val failing: Set<String> by lazy { listed("/conformance/lua-failing.txt") }
 
         private val ran: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -115,22 +111,14 @@ class LuaConformanceTest(
             }
         }
 
+        /**
+         * What this JVM ran, and the runtime functions defined and executed, for the build's checkConformanceLedger: a
+         * shard holds a part of the corpus, and only the union of every shard answers for the runtime.
+         */
         @JvmStatic
         @AfterClass
-        fun `every runtime function is executed by a program, but those listed`() {
-            // A filtered run executes part of the corpus; only the whole corpus answers for the runtime.
-            if (ran.size < ConformanceCorpus.programs.size) return
-            val unexecuted = defined - executed
-            val listed = listed("/conformance/lua-unexecuted.txt")
-            val newlyUnexecuted = (unexecuted - listed).sorted()
-            val nowExecuted = (listed - unexecuted).sorted()
-            if (newlyUnexecuted.isNotEmpty() || nowExecuted.isNotEmpty()) {
-                fail(
-                    "the lua runtime functions no conformance program executes are not conformance/lua-unexecuted.txt:\n" +
-                        (if (newlyUnexecuted.isEmpty()) "" else "no program executes (add a program that does):\n" + newlyUnexecuted.joinToString("\n") { "  $it" } + "\n") +
-                        (if (nowExecuted.isEmpty()) "" else "executed now (take them off the list):\n" + nowExecuted.joinToString("\n") { "  $it" }),
-                )
-            }
+        fun `record what this JVM ran for the unexecuted ledger`() {
+            ConformanceLedger.record("lua", ran, defined, executed)
         }
 
         /**
@@ -191,5 +179,53 @@ class LuaConformanceTest(
             __ktox_executed = table.concat(names, "\n")
             __ktox_answer = answer
             """.trimIndent()
+    }
+}
+
+/** Shard 0 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class LuaConformanceTest0(
+    program: ConformanceProgram,
+) : LuaConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(0).map { arrayOf<Any>(it) }
+    }
+}
+
+/** Shard 1 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class LuaConformanceTest1(
+    program: ConformanceProgram,
+) : LuaConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(1).map { arrayOf<Any>(it) }
+    }
+}
+
+/** Shard 2 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class LuaConformanceTest2(
+    program: ConformanceProgram,
+) : LuaConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(2).map { arrayOf<Any>(it) }
+    }
+}
+
+/** Shard 3 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class LuaConformanceTest3(
+    program: ConformanceProgram,
+) : LuaConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(3).map { arrayOf<Any>(it) }
     }
 }

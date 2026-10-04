@@ -1,6 +1,7 @@
 package com.isycat.ktox.js
 
 import com.isycat.ktox.conformance.ConformanceCorpus
+import com.isycat.ktox.conformance.ConformanceLedger
 import com.isycat.ktox.conformance.ConformanceProgram
 import com.isycat.ktox.js.engine.V8Engine
 import org.junit.AfterClass
@@ -13,7 +14,6 @@ import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.test.fail
 
 /**
  * Every program of the conformance corpus (ktox-conformance), transpiled for panorama and run on the V8 the build supplies
@@ -25,10 +25,10 @@ import kotlin.test.fail
  * - `conformance/js-failing.txt` names the programs panorama does not answer yet. A listed program must still fail, and an
  *   unlisted one must pass: a regression cannot hide.
  * - `conformance/js-unexecuted.txt` names the functions of ktox_lib.js and ktox_sequence.js no program executes. Each is
- *   wrapped to record its calls; the list is checked when the whole corpus ran.
+ *   wrapped to record its calls; the build's checkConformanceLedger holds the list to what every shard's JVM
+ *   recorded, once the whole corpus ran.
  */
-@RunWith(Parameterized::class)
-class JsConformanceTest(
+abstract class JsConformanceTest(
     private val program: ConformanceProgram,
 ) {
     @Test
@@ -47,10 +47,6 @@ class JsConformanceTest(
     }
 
     companion object {
-        @JvmStatic
-        @Parameterized.Parameters(name = "{0}")
-        fun programs(): List<Array<Any>> = ConformanceCorpus.programs.map { arrayOf<Any>(it) }
-
         private val failing: Set<String> by lazy { listed("/conformance/js-failing.txt") }
 
         private val ran: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -115,21 +111,14 @@ class JsConformanceTest(
             }
         }
 
+        /**
+         * What this JVM ran, and the runtime functions defined and executed, for the build's checkConformanceLedger: a
+         * shard holds a part of the corpus, and only the union of every shard answers for the runtime.
+         */
         @JvmStatic
         @AfterClass
-        fun `every runtime function is executed by a program, but those listed`() {
-            if (ran.size < ConformanceCorpus.programs.size) return
-            val unexecuted = defined - executed
-            val listed = listed("/conformance/js-unexecuted.txt")
-            val newlyUnexecuted = (unexecuted - listed).sorted()
-            val nowExecuted = (listed - unexecuted).sorted()
-            if (newlyUnexecuted.isNotEmpty() || nowExecuted.isNotEmpty()) {
-                fail(
-                    "the JS runtime functions no conformance program executes are not conformance/js-unexecuted.txt:\n" +
-                        (if (newlyUnexecuted.isEmpty()) "" else "no program executes (add a program that does):\n" + newlyUnexecuted.joinToString("\n") { "  $it" } + "\n") +
-                        (if (nowExecuted.isEmpty()) "" else "executed now (take them off the list):\n" + nowExecuted.joinToString("\n") { "  $it" }),
-                )
-            }
+        fun `record what this JVM ran for the unexecuted ledger`() {
+            ConformanceLedger.record("js", ran, defined, executed)
         }
 
         /** Wraps every function the runtime scripts added to the global object, recording its calls. */
@@ -162,5 +151,53 @@ class JsConformanceTest(
             print("__ktox_defined:" + encodeURIComponent(__ktox_defined.join("\n")));
             print("__ktox_executed:" + encodeURIComponent(Array.from(__ktox_executed).join("\n")));
             """.trimIndent()
+    }
+}
+
+/** Shard 0 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class JsConformanceTest0(
+    program: ConformanceProgram,
+) : JsConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(0).map { arrayOf<Any>(it) }
+    }
+}
+
+/** Shard 1 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class JsConformanceTest1(
+    program: ConformanceProgram,
+) : JsConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(1).map { arrayOf<Any>(it) }
+    }
+}
+
+/** Shard 2 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class JsConformanceTest2(
+    program: ConformanceProgram,
+) : JsConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(2).map { arrayOf<Any>(it) }
+    }
+}
+
+/** Shard 3 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class JsConformanceTest3(
+    program: ConformanceProgram,
+) : JsConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(3).map { arrayOf<Any>(it) }
     }
 }

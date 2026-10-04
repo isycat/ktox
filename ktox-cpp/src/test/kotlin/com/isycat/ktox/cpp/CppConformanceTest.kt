@@ -25,14 +25,13 @@ import kotlin.test.assertTrue
  * compilers; a batch that does not compile, or dies, is compiled and run one program at a time, so one program's failure
  * is only its own.
  */
-@RunWith(Parameterized::class)
-class CppConformanceTest(
+abstract class CppConformanceTest(
     private val program: ConformanceProgram,
 ) {
     @Test
     fun `answers as the JVM answers`() {
         val expected = program.jvmAnswer
-        val outcome = outcomes.getValue(program.id)
+        val outcome = outcomesOf(ConformanceCorpus.shardOf(program, BATCH)).getValue(program.id)
         if (program.id in failing) {
             assertTrue(
                 outcome.answer != expected,
@@ -49,11 +48,9 @@ class CppConformanceTest(
     )
 
     companion object {
-        @JvmStatic
-        @Parameterized.Parameters(name = "{0}")
-        fun programs(): List<Array<Any>> = ConformanceCorpus.programs.map { arrayOf<Any>(it) }
-
-        private const val BATCH = 16
+        /** How many programs compile together; a shard holds whole blocks of them, so a program's batch-mates are its
+         * neighbours in the corpus whichever shard runs it. */
+        const val BATCH = 16
 
         private val failing: Set<String> by lazy {
             (CppConformanceTest::class.java.getResource("/conformance/cpp-failing.txt")?.readText() ?: "")
@@ -63,13 +60,19 @@ class CppConformanceTest(
                 .toSet()
         }
 
-        /** Every program's outcome, computed at the first test: transpiled one by one, compiled and run in batches in parallel. */
-        private val outcomes: Map<String, Outcome> by lazy {
+        private val shardOutcomes = java.util.concurrent.ConcurrentHashMap<Int, Map<String, Outcome>>()
+
+        /** Every program's outcome in [shard], computed at its first test. */
+        private fun outcomesOf(shard: Int): Map<String, Outcome> =
+            shardOutcomes.computeIfAbsent(shard) { outcomesFor(ConformanceCorpus.shard(it, BATCH)) }
+
+        /** The outcomes of [programs]: transpiled one by one, compiled and run a block of the corpus a batch, in parallel. */
+        private fun outcomesFor(programs: List<ConformanceProgram>): Map<String, Outcome> {
             val root = Files.createTempDirectory("ktox-cpp-conformance").toFile()
             Runtime.getRuntime().addShutdownHook(Thread { root.deleteRecursively() })
             val transpiled = mutableListOf<Pair<ConformanceProgram, String>>()
             val results = mutableMapOf<String, Outcome>()
-            for (program in ConformanceCorpus.programs) {
+            for (program in programs) {
                 val cpp =
                     try {
                         val kt = File(root, program.source.name).apply { writeText(program.text) }
@@ -88,14 +91,14 @@ class CppConformanceTest(
             val pool = Executors.newFixedThreadPool(maxOf(2, Runtime.getRuntime().availableProcessors() / 4))
             try {
                 val futures =
-                    transpiled.chunked(BATCH).mapIndexed { i, batch ->
+                    transpiled.groupBy { ConformanceCorpus.blockOf(it.first, BATCH) }.values.mapIndexed { i, batch ->
                         pool.submit(Callable { runBatch(File(root, "batch$i").apply { mkdirs() }, batch) })
                     }
                 for (future in futures) results.putAll(future.get())
             } finally {
                 pool.shutdownNow()
             }
-            results
+            return results
         }
 
         private fun namespaceOf(program: ConformanceProgram): String = program.packageName.replace(".", "::")
@@ -123,7 +126,7 @@ class CppConformanceTest(
             programs: List<Pair<ConformanceProgram, String>>,
         ): Map<String, Outcome>? {
             val tc = CppExecutionHarness.toolchain
-            val main = StringBuilder("#include <iostream>\n#include <exception>\n")
+            val main =StringBuilder("#include <iostream>\n#include <exception>\n")
             programs.forEachIndexed { i, (_, cpp) ->
                 File(dir, "Program$i.hpp").writeText(cpp)
                 main.append("#include \"Program$i.hpp\"\n")
@@ -177,5 +180,53 @@ class CppConformanceTest(
             if (answers.size < programs.size) lastLog[dir] = "exit $runCode: " + output.takeLast(2000)
             return answers
         }
+    }
+}
+
+/** Shard 0 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class CppConformanceTest0(
+    program: ConformanceProgram,
+) : CppConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(0, BATCH).map { arrayOf<Any>(it) }
+    }
+}
+
+/** Shard 1 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class CppConformanceTest1(
+    program: ConformanceProgram,
+) : CppConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(1, BATCH).map { arrayOf<Any>(it) }
+    }
+}
+
+/** Shard 2 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class CppConformanceTest2(
+    program: ConformanceProgram,
+) : CppConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(2, BATCH).map { arrayOf<Any>(it) }
+    }
+}
+
+/** Shard 3 of the corpus ([ConformanceCorpus.SHARDS]): Gradle hands each shard class a test JVM. */
+@RunWith(Parameterized::class)
+class CppConformanceTest3(
+    program: ConformanceProgram,
+) : CppConformanceTest(program) {
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{0}")
+        fun programs(): List<Array<Any>> = ConformanceCorpus.shard(3, BATCH).map { arrayOf<Any>(it) }
     }
 }

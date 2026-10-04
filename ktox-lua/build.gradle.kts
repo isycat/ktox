@@ -88,3 +88,7 @@ gradlePlugin {
         }
     }
 }
+
+// The conformance corpus in shards over four test JVMs, and its unexecuted ledger checked across them.
+extra["ktoxConformanceLanguage"] = "lua"
+apply(from = rootProject.file("gradle/ktox-conformance-ledger.gradle.kts"))
