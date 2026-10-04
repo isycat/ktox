@@ -5228,9 +5228,40 @@ template<typename T, typename Pred>
 bool all(const KtoxSequence<T>& seq, Pred pred) { return seq.all(pred); }
 
 // `generateSequence(seed) { next }`: the runtime's lazy sequence over the generator.
-template<typename T, typename F>
+template<typename T, typename F, typename = std::enable_if_t<!std::is_invocable_v<T>>>
 KtoxSequence<std::decay_t<T>> generateSequence(T seed, F next) {
     return KtoxSequence<std::decay_t<T>>::generate(seed, next);
+}
+
+// What a seed function answers, a value or the optional of one: the element type of the sequence it starts.
+template<typename T>
+struct SeedValueOf {
+    using type = T;
+};
+template<typename T>
+struct SeedValueOf<std::optional<T>> {
+    using type = T;
+};
+
+// `generateSequence(seedFunction) { next }`: each walk asks the seed function at its first pull, then next(previous) at
+// each pull after it, until one answers null, as Kotlin's generator does.
+template<typename S, typename F, typename = std::enable_if_t<std::is_invocable_v<S>>, typename = void>
+auto generateSequence(S seedFunction, F next) {
+    using T = typename SeedValueOf<std::decay_t<decltype(seedFunction())>>::type;
+    return KtoxSequence<T>([seedFunction, next]() {
+        auto current = std::make_shared<std::optional<T>>();
+        auto started = std::make_shared<bool>(false);
+        return typename KtoxSequence<T>::Generator([seedFunction, next, current, started]() mutable -> std::optional<T> {
+            if (!*started) {
+                *started = true;
+                *current = std::optional<T>(seedFunction());
+                return *current;
+            }
+            if (!current->has_value()) return std::nullopt;
+            *current = std::optional<T>(next(**current));
+            return *current;
+        });
+    });
 }
 // `generateSequence { next }`: what the function answers until it answers null, walked once, as Kotlin's.
 template<typename F>

@@ -841,12 +841,19 @@ function ktox_generateSequence(seedOrFn, nextFn) {
                 return { value: v, done: false };
             };
         }
-        let cur = typeof seedOrFn === 'function' ? seedOrFn() : seedOrFn;
+        // The seed is asked for at the first pull and each next value at the pull that takes it, as Kotlin's generator
+        // computes them: a loop that stops at a value never runs the function for the one after it.
+        let cur;
+        let started = false;
         return () => {
+            if (!started) {
+                started = true;
+                cur = typeof seedOrFn === 'function' ? seedOrFn() : seedOrFn;
+            } else if (cur !== null && cur !== undefined) {
+                cur = nextFn(cur);
+            }
             if (cur === null || cur === undefined) return { value: undefined, done: true };
-            const v = cur;
-            cur = nextFn(v);
-            return { value: v, done: false };
+            return { value: cur, done: false };
         };
     });
 }

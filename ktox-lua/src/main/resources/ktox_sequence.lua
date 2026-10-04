@@ -68,18 +68,23 @@ function KtoxSequence.generate(seedOrFn, nextFn)
     if nextFn == nil then
         return _seq(function() return seedOrFn end)
     end
+    -- The seed is asked for at the first pull and each next value at the pull that takes it, as Kotlin's generator
+    -- computes them: a loop that stops at a value never runs the function for the one after it.
     return _seq(function()
         local current
-        if type(seedOrFn) == "function" then
-            current = seedOrFn()
-        else
-            current = seedOrFn
-        end
+        local started = false
         return function()
-            if current == nil then return nil end
-            local val = current
-            current = nextFn(current)
-            return val
+            if not started then
+                started = true
+                if type(seedOrFn) == "function" then
+                    current = seedOrFn()
+                else
+                    current = seedOrFn
+                end
+            elseif current ~= nil then
+                current = nextFn(current)
+            end
+            return current
         end
     end)
 end
