@@ -67,43 +67,47 @@ object CppExecutionHarness {
                 } finally {
                     transpiler.close()
                 }
-            File(dir, "Snippet.hpp").writeText(if (prelude.isBlank()) cpp else prelude.trimIndent() + "\n" + cpp)
-            materializeRuntime(dir)
+            val snippet = if (prelude.isBlank()) cpp else prelude.trimIndent() + "\n" + cpp
             // The same main-generation shape as CompileCppTask, printing the probe's answer.
-            val mainCpp =
-                File(dir, "main.cpp").apply {
-                    writeText(
-                        """
-                        |#include <iostream>
-                        |#include "Snippet.hpp"
-                        |int main() {
-                        |    std::cout << probe();
-                        |    return 0;
-                        |}
-                        |
-                        """.trimMargin(),
-                    )
+            val main =
+                """
+                |#include <iostream>
+                |#include "Snippet.hpp"
+                |int main() {
+                |    std::cout << probe();
+                |    return 0;
+                |}
+                |
+                """.trimMargin()
+            // What this program compiled and ran to the last time it was emitted (CppRunCache).
+            val (compileCode, compileLog, runCode, runOut) =
+                CppRunCache.answer("probe", listOf(snippet, main)) {
+                    File(dir, "Snippet.hpp").writeText(snippet)
+                    val mainCpp = File(dir, "main.cpp").apply { writeText(main) }
+                    val exe = ZigToolchain.programFile(dir, "probe")
+                    // Against ktox-lib.hpp precompiled once per test JVM, as the emission check compiles: the header
+                    // was most of each compile. The first compile under a fresh cache builds libc++ and the C runtime.
+                    val pch = precompiledRuntime
+                    val command =
+                        listOf(
+                            tc.driver.absolutePath, "c++", "-std=c++20", "-include-pch", pch.absolutePath,
+                            "-I", pch.parentFile.absolutePath, "-I", dir.absolutePath, mainCpp.absolutePath, "-o", exe.absolutePath,
+                        )
+                    val (code, log) = tc.run(command, dir, timeoutSeconds = 900)
+                    if (code != 0) {
+                        listOf(code.toString(), CppRunCache.capped(log), "", "")
+                    } else {
+                        val (exit, printed) = tc.run(listOf(exe.absolutePath), dir, timeoutSeconds = 60)
+                        listOf("0", "", exit.toString(), printed)
+                    }
                 }
-            val exe = ZigToolchain.programFile(dir, "probe")
-            // The first compile under a fresh cache builds libc++ and the C runtime for the target.
-            val (compileCode, compileLog) =
-                tc.run(tc.compileCommand(mainCpp, dir, exe, "c++20"), dir, timeoutSeconds = 900)
-            assertEquals(0, compileCode, "C++ compile failed (${tc.label}):\n$compileLog\n--- Snippet.hpp ---\n$cpp")
-            val (runCode, runOut) = tc.run(listOf(exe.absolutePath), dir, timeoutSeconds = 60)
+            assertEquals("0", compileCode, "C++ compile failed (${tc.label}):\n$compileLog\n--- Snippet.hpp ---\n$cpp")
             // Expected-correct output only, never a specific wrong value: the defects this suite
             // pins dereference an empty std::optional, and what THAT answers is the runtime's whim.
             assertEquals(expected, runOut.trim(), "probe() under ${tc.label} (exit $runCode):\n--- Snippet.hpp ---\n$cpp")
-            assertEquals(0, runCode, "probe() exited non-zero under ${tc.label}:\n$runOut")
+            assertEquals("0", runCode, "probe() exited non-zero under ${tc.label}:\n$runOut")
         } finally {
             dir.deleteRecursively()
         }
-    }
-
-    /** ktox-lib.hpp comes from the test classpath — no path assumptions about the repo layout. */
-    private fun materializeRuntime(dir: File) {
-        val resource =
-            javaClass.getResourceAsStream("/ktox-lib.hpp")
-                ?: error("ktox-lib.hpp is not on the test classpath")
-        resource.use { File(dir, "ktox-lib.hpp").writeBytes(it.readBytes()) }
     }
 }

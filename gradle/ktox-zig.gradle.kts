@@ -165,6 +165,11 @@ val unpackKtoxZig =
 // fails the build: 314 GB of compiled tests once piled up there, and nothing said so.
 // `-Pktox.zig.cacheCapMb=<n>` sets another cap, which is how the check itself is tried.
 val ktoxZigCacheCapBytes: Long = ((findProperty("ktox.zig.cacheCapMb") as String?)?.toLong() ?: 4096L) shl 20
+
+// What C++ tests compiled and ran to, kept by everything that decides it (ktox-cpp's CppRunCache): a few kilobytes an
+// answer, held by the tests to their cap, the oldest dropped first. `-Pktox.cpp.resultsCapMb=<n>` sets another cap.
+val ktoxCppResults: File = gradle.gradleUserHomeDir.resolve("caches/ktox/cpp-results/$ktoxZigVersion-$ktoxZigPlatform")
+val ktoxCppResultsCapMb: Long = (findProperty("ktox.cpp.resultsCapMb") as String?)?.toLong() ?: 256L
 val ktoxZigBuildStart: Long = System.currentTimeMillis()
 // A compile records, in the shared cache's manifests (h/), every source it read. A test's sources live in the
 // temporary directories its JVM makes (ktox-cpp-*, under the task's test-scratch); zig's own builds read its lib
@@ -193,6 +198,13 @@ val checkKtoxZigCache =
                 )
             }
             fun sizeOf(file: File): Long = file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+            val answers = sizeOf(ktoxCppResults)
+            if (answers > (ktoxCppResultsCapMb shl 20)) {
+                throw GradleException(
+                    "the C++ test answers $ktoxCppResults hold ${answers shr 20} MB, past their cap of $ktoxCppResultsCapMb MB: " +
+                        "the tests prune to it when they start, so something kept writing past it",
+                )
+            }
             val size = sizeOf(ktoxZigCache)
             if (size > ktoxZigCacheCapBytes) {
                 val parts = (ktoxZigCache.listFiles() ?: emptyArray()).joinToString { "${it.name} ${sizeOf(it) shr 20} MB" }
@@ -211,4 +223,6 @@ tasks.withType<Test>().configureEach {
     systemProperty("ktox.zig.cache", ktoxZigCache.absolutePath)
     systemProperty("ktox.zig.version", ktoxZigVersion)
     systemProperty("ktox.zig.sha256", ktoxZigSha256)
+    systemProperty("ktox.cpp.results", ktoxCppResults.absolutePath)
+    systemProperty("ktox.cpp.resultsCapMb", ktoxCppResultsCapMb.toString())
 }

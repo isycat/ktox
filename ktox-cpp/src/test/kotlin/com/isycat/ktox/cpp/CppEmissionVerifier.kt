@@ -23,24 +23,31 @@ class CppEmissionVerifier : KtoxEmissionVerifier {
         if (file.bindsHost) return null
         val programIncludes = INCLUDE.findAll(file.text).map { it.groupValues[1] }.filter { it != RUNTIME }.toList()
         if (programIncludes.isNotEmpty()) return null
-        val tc = CppExecutionHarness.toolchain
-        val dir = Files.createTempDirectory("ktox-cpp-emission").toFile()
-        try {
-            val header = File(dir, file.sourceName.substringBeforeLast('.') + ".hpp").apply { writeText(file.text) }
-            val command =
-                listOf(
-                    tc.driver.absolutePath, "c++", "-c", "-x", "c++", "-std=${file.dialect}",
-                    "-include-pch", CppExecutionHarness.precompiledRuntime.absolutePath, "-I", CppExecutionHarness.precompiledRuntime.parentFile.absolutePath,
-                    header.absolutePath, "-o", File(dir, "emission.o").absolutePath,
-                )
-            val (code, log) = tc.run(command, dir, timeoutSeconds = 600)
-            if (code == 0) return null
-            val lines = log.lineSequence()
-            return (lines.firstOrNull { ": error:" in it } ?: lines.firstOrNull { it.isNotBlank() }.orEmpty()) +
-                System.lineSeparator() + log
-        } finally {
-            dir.deleteRecursively()
-        }
+        val headerName = file.sourceName.substringBeforeLast('.') + ".hpp"
+        // What this header compiled to the last time it was emitted (CppRunCache): the same text compiles the same way.
+        val (code, log) =
+            CppRunCache.answer("emission", listOf(file.dialect, headerName, file.text)) {
+                val tc = CppExecutionHarness.toolchain
+                val dir = Files.createTempDirectory("ktox-cpp-emission").toFile()
+                try {
+                    val header = File(dir, headerName).apply { writeText(file.text) }
+                    val command =
+                        listOf(
+                            tc.driver.absolutePath, "c++", "-c", "-x", "c++", "-std=${file.dialect}",
+                            "-include-pch", CppExecutionHarness.precompiledRuntime.absolutePath,
+                            "-I", CppExecutionHarness.precompiledRuntime.parentFile.absolutePath,
+                            header.absolutePath, "-o", File(dir, "emission.o").absolutePath,
+                        )
+                    val (exit, output) = tc.run(command, dir, timeoutSeconds = 600)
+                    listOf(exit.toString(), CppRunCache.capped(output))
+                } finally {
+                    dir.deleteRecursively()
+                }
+            }
+        if (code == "0") return null
+        val lines = log.lineSequence()
+        return (lines.firstOrNull { ": error:" in it } ?: lines.firstOrNull { it.isNotBlank() }.orEmpty()) +
+            System.lineSeparator() + log
     }
 
     private companion object {

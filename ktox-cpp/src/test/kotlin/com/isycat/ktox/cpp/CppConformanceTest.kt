@@ -123,7 +123,6 @@ class CppConformanceTest(
             programs: List<Pair<ConformanceProgram, String>>,
         ): Map<String, Outcome>? {
             val tc = CppExecutionHarness.toolchain
-            val pch = CppExecutionHarness.precompiledRuntime
             val main = StringBuilder("#include <iostream>\n#include <exception>\n")
             programs.forEachIndexed { i, (_, cpp) ->
                 File(dir, "Program$i.hpp").writeText(cpp)
@@ -138,22 +137,33 @@ class CppConformanceTest(
                 main.append("    std::cout << \"\\n__ktox_end $i\\n\" << std::flush;\n")
             }
             main.append("    return 0;\n}\n")
-            val mainCpp = File(dir, "main.cpp").apply { writeText(main.toString()) }
-            val exe = ZigToolchain.programFile(dir, "conformance")
-            val (compileCode, compileLog) =
-                tc.run(
-                    listOf(
-                        tc.driver.absolutePath, "c++", "-std=c++20", "-include-pch", pch.absolutePath,
-                        "-I", pch.parentFile.absolutePath, "-I", dir.absolutePath, mainCpp.absolutePath, "-o", exe.absolutePath,
-                    ),
-                    dir,
-                    timeoutSeconds = 1800,
-                )
-            if (compileCode != 0) {
-                lastLog[dir] = "compile: " + (compileLog.lineSequence().firstOrNull { ": error:" in it } ?: compileLog.take(2000))
+            // What this batch compiled and ran to the last time its programs were emitted (CppRunCache).
+            val (compileCode, compileError, runCode, printed) =
+                CppRunCache.answer("conformance", listOf(main.toString()) + programs.map { it.second }) {
+                    val mainCpp = File(dir, "main.cpp").apply { writeText(main.toString()) }
+                    val exe = ZigToolchain.programFile(dir, "conformance")
+                    // Precompiled at the first batch that compiles: a run every batch of which is remembered needs none.
+                    val pch = CppExecutionHarness.precompiledRuntime
+                    val (code, log) =
+                        tc.run(
+                            listOf(
+                                tc.driver.absolutePath, "c++", "-std=c++20", "-include-pch", pch.absolutePath,
+                                "-I", pch.parentFile.absolutePath, "-I", dir.absolutePath, mainCpp.absolutePath, "-o", exe.absolutePath,
+                            ),
+                            dir,
+                            timeoutSeconds = 1800,
+                        )
+                    if (code != 0) {
+                        listOf(code.toString(), log.lineSequence().firstOrNull { ": error:" in it } ?: log.take(2000), "", "")
+                    } else {
+                        val (exit, out) = tc.run(listOf(exe.absolutePath), dir, timeoutSeconds = 120)
+                        listOf("0", "", exit.toString(), out)
+                    }
+                }
+            if (compileCode != "0") {
+                lastLog[dir] = "compile: $compileError"
                 return null
             }
-            val (runCode, printed) = tc.run(listOf(exe.absolutePath), dir, timeoutSeconds = 120)
             // A Windows program's text-mode stdout writes each `\n` as `\r\n`.
             val output = printed.replace("\r\n", "\n")
             val answers = mutableMapOf<String, Outcome>()
