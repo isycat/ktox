@@ -897,7 +897,10 @@ class CppFileTranspiler(
             )
 
         /** Kotlin's generic types the runtime answers with ONE type, whatever the arguments (a class literal's KClass). */
-        val ERASED_RUNTIME_TYPES: Map<String, String> = mapOf("KClass" to "ktox::KClass")
+        // A Comparable named as a type - what Kotlin infers for a list of numbers, Strings and a program's Comparable class
+        // together - is the runtime's Any, which holds each and compares and prints it as itself: C++ has no interface
+        // every comparable value implements, and `Comparable<...>` named no C++ type.
+        val ERASED_RUNTIME_TYPES: Map<String, String> = mapOf("KClass" to "ktox::KClass", "Comparable" to "ktox::Any")
 
         /**
          * The index of the parenthesis that closes the one at [open], or -1 when nothing does.

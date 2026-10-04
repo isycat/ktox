@@ -3421,6 +3421,21 @@ inline int32_t hashCode(const std::string& value) {
     return static_cast<int32_t>(h);
 }
 inline int32_t hashCode(const char* value) { return hashCode(std::string(value)); }
+// The hashes of what a container may hold, declared ahead of every template that hashes an element: a std::pair brings
+// no ktox function with it by argument-dependent lookup, so a list of pairs found no hash at all.
+template<typename T>
+int32_t hashCode(const std::optional<T>& value);
+template<typename T>
+int32_t hashCode(const List<T>& list);
+template<typename T>
+int32_t hashCode(const LinkedSet<T>& set);
+template<typename K, typename V>
+int32_t hashCode(const LinkedMap<K, V>& map);
+template<typename A, typename B>
+int32_t hashCode(const std::pair<A, B>& pair);
+template<typename A, typename B, typename C>
+int32_t hashCode(const Triple<A, B, C>& triple);
+inline int32_t hashCode(const Any& any);
 template<typename E>
     requires std::is_enum_v<E>
 int32_t hashCode(E value) { return static_cast<int32_t>(value); }
@@ -4199,6 +4214,8 @@ struct FormatArg {
     FormatArg(const char (&v)[N]) : kind(Text), s(v) {}
     template <typename T>
     FormatArg(const std::optional<T>& v) : FormatArg(v.has_value() ? FormatArg(*v) : FormatArg(std::nullopt)) {}
+    // A value held as Any: what it holds decides, as Kotlin's formatter asks the value it is handed.
+    FormatArg(const Any& v);
     template <typename T>
     FormatArg(const T& v) : kind(Text), s(ktox::toString(v)) {}
 };
@@ -6342,6 +6359,20 @@ inline int32_t hashCode(const Any& any) {
     if (any.object) return hashCode(any.object);
     if (any.hash) return any.hash(any.value);
     return 0;
+}
+
+inline FormatArg::FormatArg(const Any& v) : FormatArg(std::nullopt) {
+    const std::type_info& held = v.value.type();
+    if (v.object) *this = FormatArg(toString(v));
+    else if (held == typeid(int32_t)) *this = FormatArg(std::any_cast<int32_t>(v.value));
+    else if (held == typeid(int64_t)) *this = FormatArg(std::any_cast<int64_t>(v.value));
+    else if (held == typeid(int16_t)) *this = FormatArg(std::any_cast<int16_t>(v.value));
+    else if (held == typeid(int8_t)) *this = FormatArg(std::any_cast<int8_t>(v.value));
+    else if (held == typeid(double)) *this = FormatArg(std::any_cast<double>(v.value));
+    else if (held == typeid(float)) *this = FormatArg(std::any_cast<float>(v.value));
+    else if (held == typeid(bool)) *this = FormatArg(std::any_cast<bool>(v.value));
+    else if (held == typeid(char)) *this = FormatArg(std::any_cast<char>(v.value));
+    else *this = FormatArg(toString(v));
 }
 
 inline bool KtObject::equals(std::optional<Any> other) {
