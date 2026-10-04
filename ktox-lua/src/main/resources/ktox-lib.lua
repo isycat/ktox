@@ -5408,35 +5408,65 @@ function ktox_toLongOrNull(v, radix)
     return _ktox_parse_int(v, radix, 9007199254740991)
 end
 
--- The shape Kotlin's Double parser accepts. `tonumber` additionally accepts hex ("0x10" → 16) and
--- surrounding whitespace ("   " → nil but " 1 " → 1), neither of which Kotlin does.
+-- The text java.lang.Double.parseDouble reads, which is Kotlin's toDouble on the JVM: every character up to the
+-- space around the number is skipped; NaN and Infinity are numbers, signed or not; a decimal number may end in a type
+-- letter (f, F, d, D); a hexadecimal one needs its binary exponent (0x1.8p1). `tonumber` reads hex without an
+-- exponent ("0x10" -> 16) and none of the rest, so " 1.5 ", "NaN" and "1.5f" threw where Kotlin answers a number.
+-- Answers the number, or nil and the text the JVM's message names (the trimmed text, which may be none at all).
+local function _ktox_read_double(s)
+    local t = s:gsub("^[%z\1- ]+", ""):gsub("[%z\1- ]+$", "")
+    local sign, body = t:match("^([+-]?)(.*)$")
+    local v
+    if body == "NaN" then
+        v = 0 / 0
+    elseif body == "Infinity" then
+        v = math.huge
+    else
+        local number = body:match("^(.-)[fFdD]?$")
+        if number:match("^%d+%.?%d*[eE][+-]?%d+$") or number:match("^%d+%.?%d*$") or
+            number:match("^%.%d+[eE][+-]?%d+$") or number:match("^%.%d+$") then
+            v = tonumber(number)
+        else
+            local whole, fraction, exponent = number:match("^0[xX](%x*)%.?(%x*)[pP]([+-]?%d+)$")
+            if whole == nil or (whole == "" and fraction == "") then return nil, t end
+            v = 0
+            for digit in (whole .. fraction):gmatch("%x") do v = v * 16 + tonumber(digit, 16) end
+            v = v * 2 ^ (tonumber(exponent) - 4 * #fraction)
+        end
+    end
+    if sign == "-" then return -v end
+    return v
+end
+
 local function _ktox_parse_double(s)
     if type(s) == "number" then return s end
     if type(s) ~= "string" then return nil end
-    if s:match("^[+-]?%d+%.?%d*[eE][+-]?%d+$") == nil and
-        s:match("^[+-]?%d+%.?%d*$") == nil and
-        s:match("^[+-]?%.%d+[eE][+-]?%d+$") == nil and
-        s:match("^[+-]?%.%d+$") == nil then
-        return nil
-    end
-    return tonumber(s)
+    return (_ktox_read_double(s))
 end
 
--- toDouble / toFloat: converts the string to a number; errors if not convertible.
+-- toDouble / toFloat: the number the text is, else the JVM's NumberFormatException with the JVM's message. A Float is
+-- the Double rounded to a Float's precision, as Float.parseFloat answers it.
 function ktox_toDouble(v)
-    local n = _ktox_parse_double(v)
+    if type(v) == "number" then return v end
+    local n, text = _ktox_read_double(v)
     if n == nil then
-        ktox_throw("NumberFormatException", "For input string: \"" .. tostring(v) .. "\"")
+        ktox_throw("NumberFormatException", text == "" and "empty String" or "For input string: \"" .. text .. "\"")
     end
     return n
 end
-ktox_toFloat = ktox_toDouble
+function ktox_toFloat(v)
+    return ktox_fround(ktox_toDouble(v))
+end
 
--- toDoubleOrNull / toFloatOrNull: converts the string to a number, or nil.
+-- toDoubleOrNull / toFloatOrNull: the same reading, answering nil instead of throwing.
 function ktox_toDoubleOrNull(v)
     return _ktox_parse_double(v)
 end
-ktox_toFloatOrNull = ktox_toDoubleOrNull
+function ktox_toFloatOrNull(v)
+    local n = _ktox_parse_double(v)
+    if n == nil then return nil end
+    return ktox_fround(n)
+end
 
 -- isBlank: returns true if s is empty or contains only whitespace.
 function ktox_isBlank(s)
@@ -6809,6 +6839,8 @@ end
 -- Kotlin's Float is IEEE binary32, so it prints the shortest decimal that reads back as the same FLOAT: 1.0f/3 is
 -- "0.33333334", not the double's "0.3333333432674408" that holds it.
 function ktox_tostring_float(v)
+    -- A Float? that is null prints as Kotlin prints it, as a Double? does.
+    if v == nil then return "null" end
     return ktox_floating_string(v, function(text) return ktox_fround(tonumber(text)) end)
 end
 

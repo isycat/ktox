@@ -143,6 +143,52 @@ function ktox_exception_matches(err, typeName) {
     return err.__ktox_exception === typeName || supers[typeName] === true;
 }
 
+// The text java.lang.Double.parseDouble reads, which is Kotlin's toDouble on the JVM: every character up to the space
+// around the number is skipped; NaN and Infinity are numbers, signed or not; a decimal number may end in a type letter
+// (f, F, d, D); a hexadecimal one needs its binary exponent (0x1.8p1). JS's own readers differ both ways: parseFloat
+// takes "1.5abc" as 1.5 and answers NaN for "z", Number takes "   " as 0 and "0x10" as 16.
+var _KTOX_NUMBER_FORMAT_SUPERTYPES = { IllegalArgumentException: true, RuntimeException: true, Exception: true, Throwable: true };
+var _KTOX_DOUBLE_DECIMAL = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?[fFdD]?$/;
+var _KTOX_DOUBLE_HEX = /^([+-]?)0[xX]([0-9a-fA-F]*)\.?([0-9a-fA-F]*)[pP]([+-]?\d+)[fFdD]?$/;
+function ktox_trimJvm(s) {
+    return s.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, "");
+}
+function ktox_parseDouble(s) {
+    if (typeof s === "number") return s;
+    if (typeof s !== "string") return null;
+    var t = ktox_trimJvm(s);
+    var special = /^([+-]?)(NaN|Infinity)$/.exec(t);
+    if (special !== null) return special[2] === "NaN" ? NaN : special[1] === "-" ? -Infinity : Infinity;
+    if (_KTOX_DOUBLE_DECIMAL.test(t)) return Number(t.replace(/[fFdD]$/, ""));
+    var hex = _KTOX_DOUBLE_HEX.exec(t);
+    if (hex === null || (hex[2].length === 0 && hex[3].length === 0)) return null;
+    var digits = hex[2] + hex[3];
+    var v = 0;
+    for (var i = 0; i < digits.length; i++) v = v * 16 + parseInt(digits.charAt(i), 16);
+    v = v * Math.pow(2, Number(hex[4]) - 4 * hex[3].length);
+    return hex[1] === "-" ? -v : v;
+}
+// toDouble / toFloat: the number the text is, else the JVM's NumberFormatException with the JVM's message. A Float is
+// the Double rounded to a Float's precision, as Float.parseFloat answers it.
+function ktox_toDouble(s) {
+    var n = ktox_parseDouble(s);
+    if (n === null) {
+        var t = typeof s === "string" ? ktox_trimJvm(s) : String(s);
+        throw ktox_exception("NumberFormatException", t === "" ? "empty String" : "For input string: \"" + t + "\"", _KTOX_NUMBER_FORMAT_SUPERTYPES);
+    }
+    return n;
+}
+function ktox_toFloat(s) {
+    return ktox_fround(ktox_toDouble(s));
+}
+function ktox_toDoubleOrNull(s) {
+    return ktox_parseDouble(s);
+}
+function ktox_toFloatOrNull(s) {
+    var n = ktox_parseDouble(s);
+    return n === null ? null : ktox_fround(n);
+}
+
 // A plain `as` to a built-in kind: the value when it is of the kind, Kotlin's ClassCastException when it is not, and
 // its NullPointerException for a null into a non-null type. `as?` answers null instead (the typeof guard the emitter
 // writes inline). A plain cast used to answer the value unchecked.
@@ -2235,6 +2281,12 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_sizedList = ktox_sizedList;
     globalThis.ktox_exception = ktox_exception;
     globalThis.ktox_exception_matches = ktox_exception_matches;
+    globalThis.ktox_parseDouble = ktox_parseDouble;
+    globalThis.ktox_toDouble = ktox_toDouble;
+    globalThis.ktox_toFloat = ktox_toFloat;
+    globalThis.ktox_toDoubleOrNull = ktox_toDoubleOrNull;
+    globalThis.ktox_toFloatOrNull = ktox_toFloatOrNull;
+    globalThis.ktox_trimJvm = ktox_trimJvm;
     globalThis.ktox_deepEquals = ktox_deepEquals;
     globalThis.ktox_anyEquals = ktox_anyEquals;
     globalThis.ktox_deepEqualsUnordered = ktox_deepEqualsUnordered;

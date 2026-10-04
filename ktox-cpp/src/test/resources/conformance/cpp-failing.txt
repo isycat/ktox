@@ -149,6 +149,7 @@ sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSe
 sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not compile: use of undeclared identifier 'TreeMap'
 statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
 stringmembers/AStringAndABuilderAnswerTheirLesserMembers  # does not compile: no member named 'has_value' in 'std::string' - isNullOrBlank on a String that is never null reads it as an optional
+stringtonumber/ATextIsReadAsADoubleAsTheJvmReadsIt  # does not compile: no member named 'toFloatOrNull' in 'std::string'
 tostring/AnObjectWithoutToStringPrintsItsJvmName  # does not compile: an object passed as Any has no string form (ktox::toString of the object's struct)
 typechecks/APairOrATripleIsToldFromAListAndAMap  # does not compile: invalid operands to binary expression ('const std::nullopt_t' and 'const std::nullopt_t') - a Triple or a Pair built with a null holds std::nullopt_t, which compares to nothing
 unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching function for call to 'keep' (a generic over Unit: C++ types a Unit as void)

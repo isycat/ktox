@@ -78,10 +78,14 @@ class JsStringLoweringRuntimeTest {
             cases.mapIndexed { i, (expr, expected) ->
                 "assert.deepStrictEqual(case$i(), ${jsLiteral(expected)}, ${jsString(expr)});"
             }.joinToString("\n")
+        // The runtime every emitted program carries, as JsListRuntimeTest's probe loads it: a String's toDouble is read
+        // by it (ktox_parseDouble), not inline.
         runNode(
             """
             "use strict";
             const assert = require("node:assert/strict");
+
+            ${KtoxJsRuntime.lib}
 
             $js
 

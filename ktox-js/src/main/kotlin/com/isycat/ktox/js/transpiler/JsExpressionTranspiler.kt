@@ -5345,9 +5345,9 @@ class JsExpressionTranspiler(
                 "${radixParser(bound, floor)}($receiver, $radix)"
             }
 
+            // The text the JVM's parser reads (ktox_parseDouble); a Float rounded to a Float's precision.
             "toDoubleOrNull", "toFloatOrNull" -> {
-                "((__v) => { const __n = Number(__v); " +
-                    "return __v.length === 0 || Number.isNaN(__n) ? null : __n; })($receiver)"
+                "ktox_$funcName($receiver)"
             }
 
             // Kotlin String.toBoolean() is `equals("true", ignoreCase = true)` — NOT JS truthiness,
@@ -5397,8 +5397,10 @@ class JsExpressionTranspiler(
                     "return __p; })($receiver)"
             }
 
+            // A String's: the text the JVM's parser reads, else its NumberFormatException (parseFloat took "1.5abc"
+            // as 1.5 and answered NaN for "z"). A number's is its value.
             "toDouble", "toFloat" -> {
-                "parseFloat($receiver)"
+                if (receiverIsCharSequence) "ktox_$funcName($receiver)" else "parseFloat($receiver)"
             }
 
             "toString" -> {
