@@ -2095,12 +2095,11 @@ object KtoxAnalysis {
     private fun binaryArchiveOf(descriptor: DeclarationDescriptor): String? {
         var current: DeclarationDescriptor? = descriptor
         while (current != null && current !is PackageFragmentDescriptor) {
-            val binary =
-                when (current) {
-                    is ClassDescriptor -> (current.source as? KotlinJvmBinarySourceElement)?.binaryClass
-                    is DeserializedMemberDescriptor -> (current.containerSource as? JvmPackagePartSource)?.knownJvmBinaryClass
-                    else -> null
-                }
+            if (current is ClassDescriptor) {
+                val cls = current
+                return classArchives.getOrPut(cls) { Optional.ofNullable(classArchiveOf(cls)) }.orElse(null)
+            }
+            val binary = (current as? DeserializedMemberDescriptor)?.let { (it.containerSource as? JvmPackagePartSource)?.knownJvmBinaryClass }
             (binary as? VirtualFileKotlinClass)?.file?.let { file ->
                 return VfsUtilCore.getVirtualFileForJar(file)?.path
             }
@@ -2108,6 +2107,23 @@ object KtoxAnalysis {
         }
         return null
     }
+
+    /** [binaryArchiveOf] for a class: its own binary's archive, else - with no binary of its own - its container's. */
+    private fun classArchiveOf(cls: ClassDescriptor): String? {
+        val binary = (cls.source as? KotlinJvmBinarySourceElement)?.binaryClass
+        (binary as? VirtualFileKotlinClass)?.file?.let { file ->
+            return VfsUtilCore.getVirtualFileForJar(file)?.path
+        }
+        return cls.containingDeclaration.takeIf { it !is PackageFragmentDescriptor }?.let { binaryArchiveOf(it) }
+    }
+
+    /**
+     * Each class's archive ([classArchiveOf]), asked once: a member's archive is its class's, and stamping a module's
+     * members asked it of every inherited member of every class - pocket2's engine classes carry hundreds - building
+     * the jar's path each time. Under the user's profile, where a consumer's mavenLocal is, that was 9 of the lua
+     * module's 50 seconds.
+     */
+    private val classArchives: MutableMap<ClassDescriptor, Optional<String>> = Collections.synchronizedMap(WeakHashMap())
 
     private val standardLibraryArchives: MutableMap<Project, Optional<String>> =
         Collections.synchronizedMap(WeakHashMap())
