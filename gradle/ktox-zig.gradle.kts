@@ -166,23 +166,30 @@ val unpackKtoxZig =
 // `-Pktox.zig.cacheCapMb=<n>` sets another cap, which is how the check itself is tried.
 val ktoxZigCacheCapBytes: Long = ((findProperty("ktox.zig.cacheCapMb") as String?)?.toLong() ?: 4096L) shl 20
 val ktoxZigBuildStart: Long = System.currentTimeMillis()
-val ktoxZigTestObject = Regex("""(main|Test|good|ktox-lib|[A-Z][A-Za-z0-9_]*)\.obj""")
+// A compile records, in the shared cache's manifests (h/), every source it read. A test's sources live in the
+// temporary directories its JVM makes (ktox-cpp-*, under the task's test-scratch); zig's own builds read its lib
+// directory (libc\mingw\..., libcxx\...). Their objects' NAMES tell nothing apart: a run that rebuilt the MinGW
+// runtime after the cache lost it left WspiapiLoad.obj and its kin, which the name test took for leaked tests.
+val ktoxZigTestSource = Regex("""ktox-(cpp|zig|lua|js)-|test-scratch""")
 
 val checkKtoxZigCache =
     tasks.register("checkKtoxZigCache") {
         description = "Fails when a test run left a compiled test in the shared zig cache, or the cache outgrew its cap."
         doLast {
-            val objects = ktoxZigCache.resolve("o")
+            val manifests = ktoxZigCache.resolve("h")
             val leaked =
-                (objects.listFiles() ?: emptyArray()).filter { entry ->
-                    val files = entry.listFiles() ?: emptyArray()
-                    entry.lastModified() >= ktoxZigBuildStart && files.size == 1 && ktoxZigTestObject.matches(files[0].name)
+                (manifests.listFiles() ?: emptyArray()).filter { manifest ->
+                    manifest.isFile && manifest.lastModified() >= ktoxZigBuildStart &&
+                        manifest.useLines { lines -> lines.any { ktoxZigTestSource.containsMatchIn(it) } }
                 }
             if (leaked.isNotEmpty()) {
+                val named =
+                    leaked.take(3).joinToString { manifest ->
+                        manifest.useLines { lines -> lines.first { ktoxZigTestSource.containsMatchIn(it) } }.substringAfterLast(' ')
+                    }
                 throw GradleException(
-                    "this build left ${leaked.size} compiled test(s) in the shared zig cache $objects (" +
-                        leaked.take(3).joinToString { it.listFiles()!!.first().name } +
-                        "): a compile ran without its own temporary cache",
+                    "this build left ${leaked.size} compile(s) of a test's sources in the shared zig cache $manifests ($named): " +
+                        "a compile ran without its own temporary cache",
                 )
             }
             fun sizeOf(file: File): Long = file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
