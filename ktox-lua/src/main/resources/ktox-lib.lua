@@ -216,10 +216,14 @@ KtoxResult.__tostring = function(r) return r:toString() end
 function ktox_runCatching(fn)
     local ok, r = pcall(fn)
     if ok then return ktox_result_success(r) end
-    if type(r) ~= "table" or r.__ktox_exception == nil then
-        r = ktox_exception("RuntimeException", tostring(r), _KTOX_RUNTIME_SUPERTYPES)
+    if type(r) == "table" then
+        -- A `return` out of the block (runCatching is inline in Kotlin) leaves through here: it is no failure, and it
+        -- goes on to the function it returns from.
+        if rawget(r, "__ktox_exit") ~= nil then error(r, 0) end
+        -- A thrown exception of the standard library, or of the program's own classes, is held as itself.
+        if rawget(r, "__ktox_exception") ~= nil or ktox_isinstance(r, Exception) then return ktox_result_failure(r) end
     end
-    return ktox_result_failure(r)
+    return ktox_result_failure(ktox_exception("RuntimeException", tostring(r), _KTOX_RUNTIME_SUPERTYPES))
 end
 
 -- A lateinit property's read: its value, or Kotlin's UninitializedPropertyAccessException (with Kotlin's message) for

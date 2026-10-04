@@ -286,6 +286,9 @@ function ktox_runCatching(fn) {
     try {
         return ktox_Result.success(fn());
     } catch (e) {
+        // A `return` out of the block (runCatching is inline in Kotlin) leaves through here: it is no failure, and it
+        // goes on to the function it returns from.
+        if (e !== null && typeof e === "object" && e.__ktox_exit !== undefined) throw e;
         return ktox_Result.failure(e);
     }
 }
