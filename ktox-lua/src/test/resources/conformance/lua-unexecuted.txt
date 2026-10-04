@@ -34,7 +34,6 @@ ktox_heal_deferred_bases
 ktox_isFinite
 ktox_isInfinite
 ktox_isNaN
-ktox_isTripleValue
 ktox_joinTo
 ktox_mapFlatMap
 ktox_mapIndexedNotNullTo
