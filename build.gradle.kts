@@ -11,6 +11,9 @@ subprojects {
     tasks.withType<Test>().configureEach {
         val scratch = layout.buildDirectory.dir("tmp/test-scratch/$name").get().asFile
         systemProperty("java.io.tmpdir", scratch.absolutePath)
+        // One compiler environment alive for the test JVM's life, so parser after parser does not build it again
+        // (KotlinParser.KEEP_ENVIRONMENT): half of a small test's time.
+        systemProperty("ktox.keepAnalysisEnvironment", "true")
         doFirst {
             scratch.deleteRecursively()
             scratch.mkdirs()

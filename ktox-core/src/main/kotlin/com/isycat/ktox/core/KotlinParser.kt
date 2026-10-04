@@ -112,6 +112,27 @@ open class KotlinParser(
 
     companion object {
         /**
+         * Whether this JVM keeps one compiler environment alive for its whole life (`ktox.keepAnalysisEnvironment`, which
+         * the test tasks set): a JVM that makes parser after parser - a test suite - otherwise loses the compiler's
+         * application environment, and its index of every classpath jar, with each parser it closes, and the next one
+         * builds both again. That was half of a small test's time.
+         */
+        private val KEEP_ENVIRONMENT: Boolean = System.getProperty("ktox.keepAnalysisEnvironment") == "true"
+
+        @Volatile
+        private var keepingEnvironment = false
+
+        /** The parser that keeps the environment alive: never closed, and never asked anything. */
+        private val keptEnvironment: KotlinParser by lazy {
+            keepingEnvironment = true
+            try {
+                KotlinParser()
+            } finally {
+                keepingEnvironment = false
+            }
+        }
+
+        /**
          * Line-ending + BOM normalization applied to every parsed source. The Kotlin PSI
          * lexer drops a declaration's leading annotations when the source uses Windows
          * `\r\n` endings (the `\r` detaches the annotation from the following declaration's
@@ -366,6 +387,7 @@ open class KotlinParser(
     private val batchPrimer: (Collection<KtFile>) -> Unit = { files -> primeAllDeclarations(files) }
 
     init {
+        if (KEEP_ENVIRONMENT && !keepingEnvironment) keptEnvironment
         KtoxAnalysis.registerProvider(env.project, analysisProvider)
         KtoxAnalysis.registerBatchPrimer(env.project, batchPrimer)
         // What the libraries on this classpath EMITTED, from the records their archives carry —
