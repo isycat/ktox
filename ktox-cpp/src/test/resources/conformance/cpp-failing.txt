@@ -42,6 +42,7 @@ collectionsurface/G042DoubleArrayToListToSqLast  # does not compile: no member n
 collectionsurface/G049StepJoinToStringToToList  # does not compile: no member named 'front' in 'ktox::Range<int>'
 collectionsurface/G050CoerceInToTripleTrueToList  # does not compile: no member named 'begin' in 'std::pair<std::string, int>'
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
+comparablecalls/ACompareToCallAnswersByTheValuesType  # does not compile: use of undeclared identifier 'Comparable' - a type parameter bound to Comparable
 comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no template named 'Comparable'
 comparatorminmax/AMinOrMaxOfTwoValuesByAComparer  # does not compile: no matching conversion from 'const ktox::Comparator<...>' to 'std::string' (maxOf with a comparer)
 compoundoperators/ABareStepThroughAGetterOfItsOwnReadsItAgain  # does not compile: binding reference of type 'int32_t' to value of type 'const int32_t' drops 'const' qualifier - a getter is emitted const, and its body writes a member
@@ -111,6 +112,7 @@ memberoverloadfaces/AnOverrideWithRootsOfDifferentEmittedNamesAnswersToEveryRoot
 memberoverloadfaces/DelegatingAnInterfaceForwardsEveryOverload  # does not compile: no member named 'toString_String' (an overloaded member keeps its Kotlin name in C++)
 memberoverloadfaces/InterfaceDefaultOverloadsMaterializeInAnImplementorUnderThei  # does not compile: no member named 'f_Int' in 'conformance::memberoverloadfaces::interfacedefaultoverloadsmaterializeinanimplementorunderthei::I'
 memberoverloadfaces/TheBareFaceInsideTheClassAndTheCompanionFaceRun  # does not compile: use of undeclared identifier 'make'
+nonascii/ATextOutsideAsciiCountsInUtf16Units  # does not compile: character too large for enclosing character literal type - a Char outside ASCII in a char literal, and a String is UTF-8 bytes
 objectexpression/AMemberBodyWritesItsEnclosingInstance  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/APropertyInitializerReadsASiblingMember  # does not compile: use of undeclared identifier (a designated initialiser cannot read the member before it)
 objectexpression/ASiblingReadBuildsEachPropertyInOrder  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver

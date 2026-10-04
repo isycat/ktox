@@ -104,7 +104,7 @@ cannot be written at all); the quiet middle is what this entry is about.
 fun classify(x: Any) = if (x is Int) "int" else "other"
 classify(2.0)        // JVM: "other"; lua and panorama: "int"
 2.0.hashCode()       // JVM: 1073741824; lua and panorama: 2
-"héllo".hashCode()   // JVM: over UTF-16 units; lua: over the string's bytes
+(-1L).hashCode()     // JVM: 0; lua and panorama: -1, the Int's
 listOf<Any>(2.0)     // JVM prints [2.0]; lua and panorama print [2]
 ```
 
@@ -113,15 +113,36 @@ The same one-number-type fact as the `Long` entry above, seen from the type chec
 an `Any` holding one cannot tell them apart (a fractional Double is still recognised) - nor can `as? Int`,
 `filterIsInstance<Int>()` or a reified `T` given `Int` - and `hashCode()` on a
 whole-number Double answers the Int's hash (a fractional Double hashes exactly as Kotlin's, from its
-IEEE bits). A whole-number Double the STATIC type names prints `2.0` as Kotlin prints it (a `Double`
-local, a `List<Double>`, a `Map<String, Double>`'s values); one held by an `Any` prints as the Int it is
-there. Lua's `String.hashCode()` runs over the string's bytes where Kotlin's runs over UTF-16
-units: every ASCII string agrees, a non-ASCII one does not.
+IEEE bits), and so does a negative Long within the Int range. A whole-number Double the STATIC type names
+prints `2.0` as Kotlin prints it (a `Double` local, a `List<Double>`, a `Map<String, Double>`'s values);
+one held by an `Any` prints as the Int it is there.
 
-- **Backends:** Lua and JS/panorama for the number faces; lua alone for the byte hash. C++ has
-  distinct numeric types and hashes exactly.
+- **Backends:** Lua and JS/panorama. C++ has distinct numeric types and hashes them exactly.
 - **Workaround:** keep an `Any` that may hold a number typed as `Number`/`Int`/`Double` where the
   distinction matters; do not key a map by a whole-number Double's hash across targets.
+
+---
+
+### 🔴 A lua String is UTF-8 bytes — text outside ASCII counts its bytes
+
+```kotlin
+val word = "été"
+word.length          // JVM: 3; lua: 5
+word.reversed()      // JVM: "été"; lua: the bytes reversed, which no font draws
+"héllo".hashCode()   // JVM: over UTF-16 units; lua: over the string's bytes
+```
+
+A lua String is what the engine hands over and takes back: UTF-8 bytes, kept as they are, so a String crosses
+the engine, a net table or an event unchanged, and every ASCII string answers exactly as Kotlin's. Text outside
+ASCII does not: its length, its characters (`s[i]`, `first()`, `toCharArray()`), a substring, `take`, padding,
+`indexOf`, `reversed` and `hashCode` count bytes where Kotlin counts UTF-16 units, so a character outside ASCII is
+two or three of them, and an operation that cuts between them leaves bytes that are no character. Concatenation,
+equality and printing are right whatever the text.
+
+- **Backends:** Lua, and C++, whose `std::string` holds UTF-8 bytes too and does not yet compile a Char outside
+  ASCII. Panorama's strings are UTF-16 and answer as Kotlin's (`nonascii/ATextOutsideAsciiCountsInUtf16Units`).
+- **Workaround:** measure, cut and index text that may hold a player's name or localized words in panorama; in lua
+  pass it through, compare it and concatenate it.
 
 ---
 
