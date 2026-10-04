@@ -89,12 +89,15 @@ object ConformanceCorpus {
      * there compiled, under the very names its source declares.
      */
     val transpilerClasspath: List<File> by lazy {
-        val own = File(ConformanceCorpus::class.java.protectionDomain.codeSource.location.toURI()).canonicalFile
+        // The standard library alone, as a program's own build has it: a program reads nothing else (the JDK comes as
+        // the analysis's JDK home). The test JVM's whole classpath - the Kotlin compiler, JUnit, every backend - was
+        // what each program's analysis opened and indexed, jar by jar, for every program: most of a program's time.
         System
             .getProperty("java.class.path")
             .split(File.pathSeparator)
             .filter { it.isNotBlank() }
             .map { File(it) }
-            .filter { it.canonicalFile != own }
+            .filter { it.extension == "jar" && it.name.startsWith("kotlin-stdlib") }
+            .also { check(it.isNotEmpty()) { "ktox conformance: no kotlin-stdlib jar on the test classpath" } }
     }
 }
