@@ -71,6 +71,25 @@ object ConformanceCorpus {
         block: Int = 1,
     ): List<ConformanceProgram> = programs.filterIndexed { i, _ -> (i / block) % SHARDS == shard }
 
+    /**
+     * The programs of [shard] (of [block]s) written under [dir], each in a directory of its own named by its id - two
+     * programs' files may share a name - by program id. A backend parses a shard's files into ONE transpiler before it
+     * transpiles any of them: the frontend then analyses the shard in one session, where a transpiler of each program's
+     * own built the compiler's environment and read the standard library's declarations again for every program. Each
+     * program is still transpiled alone, against its own file: every program is in a package of its own.
+     */
+    fun writeShard(
+        shard: Int,
+        block: Int,
+        dir: File,
+    ): Map<String, File> =
+        shard(shard, block).associate { program ->
+            program.id to File(dir, program.id + "/" + program.source.name).apply {
+                parentFile.mkdirs()
+                writeText(program.text)
+            }
+        }
+
     /** Which [block] of [program]'s in the corpus's order: what a backend compiling blocks together compiles it with. */
     fun blockOf(
         program: ConformanceProgram,

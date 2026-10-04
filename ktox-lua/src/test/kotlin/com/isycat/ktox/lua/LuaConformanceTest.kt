@@ -75,17 +75,29 @@ abstract class LuaConformanceTest(
                 .filter { it.isNotEmpty() }
                 .toSet()
 
+        /** The transpiler of the shard this JVM runs ([ConformanceCorpus.writeShard]), and that shard's files. */
+        private var shard: Pair<KotlinToLuaTranspiler, Map<String, File>>? = null
+
+        /** [program] transpiled by its shard's transpiler, every file of the shard parsed into it before the first. */
+        @Synchronized
+        private fun transpile(program: ConformanceProgram): String {
+            val current = shard?.takeIf { program.id in it.second } ?: run {
+                // A shard's own: a session built over another shard's lowered trees is not one the frontend can redo.
+                shard?.first?.close()
+                val files = ConformanceCorpus.writeShard(ConformanceCorpus.shardOf(program), 1, File(tempDir, "shard"))
+                val transpiler = KotlinToLuaTranspiler(classpath = ConformanceCorpus.transpilerClasspath)
+                for (file in files.values) transpiler.parseFile(file)
+                (transpiler to files).also { shard = it }
+            }
+            val file = current.second.getValue(program.id)
+            return current.first.transpile(file, allSourceFiles = listOf(file))
+        }
+
         /** The program's answer (or the error it died with) and the lua it ran. */
         private fun run(program: ConformanceProgram): Pair<String, String> {
             val lua =
                 try {
-                    val file = File(tempDir, program.source.name).apply { writeText(program.text) }
-                    val transpiler = KotlinToLuaTranspiler(classpath = ConformanceCorpus.transpilerClasspath)
-                    try {
-                        transpiler.transpile(file, allSourceFiles = listOf(file))
-                    } finally {
-                        transpiler.close()
-                    }
+                    transpile(program)
                 } catch (e: Exception) {
                     return "!! transpile: ${e.message?.lineSequence()?.firstOrNull()}" to ""
                 }

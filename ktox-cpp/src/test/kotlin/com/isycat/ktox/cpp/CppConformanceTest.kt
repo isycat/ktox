@@ -72,21 +72,25 @@ abstract class CppConformanceTest(
             Runtime.getRuntime().addShutdownHook(Thread { root.deleteRecursively() })
             val transpiled = mutableListOf<Pair<ConformanceProgram, String>>()
             val results = mutableMapOf<String, Outcome>()
-            for (program in programs) {
-                val cpp =
-                    try {
-                        val kt = File(root, program.source.name).apply { writeText(program.text) }
-                        val transpiler = KotlinToCppTranspiler(classpath = ConformanceCorpus.transpilerClasspath)
+            // One transpiler for the shard, every file of it parsed before the first is transpiled
+            // ([ConformanceCorpus.writeShard]); each program is transpiled against its own file alone.
+            val files = ConformanceCorpus.writeShard(ConformanceCorpus.shardOf(programs.first(), BATCH), BATCH, File(root, "sources"))
+            val transpiler = KotlinToCppTranspiler(classpath = ConformanceCorpus.transpilerClasspath)
+            try {
+                for (file in files.values) transpiler.parseFile(file)
+                for (program in programs) {
+                    val cpp =
                         try {
+                            val kt = files.getValue(program.id)
                             transpiler.transpile(kt, allSourceFiles = listOf(kt))
-                        } finally {
-                            transpiler.close()
+                        } catch (e: Exception) {
+                            results[program.id] = Outcome("!! transpile: ${e.message?.lineSequence()?.firstOrNull()}", "")
+                            continue
                         }
-                    } catch (e: Exception) {
-                        results[program.id] = Outcome("!! transpile: ${e.message?.lineSequence()?.firstOrNull()}", "")
-                        continue
-                    }
-                transpiled += program to cpp
+                    transpiled += program to cpp
+                }
+            } finally {
+                transpiler.close()
             }
             val pool = Executors.newFixedThreadPool(maxOf(2, Runtime.getRuntime().availableProcessors() / 4))
             try {
