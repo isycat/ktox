@@ -2441,6 +2441,17 @@ end
 -- table still iterates when the sequence module is absent.
 function ktox_iter(t)
     local i = 0
+    -- A program's own Iterable or Sequence (its class answers `iterator()`) is walked through that iterator, and an
+    -- Iterator is walked itself; a list is its array. A list holds no named key, so neither question costs it a call.
+    local walk = t
+    if type(t.iterator) == "function" then walk = t:iterator() end
+    if type(walk.hasNext) == "function" then
+        return function()
+            if not walk:hasNext() then return nil end
+            i = i + 1
+            return i, walk:next()
+        end
+    end
     return function()
         i = i + 1
         local v = t[i]
@@ -2915,6 +2926,8 @@ function KtoxIterator:asSequence()
 end
 
 function ktox_iterator(t)
+    -- A program's own Iterable or Sequence answers its own iterator; a list one over its array.
+    if type(t.iterator) == "function" then return t:iterator() end
     return setmetatable({__t = t, __i = 0}, KtoxIterator)
 end
 

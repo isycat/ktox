@@ -446,8 +446,21 @@ function ktox_iteratorAsSequence(it) {
 
 // A collection whose type did not say which it is (a `MutableCollection` holding a set) answers the iterator its
 // runtime shape has: a Set's or a Map's, whose `remove` reaches the collection; the walking one has no `remove`.
+// A Kotlin Iterator walked as JS walks an iterable: a program's Iterable, Sequence and Iterator classes carry a
+// [Symbol.iterator] that answers this (JsClassTranspiler.iterationMember), so `for...of`, Array.from and the runtime's
+// own walks reach them through the iterator the program wrote.
+function ktox_kotlinIterator(it) {
+    return {
+        next: function () {
+            return it.hasNext() ? { value: it.next(), done: false } : { value: undefined, done: true };
+        },
+    };
+}
+
 function ktox_iterator(a) {
     if (Array.isArray(a)) return new ktox_Iterator(a);
+    // A program's own Iterable or Sequence answers its own iterator.
+    if (a !== null && typeof a === "object" && typeof a.iterator === "function") return a.iterator();
     if (a instanceof Set) return ktox_setIterator(a);
     if (a instanceof Map) return ktox_mapIterator(a);
     return new ktox_WalkingIterator(a);
@@ -2295,6 +2308,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_sizedList = ktox_sizedList;
     globalThis.ktox_exception = ktox_exception;
     globalThis.ktox_exception_matches = ktox_exception_matches;
+    globalThis.ktox_kotlinIterator = ktox_kotlinIterator;
     globalThis.ktox_isException = ktox_isException;
     globalThis.ktox_parseDouble = ktox_parseDouble;
     globalThis.ktox_toDouble = ktox_toDouble;

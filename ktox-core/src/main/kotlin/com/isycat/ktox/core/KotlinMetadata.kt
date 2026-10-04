@@ -584,7 +584,7 @@ object KotlinMetadata {
             "new", "null", "package", "private", "protected", "public", "static", "super", "switch", "this", "throw",
             "try", "typeof", "var", "void", "with", "yield",
             // runtime names the emitted code reads as free names
-            "Array", "Error", "Map", "Math", "Number", "Object", "Set", "String", "parseFloat", "parseInt",
+            "Array", "Error", "Map", "Math", "Number", "Object", "Set", "String", "Symbol", "parseFloat", "parseInt",
             "undefined",
         )
 

@@ -50,6 +50,18 @@ import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
  */
 object JsClassTranspiler : KtClassTranspiler {
     /**
+     * The member that has a class or object implementing Kotlin's iteration (core's KOTLIN_ITERATION) walked as JS
+     * walks an iterable - by `for...of`, `Array.from` and the runtime's own walks - through the Kotlin iterator it
+     * answers (an Iterable's or a Sequence's `iterator()`, or an Iterator itself).
+     */
+    fun iterationMember(kind: String): String =
+        if (kind == "Iterator") {
+            "[Symbol.iterator]() { return ktox_kotlinIterator(this); }"
+        } else {
+            "[Symbol.iterator]() { return ktox_kotlinIterator(this.iterator()); }"
+        }
+
+    /**
      * `new Base(<args>)` for [decl]'s super-constructor call, or null when it has none.
      *
      * Named and partial arguments land in the BASE's declared slots: source order is not the
@@ -359,6 +371,7 @@ object JsClassTranspiler : KtClassTranspiler {
         // A class no toString in its hierarchy overrides prints as the JVM names it, without the identity hash (core's
         // defaultToStringName): a JS object's own answer is "[object Object]".
         cls.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_TO_STRING)?.let { writer.line("toString() { return \"$it\"; }") }
+        cls.getUserData(com.isycat.ktox.core.KtoxLoweringPass.KOTLIN_ITERATION)?.let { writer.line(iterationMember(it)) }
 
         // Data class: the members Kotlin SYNTHESIZES. ktox-lua is the reference for what they are.
         if (cls.isData()) {

@@ -2418,7 +2418,12 @@ class LuaExpressionTranspiler(
                     // never executed and no error was raised. The DESTRUCTURED form
                     // (`for ((k, v) in map)`) was already correct, which is what hid this.
                     writer.beginBlock("for _, $param in ipairs(ktox_entries($receiver)) do")
-                } else if (range != null && (isInSequenceChain(range) || range.resolvesToSequenceType())) {
+                } else if (
+                    expression.getUserData(KtoxLoweringPass.ITERATION_DISPATCH) == true ||
+                    (range != null && (isInSequenceChain(range) || range.resolvesToSequenceType()))
+                ) {
+                    // Or a range typed as Kotlin's Iterable or Collection (core's ITERATION_DISPATCH), which may be a
+                    // program's own class: ktox_iter walks it through its iterator, and a list by its array.
                     // A KtoxSequence is `setmetatable({_gen = factory}, KtoxSequence)` — its ARRAY part
                     // is EMPTY, so `ipairs(seq)` yielded nothing and the loop body never ran. No error,
                     // no output: `for (x in xs.asSequence()) n += x` answered 0 where Kotlin answers 6.

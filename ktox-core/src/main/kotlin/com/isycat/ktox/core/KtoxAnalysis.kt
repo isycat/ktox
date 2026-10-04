@@ -925,6 +925,60 @@ object KtoxAnalysis {
             sourceOf(descriptor) is org.jetbrains.kotlin.psi.KtNamedFunction
         }
 
+    /**
+     * Whether [loop] walks an ITERATOR itself: its `iterator()` is the standard library's `Iterator<T>.iterator()`,
+     * which answers the iterator it is called on - a program's own Iterator class, or what a collection's `iterator()`
+     * answered.
+     */
+    fun loopIteratesAnIterator(loop: org.jetbrains.kotlin.psi.KtForExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.loopIteratesAnIterator") {
+            val range = loop.loopRange ?: return@count false
+            val context = contextOf(range) ?: return@count false
+            val descriptor = context[BindingContext.LOOP_RANGE_ITERATOR_RESOLVED_CALL, range]?.resultingDescriptor ?: return@count false
+            if (descriptor.fqNameSafe.asString() != "kotlin.collections.iterator") return@count false
+            val receiver = descriptor.original.extensionReceiverParameter?.type?.constructor?.declarationDescriptor as? ClassDescriptor
+            receiver?.fqNameSafe?.asString() == "kotlin.collections.Iterator"
+        }
+
+    /**
+     * Whether [loop]'s range is typed as Kotlin's `Iterable` or `Collection` interface, or a type parameter bounded by
+     * one: a value that may be a program's own class implementing it as much as a target's own collection.
+     */
+    fun loopRangeIsAnIterableInterface(loop: org.jetbrains.kotlin.psi.KtForExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.loopRangeIsAnIterableInterface") {
+            val type = loop.loopRange?.let { typeOf(it) } ?: return@count false
+            fun named(t: KotlinType) = (t.constructor.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString() in ITERABLE_INTERFACES
+            when (val classifier = type.constructor.declarationDescriptor) {
+                is ClassDescriptor -> named(type)
+                is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor -> classifier.upperBounds.any { named(it) }
+                else -> false
+            }
+        }
+
+    private val ITERABLE_INTERFACES =
+        setOf(
+            "kotlin.collections.Iterable", "kotlin.collections.MutableIterable", "kotlin.collections.Collection",
+            "kotlin.collections.MutableCollection",
+        )
+
+    /**
+     * What Kotlin iteration the PROGRAM class or object [cls] implements: `Iterator`, `Iterable` (an Iterable or a
+     * Sequence, which both answer `iterator()`), or null.
+     */
+    fun kotlinIterationOf(cls: KtClassOrObject): String? =
+        KtoxTiming.count("KtoxAnalysis.kotlinIterationOf") {
+            val descriptor = classDescriptorOfDeclaration(cls) ?: return@count null
+            val names =
+                org.jetbrains.kotlin.types.TypeUtils
+                    .getAllSupertypes(descriptor.defaultType)
+                    .mapNotNullTo(HashSet()) { (it.constructor.declarationDescriptor as? ClassDescriptor)?.fqNameSafe?.asString() }
+            when {
+                "kotlin.collections.Iterator" in names -> "Iterator"
+                "kotlin.collections.Iterable" in names || "kotlin.sequences.Sequence" in names -> "Iterable"
+                else -> null
+            }
+        }
+
     /** Whether the `in` / `!in` [binary] resolves to a `contains` the PROGRAM declares (a class's operator, or an extension). */
     fun containsIsProgramDeclaration(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.containsIsProgramDeclaration") {

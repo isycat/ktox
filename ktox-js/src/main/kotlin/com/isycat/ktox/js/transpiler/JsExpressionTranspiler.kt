@@ -1700,6 +1700,8 @@ class JsExpressionTranspiler(
                 members.add("$alias(..._args) { return this.$emitted(..._args); }")
             }
         }
+        // An object implementing Kotlin's iteration (core's KOTLIN_ITERATION) is walked as an iterable, as a class is.
+        declaration.getUserData(KtoxLoweringPass.KOTLIN_ITERATION)?.let { members.add(JsClassTranspiler.iterationMember(it)) }
         val base: String?
         if (constructed) {
             // The members no interface dispatches at runtime, and the accessor a field-backed

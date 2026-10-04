@@ -722,6 +722,23 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.stdlibExceptionCheck")
 
         /**
+         * A `for` whose range is typed as Kotlin's `Iterable` or `Collection` interface (or a type parameter bounded by
+         * one), on the loop: the value may be a program's own class implementing it as well as a target's collection,
+         * so the loop asks the value how it is walked. A target that walks its arrays by index walked such a class's
+         * empty array part, and the loop ran no times.
+         */
+        val ITERATION_DISPATCH: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.iterationDispatch")
+
+        /**
+         * What Kotlin iteration a PROGRAM class or object implements, on its declaration: `Iterator`, or `Iterable` (an
+         * Iterable or a Sequence) - what a target that walks its own collections natively gives such a class to be
+         * walked the same way.
+         */
+        val KOTLIN_ITERATION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kotlinIteration")
+
+        /**
          * An `is` or a when-branch `is` against a program VALUE class, on the check (or condition): the runtime kind of its
          * underlying value - an Int-backed one the whole-number kind, as its `as?` already was. `2.5 is Meters` answered
          * true on the number type alone.
@@ -2135,6 +2152,8 @@ class KtoxLoweringPass(
         pass("lowerStringRangeOverloads") { lowerStringRangeOverloads(file) }
         // A `for` over a program's own `operator fun iterator()` is a while over hasNext/next.
         pass("lowerProgramIteratorLoops") { lowerProgramIteratorLoops(file) }
+        // And what the loops left walk and the classes that are walked (ITERATION_DISPATCH, KOTLIN_ITERATION).
+        pass("stampIteration") { stampIteration(file) }
         // A `tailrec` function is the loop Kotlin compiles it to.
         pass("lowerTailrecFunctions") { lowerTailrecFunctions(file) }
         pass("stampResolvedTargets") { stampResolvedTargets(file) }
@@ -12120,14 +12139,18 @@ class KtoxLoweringPass(
     private fun lowerProgramIteratorLoops(file: KtFile) {
         for (loop in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtForExpression>()) {
             if (!loop.isValid) continue
-            if (!KtoxAnalysis.loopIteratesProgramIterator(loop)) continue
+            // A `for` over an ITERATOR walks the iterator itself (the standard library's `Iterator.iterator()` is the
+            // iterator): a target walked it as its own array, and the loop ran no times.
+            val walksItself = KtoxAnalysis.loopIteratesAnIterator(loop)
+            if (!walksItself && !KtoxAnalysis.loopIteratesProgramIterator(loop)) continue
             val range = loop.loopRange ?: continue
             val parameter = loop.loopParameter ?: continue
             // A loop that is a branch's or another loop's unbraced body gets a block of its own to hold the iterator.
             val holder = loop.parent as? KtBlockExpression ?: braced(loop)
             val name = "__ktox_it${iteratorTemps++}"
-            val declaration = factory.createProperty("val $name = __ktox_range.iterator()")
-            val rangePlaceholder = ((declaration.initializer as KtDotQualifiedExpression).receiverExpression)
+            val declaration = factory.createProperty(if (walksItself) "val $name = __ktox_range" else "val $name = __ktox_range.iterator()")
+            val rangePlaceholder =
+                declaration.initializer.let { if (walksItself) it!! else (it as KtDotQualifiedExpression).receiverExpression }
             range.node.treeParent.removeChild(range.node)
             rangePlaceholder.node.treeParent.replaceChild(rangePlaceholder.node, range.node)
             val binding =
@@ -12156,6 +12179,20 @@ class KtoxLoweringPass(
 
     /** Numbers the iterator temps [lowerProgramIteratorLoops] writes within one file. */
     private var iteratorTemps = 0
+
+    /**
+     * Stamps each `for` whose range may be a program's own Iterable as much as a target's collection
+     * ([ITERATION_DISPATCH]), and each program class or object that implements Kotlin's iteration
+     * ([KOTLIN_ITERATION]).
+     */
+    private fun stampIteration(file: KtFile) {
+        for (loop in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtForExpression>()) {
+            if (KtoxAnalysis.loopRangeIsAnIterableInterface(loop)) loop.putUserData(ITERATION_DISPATCH, true)
+        }
+        for (declaration in file.collectDescendantsOfType<KtClassOrObject>()) {
+            KtoxAnalysis.kotlinIterationOf(declaration)?.let { declaration.putUserData(KOTLIN_ITERATION, it) }
+        }
+    }
 
     /**
      * A compound assignment or a `++`/`--` whose TARGET has an effect in it evaluates that effect once.
