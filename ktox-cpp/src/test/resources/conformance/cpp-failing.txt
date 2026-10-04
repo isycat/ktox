@@ -142,6 +142,7 @@ safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member 
 sequencebuilders/ASequenceBuilderYieldsOnlyWhatIsAsked  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AYieldInsideALoopOrAnInlineLambdaYieldsFromTheBuilder  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AnIteratorBuilderAnswersItsYieldsOneByOne  # refused: the `iterator { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
+sequencefunctions/ASequenceAnswersWhatItsFunctionsAnswer  # does not compile: no matching function for call to 'Sequence_requireNoNulls' - a Sequence<T?> receiver does not deduce from a Sequence<int>
 sortedcollections/ASortedMapHoldsOneKeyOfWhatItsComparatorCannotTellApart  # does not compile: use of undeclared identifier 'SortedMap'
 sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no template named 'SortedMap'
 sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp

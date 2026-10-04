@@ -2453,3 +2453,284 @@ fun Float.mod(other: Float): Float {
     val remainder = this % other
     return if (remainder != 0.0f && (remainder < 0.0f) != (other < 0.0f)) remainder + other else remainder
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A sequence's `...To` functions, and the ones a target's own sequence lacked: what each adds to the destination
+// given, and what each answers, as the standard library's source does - a set destination keeps one of each.
+// ---------------------------------------------------------------------------------------------------------------------
+
+fun <T, C : MutableCollection<in T>> Sequence<T>.toCollection(destination: C): C {
+    for (item in this) destination.add(item)
+    return destination
+}
+
+inline fun <T, C : MutableCollection<in T>> Sequence<T>.filterTo(destination: C, predicate: (T) -> Boolean): C {
+    for (element in this) if (predicate(element)) destination.add(element)
+    return destination
+}
+
+inline fun <T, C : MutableCollection<in T>> Sequence<T>.filterNotTo(destination: C, predicate: (T) -> Boolean): C {
+    for (element in this) if (!predicate(element)) destination.add(element)
+    return destination
+}
+
+fun <C : MutableCollection<in T>, T : Any> Sequence<T?>.filterNotNullTo(destination: C): C {
+    for (element in this) if (element != null) destination.add(element)
+    return destination
+}
+
+inline fun <T, C : MutableCollection<in T>> Sequence<T>.filterIndexedTo(destination: C, predicate: (index: Int, T) -> Boolean): C {
+    var index = 0
+    for (element in this) {
+        if (predicate(index, element)) destination.add(element)
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Sequence<T>.mapTo(destination: C, transform: (T) -> R): C {
+    for (item in this) destination.add(transform(item))
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Sequence<T>.mapIndexedTo(destination: C, transform: (index: Int, T) -> R): C {
+    var index = 0
+    for (item in this) {
+        destination.add(transform(index, item))
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, R : Any, C : MutableCollection<in R>> Sequence<T>.mapNotNullTo(destination: C, transform: (T) -> R?): C {
+    for (item in this) {
+        val mapped = transform(item)
+        if (mapped != null) destination.add(mapped)
+    }
+    return destination
+}
+
+inline fun <T, R : Any, C : MutableCollection<in R>> Sequence<T>.mapIndexedNotNullTo(
+    destination: C,
+    transform: (index: Int, T) -> R?,
+): C {
+    var index = 0
+    for (item in this) {
+        val mapped = transform(index, item)
+        if (mapped != null) destination.add(mapped)
+        index += 1
+    }
+    return destination
+}
+
+@OptIn(kotlin.experimental.ExperimentalTypeInference::class)
+@OverloadResolutionByLambdaReturnType
+inline fun <T, R, C : MutableCollection<in R>> Sequence<T>.flatMapTo(destination: C, transform: (T) -> Iterable<R>): C {
+    for (element in this) {
+        for (item in transform(element)) destination.add(item)
+    }
+    return destination
+}
+
+@OptIn(kotlin.experimental.ExperimentalTypeInference::class)
+@OverloadResolutionByLambdaReturnType
+inline fun <T, R, C : MutableCollection<in R>> Sequence<T>.flatMapIndexedTo(
+    destination: C,
+    transform: (index: Int, T) -> Iterable<R>,
+): C {
+    var index = 0
+    for (element in this) {
+        for (item in transform(index, element)) destination.add(item)
+        index += 1
+    }
+    return destination
+}
+
+inline fun <T, K, V, M : MutableMap<in K, in V>> Sequence<T>.associateTo(destination: M, transform: (T) -> Pair<K, V>): M {
+    for (element in this) {
+        val pair = transform(element)
+        destination.put(pair.first, pair.second)
+    }
+    return destination
+}
+
+inline fun <T, K, M : MutableMap<in K, in T>> Sequence<T>.associateByTo(destination: M, keySelector: (T) -> K): M {
+    for (element in this) destination.put(keySelector(element), element)
+    return destination
+}
+
+inline fun <T, K, V, M : MutableMap<in K, in V>> Sequence<T>.associateByTo(
+    destination: M,
+    keySelector: (T) -> K,
+    valueTransform: (T) -> V,
+): M {
+    for (element in this) destination.put(keySelector(element), valueTransform(element))
+    return destination
+}
+
+inline fun <K, V, M : MutableMap<in K, in V>> Sequence<K>.associateWithTo(destination: M, valueSelector: (K) -> V): M {
+    for (element in this) destination.put(element, valueSelector(element))
+    return destination
+}
+
+inline fun <T, K, M : MutableMap<in K, MutableList<T>>> Sequence<T>.groupByTo(destination: M, keySelector: (T) -> K): M {
+    for (element in this) {
+        val key = keySelector(element)
+        val held = destination.get(key)
+        if (held == null) {
+            val list = mutableListOf<T>()
+            destination.put(key, list)
+            list.add(element)
+        } else {
+            held.add(element)
+        }
+    }
+    return destination
+}
+
+inline fun <T, K, V, M : MutableMap<in K, MutableList<V>>> Sequence<T>.groupByTo(
+    destination: M,
+    keySelector: (T) -> K,
+    valueTransform: (T) -> V,
+): M {
+    for (element in this) {
+        val key = keySelector(element)
+        val held = destination.get(key)
+        if (held == null) {
+            val list = mutableListOf<V>()
+            destination.put(key, list)
+            list.add(valueTransform(element))
+        } else {
+            held.add(valueTransform(element))
+        }
+    }
+    return destination
+}
+
+fun <T, A : Appendable> Sequence<T>.joinTo(
+    buffer: A,
+    separator: CharSequence = ", ",
+    prefix: CharSequence = "",
+    postfix: CharSequence = "",
+    limit: Int = -1,
+    truncated: CharSequence = "...",
+    transform: ((T) -> CharSequence)? = null,
+): A {
+    buffer.append(prefix)
+    var count = 0
+    for (element in this) {
+        count++
+        if (count > 1) buffer.append(separator)
+        if (limit >= 0 && count > limit) break
+        if (transform != null) buffer.append(transform(element)) else buffer.append(element.toString())
+    }
+    if (limit >= 0 && count > limit) buffer.append(truncated)
+    buffer.append(postfix)
+    return buffer
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Sequence<T>.flatMapTo(destination: C, transform: (T) -> Sequence<R>): C {
+    for (element in this) {
+        for (item in transform(element)) destination.add(item)
+    }
+    return destination
+}
+
+inline fun <T, R, C : MutableCollection<in R>> Sequence<T>.flatMapIndexedTo(
+    destination: C,
+    transform: (index: Int, T) -> Sequence<R>,
+): C {
+    var index = 0
+    for (element in this) {
+        for (item in transform(index, element)) destination.add(item)
+        index += 1
+    }
+    return destination
+}
+
+fun <T> Sequence<T>.toHashSet(): HashSet<T> = toCollection(HashSet<T>())
+
+fun <T> Sequence<T>?.orEmpty(): Sequence<T> = this ?: emptySequence<T>()
+
+inline fun <T, R : Any> Sequence<T>.firstNotNullOfOrNull(transform: (T) -> R?): R? {
+    for (element in this) {
+        val result = transform(element)
+        if (result != null) return result
+    }
+    return null
+}
+
+inline fun <T, R : Any> Sequence<T>.firstNotNullOf(transform: (T) -> R?): R =
+    firstNotNullOfOrNull(transform) ?: throw NoSuchElementException("No element of the sequence was transformed to a non-null value.")
+
+inline fun <T, R> Sequence<T>.maxOfWithOrNull(comparator: Comparator<in R>, selector: (T) -> R): R? {
+    val iterator = iterator()
+    if (!iterator.hasNext()) return null
+    var maxValue = selector(iterator.next())
+    while (iterator.hasNext()) {
+        val v = selector(iterator.next())
+        if (comparator.compare(maxValue, v) < 0) maxValue = v
+    }
+    return maxValue
+}
+
+inline fun <T, R> Sequence<T>.maxOfWith(comparator: Comparator<in R>, selector: (T) -> R): R {
+    val iterator = iterator()
+    if (!iterator.hasNext()) throw NoSuchElementException()
+    var maxValue = selector(iterator.next())
+    while (iterator.hasNext()) {
+        val v = selector(iterator.next())
+        if (comparator.compare(maxValue, v) < 0) maxValue = v
+    }
+    return maxValue
+}
+
+inline fun <T, R> Sequence<T>.minOfWithOrNull(comparator: Comparator<in R>, selector: (T) -> R): R? {
+    val iterator = iterator()
+    if (!iterator.hasNext()) return null
+    var minValue = selector(iterator.next())
+    while (iterator.hasNext()) {
+        val v = selector(iterator.next())
+        if (comparator.compare(minValue, v) > 0) minValue = v
+    }
+    return minValue
+}
+
+inline fun <T, R> Sequence<T>.minOfWith(comparator: Comparator<in R>, selector: (T) -> R): R {
+    val iterator = iterator()
+    if (!iterator.hasNext()) throw NoSuchElementException()
+    var minValue = selector(iterator.next())
+    while (iterator.hasNext()) {
+        val v = selector(iterator.next())
+        if (comparator.compare(minValue, v) > 0) minValue = v
+    }
+    return minValue
+}
+
+fun <T, R> Sequence<Pair<T, R>>.unzip(): Pair<List<T>, List<R>> {
+    val listT = ArrayList<T>()
+    val listR = ArrayList<R>()
+    for (pair in this) {
+        listT.add(pair.first)
+        listR.add(pair.second)
+    }
+    return listT to listR
+}
+
+fun <T> Sequence<T>.plusElement(element: T): Sequence<T> = plus(element)
+
+fun <T> Sequence<T>.minusElement(element: T): Sequence<T> = minus(element)
+
+fun <T, R : Any> Sequence<T>.mapIndexedNotNull(transform: (index: Int, T) -> R?): Sequence<R> =
+    withIndex().mapNotNull { transform(it.index, it.value) }
+
+@OptIn(kotlin.experimental.ExperimentalTypeInference::class)
+@OverloadResolutionByLambdaReturnType
+fun <T, R> Sequence<T>.flatMapIndexed(transform: (index: Int, T) -> Iterable<R>): Sequence<R> =
+    withIndex().flatMap { transform(it.index, it.value) }
+
+fun <T, R> Sequence<T>.flatMapIndexed(transform: (index: Int, T) -> Sequence<R>): Sequence<R> =
+    withIndex().flatMap { transform(it.index, it.value) }
+
+fun <T : Any> Sequence<T?>.requireNoNulls(): Sequence<T> =
+    map { it ?: throw IllegalArgumentException("null element found in $this.") }

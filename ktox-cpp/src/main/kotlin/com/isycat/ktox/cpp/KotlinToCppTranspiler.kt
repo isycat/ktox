@@ -66,7 +66,8 @@ class KotlinToCppTranspiler(
         val KOTLIN_RUNTIME: com.isycat.ktox.core.KtoxKotlinRuntime =
             com.isycat.ktox.core.KtoxKotlinRuntime.allBut(
                 setOf(
-                    "Iterable.toHashSet", "Array.toHashSet",
+                    "Iterable.toHashSet", "Array.toHashSet", "Sequence.toHashSet", "Sequence.unzip",
+                    "Sequence.mapIndexedNotNull", "Sequence.flatMapIndexed",
                     "List.foldRight", "List.reduceRight", "List.binarySearch",
                     "Map.flatMap", "MutableMap.putAll", "Map.ifEmpty", "Map.orEmpty",
                     "contentToString", "contentDeepToString",
