@@ -100,7 +100,11 @@ class KtoxKotlinRuntime private constructor(
         val words: Set<String>,
     )
 
+    /** The runtime's functions, read once: what they say is text, the same for every parser that asks. */
     private fun functionsOf(factory: KtPsiFactory): List<RuntimeFunction> =
+        parsedFunctions ?: synchronized(KtoxKotlinRuntime) { parsedFunctions ?: readFunctions(factory).also { parsedFunctions = it } }
+
+    private fun readFunctions(factory: KtPsiFactory): List<RuntimeFunction> =
         factory
             .createFile(source)
             .declarations
@@ -117,6 +121,9 @@ class KtoxKotlinRuntime private constructor(
         fileAnnotationList?.annotationEntries?.any { it.shortName?.asString() == "KtoxDataFile" } == true
 
     companion object {
+        @Volatile
+        private var parsedFunctions: List<RuntimeFunction>? = null
+
         /** On a function [declareIn] wrote into a file: the runtime's, which the program did not write. */
         val DECLARED: Key<Boolean> = Key.create("ktox.kotlinRuntime.declared")
 
