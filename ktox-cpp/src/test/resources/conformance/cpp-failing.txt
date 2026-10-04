@@ -42,7 +42,7 @@ collectionsurface/G042DoubleArrayToListToSqLast  # does not compile: no member n
 collectionsurface/G049StepJoinToStringToToList  # does not compile: no member named 'front' in 'ktox::Range<int>'
 collectionsurface/G050CoerceInToTripleTrueToList  # does not compile: no member named 'begin' in 'std::pair<std::string, int>'
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
-comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no template named 'Comparable'
+comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no matching function for call to 'compareValues' - a value held as Comparable has no ordering in C++
 comparatorminmax/AMinOrMaxOfTwoValuesByAComparer  # does not compile: no matching conversion from 'const ktox::Comparator<...>' to 'std::string' (maxOf with a comparer)
 compoundoperators/ABareStepThroughAGetterOfItsOwnReadsItAgain  # does not compile: binding reference of type 'int32_t' to value of type 'const int32_t' drops 'const' qualifier - a getter is emitted const, and its body writes a member
 compoundoperators/AnEnumEntrysPropertyTakesWhatTheOperatorAnswers  # does not compile: unknown type name 'Rack' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
@@ -155,5 +155,5 @@ userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorStaysTheO
 userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorsStayOper  # answers 1 3 a|b a>b a|b where Kotlin answers true 3 a|b a>b a|b
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
 useroperator/AnImplicitInvokeCallsTheMember  # does not compile: no member named 'invoke' in 'conformance::useroperator::animplicitinvokecallsthemember::Doubler'
-valueconversions/ListsBecomeArraysAndPairsCompareByValue  # does not compile: no member named 'equals' in 'std::pair<int, const char *>' - a Pair's equals is written as a member
+valueconversions/ListsBecomeArraysAndPairsCompareByValue  # does not compile: member reference base type 'const char *' is not a structure or union - a Pair built from a String literal holds a const char*
 whensubjectequality/ADataClassSubjectMatchesAnEqualValue  # answers miss where Kotlin answers hit
