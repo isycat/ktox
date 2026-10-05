@@ -203,6 +203,22 @@ class TranspilerClassOrObjectTest {
         assertFalse(lua.contains("Component = {}"), "standard class table must not be emitted")
     }
 
+    @Test
+    fun `a class transpiler takes the call sites of a function of its class's name`() {
+        // ktox-dota-lib's `ktFunction` is a class and a top-level function of its name, and the class's transpiler lowers
+        // every call of either. The frontend binds `callSite(3)` to the function: rendered as that function's call, the
+        // lowering never ran, and ktox-dota's KV references shipped as plain calls.
+        val lua =
+            transpileSource(
+                """
+                import lua.callSite
+
+                fun probe() = listOf(callSite(3), callSite("y"))
+                """.trimIndent(),
+            )
+        assertContains(lua, "callSite:new(\"lowered 1\"), callSite:new(\"lowered 1\")")
+    }
+
     // ─── 3. New KtClassOrObjectTranspiler override (PSI + classpath) ─────────
 
     @Test

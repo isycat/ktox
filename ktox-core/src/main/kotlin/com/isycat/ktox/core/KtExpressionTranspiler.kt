@@ -2128,8 +2128,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             return transpileFunctionCall(e, context)
         }
         // A call the frontend bound to a top-level FUNCTION calls it, whatever its case: the runtime's `Sequence { }`
-        // was the construction of the interface it makes, by its name's capital.
-        if (e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.topLevelEmission != null) {
+        // was the construction of the interface it makes, by its name's capital. A class transpiler registered for the
+        // name takes every call site of it, its function's too: ktox-dota-lib's `ktFunction(Owner::fn)` is that
+        // function's call, and ktox-dota's transpiler lowers it to the KV pair.
+        if (e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.topLevelEmission != null &&
+            (callee == null || context.findClassTranspilerOverride(callee) == null)
+        ) {
             return transpileFunctionCall(e, context)
         }
 
