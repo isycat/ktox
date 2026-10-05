@@ -12,7 +12,6 @@ classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: kt
 collectionabstract/Cs015ZipToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionabstract/Is045WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionextras/TheLesserListMapAndComparatorFunctionsAnswerKotlins  # does not compile: member reference base type 'const char *' is not a structure or union
-collectioninterfaces/AListIsReadAndWrittenWhateverItIs  # answers [3, 2, 3] where Kotlin answers [3, 2, 1]: `val held = items[i]` of a type parameter's value is a reference to the slot, which the next write changes
 collectioninterfaces/AMapIsReadWhateverItIs  # answers 5 where Kotlin answers 1: `map.put(key, value)` answers the value it put, not the one it replaced, and `remove` the same
 collectioninterfaces/AnArrayIsSearchedAndReducedFromTheRight  # does not compile: no member named 'reduceRightOrNull' in 'ktox::List<std::string>'
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
@@ -23,10 +22,8 @@ collectionsurface/G003ArrayOfArrayOfArrayOfToAny  # does not compile: no member 
 collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not compile: expected expression
 collectionsurface/G016EmptyListIntReduceOrNullToSingle  # does not compile: no member named 'reduceOrNull' in 'ktox::List<int>'
 collectionsurface/G021ApplyAddToApplyRemoveAllListOf  # does not compile: no matching function for call to 'toString'
-collectionsurface/G022ApplyRetainAllToApplySortBy  # does not compile: no member named 'removeIf' in 'ktox::List<int>'
 collectionsurface/G027MNoneValueToMmApplyPut  # does not compile: expected expression
 collectionsurface/G028MmApplyPutAllToMMaxByValue  # does not compile: no member named 'maxBy' in 'ktox::LinkedMap<std::string, int>'
-collectionsurface/G035EmptySetIntToStringToArrLastIndex  # answers [3, 1, 2] where Kotlin answers [3, 7, 2]: `arr.apply { set(1, 7) }` writes nothing through the array's `set` by name
 collectionsurface/G036ArrContentToStringToIntsApplySort  # does not compile: no member named 'contentEquals' in 'ktox::List<int>'
 collectionsurface/G042DoubleArrayToListToSqLast  # does not compile: no member named 'concatToString' in 'ktox::List<char>'
 collectionsurface/G049StepJoinToStringToToList  # does not compile: no member named 'front' in 'ktox::Range<int>'

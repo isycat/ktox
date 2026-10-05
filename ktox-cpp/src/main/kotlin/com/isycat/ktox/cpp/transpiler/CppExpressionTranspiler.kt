@@ -2559,8 +2559,10 @@ class CppExpressionTranspiler(
                 }
             }
 
+            // `set(i, v)` by name: the runtime's, which replaces and answers what it replaced (`xs[i, v]` was C++'s comma
+            // operator, a read of `xs[v]`).
             "set" -> {
-                "$receiver[$args]"
+                "ktox::setAt($receiver, $args)"
             }
 
             "plus" -> {

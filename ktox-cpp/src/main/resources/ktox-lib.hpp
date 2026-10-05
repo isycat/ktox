@@ -1655,6 +1655,22 @@ inline char getAt(const std::string& s, int32_t index) {
     return s[static_cast<size_t>(index)];
 }
 
+// Kotlin's `set(i, v)` by name on a list or an array: the element at i replaced, and the one it replaced answered, or
+// IndexOutOfBoundsException past the end. Written `xs[i, v]` it was C++'s comma operator - `xs[v]`, a read past the end
+// that set nothing and answered whatever memory held. On a map, `set(k, v)` puts.
+template<typename T, typename V>
+T setAt(const List<T>& c, int32_t index, const V& value) {
+    if (index < 0 || index >= static_cast<int32_t>(c.size())) {
+        throw IndexOutOfBoundsException("Index " + std::to_string(index) + " out of bounds for length " + std::to_string(c.size()));
+    }
+    auto it = c.begin() + index;
+    T replaced = *it;
+    *it = value;
+    return replaced;
+}
+template<typename K, typename V, typename W>
+void setAt(const LinkedMap<K, V>& map, const K& key, const W& value) { map[key] = value; }
+
 // Kotlin MutableList.removeAt(index): take the element at that index out, and answer IT. erase() answers the
 // iterator that followed it, which is not a value any Kotlin program reads.
 template<typename T>
