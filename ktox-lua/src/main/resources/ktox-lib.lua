@@ -1666,7 +1666,7 @@ end
 -- Kotlin's no-predicate `firstOrNull()` is the first element (nil fn — every other member
 -- of the family already tolerated it; ktox_find crashed the caller instead).
 function ktox_find(t, fn)
-    if fn == nil then return t[1] end
+    if fn == nil then return unbox(t[1]) end
     for i = 1, #t do
         local v = unbox(t[i])
         if fn(v) then return v end
@@ -1819,13 +1819,16 @@ function ktox_compare(a, b)
     return 1
 end
 
+-- The order is asked of the elements as the program holds them: a null slot is the sentinel, and handed on as it was
+-- a selector's `it ?: 0` read the sentinel as a value and failed on it.
 function ktox_stable_sorted(t, less)
     local n = #t
     local ord = {}
     for i = 1, n do ord[i] = i end
     table.sort(ord, function(a, b)
-        if less(t[a], t[b]) then return true end
-        if less(t[b], t[a]) then return false end
+        local x, y = unbox(t[a]), unbox(t[b])
+        if less(x, y) then return true end
+        if less(y, x) then return false end
         return a < b
     end)
     local r = {}
@@ -3368,7 +3371,7 @@ end
 function ktox_maxOf(t, fn)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
-    local m = fn(t[1])
+    local m = fn(unbox(t[1]))
     for i = 2, n do local v = fn(unbox(t[i])); if _ktox_less(m, v) then m = v end end
     return m
 end
@@ -3377,7 +3380,7 @@ end
 function ktox_maxOfOrNull(t, fn)
     local n = #t
     if n == 0 then return nil end
-    local m = fn(t[1])
+    local m = fn(unbox(t[1]))
     for i = 2, n do local v = fn(unbox(t[i])); if _ktox_less(m, v) then m = v end end
     return m
 end
@@ -3386,7 +3389,7 @@ end
 function ktox_minOf(t, fn)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
-    local m = fn(t[1])
+    local m = fn(unbox(t[1]))
     for i = 2, n do local v = fn(unbox(t[i])); if _ktox_less(v, m) then m = v end end
     return m
 end
@@ -3395,7 +3398,7 @@ end
 function ktox_minOfOrNull(t, fn)
     local n = #t
     if n == 0 then return nil end
-    local m = fn(t[1])
+    local m = fn(unbox(t[1]))
     for i = 2, n do local v = fn(unbox(t[i])); if _ktox_less(v, m) then m = v end end
     return m
 end
@@ -3405,8 +3408,8 @@ end
 function ktox_maxWith(t, cmp)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
-    local m = t[1]
-    for i = 2, n do if cmp(m, t[i]) < 0 then m = t[i] end end
+    local m = unbox(t[1])
+    for i = 2, n do local v = unbox(t[i]); if cmp(m, v) < 0 then m = v end end
     return m
 end
 
@@ -3414,8 +3417,8 @@ end
 function ktox_maxWithOrNull(t, cmp)
     local n = #t
     if n == 0 then return nil end
-    local m = t[1]
-    for i = 2, n do if cmp(m, t[i]) < 0 then m = t[i] end end
+    local m = unbox(t[1])
+    for i = 2, n do local v = unbox(t[i]); if cmp(m, v) < 0 then m = v end end
     return m
 end
 
@@ -3423,8 +3426,8 @@ end
 function ktox_minWith(t, cmp)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
-    local m = t[1]
-    for i = 2, n do if cmp(m, t[i]) > 0 then m = t[i] end end
+    local m = unbox(t[1])
+    for i = 2, n do local v = unbox(t[i]); if cmp(m, v) > 0 then m = v end end
     return m
 end
 
@@ -3432,8 +3435,8 @@ end
 function ktox_minWithOrNull(t, cmp)
     local n = #t
     if n == 0 then return nil end
-    local m = t[1]
-    for i = 2, n do if cmp(m, t[i]) > 0 then m = t[i] end end
+    local m = unbox(t[1])
+    for i = 2, n do local v = unbox(t[i]); if cmp(m, v) > 0 then m = v end end
     return m
 end
 
@@ -3441,7 +3444,7 @@ end
 function ktox_maxOfWith(t, cmp, fn)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
-    local m = fn(t[1])
+    local m = fn(unbox(t[1]))
     for i = 2, n do local v = fn(unbox(t[i])); if cmp(m, v) < 0 then m = v end end
     return m
 end
@@ -3450,7 +3453,7 @@ end
 function ktox_maxOfWithOrNull(t, cmp, fn)
     local n = #t
     if n == 0 then return nil end
-    local m = fn(t[1])
+    local m = fn(unbox(t[1]))
     for i = 2, n do local v = fn(unbox(t[i])); if cmp(m, v) < 0 then m = v end end
     return m
 end
@@ -3459,7 +3462,7 @@ end
 function ktox_minOfWith(t, cmp, fn)
     local n = #t
     if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
-    local m = fn(t[1])
+    local m = fn(unbox(t[1]))
     for i = 2, n do local v = fn(unbox(t[i])); if cmp(m, v) > 0 then m = v end end
     return m
 end
@@ -3468,7 +3471,7 @@ end
 function ktox_minOfWithOrNull(t, cmp, fn)
     local n = #t
     if n == 0 then return nil end
-    local m = fn(t[1])
+    local m = fn(unbox(t[1]))
     for i = 2, n do local v = fn(unbox(t[i])); if cmp(m, v) > 0 then m = v end end
     return m
 end

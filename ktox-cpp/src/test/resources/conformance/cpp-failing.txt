@@ -115,6 +115,7 @@ memberoverloadfaces/DelegatingAnInterfaceForwardsEveryOverload  # does not compi
 memberoverloadfaces/InterfaceDefaultOverloadsMaterializeInAnImplementorUnderThei  # does not compile: no member named 'f_Int' in 'conformance::memberoverloadfaces::interfacedefaultoverloadsmaterializeinanimplementorunderthei::I'
 memberoverloadfaces/TheBareFaceInsideTheClassAndTheCompanionFaceRun  # does not compile: use of undeclared identifier 'make'
 nonascii/ATextOutsideAsciiCountsInUtf16Units  # does not compile: character too large for enclosing character literal type - a Char outside ASCII in a char literal, and a String is UTF-8 bytes
+nullelement/AnOrderingSeesTheNullTheListHolds  # does not compile: no matching constructor for initialization of 'ktox::List<std::optional<ktox::Any>>' (a list of Int? held as a list of Any?)
 objectexpression/AMemberBodyWritesItsEnclosingInstance  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/APropertyInitializerReadsASiblingMember  # does not compile: use of undeclared identifier (a designated initialiser cannot read the member before it)
 objectexpression/ASiblingReadBuildsEachPropertyInOrder  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
