@@ -84,7 +84,7 @@ object PsiWalks {
                     file.getUserData(WALK_CACHE)?.takeIf { it.stamp == stamp }
                         ?: WalkCache(stamp, file).also { file.putUserData(WALK_CACHE, it) }
                 }
-        return cache.byType.computeIfAbsent(type) { cache.elements.filter { type.isInstance(it) } } as List<T>
+        return cache.byType.computeIfAbsent(type) { cache.pick(type) } as List<T>
     }
 
     /** One stamp's walk of a file: its composite elements in walk order, and each type asked for picked from them. */
@@ -93,11 +93,33 @@ object PsiWalks {
         file: KtFile,
     ) {
         val elements: List<PsiElement> by lazy {
-            val all = ArrayList<PsiElement>()
-            postOrder(file, visitLeaves = false) { all.add(it) }
-            all
+            KtoxTiming.count("PsiWalks.walk") {
+                val all = ArrayList<PsiElement>()
+                postOrder(file, visitLeaves = false) { all.add(it) }
+                all
+            }
         }
+
+        /**
+         * The elements by their own class, each list in walk order. A type the file holds elements of ONE class of - a
+         * final PSI class, `KtCallExpression`, `KtProperty` - is that list; the lowering's passes ask for those far more
+         * than for an interface, and filtered the whole walk again for each type at each stamp.
+         */
+        private val byClass: Map<Class<*>, List<PsiElement>> by lazy {
+            KtoxTiming.count("PsiWalks.group") { elements.groupBy { it.javaClass } }
+        }
+
         val byType = java.util.concurrent.ConcurrentHashMap<Class<*>, List<PsiElement>>()
+
+        fun pick(type: Class<*>): List<PsiElement> =
+            KtoxTiming.count("PsiWalks.pick") {
+                val classes = byClass.keys.filter { type.isAssignableFrom(it) }
+                when (classes.size) {
+                    0 -> emptyList()
+                    1 -> byClass.getValue(classes[0])
+                    else -> elements.filter { type.isInstance(it) }
+                }
+            }
     }
 
     private val WALK_CACHE: Key<WalkCache> = Key.create("ktox.walkCache")
