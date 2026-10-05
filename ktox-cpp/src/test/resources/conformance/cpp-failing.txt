@@ -11,11 +11,7 @@ classsimplename/APlainClassAndItsSubclassEachAnswerTheirOwnName  # refused: ktox
 classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 collectionabstract/Cs015ZipToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionabstract/Is045WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
-collectionabstract/Ml047ApplyAddToApplyRemoveIf  # does not compile: no template named 'MutableCollection'
-collectionabstract/Ml048ApplyClearToIteratorWhileHasNext  # does not compile: no template named 'MutableCollection'
-collectionabstract/Ms049ApplyAddToApplyRemoveIf  # does not compile: no template named 'MutableCollection'
 collectionextras/TheLesserListMapAndComparatorFunctionsAnswerKotlins  # does not compile: member reference base type 'const char *' is not a structure or union
-collectiongaps/AListIsChangedByTheJvmSNames  # does not compile: no template named 'MutableCollection'
 collectioninterfaces/AListIsReadAndWrittenWhateverItIs  # answers [3, 2, 3] where Kotlin answers [3, 2, 1]: `val held = items[i]` of a type parameter's value is a reference to the slot, which the next write changes
 collectioninterfaces/AMapIsReadWhateverItIs  # answers 5 where Kotlin answers 1: `map.put(key, value)` answers the value it put, not the one it replaced, and `remove` the same
 collectioninterfaces/AnArrayIsSearchedAndReducedFromTheRight  # does not compile: no member named 'reduceRightOrNull' in 'ktox::List<std::string>'
@@ -28,7 +24,6 @@ collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not comp
 collectionsurface/G016EmptyListIntReduceOrNullToSingle  # does not compile: no member named 'reduceOrNull' in 'ktox::List<int>'
 collectionsurface/G021ApplyAddToApplyRemoveAllListOf  # does not compile: no matching function for call to 'toString'
 collectionsurface/G022ApplyRetainAllToApplySortBy  # does not compile: no member named 'removeIf' in 'ktox::List<int>'
-collectionsurface/G023ApplySortByDescendingToMZ  # does not compile: no member named 'replaceAll' in 'ktox::List<int>'
 collectionsurface/G027MNoneValueToMmApplyPut  # does not compile: expected expression
 collectionsurface/G028MmApplyPutAllToMMaxByValue  # does not compile: no member named 'maxBy' in 'ktox::LinkedMap<std::string, int>'
 collectionsurface/G035EmptySetIntToStringToArrLastIndex  # answers [3, 1, 2] where Kotlin answers [3, 7, 2]: `arr.apply { set(1, 7) }` writes nothing through the array's `set` by name
@@ -81,7 +76,6 @@ innerclass/InnerClassesReachEveryOuterInstance  # does not compile: use of undec
 instancefilters/AFilterIsInstanceToAddsToItsDestination  # does not compile: no member named 'filterIsInstanceTo' in 'ktox::List<ktox::Any>'
 interfacecompanion/AnInterfacesCompanionHoldsItsMembers  # does not compile: an interface's companion members are declared outside the interface's class
 iteratorremove/AListIteratorWalksBothWaysAndChangesTheList  # does not compile: no member named 'listIterator' in 'ktox::List<int>'
-iteratorremove/AnIteratorRemovesFromTheCollectionItWalks  # does not compile: no template named 'MutableCollection'
 languageshapes7/AnEnumOverridingAnInterfaceSMemberAnswersThroughTheInterface  # refused: ktox: 'labelled' is the receiver of a member call and may hold an entry of the enum Suit, which implements its type. This target does not reach an enum's members through a supertype yet
 languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # does not compile: no viable conversion from 'shared_ptr<conformance::languageshapes7::declarationsitevarianceaproducerreadasawidertypeaconsumergiv::Co
 languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v

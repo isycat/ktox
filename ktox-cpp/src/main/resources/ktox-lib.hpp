@@ -1068,6 +1068,14 @@ public:
         }
         return items_->size() != before;
     }
+    // The JVM's own names for these, which a Kotlin program on the JVM calls too: removeIf (a predicate's removeAll) and
+    // replaceAll (each element replaced by what the operator answers for it).
+    template<typename F>
+    bool removeIf(F predicate) const { return removeAll(predicate); }
+    template<typename F>
+    void replaceAll(F op) const {
+        for (auto& v : *items_) v = op(v);
+    }
     iterator erase(iterator position) const { return items_->erase(position); }
     iterator erase(iterator first, iterator last) const { return items_->erase(first, last); }
 
@@ -1165,6 +1173,9 @@ public:
         return false;
     }
 
+    // The JVM's removeIf: a predicate's removeAll.
+    template<typename F>
+    bool removeIf(F predicate) const { return removeAll(predicate); }
     // removeAll / retainAll by a predicate, or by a COLLECTION, as Kotlin's MutableSet has them.
     template<typename A>
     bool removeAll(const A& drop) const {
@@ -1806,6 +1817,17 @@ public:
     bool removeAll(const A& drop) const { return set_ ? set_->removeAll(drop) : view_.removeAll(drop); }
     template<typename A>
     bool retainAll(const A& keep) const { return set_ ? set_->retainAll(keep) : view_.retainAll(keep); }
+    template<typename F>
+    bool removeIf(F predicate) const { return removeAll(predicate); }
+    // The element at [index] out of the list or the set itself - its iterator's remove(), which takes the element it
+    // walked to and not an earlier equal one.
+    void eraseAt(size_t index) const {
+        if (set_) {
+            set_->remove(*(set_->begin() + index));
+        } else {
+            view_.erase(view_.begin() + index);
+        }
+    }
     void clear() const {
         if (set_) {
             set_->clear();
@@ -2917,6 +2939,8 @@ template<typename T>
 inline void eraseAt(const LinkedSet<T>& items, size_t index) { items.remove(*(items.begin() + index)); }
 template<typename K, typename V>
 inline void eraseAt(const LinkedMap<K, V>& items, size_t index) { items.erase((items.begin() + index)->first); }
+template<typename T>
+inline void eraseAt(const MutableCollection<T>& items, size_t index) { items.eraseAt(index); }
 
 template<typename C>
 struct CollectionIteratorImpl : Iterator<std::decay_t<decltype(*std::declval<C>().begin())>>::Impl {
@@ -2950,6 +2974,11 @@ Iterator<T> iterator(const LinkedSet<T>& set) {
 template<typename K, typename V>
 Iterator<std::pair<K, V>> iterator(const LinkedMap<K, V>& map) {
     return Iterator<std::pair<K, V>>{std::make_shared<CollectionIteratorImpl<LinkedMap<K, V>>>(map)};
+}
+// A MutableCollection's iterator removes from the list or the set it holds, as Kotlin's MutableIterator does.
+template<typename T>
+Iterator<T> iterator(const MutableCollection<T>& collection) {
+    return Iterator<T>{std::make_shared<CollectionIteratorImpl<MutableCollection<T>>>(collection)};
 }
 template<typename C>
 auto iterator(const C& container) {
