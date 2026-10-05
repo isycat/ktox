@@ -927,6 +927,10 @@ public:
         : items_(std::make_shared<Store>(set.begin(), set.end())) {}
     // And viewing a range: its values, which never change.
     List(const Range<T>& range) : items_(std::make_shared<Store>(range.begin(), range.end())) {}
+    // And a map's entries read as an Iterable (Kotlin's Map.maxBy is `entries.maxBy`): each entry in order, a copy.
+    template<typename K, typename V>
+        requires(std::is_same_v<T, std::pair<K, V>>)
+    List(const LinkedMap<K, V>& map) : items_(std::make_shared<Store>(map.begin(), map.end())) {}
 
     // Kotlin's List is covariant (`List<out E>`): a List of a subtype's references stands where a List of the
     // supertype's is declared, as a copy of the references.
