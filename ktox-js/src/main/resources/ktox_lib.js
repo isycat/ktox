@@ -214,6 +214,11 @@ function ktox_cast(v, kind, nullable) {
 
 // A value's runtime KIND test: a typeof name, "int" (a whole number - an Int, a Long; a Double is a number too), or a
 // container kind ("list", "map", "set", "pair", "triple", and "collection" for a list or a set).
+// `v is Char`: a Char is a one-character string here (a String of one character held as an Any is one too; documented).
+function ktox_isChar(v) {
+    return typeof v === "string" && v.length === 1;
+}
+
 function ktox_isKind(v, kind) {
     switch (kind) {
         case "int": return Number.isInteger(v);
@@ -1637,6 +1642,10 @@ function ktox_toString(v) {
     if (v instanceof Map) {
         return "{" + Array.from(v, function (e) { return ktox_toString(e[0]) + "=" + ktox_toString(e[1]); }).join(", ") + "}";
     }
+    // A number that is not whole, or is past a Long's range, is a Double (or a Float, written as the Double it is here):
+    // Kotlin's digits and exponent, where JS writes "0.00001" and "1.5e+300". A whole one in a Long's range prints as
+    // the Int or Long it is here (a whole Double held as an Any too; documented).
+    if (typeof v === "number" && (!Number.isInteger(v) || Math.abs(v) >= 9.2233720368547758e18)) return ktox_tostring_double(v);
     return String(v);
 }
 
@@ -2271,6 +2280,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_rangeStepOf = ktox_rangeStepOf;
     globalThis.ktox_indices = ktox_indices;
     globalThis.ktox_isKind = ktox_isKind;
+    globalThis.ktox_isChar = ktox_isChar;
     globalThis.ktox_isOfType = ktox_isOfType;
     globalThis.ktox_enum_selves = ktox_enum_selves;
     globalThis.ktox_enum_self = ktox_enum_self;

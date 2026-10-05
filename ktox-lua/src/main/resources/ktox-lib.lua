@@ -369,6 +369,12 @@ end
 -- Kotlin `as?` safe-cast guards (KTOX-ISSUES #10). ktox_as_type checks the lua primitive
 -- type; ktox_as_instance checks class identity via ktox_isinstance. Both yield nil on
 -- mismatch, matching Kotlin's safe-cast semantics.
+-- `v is Char`: a Char is a one-character string here - one character of UTF-8, whatever its bytes (a String of one
+-- character held as an Any is one too; documented).
+function ktox_isChar(v)
+    return type(v) == "string" and v:find("^[%z\1-\127\194-\244][\128-\191]*$") ~= nil
+end
+
 -- A value's runtime KIND test: a lua type name, "int" (a whole number - an Int, a Long; a Double is a number too),
 -- or a container kind ("list", "map", "set" - a set is an array that a set's function answered, ktox_markSet -,
 -- "pair", "triple", and "collection" for a list or a set).
@@ -6954,8 +6960,14 @@ function ktox_tostring(v)
     -- A whole number prints every digit and no negative zero, as a Kotlin integer does: LuaJIT keeps 14 significant
     -- digits and writes an integral -0 as "-0". A value core knows is floating has its own printer
     -- (ktox_tostring_double); the numbers that come here untyped are the integers the program holds.
-    if type(v) == "number" and v == math.floor(v) and v > -9.2233720368547758e18 and v < 9.2233720368547758e18 then
-        return ktox_integer_digits(v)
+    if type(v) == "number" then
+        if v == math.floor(v) and v > -9.2233720368547758e18 and v < 9.2233720368547758e18 then
+            return ktox_integer_digits(v)
+        end
+        -- Any other number is a Double (or a Float, written as the Double it is here): the shortest digits that read
+        -- back as it, as Kotlin prints it. lua's own tostring keeps 14 significant digits ("2.3333333333333" for
+        -- 7.0 / 3) and writes "inf" and "nan".
+        return ktox_floating_string(v, nil)
     end
     return tostring(v)
 end

@@ -5831,6 +5831,9 @@ class LuaExpressionTranspiler(
             // An integral type is a WHOLE number: `2.5 is Int` answered true on the runtime kind alone. (A whole
             // Double still passes - one number type; documented.)
             typeName in INTEGRAL_IS_TYPES -> integralCheck(operand)
+            // A Char is a one-character string here: `x is Char` asked the metatable chain of a `Char` no module
+            // declares, and answered false for every Char.
+            typeName == "Char" -> "ktox_isChar($operand)"
             luaType != null -> "type($operand) == \"$luaType\""
             // The standard library's containers by their runtime shapes: an ordered map carries its key sidecar, a
             // Pair and a Triple their own metatables, and an array is a list, or the set a set's function marked it

@@ -1940,6 +1940,9 @@ class JsExpressionTranspiler(
         // An integral type is a WHOLE number: `2.5 is Int` answered true on typeof alone. (A whole Double still
         // passes - one number type; documented.)
         if (type in INTEGRAL_IS_TYPES) return "Number.isInteger($operand)"
+        // A Char is a one-character string here: `x is Char` was `instanceof Char`, a ReferenceError on a name no script
+        // declares.
+        if (type == "Char") return "ktox_isChar($operand)"
         val typeofName = KOTLIN_TYPE_TO_JS_TYPEOF[type] ?: valueClassUnderlyingJsTypeof(type)
         if (typeofName != null) return "(typeof $operand === \"$typeofName\")"
         // A Pair and a Triple extend Array here: a list is an array that is neither, and they are their own classes.

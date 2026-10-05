@@ -123,6 +123,24 @@ one held by an `Any` prints as the Int it is there.
 
 ---
 
+### A lua or panorama Char is a one-character String — as an `Any` the two are one
+
+```kotlin
+fun kind(v: Any) = if (v is Char) "char" else "other"
+kind('a')            // "char" everywhere
+kind("a")            // JVM: "other"; lua and panorama: "char"
+kind("ab")           // "other" everywhere
+```
+
+A `Char` is the one-character string it is in lua and in panorama, so an `Any` holding a String of exactly one
+character answers `is Char` as a Char does (and `is CharSequence` answers true for a Char). A String of any other
+length, a number or a collection is told apart.
+
+- **Backends:** Lua and JS/panorama. C++ has a distinct `Char` type.
+- **Workaround:** keep a value that may be a Char or a one-character String typed where the distinction matters.
+
+---
+
 ### 🔴 A lua String is UTF-8 bytes — text outside ASCII counts its bytes
 
 ```kotlin
