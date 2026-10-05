@@ -104,4 +104,26 @@ class TranspilerSequenceTest {
             )
         assertEquals("6,4,2 true", run(lua), lua)
     }
+
+    @Test
+    fun `the runtime's Iterable is required only by a file that calls it`() {
+        // `Iterable { }` is the runtime library's, imported by name into a file that calls it; a file naming the
+        // built-in interface - a type, a comment - requires nothing of the library.
+        val typed =
+            transpileSource(
+                """
+                // an Iterable of names
+                fun count(names: Iterable<String>): Int = names.count()
+                """,
+            )
+        assertFalse(typed.contains("KtoxIterables"), "a type is the built-in's:\n$typed")
+        val called =
+            transpileSource(
+                """
+                fun probe(): String = Iterable { listOf(1, 2).iterator() }.joinToString()
+                """,
+            )
+        assertContains(called, "ktox_require(\"com/isycat/ktox/runtime/KtoxIterables\")")
+        assertEquals("1, 2", run(called), called)
+    }
 }

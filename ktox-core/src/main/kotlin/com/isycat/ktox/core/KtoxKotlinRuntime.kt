@@ -149,7 +149,7 @@ class KtoxKotlinRuntime private constructor(
     }
 
     /**
-     * Imports by name, into each of [files] that names one, the runtime library's functions named like a built-in class
+     * Imports by name, into each of [files] that calls one, the runtime library's functions named like a built-in class
      * ([BUILTIN_NAMED]). Kotlin ranks a default import of a built-in's name above every star import - `import java.util.*`
      * does not make `List` the JDK's - so the library's star import never reaches them: `Iterable { }` was the standard
      * library's inline function, which no target has. A name the program declares at the top level of the file's
@@ -169,7 +169,14 @@ class KtoxKotlinRuntime private constructor(
         for (file in pending) {
             file.putUserData(LIBRARY_IMPORTED, true)
             val words = WORD.findAll(file.text).mapTo(HashSet()) { it.value }
-            val named = BUILTIN_NAMED.filterTo(HashSet()) { it in words }
+            if (BUILTIN_NAMED.none { it in words }) continue
+            // A name the file CALLS: one in a comment or a type (`Iterable<Int>`) is the built-in's, and imported it
+            // loaded the runtime's module for nothing.
+            val named =
+                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                    .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtCallExpression::class.java)
+                    .mapNotNullTo(HashSet()) { (it.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() }
+                    .filterTo(HashSet()) { it in BUILTIN_NAMED }
             if (named.isEmpty()) continue
             named.removeAll(declared[file.packageFqName.asString()].orEmpty())
             for (import in file.importDirectives) {
