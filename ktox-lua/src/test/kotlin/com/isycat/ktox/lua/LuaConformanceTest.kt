@@ -68,6 +68,11 @@ abstract class LuaConformanceTest(
         private fun resource(name: String): String =
             checkNotNull(LuaConformanceTest::class.java.getResource(name)) { "$name is not on the test classpath" }.readText()
 
+        private val REQUIRE = Regex("""ktox_require\("([A-Za-z0-9_/]+)"\)""")
+
+        /** A reference to a companion module's global (`ktox_math.NaN`), by the module's name. */
+        private val COMPANION_REFERENCE = Regex("""\b(ktox_math|ktox_random|ktox_uuid|ktox_time|ktox_datetime)[._:]""")
+
         private fun listed(name: String): Set<String> =
             (LuaConformanceTest::class.java.getResource(name)?.readText() ?: "")
                 .lineSequence()
@@ -101,6 +106,11 @@ abstract class LuaConformanceTest(
                 } catch (e: Exception) {
                     return "!! transpile: ${e.message?.lineSequence()?.firstOrNull()}" to ""
                 }
+            // The harness loads every companion module before the program, to record their calls; a build loads only
+            // what the program's lua requires. One the program reaches and never requires is a nil global in a build.
+            val required = REQUIRE.findAll(lua).map { it.groupValues[1] }.toSet()
+            val unrequired = COMPANION_REFERENCE.findAll(lua).map { it.groupValues[1] }.filterTo(sortedSetOf()) { it !in required }
+            if (unrequired.isNotEmpty()) return "!! the program reaches ${unrequired.joinToString()} and never requires it" to lua
             LuaJit().use { vm ->
                 vm.openLibraries()
                 for (module in runtimeModules) {

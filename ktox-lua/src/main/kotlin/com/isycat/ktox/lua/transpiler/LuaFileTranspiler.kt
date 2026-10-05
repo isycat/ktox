@@ -165,6 +165,12 @@ class LuaFileTranspiler(
          */
         const val SOURCEMAP_PLACEHOLDER = "--[[SOURCEMAP_PLACEHOLDER]]"
 
+        /** A module the file's own lua requires (`ktox_require("ktox_math")`). */
+        private val REQUIRED_MODULE = Regex("""ktox_require\("([A-Za-z0-9_/]+)"\)""")
+
+        /** A reference to a companion module's global (`ktox_math.NaN`, `ktox_random_new(...)`), by the module's name. */
+        private val COMPANION_MODULE_REFERENCE = Regex("""\b(ktox_math|ktox_random|ktox_uuid|ktox_time|ktox_datetime)[._:]""")
+
         /**
          * The FQN segment Kotlin gives an unnamed companion. It can never name a module, so an
          * import that carries it is truncated there before a require path is built from the name.
@@ -407,7 +413,14 @@ class LuaFileTranspiler(
                 "\"$escapedKtPath\", " +
                 "${buildSourcemapTable(dense)}, " +
                 "\"$pkg\")"
-        val finalContent = lua.replace(SOURCEMAP_PLACEHOLDER, sourcemapCall)
+        // A companion module the body reaches that the requires above did not name: what the file EMITS decides, as
+        // the build deploys from it. The predicate above reads the source, and `Double.NaN` read without a kotlin.math
+        // import emitted `ktox_math.NaN` and required nothing - a nil global, unless another module had loaded it. On
+        // the registration's own line, so no line of the file moves.
+        val required = REQUIRED_MODULE.findAll(lua).mapTo(HashSet()) { it.groupValues[1] }
+        val reached =
+            COMPANION_MODULE_REFERENCE.findAll(lua).map { it.groupValues[1] }.filterTo(sortedSetOf()) { it !in required }
+        val finalContent = lua.replace(SOURCEMAP_PLACEHOLDER, sourcemapCall + reached.joinToString("") { " ktox_require(\"$it\")" })
         logger?.invoke("      sourcemap+writer = ${System.currentTimeMillis() - t}ms")
 
         return TranspileResult(finalContent, dense)
