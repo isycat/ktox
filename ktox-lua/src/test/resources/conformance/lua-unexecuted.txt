@@ -3,6 +3,7 @@
 ktox_Comparator
 ktox_Pair.equals
 ktox_Triple.equals
+ktox_asNative  # a class the runtime defines (NATIVE_CLASS_CHECK); the JVM has none, so NativeClassCheckTest runs it, no program
 ktox_associateByTo
 ktox_associateTo
 ktox_associateWithTo
@@ -34,6 +35,7 @@ ktox_heal_deferred_bases
 ktox_isFinite
 ktox_isInfinite
 ktox_isNaN
+ktox_isNative  # a class the runtime defines (NATIVE_CLASS_CHECK); the JVM has none, so NativeClassCheckTest runs it, no program
 ktox_joinTo
 ktox_mapFlatMap
 ktox_mapIndexedNotNullTo

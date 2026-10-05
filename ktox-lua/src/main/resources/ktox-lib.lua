@@ -1014,6 +1014,37 @@ function ktox_isinstance(obj, cls, ...)
     return answer
 end
 
+-- A class the RUNTIME defines (core's NATIVE_CLASS_CHECK): the table the runtime holds under `name` (a dotted name walks
+-- the globals), or nil where it has none. An engine binds each of its classes as a global table its instances reach
+-- through their metatables' __index chain - dota's own HasBaseClass (scripts/vscripts/game/gameinit.lua) walks that
+-- chain to the class table, and its gameinit installs CDOTA_BaseNPC.IsBaseNPC over CBaseEntity.IsBaseNPC on the tables
+-- themselves - so ktox_isinstance's walk answers for one as it does for a ktox class.
+local function ktox_nativeClass(name)
+    local found = _G
+    for part in string.gmatch(name, "[^.]+") do
+        if type(found) ~= "table" then return nil end
+        found = found[part]
+    end
+    if type(found) ~= "table" then return nil end
+    return found
+end
+
+-- `v is C` against such a class: false where the runtime has no class of that name, as the check always answered.
+function ktox_isNative(v, name)
+    if v == nil or v == ktox_null then return false end
+    local cls = ktox_nativeClass(name)
+    if cls == nil then return false end
+    return ktox_isinstance(v, cls)
+end
+
+-- `v as? C` against such a class: the value where the runtime has no class of that name, as the cast always answered.
+function ktox_asNative(v, name)
+    if v == nil or v == ktox_null then return nil end
+    local cls = ktox_nativeClass(name)
+    if cls == nil or ktox_isinstance(v, cls) then return v end
+    return nil
+end
+
 -- -------------------------------------------------------------------------
 -- fun interface objects
 -- -------------------------------------------------------------------------

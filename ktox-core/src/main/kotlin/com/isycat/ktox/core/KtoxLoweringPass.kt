@@ -722,6 +722,18 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.stdlibExceptionCheck")
 
         /**
+         * On an `is`, a when-branch `is` or an `as?` against a class the TARGET RUNTIME defines - a library class whose
+         * class-level `@NativeName` suppresses its definition ([KtoxAnalysis.nativeClassOfTypeReference]): the runtime's
+         * name for it. The value is checked against the runtime's class of that name, the way the runtime itself tells
+         * its instances apart (dota's `HasBaseClass` walks an instance's `__index` chain to the engine's class table).
+         * Checked by its Kotlin name, the check read a name nothing is bound to: `unit is BaseNPC` was false for every
+         * unit, and `as? BaseNPC` passed every value through. Where the runtime has no class of that name, a check keeps
+         * the answer it had: `is` false, `as?` the value.
+         */
+        val NATIVE_CLASS_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.nativeClassCheck")
+
+        /**
          * A `for` whose range is typed as Kotlin's `Iterable` or `Collection` interface (or a type parameter bounded by
          * one), on the loop: the value may be a program's own class implementing it as well as a target's collection,
          * so the loop asks the value how it is walked. A target that walks its arrays by index walked such a class's
@@ -2195,6 +2207,7 @@ class KtoxLoweringPass(
         // A standard library exception's message and cause, and the checks against value classes.
         pass("stampStdlibExceptionConstructions") { stampStdlibExceptionConstructions(file) }
         pass("stampValueClassChecks") { stampValueClassChecks(file) }
+        pass("stampNativeClassChecks") { stampNativeClassChecks(file) }
         // And the checks against an enum, and the receivers that may hold an entry of one.
         pass("stampEnumTypeChecks") { stampEnumTypeChecks(file) }
         pass("stampEnumEntryReceivers") { stampEnumEntryReceivers(file) }
@@ -4993,6 +5006,18 @@ class KtoxLoweringPass(
             val call = qualified.selectorExpression as? KtCallExpression ?: continue
             if (KtoxAnalysis.typeFqnOf(qualified.receiverExpression)?.removeSuffix("?") != "kotlin.collections.Grouping") continue
             call.putUserData(GROUPING_MEMBER, KtoxAnalysis.expressionTypeText(qualified).orEmpty())
+        }
+    }
+
+    /** Stamps each `is` against a class the target runtime defines with the runtime's name for it ([NATIVE_CLASS_CHECK]). */
+    private fun stampNativeClassChecks(file: KtFile) {
+        for (check in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIsExpression>()) {
+            val type = check.typeReference ?: continue
+            KtoxAnalysis.nativeClassOfTypeReference(type)?.let { check.putUserData(NATIVE_CLASS_CHECK, it) }
+        }
+        for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionIsPattern>()) {
+            val type = condition.typeReference ?: continue
+            KtoxAnalysis.nativeClassOfTypeReference(type)?.let { condition.putUserData(NATIVE_CLASS_CHECK, it) }
         }
     }
 
@@ -15380,7 +15405,13 @@ class KtoxLoweringPass(
             e.putUserData(SAFE_CAST_CLASS, cls.nativeName() ?: simple)
         }
         if (cls == null) {
-            if (safe) warnUncheckedOpaqueSafeCast(e, simple)
+            // A class the target runtime defines is checked against the runtime's own class of its name.
+            val native = e.right?.let { KtoxAnalysis.nativeClassOfTypeReference(it) }
+            if (native != null) {
+                e.putUserData(NATIVE_CLASS_CHECK, native)
+            } else if (safe) {
+                warnUncheckedOpaqueSafeCast(e, simple)
+            }
         }
     }
 
@@ -15490,7 +15521,7 @@ class KtoxLoweringPass(
         // whatever the HOST carries under that name — the same bet `is` makes, so a class the engine
         // defines still answers. The runtime refuses when the name resolves to nothing, so an
         // unhonourable check fails LOUDLY instead of matching nothing.
-        call.putUserData(INSTANCE_FILTER_TABLE, cls?.nativeName() ?: simple)
+        call.putUserData(INSTANCE_FILTER_TABLE, cls?.nativeName() ?: KtoxAnalysis.nativeClassOfReifiedArgument(call) ?: simple)
         // An enum's entries are bare values, and so are those of the enums that implement an interface: the filter
         // asks as a check against the type does ([ENUM_TYPE_CHECK], [ENUM_IMPLEMENTORS]).
         call.typeArguments.singleOrNull()?.typeReference?.let { type ->

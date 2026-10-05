@@ -237,6 +237,9 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                                 ?: cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.STANDARD_INTERFACE_CHECK)?.let {
                                     "ktox_isStandard($target, \"$it\")"
                                 }
+                                ?: cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.NATIVE_CLASS_CHECK)?.let {
+                                    "ktox_isNative($target, \"$it\")"
+                                }
                                 ?: tr.enumCheck(target, cond)
                                 ?: tr.luaIsCheck(
                                     target,

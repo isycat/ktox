@@ -3242,6 +3242,43 @@ object KtoxAnalysis {
     }
 
     /**
+     * The name the TARGET RUNTIME gives the class [ref] names, when that class is the runtime's own: a library class
+     * whose class-level `@NativeName` suppresses its definition, which ktox does not emit (an engine's class - dota's
+     * `BaseNPC` is the engine's `CDOTA_BaseNPC`). The annotation says the class exists in the runtime under that name,
+     * and every reference to it uses the name, a check against the class among them. Null for every other type: a
+     * program's own class, one ktox emitted, an enum (whose entries are values, not instances), a data class (whose
+     * values are plain records ktox builds as literals, [KtoxLoweringPass.EXTERNAL_DATA_LITERAL] - an event's payload,
+     * whose class-level name is the event's), a runtime-owned type.
+     */
+    fun nativeClassOfTypeReference(ref: org.jetbrains.kotlin.psi.KtTypeReference): String? =
+        KtoxTiming.count("KtoxAnalysis.nativeClassOfTypeReference") {
+            val context = providers[ref.project]?.get()?.invoke(ref) ?: return@count null
+            val type = context[BindingContext.TYPE, ref] ?: return@count null
+            val descriptor = type.constructor.declarationDescriptor as? ClassDescriptor ?: return@count null
+            nativeClassName(descriptor, ref.project)
+        }
+
+    /** [nativeClassOfTypeReference] for the REIFIED type argument the frontend resolved [call] with. */
+    fun nativeClassOfReifiedArgument(call: KtCallExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.nativeClassOfReifiedArgument") {
+            val context = contextOf(call) ?: return@count null
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            val reified = resolved.typeArguments.entries.singleOrNull { it.key.isReified }?.value ?: return@count null
+            val descriptor = reified.constructor.declarationDescriptor as? ClassDescriptor ?: return@count null
+            nativeClassName(descriptor, call.project)
+        }
+
+    private fun nativeClassName(
+        descriptor: ClassDescriptor,
+        project: Project,
+    ): String? {
+        if (descriptor.kind == ClassKind.ENUM_CLASS || descriptor.kind == ClassKind.ENUM_ENTRY || descriptor.isData) return null
+        if (sourceOf(descriptor) != null || isRuntimeOwned(descriptor, project)) return null
+        if (!isDefinitionSuppressedClass(descriptor) || isEmittedByKtox(descriptor, project)) return null
+        return nativeNameOf(descriptor)
+    }
+
+    /**
      * Which of [enums] a value of [type] can be an entry of: the enums that are subtypes of it, when it is an INTERFACE a
      * program or a library declares, or a type parameter bounded by one. Every other type answers none - a class has no
      * enum beneath it, and `Any`, `Comparable` and `Enum` are the runtime's own, whose members the runtime answers.

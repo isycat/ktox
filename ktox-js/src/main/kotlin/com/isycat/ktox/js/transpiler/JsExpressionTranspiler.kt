@@ -1797,6 +1797,8 @@ class JsExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.SAFE_CAST_CLASS)?.let { cls ->
             return "((__v) => __v instanceof $cls ? __v : null)($left)"
         }
+        // Against a class the runtime defines (core's NATIVE_CLASS_CHECK): the runtime's class of that name.
+        e.getUserData(KtoxLoweringPass.NATIVE_CLASS_CHECK)?.let { return "ktox_asNative($left, \"$it\")" }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_INTERFACE)?.let { iface ->
             val enums = e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty()
             return "((__v) => ${jsInterfaceMembership("__v", iface, enums)} ? __v : null)($left)"
@@ -1834,6 +1836,8 @@ class JsExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_CHECK)?.let { return "${neg}ktox_isException($expr, \"$it\")" }
         // Against a standard library interface (core's STANDARD_INTERFACE_CHECK): the runtime's own shapes and membership.
         e.getUserData(KtoxLoweringPass.STANDARD_INTERFACE_CHECK)?.let { return "${neg}ktox_isStandard($expr, \"$it\")" }
+        // Against a class the runtime defines (core's NATIVE_CLASS_CHECK): the runtime's class of that name.
+        e.getUserData(KtoxLoweringPass.NATIVE_CLASS_CHECK)?.let { return "${neg}ktox_isNative($expr, \"$it\")" }
         enumCheck(expr, e)?.let { return "$neg$it" }
         return "$neg${jsIsCheck(expr, e.typeReference?.text ?: "Object", e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())}"
     }

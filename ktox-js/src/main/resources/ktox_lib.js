@@ -250,6 +250,31 @@ function ktox_isStandard(v, fqn) {
     return (v.__ktox_interfaces || (v.constructor || {}).__ktox_interfaces || []).indexOf(fqn) >= 0;
 }
 
+// A class the RUNTIME defines (core's NATIVE_CLASS_CHECK): the constructor the global object holds under `name` (a dotted
+// name walks it), or undefined where it holds none.
+function ktox_nativeClass(name) {
+    let found = globalThis;
+    for (const part of name.split(".")) {
+        if (found === null || found === undefined) return undefined;
+        found = found[part];
+    }
+    return typeof found === "function" ? found : undefined;
+}
+
+// `v is C` against such a class: false where the runtime has no class of that name.
+function ktox_isNative(v, name) {
+    if (v === null || v === undefined) return false;
+    const cls = ktox_nativeClass(name);
+    return cls !== undefined && v instanceof cls;
+}
+
+// `v as? C` against such a class: the value where the runtime has no class of that name, as the cast always answered.
+function ktox_asNative(v, name) {
+    if (v === null || v === undefined) return null;
+    const cls = ktox_nativeClass(name);
+    return cls === undefined || v instanceof cls ? v : null;
+}
+
 // `v is T` against a reified T's runtime descriptor: a kind, a class (its constructor), or an interface ("#Name",
 // which an implementor records by name).
 function ktox_isOfType(v, d) {
@@ -2253,6 +2278,9 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_iterator = ktox_iterator;
     globalThis.ktox_WalkingIterator = ktox_WalkingIterator;
     globalThis.ktox_isStandard = ktox_isStandard;
+    globalThis.ktox_nativeClass = ktox_nativeClass;
+    globalThis.ktox_isNative = ktox_isNative;
+    globalThis.ktox_asNative = ktox_asNative;
     globalThis.ktox_setIterator = ktox_setIterator;
     globalThis.ktox_mapIterator = ktox_mapIterator;
     globalThis.ktox_lateinit = ktox_lateinit;

@@ -3458,6 +3458,8 @@ class LuaExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.SAFE_CAST_CLASS)?.let { cls ->
             return "ktox_as_instance($left, $cls)"
         }
+        // Against a class the runtime defines (core's NATIVE_CLASS_CHECK): the runtime's class of that name.
+        e.getUserData(KtoxLoweringPass.NATIVE_CLASS_CHECK)?.let { return "ktox_asNative($left, \"$it\")" }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_INTERFACE)?.let { iface ->
             val enums = e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty().joinToString("") { ", $it" }
             return "ktox_as_instance($left, $iface$enums)"
@@ -5789,6 +5791,7 @@ class LuaExpressionTranspiler(
                 ?: e.getUserData(KtoxLoweringPass.VALUE_CLASS_KIND)?.let { "ktox_isKind($operand, \"$it\")" }
                 ?: e.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_CHECK)?.let { "ktox_isException($operand, \"$it\")" }
                 ?: e.getUserData(KtoxLoweringPass.STANDARD_INTERFACE_CHECK)?.let { "ktox_isStandard($operand, \"$it\")" }
+                ?: e.getUserData(KtoxLoweringPass.NATIVE_CLASS_CHECK)?.let { "ktox_isNative($operand, \"$it\")" }
                 ?: enumCheck(operand, e)
                 ?: luaIsCheck(operand, e.typeReference?.text ?: "?", e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())
         return if (e.isNegated) "not ($check)" else check
