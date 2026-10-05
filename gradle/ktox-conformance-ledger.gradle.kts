@@ -62,7 +62,7 @@ val checkConformanceLedger =
 
 tasks.named<Test>("test") {
     // The shards (and every other test class) over four JVMs.
-    maxParallelForks = 4
+    maxParallelForks = (findProperty("ktox.testForks") as String?)?.toInt() ?: 4
     systemProperty("ktox.conformance.ledger", ktoxConformanceLedger.absolutePath)
     doFirst {
         ktoxConformanceLedger.deleteRecursively()

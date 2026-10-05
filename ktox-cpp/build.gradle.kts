@@ -54,7 +54,7 @@ tasks.named<Test>("test") {
     // The conformance corpus (ktox-conformance): its programs are this suite's ConformanceTest, and its classes answer them.
     systemProperty("ktox.conformance.dir", project(":ktox-conformance").file("src/main/kotlin/conformance").absolutePath)
     inputs.dir(project(":ktox-conformance").file("src/main/kotlin/conformance")).withPropertyName("conformanceCorpus")
-    maxParallelForks = 4
+    maxParallelForks = (findProperty("ktox.testForks") as String?)?.toInt() ?: 4
 }
 
 tasks.register<Exec>("docs") {
