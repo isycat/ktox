@@ -9,6 +9,9 @@ _G.ktox_uuid_loaded = true
 
 ktox_uuid = {}
 
+-- Uuid.NIL: the Uuid whose bits are all zero.
+ktox_uuid.NIL = "00000000-0000-0000-0000-000000000000"
+
 -- -------------------------------------------------------------------------
 -- Internal helpers
 -- -------------------------------------------------------------------------
@@ -59,7 +62,8 @@ function ktox_uuid.parse(s)
     if not s:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$") then
         error("Uuid.parse: invalid UUID string: " .. tostring(s))
     end
-    return s
+    -- Kotlin reads either case and a Uuid prints in lower case: the text IS the value here, so one Uuid has one text.
+    return s:lower()
 end
 
 -- -------------------------------------------------------------------------
@@ -71,7 +75,7 @@ function ktox_uuid.parseOrNull(s)
     if not s:match("^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$") then
         return nil
     end
-    return s
+    return s:lower()
 end
 
 -- -------------------------------------------------------------------------

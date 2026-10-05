@@ -69,8 +69,5 @@ ktox_toLowerCase
 ktox_toMutableMap
 ktox_toUpperCase
 ktox_traceback_message  # the sourcemap traceback's; no Kotlin program asks for a traceback
-ktox_uuid.parse
-ktox_uuid.parseOrNull
-ktox_uuid.random
 ktox_uuid.toString
 println
