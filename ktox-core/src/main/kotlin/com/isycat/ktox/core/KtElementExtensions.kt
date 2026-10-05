@@ -2532,11 +2532,37 @@ fun KtBinaryExpression.resolveComparesNullableOperands(): Boolean {
  * resolution reads these; a wildcard of the runtime's own package read by name claimed any call of a name the runtime
  * declares - `result.fold(...)` became the runtime's `Sequence.fold`.
  */
-fun org.jetbrains.kotlin.psi.KtFile.writtenImportDirectives(): List<org.jetbrains.kotlin.psi.KtImportDirective> =
-    importDirectives.filterNot {
-        val fqn = it.importedFqName?.asString()
-        fqn == KtoxKotlinRuntime.LIBRARY_PACKAGE || fqn?.substringBeforeLast('.') == KtoxKotlinRuntime.LIBRARY_PACKAGE
-    }
+fun org.jetbrains.kotlin.psi.KtFile.writtenImportDirectives(): List<org.jetbrains.kotlin.psi.KtImportDirective> = importFacts().written
+
+/** Whether this file takes the runtime library: its wildcard import, which the parser adds for the frontend. */
+fun org.jetbrains.kotlin.psi.KtFile.takesRuntimeLibrary(): Boolean = importFacts().takesLibrary
+
+/**
+ * The facts of a file's imports every by-name resolution asks, as the file stands at its modification stamp: they were
+ * filtered out of the import list again on every call, per name read (a list built and grown each time, most of what
+ * `getReceiverFqn` and `resolveFqn` cost on pocket2). Any change to the tree advances the stamp.
+ */
+private class ImportFacts(
+    val stamp: Long,
+    val written: List<org.jetbrains.kotlin.psi.KtImportDirective>,
+    val takesLibrary: Boolean,
+)
+
+private val IMPORT_FACTS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<ImportFacts> =
+    org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.importFacts")
+
+private fun org.jetbrains.kotlin.psi.KtFile.importFacts(): ImportFacts {
+    val stamp = modificationStamp
+    getUserData(IMPORT_FACTS)?.takeIf { it.stamp == stamp }?.let { return it }
+    val all = importDirectives
+    val written =
+        all.filterNot {
+            val fqn = it.importedFqName?.asString()
+            fqn == KtoxKotlinRuntime.LIBRARY_PACKAGE || fqn?.substringBeforeLast('.') == KtoxKotlinRuntime.LIBRARY_PACKAGE
+        }
+    val takesLibrary = all.any { it.isAllUnder && it.importedFqName?.asString() == KtoxKotlinRuntime.LIBRARY_PACKAGE }
+    return ImportFacts(stamp, written, takesLibrary).also { putUserData(IMPORT_FACTS, it) }
+}
 
 fun KtParameter.fieldComparesStructurally(): Boolean {
     val ref = typeReference ?: return true

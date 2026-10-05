@@ -2136,11 +2136,7 @@ object KtoxAnalysis {
      */
     fun unwrittenSequenceFunction(call: org.jetbrains.kotlin.psi.KtCallExpression): String? =
         KtoxTiming.count("KtoxAnalysis.unwrittenSequenceFunction") {
-            val takesLibrary =
-                call.containingKtFile.importDirectives.any {
-                    it.isAllUnder && it.importedFqName?.asString() == KtoxKotlinRuntime.LIBRARY_PACKAGE
-                }
-            if (!takesLibrary) return@count null
+            if (!call.containingKtFile.takesRuntimeLibrary()) return@count null
             val context = contextOf(call) ?: return@count null
             val descriptor = call.getResolvedCall(context)?.resultingDescriptor as? FunctionDescriptor ?: return@count null
             if (!isStandardLibrary(descriptor, call.project)) return@count null
