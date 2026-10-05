@@ -4960,7 +4960,7 @@ class PocketIssueMatrixTest {
             )
         assertContains(lua, "CCompiledBeast_bus(self)", message = "#229: the bare read must bind the extension receiver: " + lua)
         assertFalse(
-            Regex("""(?m)=\s*bus|bus\s+and""").containsMatchIn(lua),
+            Regex("""(?m)=\s*bus\b|\bbus\s+and\b""").containsMatchIn(lua),
             "#229: never a receiverless global read: " + lua,
         )
     }
