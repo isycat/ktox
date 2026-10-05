@@ -112,6 +112,9 @@ object CppWhenTranspiler : KtWhenTranspiler {
                             when {
                                 subject == null -> null
 
+                                // Against Any (core's NON_NULL_CHECK): whether the subject is there.
+                                cond.getUserData(KtoxLoweringPass.NON_NULL_CHECK) == true -> "${neg}ktox::isPresent($subject)"
+
                                 subjectIsAny && fileTranspiler != null -> {
                                     "${neg}ktox::isA<${fileTranspiler.mapType(type, wrapPointer = false)}>($subject)"
                                 }

@@ -1099,6 +1099,16 @@ object KtoxAnalysis {
             descriptor.name.asString()
         }
 
+    /** Whether [call] constructs `kotlin.Any` itself, as the frontend bound it. */
+    fun constructsAny(call: KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.constructsAny") {
+            val context = contextOf(call) ?: return@count false
+            val constructor =
+                call.getResolvedCall(context)?.resultingDescriptor as? org.jetbrains.kotlin.descriptors.ConstructorDescriptor
+                    ?: return@count false
+            constructor.constructedClass.fqNameSafe.asString() == "kotlin.Any"
+        }
+
     /**
      * Whether [call] CONSTRUCTS a class the runtime owns ([isRuntimeOwned]) — a stdlib class, or the
      * JDK's behind a Kotlin alias (`HashMap()`, whose constructor the frontend reaches through the

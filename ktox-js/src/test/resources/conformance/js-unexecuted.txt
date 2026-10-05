@@ -5,6 +5,7 @@ ktox_Iterator
 ktox_ListIterator
 ktox_MatchGroup
 ktox_MatchResult
+ktox_Object  # a class: a program builds it with `new`, which the ledger does not count (as ktox_Pair); plainobjects/ runs it
 ktox_Pair
 ktox_Regex
 ktox_Result

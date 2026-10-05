@@ -6208,11 +6208,23 @@ inline constexpr bool IsStarProjectedMap = std::is_same_v<T, LinkedMap<std::opti
 template <typename T>
 inline constexpr bool IsStarProjectedPair = std::is_same_v<T, std::pair<std::optional<Any>, std::optional<Any>>>;
 
+// `x is Any` (core's NON_NULL_CHECK): whether the value is there - a nullable one holds a value, a reference points at an
+// object, and anything else always is.
+template <typename T>
+bool isPresent(const std::optional<T>& value) { return value.has_value(); }
+template <typename T>
+bool isPresent(const std::shared_ptr<T>& value) { return value != nullptr; }
+template <typename T>
+bool isPresent(const T&) { return true; }
+
 // `x is T` on an Any: a class by dynamic cast of the reference, a value by its exact type.
 template <typename T>
 bool isA(const Any& any) {
+    // Any itself: a value is one whatever it holds.
+    if constexpr (std::is_same_v<T, Any>) {
+        return true;
     // A T already held by reference (a reified or generic T instantiated with a class, `shared_ptr<Named>`): the class.
-    if constexpr (IsSharedPtr<T>::value) {
+    } else if constexpr (IsSharedPtr<T>::value) {
         return isA<typename T::element_type>(any);
     // A star-projected container (`is List<*>`): whether the box holds one, whatever its element type.
     } else if constexpr (IsStarProjectedList<T>) {

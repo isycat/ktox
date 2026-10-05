@@ -851,7 +851,8 @@ class JsExpressionTranspiler(
             is KtCallableReferenceExpression -> transpileCallableReference(e, context)
             // Core's shared lowering: `Foo::class` IS the class reference (no runtime KClass).
             is KtClassLiteralExpression -> transpileClassLiteral(e, context)
-            is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
+            is KtObjectLiteralExpression ->
+                if (e.getUserData(KtoxLoweringPass.PLAIN_OBJECT) == true) transpilePlainObject(e, context) else transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
             is KtReturnExpression -> transpileReturn(e, context)
@@ -1589,6 +1590,12 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String = "ktox_samFn($value, \"${handoff.method}\")"
 
+    /** An object with nothing but its identity (core's PLAIN_OBJECT): the runtime's, equal only to itself. */
+    override fun transpilePlainObject(
+        e: KtExpression,
+        context: TranspilerContext,
+    ): String = "new ktox_Object()"
+
     override fun transpileObjectLiteral(
         e: KtObjectLiteralExpression,
         context: TranspilerContext,
@@ -1838,6 +1845,8 @@ class JsExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.STANDARD_INTERFACE_CHECK)?.let { return "${neg}ktox_isStandard($expr, \"$it\")" }
         // Against a class the runtime defines (core's NATIVE_CLASS_CHECK): the runtime's class of that name.
         e.getUserData(KtoxLoweringPass.NATIVE_CLASS_CHECK)?.let { return "${neg}ktox_isNative($expr, \"$it\")" }
+        // Against Any (core's NON_NULL_CHECK): whether the value is there.
+        if (e.getUserData(KtoxLoweringPass.NON_NULL_CHECK) == true) return "$neg($expr != null)"
         enumCheck(expr, e)?.let { return "$neg$it" }
         return "$neg${jsIsCheck(expr, e.typeReference?.text ?: "Object", e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())}"
     }

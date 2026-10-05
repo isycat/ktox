@@ -278,6 +278,19 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         )
 
     /**
+     * Hook for an object with nothing but its identity ([KtoxLoweringPass.PLAIN_OBJECT]): an `Any()`, or an `object {}`
+     * with no supertype and no member - a fresh object, equal only to itself.
+     */
+    fun transpilePlainObject(
+        e: KtExpression,
+        context: TranspilerContext,
+    ): String =
+        throw KtoxUnsupportedException(
+            "ktox: '${e.text}' (${e.containingKtFile.name} line ${e.kotlinLine()}) makes an object of its own, and this " +
+                "target has no rendering for one yet.",
+        )
+
+    /**
      * Hook for a `sequence { }` / `iterator { }` builder ([KtoxLoweringPass.SEQUENCE_BUILDER], [kind] "sequence" or
      * "iterator"): the sequence or iterator whose walk runs [block] a step at a time. A target with no suspension
      * refuses.
@@ -413,7 +426,8 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtLambdaExpression -> transpileLambda(e, context)
             is KtCallableReferenceExpression -> transpileCallableReference(e, context)
             is KtClassLiteralExpression -> transpileClassLiteral(e, context)
-            is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
+            is KtObjectLiteralExpression ->
+                if (e.getUserData(KtoxLoweringPass.PLAIN_OBJECT) == true) transpilePlainObject(e, context) else transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
             is KtReturnExpression -> transpileReturn(e, context)
@@ -2106,6 +2120,8 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
+        // An `Any()`: an object of its own (core's PLAIN_OBJECT).
+        if (e.getUserData(KtoxLoweringPass.PLAIN_OBJECT) == true) return transpilePlainObject(e, context)
         // A `sequence { }` / `iterator { }` builder and its yields: the target's own suspension (core's stamps).
         e.getUserData(KtoxLoweringPass.SEQUENCE_BUILDER)?.let { kind ->
             val block = e.lambdaArguments.single().getLambdaExpression()!!

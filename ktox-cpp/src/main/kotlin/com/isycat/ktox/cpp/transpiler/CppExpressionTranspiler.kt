@@ -333,7 +333,8 @@ class CppExpressionTranspiler(
             is KtNamedFunction -> transpileAnonymousFunction(e, context)
             is KtCallableReferenceExpression -> transpileCallableReference(e, context)
             is org.jetbrains.kotlin.psi.KtClassLiteralExpression -> transpileClassLiteral(e, context)
-            is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
+            is KtObjectLiteralExpression ->
+                if (e.getUserData(KtoxLoweringPass.PLAIN_OBJECT) == true) transpilePlainObject(e, context) else transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
             is KtReturnExpression -> transpileReturn(e, context)
@@ -1015,6 +1016,12 @@ class CppExpressionTranspiler(
         return "(${asExpression(inner, context)})"
     }
 
+    /** An object with nothing but its identity (core's PLAIN_OBJECT): a root object, boxed as the Any it is. */
+    override fun transpilePlainObject(
+        e: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox::Any(std::make_shared<ktox::KtObject>())"
+
     override fun transpileObjectLiteral(
         e: KtObjectLiteralExpression,
         context: TranspilerContext,
@@ -1296,6 +1303,8 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val neg = if (e.isNegated) "!" else ""
+        // Against Any (core's NON_NULL_CHECK): whether the value is there.
+        if (e.getUserData(KtoxLoweringPass.NON_NULL_CHECK) == true) return "${neg}ktox::isPresent(${asExpression(e.leftHandSide, context)})"
         val typeText = e.typeReference?.text
         // An `Any` operand (core's ANY_VALUE) is the runtime's box: it is asked what it holds. A dynamic_cast on the
         // box answered `is Int` with a compile error and `is Money` with false.

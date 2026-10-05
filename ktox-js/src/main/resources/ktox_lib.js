@@ -250,6 +250,9 @@ function ktox_isStandard(v, fqn) {
     return (v.__ktox_interfaces || (v.constructor || {}).__ktox_interfaces || []).indexOf(fqn) >= 0;
 }
 
+// An object with nothing but its identity (core's PLAIN_OBJECT): an `Any()`, an `object {}`, equal only to itself.
+class ktox_Object {}
+
 // A class the RUNTIME defines (core's NATIVE_CLASS_CHECK): the constructor the global object holds under `name` (a dotted
 // name walks it), or undefined where it holds none.
 function ktox_nativeClass(name) {
@@ -2278,6 +2281,7 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_iterator = ktox_iterator;
     globalThis.ktox_WalkingIterator = ktox_WalkingIterator;
     globalThis.ktox_isStandard = ktox_isStandard;
+    globalThis.ktox_Object = ktox_Object;
     globalThis.ktox_nativeClass = ktox_nativeClass;
     globalThis.ktox_isNative = ktox_isNative;
     globalThis.ktox_asNative = ktox_asNative;

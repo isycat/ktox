@@ -1014,6 +1014,14 @@ function ktox_isinstance(obj, cls, ...)
     return answer
 end
 
+-- An object with nothing but its identity (core's PLAIN_OBJECT): an `Any()`, an `object {}`. Its class keeps
+-- ktox_anyEquals and ktox_hashCode from reading it as an empty collection, so it is equal only to itself.
+ktox_Object = {}
+ktox_Object.__index = ktox_Object
+function ktox_object()
+    return setmetatable({}, ktox_Object)
+end
+
 -- A class the RUNTIME defines (core's NATIVE_CLASS_CHECK): the table the runtime holds under `name` (a dotted name walks
 -- the globals), or nil where it has none. An engine binds each of its classes as a global table its instances reach
 -- through their metatables' __index chain - dota's own HasBaseClass (scripts/vscripts/game/gameinit.lua) walks that

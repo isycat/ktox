@@ -734,6 +734,22 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.nativeClassCheck")
 
         /**
+         * On an `Any()` and on an `object {}` with no supertype and no member: an object with nothing but its identity,
+         * equal only to itself and hashed by it - the sentinel and lock idiom. A target had no `Any` to construct (lua
+         * indexed a nil global, JS threw a ReferenceError, C++ built boxes that were all equal), and an empty object
+         * expression was an empty table, equal to every other (plainobjects/).
+         */
+        val PLAIN_OBJECT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.plainObject")
+
+        /**
+         * On an `is Any` (an expression or a when-branch's): whether the value is there at all, which is all `Any` asks of
+         * a value. Checked as a class, nothing was bound to the name: false in lua, a ReferenceError in JS.
+         */
+        val NON_NULL_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.nonNullCheck")
+
+        /**
          * A `for` whose range is typed as Kotlin's `Iterable` or `Collection` interface (or a type parameter bounded by
          * one), on the loop: the value may be a program's own class implementing it as well as a target's collection,
          * so the loop asks the value how it is walked. A target that walks its arrays by index walked such a class's
@@ -2132,6 +2148,8 @@ class KtoxLoweringPass(
         // And before anything resolves a callee by name: a SECONDARY constructor is a factory function from here on,
         // and every call that reached the constructor reaches the factory.
         pass("lowerSecondaryConstructors") { lowerSecondaryConstructors(file) }
+        // An `Any()` is an object of its own, and `x is Any` asks whether x is there.
+        pass("stampPlainObjects") { stampPlainObjects(file) }
         // And before anything reads a receiver: a nullable receiver Kotlin knows is there is the value it holds,
         pass("writeNullDroppingReceivers") { writeNullDroppingReceivers(file) }
         // a CharSequence that is no String is read by its characters where the standard library reads them,
@@ -5006,6 +5024,33 @@ class KtoxLoweringPass(
             val call = qualified.selectorExpression as? KtCallExpression ?: continue
             if (KtoxAnalysis.typeFqnOf(qualified.receiverExpression)?.removeSuffix("?") != "kotlin.collections.Grouping") continue
             call.putUserData(GROUPING_MEMBER, KtoxAnalysis.expressionTypeText(qualified).orEmpty())
+        }
+    }
+
+    /**
+     * Stamps each object with nothing but its identity ([PLAIN_OBJECT]) - an `Any()`, and an `object {}` with no supertype
+     * and no member - and each `is Any` ([NON_NULL_CHECK]).
+     */
+    private fun stampPlainObjects(file: KtFile) {
+        for (call in file.collectDescendantsOfType<KtCallExpression>()) {
+            if (call.valueArguments.isNotEmpty() || call.lambdaArguments.isNotEmpty()) continue
+            if ((call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() != "Any") continue
+            if (KtoxAnalysis.constructsAny(call)) call.putUserData(PLAIN_OBJECT, true)
+        }
+        for (literal in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtObjectLiteralExpression>()) {
+            val declaration = literal.objectDeclaration
+            if (declaration.superTypeListEntries.isEmpty() && declaration.declarations.isEmpty()) {
+                literal.putUserData(PLAIN_OBJECT, true)
+            }
+        }
+        fun isAny(type: org.jetbrains.kotlin.psi.KtTypeReference?): Boolean =
+            type != null && type.typeElement !is org.jetbrains.kotlin.psi.KtNullableType &&
+                KtoxAnalysis.typeFqnOfTypeReference(type) == "kotlin.Any"
+        for (check in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIsExpression>()) {
+            if (isAny(check.typeReference)) check.putUserData(NON_NULL_CHECK, true)
+        }
+        for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionIsPattern>()) {
+            if (isAny(condition.typeReference)) condition.putUserData(NON_NULL_CHECK, true)
         }
     }
 

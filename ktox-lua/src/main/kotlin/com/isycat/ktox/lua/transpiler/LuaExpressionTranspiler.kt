@@ -3114,6 +3114,12 @@ class LuaExpressionTranspiler(
      * keys and nothing else). Core owns the gate ([inheritsAnything]) and the member validation,
      * so both backends split — and reject — identically.
      */
+    /** An object with nothing but its identity (core's PLAIN_OBJECT): the runtime's, equal only to itself. */
+    override fun transpilePlainObject(
+        e: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_object()"
+
     override fun transpileObjectLiteral(
         e: KtObjectLiteralExpression,
         context: TranspilerContext,
@@ -5792,6 +5798,7 @@ class LuaExpressionTranspiler(
                 ?: e.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_CHECK)?.let { "ktox_isException($operand, \"$it\")" }
                 ?: e.getUserData(KtoxLoweringPass.STANDARD_INTERFACE_CHECK)?.let { "ktox_isStandard($operand, \"$it\")" }
                 ?: e.getUserData(KtoxLoweringPass.NATIVE_CLASS_CHECK)?.let { "ktox_isNative($operand, \"$it\")" }
+                ?: "($operand ~= nil)".takeIf { e.getUserData(KtoxLoweringPass.NON_NULL_CHECK) == true }
                 ?: enumCheck(operand, e)
                 ?: luaIsCheck(operand, e.typeReference?.text ?: "?", e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())
         return if (e.isNegated) "not ($check)" else check
