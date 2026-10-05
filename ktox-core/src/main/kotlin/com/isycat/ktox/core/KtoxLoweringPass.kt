@@ -750,6 +750,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.nonNullCheck")
 
         /**
+         * On an `if` the frontend types as a collection INTERFACE (Collection, MutableCollection, Iterable) while its
+         * branches are of different classes - a set and a list: that type, in type-reference shape. A target whose
+         * conditional takes one type makes each branch that collection first; C++'s converted the set into the list's
+         * type, a copy that appended what the set holds once.
+         */
+        val BRANCHES_BECOME: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.branchesBecome")
+
+        /**
          * A `for` whose range is typed as Kotlin's `Iterable` or `Collection` interface (or a type parameter bounded by
          * one), on the loop: the value may be a program's own class implementing it as well as a target's collection,
          * so the loop asks the value how it is walked. A target that walks its arrays by index walked such a class's
@@ -2150,6 +2159,7 @@ class KtoxLoweringPass(
         pass("lowerSecondaryConstructors") { lowerSecondaryConstructors(file) }
         // An `Any()` is an object of its own, and `x is Any` asks whether x is there.
         pass("stampPlainObjects") { stampPlainObjects(file) }
+        pass("stampCollectionInterfaceIfs") { stampCollectionInterfaceIfs(file) }
         // And before anything reads a receiver: a nullable receiver Kotlin knows is there is the value it holds,
         pass("writeNullDroppingReceivers") { writeNullDroppingReceivers(file) }
         // a CharSequence that is no String is read by its characters where the standard library reads them,
@@ -3328,6 +3338,9 @@ class KtoxLoweringPass(
         )
 
     private val INT_SUM_FUNCTIONS: Set<String> = setOf("sum", "sumOf")
+
+    /** The interfaces a set and a list both are, which an `if` answering either is typed as ([BRANCHES_BECOME]). */
+    private val COLLECTION_INTERFACES: Set<String> = setOf("Collection", "MutableCollection", "Iterable", "MutableIterable")
 
     private val LONG_DIVISIONS: Map<org.jetbrains.kotlin.com.intellij.psi.tree.IElementType, String> =
         mapOf(
@@ -5051,6 +5064,19 @@ class KtoxLoweringPass(
         }
         for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionIsPattern>()) {
             if (isAny(condition.typeReference)) condition.putUserData(NON_NULL_CHECK, true)
+        }
+    }
+
+    /** Stamps each `if` answering a set or a list as the collection interface both are ([BRANCHES_BECOME]). */
+    private fun stampCollectionInterfaceIfs(file: KtFile) {
+        for (e in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIfExpression>()) {
+            val then = e.then ?: continue
+            val otherwise = e.`else` ?: continue
+            val type = KtoxAnalysis.expressionTypeText(e)?.removeSuffix("?") ?: continue
+            if (type.substringBefore('<').substringAfterLast('.') !in COLLECTION_INTERFACES) continue
+            val thenClass = KtoxAnalysis.typeFqnOf(then)?.removeSuffix("?") ?: continue
+            val elseClass = KtoxAnalysis.typeFqnOf(otherwise)?.removeSuffix("?") ?: continue
+            if (thenClass != elseClass) e.putUserData(BRANCHES_BECOME, type)
         }
     }
 

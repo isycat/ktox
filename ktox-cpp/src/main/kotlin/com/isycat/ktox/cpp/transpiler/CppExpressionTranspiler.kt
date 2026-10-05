@@ -1262,7 +1262,7 @@ class CppExpressionTranspiler(
         // An `Any` value (core's ANY_VALUE) is the runtime's box: the cast takes the value out of it, or answers
         // nullopt (`as?`). A static_cast of the box did not compile.
         if (typeText != null && e.left.getUserData(KtoxLoweringPass.ANY_VALUE) == true) {
-            val target = fileTranspiler.mapType(typeText.trimEnd('?'), wrapPointer = false)
+            val target = fileTranspiler.checkTargetType(typeText.trimEnd('?'))
             return when (op) {
                 "as" -> "ktox::anyAs<$target>($left)"
                 "as?" -> "ktox::anyAsOrNull<$target>($left)"
@@ -1309,7 +1309,7 @@ class CppExpressionTranspiler(
         // An `Any` operand (core's ANY_VALUE) is the runtime's box: it is asked what it holds. A dynamic_cast on the
         // box answered `is Int` with a compile error and `is Money` with false.
         if (e.leftHandSide.getUserData(KtoxLoweringPass.ANY_VALUE) == true && typeText != null) {
-            val target = fileTranspiler.mapType(typeText, wrapPointer = false)
+            val target = fileTranspiler.checkTargetType(typeText)
             return "${neg}ktox::isA<$target>(${asExpression(e.leftHandSide, context)})"
         }
         // Reference operand: the shared_ptr itself carries the object — is-check through
@@ -1398,6 +1398,12 @@ class CppExpressionTranspiler(
                 elseExpr = "std::optional{$elseExpr}"
             } else if (elseExpr == "std::nullopt" && thenExpr != "std::nullopt" && exprIsProvenNonNullable(e.then)) {
                 thenExpr = "std::optional{$thenExpr}"
+            }
+            // An `if` answering a set or a list as the Collection both are: each branch becomes that collection first.
+            // The conditional operator converted the set to the list's type, a copy that appended what the set kept once.
+            e.getUserData(KtoxLoweringPass.BRANCHES_BECOME)?.let { kotlinType ->
+                val type = fileTranspiler.mapType(kotlinType, wrapPointer = true)
+                return "($cond ? $type($thenExpr) : $type($elseExpr))"
             }
             return "($cond ? $thenExpr : $elseExpr)"
         }
@@ -1941,7 +1947,7 @@ class CppExpressionTranspiler(
         // Narrowed from `Any` (core's SMART_CAST_FROM_ANY): the value comes out of the runtime's box, whatever it is -
         // a reference, an Int, a String. A pointer cast of the box did not compile.
         if (narrowed != null && e.getUserData(KtoxLoweringPass.SMART_CAST_FROM_ANY) == true) {
-            return "ktox::anyAs<${fileTranspiler.mapType(narrowed, wrapPointer = false)}>($rendered)"
+            return "ktox::anyAs<${fileTranspiler.checkTargetType(narrowed)}>($rendered)"
         }
         val unwrapped = if (e.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) "ktox::unwrap($rendered)" else rendered
         if (narrowed == null) return unwrapped
@@ -2231,7 +2237,7 @@ class CppExpressionTranspiler(
                     call.typeArguments.singleOrNull()?.typeReference?.text
                         ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)
                         ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, funcName)
-                "ktox::filterIsInstance<${fileTranspiler.mapType(target, wrapPointer = false)}>($receiver)"
+                "ktox::filterIsInstance<${fileTranspiler.checkTargetType(target)}>($receiver)"
             }
 
             "mapNotNull" -> {

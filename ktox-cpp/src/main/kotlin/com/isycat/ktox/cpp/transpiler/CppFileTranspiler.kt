@@ -418,6 +418,21 @@ class CppFileTranspiler(
             resolveSymbols(name).any { it is org.jetbrains.kotlin.psi.KtClass && it.isInterface() && it.typeParameters.isNotEmpty() }
 
     /**
+     * The C++ type a check or a cast on a boxed value names for [kotlinType] (`ktox::isA<T>`, `ktox::anyAs<T>`): a
+     * star-projected Collection or Iterable is the runtime's StarCollection, which a list and a set both are - spelled
+     * as the List<*> it is held as, the check refused every set; every other type its [mapType] spelling.
+     */
+    fun checkTargetType(kotlinType: String): String {
+        val t = kotlinType.trim().trimEnd('?').removePrefix("kotlin.collections.")
+        val base = t.substringBefore('<').trim()
+        val stars = t.substringAfter('<', "").removeSuffix(">").split(',').map { it.trim() }
+        if (base in STAR_COLLECTION_TYPES && stars.isNotEmpty() && stars.all { it == "*" } && typeModel.kindOf(base) == null) {
+            return "ktox::StarCollection"
+        }
+        return mapType(kotlinType, wrapPointer = false)
+    }
+
+    /**
      * Maps a Kotlin type reference to its C++ spelling. POINTER-classified user classes wrap to
      * `std::shared_ptr<T>` at EVERY nesting level (`List<Dog>` → `ktox::List<std::shared_ptr<Dog>>`;
      * `Dog?` → `std::optional<std::shared_ptr<Dog>>`, so all existing nullable machinery keeps
@@ -857,6 +872,9 @@ class CppFileTranspiler(
                     }
                 scalars + primitiveArrays + KOTLIN_EXCEPTION_TO_CPP
             }
+
+        /** The read-only collection interfaces a list and a set both are: a check against one is ktox::StarCollection. */
+        val STAR_COLLECTION_TYPES: Set<String> = setOf("Collection", "Iterable")
 
         val KOTLIN_COLLECTION_TO_CPP: Map<String, String> =
             mapOf(

@@ -21,15 +21,8 @@ collectioninterfaces/AMapIsReadWhateverItIs  # answers 5 where Kotlin answers 1:
 collectioninterfaces/AnArrayIsSearchedAndReducedFromTheRight  # does not compile: no member named 'reduceRightOrNull' in 'ktox::List<std::string>'
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
 collectioninterfaces/AnIterableIsWalkedWhateverItIs  # does not compile: use of undeclared identifier 'Entry'
-collectionkind/G001SetOfToSetOfNotNullNull  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp
-collectionkind/G002SetOfNotNullIntNullToIntArrayOfToSet  # does not compile: use of undeclared identifier 'Collection'
-collectionkind/G003SequenceOfToSetToSetOf  # does not compile: use of undeclared identifier 'Collection'
-collectionkind/G004SetOfListOfToListOfToCollectionMutableSetOf  # does not compile: use of undeclared identifier 'Collection'
-collectionkind/G005ListOfToCollectionHashSetToListOfSetOfSetOf  # does not compile: use of undeclared identifier 'Collection'
-collectionkind/G006CopyMutableSetOfCopyToSetOfFilterTrue  # does not compile: use of undeclared identifier 'Collection'
-collectionkind/G007SetOfSortedToSetOfWithIndexToList  # does not compile: use of undeclared identifier 'Collection'
-collectionkind/G008SetOfPartitionFirstToListOfSubList  # does not compile: use of undeclared identifier 'Collection'
-collectionkind/G009ListOfAsReversedToListOfNotNullNull  # does not compile: use of undeclared identifier 'Collection'
+collectionkind/G001SetOfToSetOfNotNullNull  # refused: `sortedSetOf` has no C++ rendering - a sorted set keeps its elements sorted on every insert
+collectionkind/G009ListOfAsReversedToListOfNotNullNull  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (a reversed view)
 collectionsurface/G003ArrayOfArrayOfArrayOfToAny  # does not compile: no member named 'contentDeepEquals' in 'ktox::List<ktox::List<int>>'
 collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not compile: expected expression
 collectionsurface/G016EmptyListIntReduceOrNullToSingle  # does not compile: no member named 'reduceOrNull' in 'ktox::List<int>'

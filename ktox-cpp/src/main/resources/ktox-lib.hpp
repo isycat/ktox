@@ -284,6 +284,12 @@ Range<T> range_down_to(T start, T end) { return Range<T>(start, end, true, true)
 // Whether T is a std::optional / a std::shared_ptr: the helpers below ask before wrapping or casting.
 template<typename T> struct IsOptional : std::false_type {};
 template<typename T> struct IsOptional<std::optional<T>> : std::true_type {};
+
+// What an `...OrNull` answers for an element of type T: Kotlin's `T?`, which is T itself where T is already nullable.
+// `listOf<Any?>(..).firstOrNull()` is an Any? - an optional<optional<Any>> converted to nothing the program declared.
+template<typename T> struct OrNullOf { using type = std::optional<T>; };
+template<typename T> struct OrNullOf<std::optional<T>> { using type = std::optional<T>; };
+template<typename T> using OrNull = typename OrNullOf<std::decay_t<T>>::type;
 template<typename T> struct IsSharedPtr : std::false_type {};
 template<typename T> struct IsSharedPtr<std::shared_ptr<T>> : std::true_type {};
 
@@ -2978,7 +2984,7 @@ auto zip(const C1& c1, const C2& c2, F transform) -> List<std::decay_t<decltype(
 
 // getOrNull: the element at an index, or nullopt past the ends.
 template<typename C>
-auto getOrNull(const C& container, int32_t index) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto getOrNull(const C& container, int32_t index) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (index < 0 || static_cast<size_t>(index) >= container.size()) return std::nullopt;
     return *(container.begin() + index);
 }
@@ -3322,7 +3328,7 @@ auto sum(const C& container) {
 // container TWICE, so a receiver with a side effect had it twice and a literal one was rebuilt. A function takes it
 // once, by reference, and says what it answers.
 template<typename C>
-auto firstOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto firstOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
     return *container.begin();
 }
@@ -3342,7 +3348,7 @@ auto elementAt(const C& container, int32_t index) -> std::decay_t<decltype(*cont
 }
 
 template<typename C>
-auto elementAtOrNull(const C& container, int32_t index) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto elementAtOrNull(const C& container, int32_t index) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (index < 0 || index >= static_cast<int32_t>(container.size())) return std::nullopt;
     auto it = container.begin();
     std::advance(it, index);
@@ -3503,7 +3509,7 @@ auto single(const C& container, F predicate) -> std::decay_t<decltype(*container
 // first / last / firstOrNull / lastOrNull with a predicate: the receiver taken ONCE. An inlined `std::find_if` over a
 // receiver spelled three times built three temporaries of a call receiver and compared the iterators of two of them.
 template<typename C, typename F>
-auto firstOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto firstOrNull(const C& container, F predicate) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     for (const auto& item : container) {
         if (predicate(item)) return item;
     }
@@ -3511,8 +3517,8 @@ auto firstOrNull(const C& container, F predicate) -> std::optional<std::decay_t<
 }
 
 template<typename C, typename F>
-auto lastOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
-    std::optional<std::decay_t<decltype(*container.begin())>> found;
+auto lastOrNull(const C& container, F predicate) -> OrNull<std::decay_t<decltype(*container.begin())>> {
+    OrNull<std::decay_t<decltype(*container.begin())>> found;
     for (const auto& item : container) {
         if (predicate(item)) found = item;
     }
@@ -3521,33 +3527,38 @@ auto lastOrNull(const C& container, F predicate) -> std::optional<std::decay_t<d
 
 template<typename C, typename F>
 auto first(const C& container, F predicate) -> std::decay_t<decltype(*container.begin())> {
-    auto found = firstOrNull(container, predicate);
-    if (!found.has_value()) throw NoSuchElementException("Collection contains no element matching the predicate.");
-    return *found;
+    for (const auto& item : container) {
+        if (predicate(item)) return item;
+    }
+    throw NoSuchElementException("Collection contains no element matching the predicate.");
 }
 
 template<typename C, typename F>
 auto last(const C& container, F predicate) -> std::decay_t<decltype(*container.begin())> {
-    auto found = lastOrNull(container, predicate);
+    std::optional<std::decay_t<decltype(*container.begin())>> found;
+    for (const auto& item : container) {
+        if (predicate(item)) found = item;
+    }
     if (!found.has_value()) throw NoSuchElementException("Collection contains no element matching the predicate.");
     return *found;
 }
 
 template<typename C>
-auto singleOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto singleOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.size() != 1) return std::nullopt;
     return *container.begin();
 }
 
 template<typename C, typename F>
-auto singleOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto singleOrNull(const C& container, F predicate) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     std::optional<std::decay_t<decltype(*container.begin())>> found;
     for (const auto& item : container) {
         if (!predicate(item)) continue;
         if (found.has_value()) return std::nullopt;
         found = item;
     }
-    return found;
+    if (!found.has_value()) return std::nullopt;
+    return *found;
 }
 
 // listOfNotNull / setOfNotNull: the arguments that are not null, in order - a value, an optional holding one, a
@@ -3612,7 +3623,7 @@ auto spreadArgs(const Args&... args) {
 }
 
 template<typename C>
-auto lastOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto lastOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
     auto last = container.begin();
     for (auto it = container.begin(); it != container.end(); ++it) last = it;
@@ -3714,15 +3725,19 @@ auto filterNotNull(const C& container) {
     return result;
 }
 
-// mapNotNull: maps each element with block and keeps only non-nullopt results
+// mapNotNull: maps each element with block and keeps only non-nullopt results. A block that never answers null
+// (`mapNotNull { it }` over Ints) answers its values, every one kept.
 template<typename C, typename F>
 auto mapNotNull(const C& container, F block) {
-    using OptT = std::decay_t<decltype(block(*container.begin()))>;
-    using T = typename OptT::value_type;
-    List<T> result;
+    using R = std::decay_t<decltype(block(*container.begin()))>;
+    List<typename NotNullElementOf<R>::type> result;
     for (const auto& item : container) {
         auto v = block(item);
-        if (v.has_value()) result.emplace_back(std::move(*v));
+        if constexpr (IsOptional<R>::value) {
+            if (v.has_value()) result.emplace_back(std::move(*v));
+        } else {
+            result.emplace_back(std::move(v));
+        }
     }
     return result;
 }
@@ -4003,12 +4018,16 @@ inline std::string trimIndent(const std::string& s) {
 // mapIndexedNotNull: the block's non-null answers, given each index and element.
 template<typename C, typename F>
 auto mapIndexedNotNull(const C& container, F block) {
-    using OptT = std::decay_t<decltype(block(0, *container.begin()))>;
-    List<typename OptT::value_type> result;
+    using R = std::decay_t<decltype(block(0, *container.begin()))>;
+    List<typename NotNullElementOf<R>::type> result;
     int32_t index = 0;
     for (const auto& item : container) {
         auto v = block(index++, item);
-        if (v.has_value()) result.emplace_back(std::move(*v));
+        if constexpr (IsOptional<R>::value) {
+            if (v.has_value()) result.emplace_back(std::move(*v));
+        } else {
+            result.emplace_back(std::move(v));
+        }
     }
     return result;
 }
@@ -6199,6 +6218,11 @@ public:
 };
 
 /** Whether [T] is a star-projected container's C++ face: the elements boxed. */
+// A star-projected Collection or Iterable as a check or a cast names it (`is Collection<*>`, `as Iterable<*>`): a list or
+// a set, read as the list of its elements boxed - the read-only List a `Collection<*>` is here. Spelled as List<*> the
+// check refused every set, which is a Collection as much as a list is.
+struct StarCollection {};
+
 template <typename T>
 inline constexpr bool IsStarProjectedList = std::is_same_v<T, List<std::optional<Any>>>;
 template <typename T>
@@ -6223,6 +6247,8 @@ bool isA(const Any& any) {
     // Any itself: a value is one whatever it holds.
     if constexpr (std::is_same_v<T, Any>) {
         return true;
+    } else if constexpr (std::is_same_v<T, StarCollection>) {
+        return any.asList != nullptr || any.asSet != nullptr;
     // A T already held by reference (a reified or generic T instantiated with a class, `shared_ptr<Named>`): the class.
     } else if constexpr (IsSharedPtr<T>::value) {
         return isA<typename T::element_type>(any);
@@ -6256,6 +6282,11 @@ auto anyAs(const Any& any) {
     // A T already held by reference: the class, whose value is that reference.
     if constexpr (IsSharedPtr<T>::value) {
         return anyAs<typename T::element_type>(any);
+    // A star-projected Collection or Iterable: a list's elements, or a set's, boxed.
+    } else if constexpr (std::is_same_v<T, StarCollection>) {
+        if (any.asList) return any.asList(any.value);
+        if (any.asSet) return List<std::optional<Any>>(any.asSet(any.value));
+        throw ClassCastException("the value is not a Collection");
     // A star-projected container (`as List<*>`, a smart cast from `is List<*>`): the elements, boxed.
     } else if constexpr (IsStarProjectedList<T>) {
         if (!any.asList) throw ClassCastException("the value is not a List");
@@ -6362,7 +6393,14 @@ inline std::string toString(const Any& any) {
 inline bool eq(const Any& a, const Any& b) {
     if (a.object || b.object) return a.object && b.object && eq(a.object, b.object);
     if (!a.same) return !b.same;
-    return a.same(a.value, b.value);
+    if (a.same(a.value, b.value)) return true;
+    // Two collections of one kind whose element types differ (a Set<Int> and the Set<Any?> `toSet()` of it read as a
+    // Collection<*> answers): Kotlin compares their elements, which their boxed faces hold alike.
+    if (a.asList && b.asList) return eq(a.asList(a.value), b.asList(b.value));
+    if (a.asSet && b.asSet) return eq(a.asSet(a.value), b.asSet(b.value));
+    if (a.asMap && b.asMap) return eq(a.asMap(a.value), b.asMap(b.value));
+    if (a.asPair && b.asPair) return eq(a.asPair(a.value), b.asPair(b.value));
+    return false;
 }
 inline bool operator==(const Any& a, const Any& b) { return eq(a, b); }
 inline bool operator!=(const Any& a, const Any& b) { return !eq(a, b); }
