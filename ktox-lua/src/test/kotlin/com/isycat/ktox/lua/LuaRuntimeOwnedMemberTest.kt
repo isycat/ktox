@@ -38,7 +38,7 @@ class LuaRuntimeOwnedMemberTest {
         val globals = JsePlatform.standardGlobals()
         val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }
         globals.load(lib.readText(), "ktox-lib.lua").call()
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         // The runtime modules a `ktox_require("ktox_random")` would load in-engine.
         Regex("ktox_require\\(\"(ktox_[a-z]+)\"\\)").findAll(lua).map { it.groupValues[1] }.distinct().forEach { module ->
             val resource = checkNotNull(javaClass.getResource("/$module.lua")) { "$module.lua not on classpath" }

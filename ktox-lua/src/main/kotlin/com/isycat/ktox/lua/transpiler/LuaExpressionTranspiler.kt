@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.writtenImportDirectives
 import com.isycat.ktox.core.enclosingExtensionReceiverDeclaration
 import com.isycat.ktox.core.extensionReceiverBaseName
 import com.isycat.ktox.core.BaseTranspilerWriter
@@ -1802,7 +1803,7 @@ class LuaExpressionTranspiler(
         if (element is KtCallExpression &&
             (element.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == "contract" &&
             element.lambdaArguments.isNotEmpty() &&
-            element.containingKtFile.importDirectives.any {
+            element.containingKtFile.writtenImportDirectives().any {
                 it.importedFqName?.asString() == "kotlin.contracts.contract"
             }
         ) {
@@ -2438,13 +2439,13 @@ class LuaExpressionTranspiler(
                     writer.beginBlock("for _, $param in ipairs(ktox_entries($receiver)) do")
                 } else if (
                     expression.getUserData(KtoxLoweringPass.ITERATION_DISPATCH) == true ||
-                    (range != null && (isInSequenceChain(range) || range.resolvesToSequenceType()))
+                    (range != null && range.resolvesToSequenceType())
                 ) {
                     // Or a range typed as Kotlin's Iterable or Collection (core's ITERATION_DISPATCH), which may be a
                     // program's own class: ktox_iter walks it through its iterator, and a list by its array.
-                    // A KtoxSequence is `setmetatable({_gen = factory}, KtoxSequence)` — its ARRAY part
-                    // is EMPTY, so `ipairs(seq)` yielded nothing and the loop body never ran. No error,
-                    // no output: `for (x in xs.asSequence()) n += x` answered 0 where Kotlin answers 6.
+                    // A sequence is an object whose ARRAY part is EMPTY, so `ipairs(seq)` yielded nothing and the loop
+                    // body never ran. No error, no output: `for (x in xs.asSequence()) n += x` answered 0 where Kotlin
+                    // answers 6.
                     // ktox_iter dispatches on the metatable, so it also covers a receiver the type
                     // oracle cannot classify, and the range is rendered ONCE.
                     writer.beginBlock("for _, $param in ktox_iter($receiver) do")
@@ -3596,6 +3597,14 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String = if (MARKED_WHERE_MADE.containsMatchIn(rendered)) rendered else "ktox_markSet($rendered)"
 
+    // A list and a set are both array tables, read alike; any other Iterable - a program's own class, a sequence's
+    // asIterable() - is walked through its iterator into the list the standard library's function reads.
+    override fun eitherCollectionAsList(
+        rendered: String,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = "ktox_iterableAsList($rendered)"
+
     // A table answers its own members; an entry of one of the enums is answered by what the enum declared for it.
     override fun enumEntrySelf(
         rendered: String,
@@ -4036,18 +4045,6 @@ class LuaExpressionTranspiler(
                     // ONE decision point for the map-vs-list shape — see [helperRouteFor].
                     val (effectiveName, effectiveReceiver) =
                         helperRouteFor(e, selector, funcName, receiver, context)
-                    // When the receiver is a KtoxSequence (the chain passed through
-                    // asSequence()), emit a method call on the sequence object directly
-                    // instead of a standalone ktox_XXX wrapper.  This keeps the output
-                    // readable and avoids deeply-nested call stacks.
-                    // e.g.  t.asSequence().filter{…}.toList()
-                    //   →   ktox_asSequence(t):filter(function(it)…end):toList()
-                    // The standalone ktox_asSequence() call itself is never in a chain,
-                    // so it still falls through to ktoxCall below.
-                    if (isInSequenceChain(e.receiverExpression)) {
-                        val args = helperArgs(selector, effectiveName, context)
-                        return wrappedIntSum(selector, luaMethodCall(receiver, effectiveName, args))
-                    }
                     return wrappedIntSum(
                         selector,
                         ktoxCall(effectiveName, effectiveReceiver, helperArgs(selector, effectiveName, context)),
@@ -4891,22 +4888,6 @@ class LuaExpressionTranspiler(
             return "{$args}"
         }
 
-        // Sequence constructors:
-        //   sequenceOf(1, 2, 3)          → ktox_asSequence({1, 2, 3})
-        //   emptySequence()              → ktox_asSequence({})
-        //   generateSequence(0) { it+1 } → ktox_generateSequence(0, function(it) … end)
-        // All return a KtoxSequence, so subsequent chain ops will be emitted as
-        // method calls by transpileDotFallback (isInSequenceChain recognises these roots).
-        if (calleeRef != null && resolvedCallee in KotlinMetadata.SEQUENCE_CONSTRUCTORS &&
-            e.isStdlibEligibleCall()
-        ) {
-            return when (resolvedCallee) {
-                "sequenceOf" -> "ktox_asSequence({$args})"
-                "emptySequence" -> "ktox_asSequence({})"
-                else -> "ktox_generateSequence($args)"
-            }
-        }
-
         // Kotlin map constructors → ktox_mapOf({{key, value}, ...}) — an ORDERED map, its
         // entries in ONE table: a call caps at ~250 ARGUMENTS on lua 5.1, and config maps are bigger.
         //
@@ -5237,7 +5218,7 @@ class LuaExpressionTranspiler(
             if (e.valueArguments.size == arity) {
                 // Slot by NAME where the call site named it — `Pair(second = 2, first = 1)` is
                 // legal Kotlin and a purely positional read would swap the components.
-                val slots = KotlinMetadata.TUPLE_COMPONENT_NAMES.take(arity)
+                val slots = KotlinMetadata.TUPLE_CLASS_COMPONENTS.getValue(callee)
                 val positional = e.valueArguments.filter { it.getArgumentName() == null }
                 var nextPositional = 0
                 val rendered =
@@ -5251,7 +5232,13 @@ class LuaExpressionTranspiler(
                     }
                 // The runtime's own type (ktox_Pair / ktox_Triple): the array under the type's metatable, so `==`,
                 // a list's membership and the printed form are Kotlin's. A call can be indexed or dotted directly.
-                return "ktox_${if (arity == 2) "pairOf" else "tripleOf"}(${rendered.joinToString(", ")})"
+                val factory =
+                    when (callee) {
+                        "Pair" -> "ktox_pairOf"
+                        "Triple" -> "ktox_tripleOf"
+                        else -> "ktox_indexedValue"
+                    }
+                return "$factory(${rendered.joinToString(", ")})"
             }
         }
 
@@ -5801,6 +5788,7 @@ class LuaExpressionTranspiler(
             e.getUserData(KtoxLoweringPass.REIFIED_TYPE_CHECK)?.let { "ktox_isinstance_of($operand, $it)" }
                 ?: e.getUserData(KtoxLoweringPass.VALUE_CLASS_KIND)?.let { "ktox_isKind($operand, \"$it\")" }
                 ?: e.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_CHECK)?.let { "ktox_isException($operand, \"$it\")" }
+                ?: e.getUserData(KtoxLoweringPass.STANDARD_INTERFACE_CHECK)?.let { "ktox_isStandard($operand, \"$it\")" }
                 ?: enumCheck(operand, e)
                 ?: luaIsCheck(operand, e.typeReference?.text ?: "?", e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())
         return if (e.isNegated) "not ($check)" else check

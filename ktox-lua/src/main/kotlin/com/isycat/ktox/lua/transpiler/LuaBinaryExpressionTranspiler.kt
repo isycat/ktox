@@ -11,7 +11,6 @@ import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.resolvesToCollectionType
 import com.isycat.ktox.core.resolvesToListType
-import com.isycat.ktox.core.resolvesToSequenceType
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToMutableListType
 import com.isycat.ktox.core.resolvesToMutableMapType
@@ -177,16 +176,6 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     // (playerUnits + opponentUnits on List-typed properties) must route here —
                     // a raw `+` on tables is a Lua arithmetic error (#79).
                     when {
-                        // `seqA + seqB` — the `+` token was never routed to the sequence plus, so it
-                        // emitted a raw arithmetic `+` on two tables: "attempt to perform arithmetic
-                        // __add on table and table" (in JS the same expression STRINGIFIES both
-                        // operands and answers a 30-character array of "[object Object]"). Each
-                        // operand renders once.
-                        e.left != null &&
-                            (isInSequenceChain(e.left!!) || e.left?.resolvesToSequenceType() == true) -> {
-                            return "ktox_plusSequence($left, $right)"
-                        }
-
                         e.left.isMapConstructor || e.left?.resolvesToMapType() == true -> {
                             // `map + Iterable<Pair>` is a THIRD overload, and only the transpiler
                             // can tell it from `map + Pair`: ktox_mapPlus tests `#m2 > 0` and so
@@ -817,8 +806,6 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val operand = e.getUserData(KtoxLoweringPass.OPERATOR_OPERAND) ?: return null
         val adding = e.operationToken == KtTokens.PLUS || e.operationToken == KtTokens.PLUSEQ
         return when (receiver) {
-            // The runtime's KtoxSequence has both, lazily; an element, an array or a sequence on the right.
-            "Sequence" -> if (adding) "ktox_plusSequence($left, $right)" else "ktox_minusSequence($left, $right)"
             "Map" -> {
                 val eq = keyEqOf(e.left)
                 when (operand) {

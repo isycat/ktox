@@ -768,19 +768,83 @@ object KtoxAnalysis {
      * same answer for a source declaration (its `@NativeName`, else the file-scoped name its
      * emitter renders) and for one compiled onto the classpath (its annotation, else its Kotlin
      * name). Null for anything that is not a top-level function, and for one whose references a
-     * literal replaces. The declaration side writes no overload suffix into a top-level name:
-     * two bodied top-level functions under one emitted name are refused there, so the only pair a
-     * consumer meets is one told apart by `@NativeName` — questkit's `signal` beside
-     * `signal_hook` — and this is what names each of its calls.
+     * literal replaces. The declaration side stamps this same answer ([topLevelEmission]), so the
+     * two cannot name different functions.
+     *
+     * OVERLOADS — two functions of one package that would emit one name, each with a body ktox
+     * writes — carry their parameter types in the name ([overloadSuffixAmong]), as an extension's
+     * and a member's do: `generateSequence(seed, next)` and `generateSequence(seedFunction, next)`
+     * are two functions in Kotlin, and a dynamic target has one slot per name. They were refused as
+     * colliding, or, split across two files of a package, silently overwrote each other at load. A
+     * function a `@NativeName` names, an engine binding and a function no ktox library emitted keep
+     * their names exactly: the name is someone else's.
+     *
+     * The runtime library's own top-level functions ([KtoxKotlinRuntime.LIBRARY_PACKAGE]) are
+     * emitted under reserved names (`ktox_sequenceOf`): every target puts a top-level function in
+     * one scope with the program's, and a program's own `sequence` or `emptySequence` - a local
+     * among them - would otherwise be the one called.
      */
-    private fun topLevelEmissionOf(descriptor: CallableDescriptor): String? {
+    private fun topLevelEmissionOf(
+        descriptor: CallableDescriptor,
+        project: Project,
+    ): String? {
         if (descriptor !is FunctionDescriptor || descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor) return null
-        if (descriptor.containingDeclaration !is PackageFragmentDescriptor) return null
+        val fragment = descriptor.containingDeclaration as? PackageFragmentDescriptor ?: return null
         if (descriptor.extensionReceiverParameter != null) return null
         if (isLiteralReplaced(descriptor)) return null
-        (sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction)?.let { return it.declaredNativeName() ?: it.name }
+        val base = topLevelBaseNameOf(descriptor)
+        val reserved = if (fragment.fqName.asString() == KtoxKotlinRuntime.LIBRARY_PACKAGE) "ktox_" else ""
+        if (!emitsOwnTopLevelBody(descriptor, project)) return reserved + base
+        val peers =
+            fragment
+                .getMemberScope()
+                .getContributedFunctions(descriptor.name, org.jetbrains.kotlin.incremental.components.NoLookupLocation.FROM_BACKEND)
+                .filter { peer ->
+                    // Whether it is a live declaration ktox writes is asked first: a removed one answers no more.
+                    peer.extensionReceiverParameter == null &&
+                        emitsOwnTopLevelBody(peer, project) &&
+                        !isLiteralReplaced(peer) &&
+                        topLevelBaseNameOf(peer) == base
+                }.map { it.original }
+                .distinct()
+        return reserved + base + overloadSuffixAmong(descriptor.original, peers)
+    }
+
+    /** A top-level function's name before any overload suffix: its `@NativeName` (or file-scoped name), else its Kotlin name. */
+    private fun topLevelBaseNameOf(descriptor: FunctionDescriptor): String {
+        (sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction)?.takeIf { it.parent is org.jetbrains.kotlin.psi.KtFile }?.let {
+            return it.declaredNativeName() ?: it.name.orEmpty()
+        }
         return nativeNameOf(descriptor) ?: descriptor.name.asString()
     }
+
+    /**
+     * Whether ktox writes a body for this top-level function under a name of ktox's own choosing: a source
+     * function with a body, no `@NativeName` and no engine binding, or one a ktox library emitted without an
+     * annotation. Only those take an overload suffix.
+     */
+    private fun emitsOwnTopLevelBody(
+        descriptor: FunctionDescriptor,
+        project: Project,
+    ): Boolean {
+        (sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction)?.let { source ->
+            // A declaration taken out of its file - a runtime function nothing reached ([KtoxKotlinRuntime.settle]) - is
+            // still in the package's scope, and is no function at all.
+            if (source.parent !is org.jetbrains.kotlin.psi.KtFile) return false
+            return source.hasBody() && !source.isExternalBinding() && source.nativeName() == null && !source.isDefinitionSuppressed()
+        }
+        return isEmittedByKtox(descriptor, project) && nativeNameOf(descriptor) == null
+    }
+
+    /**
+     * The name a TOP-LEVEL source function is emitted under ([topLevelEmissionOf]), for its declaration emitter;
+     * null for anything else, or without analysis.
+     */
+    fun topLevelEmission(function: org.jetbrains.kotlin.psi.KtNamedFunction): String? =
+        KtoxTiming.count("KtoxAnalysis.topLevelEmission") {
+            if (function.parent !is org.jetbrains.kotlin.psi.KtFile || function.receiverTypeReference != null) return@count null
+            topLevelEmissionOf(functionDescriptorOf(function) ?: return@count null, function.project)
+        }
 
     /**
      * Whether [call] INVOKES a function VALUE — resolves to the `invoke` a function type declares
@@ -1280,7 +1344,16 @@ object KtoxAnalysis {
                     else -> null
                 } ?: return@count null
             val descriptor = resolved.resultingDescriptor
-            val declaration = sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction ?: return@count null
+            val declaration = sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction
+            if (declaration == null) {
+                // A ktox LIBRARY's extension operator - the runtime library's `Sequence.minus` among them - is the call it
+                // names, as a program's own is: its face is the one the library emitted.
+                val function = descriptor as? FunctionDescriptor ?: return@count null
+                if (!function.isOperator || function.extensionReceiverParameter == null) return@count null
+                if (function.containingDeclaration !is PackageFragmentDescriptor) return@count null
+                if (!isEmittedByKtox(function, element.project)) return@count null
+                return@count calleeOf(descriptor, element.project)
+            }
             // An ENUM's member operator is a function taking the entry, as an extension is: an entry is a bare value.
             if (!isProgramEnumMember(declaration) &&
                 (declaration.receiverTypeReference == null || declaration.parent !is org.jetbrains.kotlin.psi.KtFile)
@@ -1419,6 +1492,22 @@ object KtoxAnalysis {
             val context = contextOf(ref) ?: return@count null
             val descriptor = context[BindingContext.REFERENCE_TARGET, ref] ?: return@count null
             org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor)
+        }
+
+    /**
+     * The fully qualified name of the TOP-LEVEL declaration a CLASSPATH reference reaches - the function itself, or the
+     * class a member or a nested declaration belongs to - by the reference the frontend bound, or the call it resolved
+     * an operator to. Null for a reference to a source declaration, to nothing, or without analysis.
+     */
+    fun classpathTopLevelTargetFqn(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.classpathTopLevelTargetFqn") {
+            val context = contextOf(ref) ?: return@count null
+            val target =
+                context[BindingContext.REFERENCE_TARGET, ref]
+                    ?: ref.getResolvedCall(context)?.resultingDescriptor
+                    ?: return@count null
+            if (sourceOf(target) != null) return@count null
+            topLevelDeclarationOf(target.original)?.fqNameSafe?.asString()?.takeIf { it.isNotEmpty() }
         }
 
     /** The lateinit property [ref] names, or null when it names none (or analysis is unavailable). */
@@ -1900,7 +1989,7 @@ object KtoxAnalysis {
             memberEmission = (descriptor as? FunctionDescriptor)?.let { memberEmissionOf(it, project) },
             staticOwner = staticOwnerOf(descriptor),
             owner = ownerOf(descriptor),
-            topLevelEmission = topLevelEmissionOf(descriptor),
+            topLevelEmission = topLevelEmissionOf(descriptor, project),
             extensionEmission = extensionEmissionOf(descriptor, project),
             nativeName = nativeNameOf(descriptor),
             overridesAnyMember = (descriptor as? CallableMemberDescriptor)?.let { overridesAnyMember(it) } == true,
@@ -1946,7 +2035,7 @@ object KtoxAnalysis {
             receiverBase = base,
             receiverClassifier = receiverClassifierNameOf(receiver.type) ?: base,
             receiverPrefix = receiverPrefixOf(receiver.type, base),
-            suffix = if (peers.size > 1) parameterSuffixOf(descriptor.original) else "",
+            suffix = overloadSuffixAmong(descriptor.original, peers.map { it.original }),
         )
     }
 
@@ -2029,6 +2118,35 @@ object KtoxAnalysis {
      * helper is (`ktox_startsWith`, `ktox_removeKey`), with its own face and arity — so nothing
      * that names or shapes a call reads the frontend's answer for one.
      */
+    /**
+     * The name of the standard library's sequence function [call] is bound to, in a file of a target that takes the
+     * runtime library ([KtoxKotlinRuntime.libraryRoots]), where every such call is the library's: an extension on a
+     * `Sequence`, or a top-level function of `kotlin.sequences` other than the `sequence { }` and `iterator { }`
+     * builders core lowers itself. Null for anything else, and for a file of a target that does not take the library.
+     */
+    fun unwrittenSequenceFunction(call: org.jetbrains.kotlin.psi.KtCallExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.unwrittenSequenceFunction") {
+            val takesLibrary =
+                call.containingKtFile.importDirectives.any {
+                    it.isAllUnder && it.importedFqName?.asString() == KtoxKotlinRuntime.LIBRARY_PACKAGE
+                }
+            if (!takesLibrary) return@count null
+            val context = contextOf(call) ?: return@count null
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor as? FunctionDescriptor ?: return@count null
+            if (!isStandardLibrary(descriptor, call.project)) return@count null
+            val receiver = descriptor.extensionReceiverParameter?.type?.constructor?.declarationDescriptor as? ClassDescriptor
+            val onSequence = receiver?.fqNameSafe == org.jetbrains.kotlin.name.FqName("kotlin.sequences.Sequence")
+            val topLevel =
+                descriptor.extensionReceiverParameter == null &&
+                    (descriptor.containingDeclaration as? PackageFragmentDescriptor)?.fqName ==
+                    org.jetbrains.kotlin.name.StandardClassIds.BASE_SEQUENCES_PACKAGE &&
+                    descriptor.name.asString() !in SEQUENCE_BUILDERS
+            if (onSequence || topLevel) descriptor.name.asString() else null
+        }
+
+    /** The builders of `kotlin.sequences`, which core lowers onto each target's own suspension. */
+    private val SEQUENCE_BUILDERS = setOf("sequence", "iterator")
+
     private fun isStandardLibrary(
         descriptor: DeclarationDescriptor,
         project: Project,
@@ -2432,7 +2550,14 @@ object KtoxAnalysis {
                 for (supertype in owner.typeConstructor.supertypes) {
                     val superClass = supertype.constructor.declarationDescriptor as? ClassDescriptor ?: continue
                     if (!seen.add(superClass)) continue
-                    if (isRuntimeOwned(superClass, cls.project)) continue
+                    if (isRuntimeOwned(superClass, cls.project)) {
+                        // The standard library's interfaces a runtime check answers by membership, by their qualified
+                        // names: `Sequence` is no program's, and `Iterable` is a list's as well as a class's.
+                        val fqn = superClass.fqNameSafe.asString()
+                        if (fqn in KotlinMetadata.STANDARD_INTERFACE_CHECKS) names.add(fqn)
+                        visit(superClass)
+                        continue
+                    }
                     // A supertype the program does not declare counts only when the library that
                     // compiled it EMITTED it: an interface that merely types a foreign object
                     // (a layout DSL's element face, a dota extern) has no emitted table for any
@@ -3227,6 +3352,18 @@ object KtoxAnalysis {
             else -> false
         }
 
+    /**
+     * Whether [type] is a CLASS - not one of the standard library's own - that implements `Iterable`: the program's own,
+     * or a library's (the runtime library's `asIterable()` view). Its values are objects that answer `iterator()`, never
+     * the list a target's native collection functions walk by index.
+     */
+    private fun isClassIterable(type: KotlinType): Boolean {
+        val classifier = type.constructor.declarationDescriptor as? ClassDescriptor ?: return false
+        if (classifier.kind == ClassKind.INTERFACE) return false
+        if (classifier.fqNameSafe.asString().let { it.startsWith("kotlin.") || it.startsWith("java.") }) return false
+        return isCollectionInterface(classifier)
+    }
+
     private fun isCollectionInterface(descriptor: org.jetbrains.kotlin.descriptors.ClassifierDescriptor): Boolean =
         (descriptor as? ClassDescriptor)?.let { owner ->
             (listOf(owner.defaultType) + org.jetbrains.kotlin.types.TypeUtils.getAllSupertypes(owner.defaultType)).any {
@@ -3326,7 +3463,10 @@ object KtoxAnalysis {
                     it == "kotlin.collections.Iterable" || it == "kotlin.collections.Collection"
                 }
 
-            fun either(expression: KtExpression?): KtExpression? = expression?.takeIf { e -> typeOf(e)?.let { isEitherCollection(it) } == true }
+            // A value whose type does not say it is a list or a set - and one of a class of its own that is Iterable (a
+            // program's, a sequence's asIterable()), which no native list function can read as its array.
+            fun either(expression: KtExpression?): KtExpression? =
+                expression?.takeIf { e -> typeOf(e)?.let { isEitherCollection(it) || isClassIterable(it) } == true }
             val onASet = (resolved.dispatchReceiver ?: resolved.extensionReceiver)?.type?.let { isSetType(it) } == true
 
             fun setGiven(expression: KtExpression?): KtExpression? =
@@ -3470,14 +3610,47 @@ object KtoxAnalysis {
      * extension free face uses ([KtNamedFunction.parameterTypeSuffix]), so overloads read alike
      * on both faces. Empty for a member with no parameters.
      */
-    private fun parameterSuffixOf(descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor): String =
+    private fun parameterSuffixOf(
+        descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor,
+        withFunctionResults: Boolean = false,
+    ): String =
         descriptor.valueParameters.joinToString("") { parameter ->
             val elementType = parameter.varargElementType
-            val simple = (if (elementType != null) "Vararg" else "") + typeSuffixNameOf(elementType ?: parameter.type)
+            val simple = (if (elementType != null) "Vararg" else "") + typeSuffixNameOf(elementType ?: parameter.type, withFunctionResults)
             if (simple.isEmpty()) "_" else "_$simple"
         }
 
-    private fun typeSuffixNameOf(type: KotlinType): String {
+    /**
+     * The suffix [descriptor] carries among [peers], the declarations that would emit its name — itself included:
+     * none when it is alone, its parameter types otherwise, and what each function parameter answers as well where
+     * two of them read alike without it (`flatMap((T) -> Sequence<R>)` beside `flatMap((T) -> Iterable<R>)`). The
+     * declaration side's rule ([KtoxResolution.extensionOverloadSuffix]), asked of descriptors.
+     */
+    private fun overloadSuffixAmong(
+        descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor,
+        peers: List<org.jetbrains.kotlin.descriptors.CallableMemberDescriptor>,
+    ): String {
+        if (peers.size < 2) return ""
+        val suffix = parameterSuffixOf(descriptor)
+        val alike = peers.count { parameterSuffixOf(it) == suffix } > 1
+        if (!alike) return suffix
+        val withResults = parameterSuffixOf(descriptor, withFunctionResults = true)
+        val stillAlike = peers.count { parameterSuffixOf(it, withFunctionResults = true) == withResults } > 1
+        return if (stillAlike) receiverArgumentsSuffixOf(descriptor) + withResults else withResults
+    }
+
+    /** [KtNamedFunction.receiverArgumentsSuffix], asked of a descriptor. */
+    private fun receiverArgumentsSuffixOf(descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor): String =
+        descriptor.extensionReceiverParameter
+            ?.type
+            ?.arguments
+            .orEmpty()
+            .joinToString("") { argument -> "_Of" + if (argument.isStarProjection) "" else typeSuffixNameOf(argument.type) }
+
+    private fun typeSuffixNameOf(
+        type: KotlinType,
+        withFunctionResults: Boolean = false,
+    ): String {
         // A typealias reads as the alias it was written with, the way the source text does.
         (type as? org.jetbrains.kotlin.types.AbbreviatedType)
             ?.abbreviation
@@ -3489,7 +3662,8 @@ object KtoxAnalysis {
         if (type.isBuiltinFunctionalType) {
             val receiver = type.getReceiverTypeFromFunctionType()
             val parameters = type.getValueParameterTypesFromFunctionType()
-            return "Fn" + parameters.size + (if (receiver != null) "R" else "")
+            val result = if (withFunctionResults) typeSuffixNameOf(type.getReturnTypeFromFunctionType()) else ""
+            return "Fn" + parameters.size + (if (receiver != null) "R" else "") + result
         }
         val name = type.constructor.declarationDescriptor?.name?.takeUnless { it.isSpecial }?.asString().orEmpty()
         return name.filter { it.isLetterOrDigit() || it == '_' }
@@ -4045,6 +4219,18 @@ object KtoxAnalysis {
         }
 
     /** Each REIFIED type parameter of [call]'s callee, in declaration order, with the type the call gives it. */
+    /**
+     * Whether [call] is to a CLASSPATH function with reified type parameters that a ktox library emitted - the runtime
+     * library's `filterIsInstance<R>()` - which takes its type arguments' descriptors as a program's own reified
+     * function does. False for the standard library's own, and without analysis.
+     */
+    fun callsReifiedFunctionKtoxEmitted(call: KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.callsReifiedFunctionKtoxEmitted") {
+            val context = contextOf(call) ?: return@count false
+            val descriptor = call.getResolvedCall(context)?.candidateDescriptor ?: return@count false
+            descriptor.typeParameters.any { it.isReified } && sourceOf(descriptor) == null && isEmittedByKtox(descriptor, call.project)
+        }
+
     fun reifiedTypeArgumentsOf(call: KtCallExpression): List<ReifiedTypeArgument>? =
         KtoxTiming.count("KtoxAnalysis.reifiedTypeArgumentsOf") {
             val context = contextOf(call) ?: return@count null

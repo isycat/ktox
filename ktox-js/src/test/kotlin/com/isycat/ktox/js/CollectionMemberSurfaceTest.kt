@@ -164,11 +164,11 @@ class CollectionMemberSurfaceTest {
     }
 
     @Test
-    fun `a sequence keeps the methods KtoxSequence really has`() {
-        // The mirror of the bug: `take` IS on KtoxSequence and `slice` is not, so the array
-        // lowering must not follow a sequence receiver.
+    fun `a sequence's take is the runtime library's`() {
+        // The mirror of the bug: a sequence is no array, so the array lowering must not follow a sequence receiver. Its
+        // functions are the runtime library's, written in Kotlin.
         val js = transpile("val r = q.asSequence().take(2).toList()")
-        assertTrue("KtoxSequence" in js && ".take(2)" in js, "a sequence keeps its own take:\n$js")
+        assertTrue("Sequence_N_ext_take(" in js, "a sequence's take is the library's:\n$js")
         assertTrue(".slice(0, 2)" !in js, "the Array lowering must not reach a sequence:\n$js")
     }
 }

@@ -938,7 +938,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val receiverFqn =
             if (receiverType != null) {
                 getSourceFile()?.let { f ->
-                    val imports = f.importDirectives
+                    val imports = f.writtenImportDirectives()
                     val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
                     imported?.importedFqName?.asString()
                         ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
@@ -988,7 +988,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         file: KtFile?,
     ): String {
         if (file == null) return typeName
-        file.importDirectives
+        file.writtenImportDirectives()
             .find { it.importedFqName?.shortName()?.asString() == typeName }
             ?.importedFqName
             ?.asString()
@@ -1019,7 +1019,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // whose own type class is never imported here), so reconstructing an FQN to `forName`
         // would fail.  The extension function itself is located via the explicit `import …<name>`.
         val receiverSimple = receiverType.trimEnd('?').substringAfterLast('.')
-        for (import in file.importDirectives) {
+        for (import in file.writtenImportDirectives()) {
             if (import.isAllUnder) continue
             if (import.importedFqName?.shortName()?.asString() != functionName) continue
             val pkg = import.importedFqName!!.asString().substringBeforeLast('.')
@@ -2125,6 +2125,11 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // is named like it: `block()` on a parameter `block: () -> Unit` was the construction of pocket2's move class
         // `block`, by name.
         if (e.getUserData(KtoxLoweringPass.INVOKES_FUNCTION_VALUE) == true) {
+            return transpileFunctionCall(e, context)
+        }
+        // A call the frontend bound to a top-level FUNCTION calls it, whatever its case: the runtime's `Sequence { }`
+        // was the construction of the interface it makes, by its name's capital.
+        if (e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.topLevelEmission != null) {
             return transpileFunctionCall(e, context)
         }
 

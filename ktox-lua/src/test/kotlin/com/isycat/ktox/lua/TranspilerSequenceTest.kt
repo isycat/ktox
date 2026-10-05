@@ -2,25 +2,26 @@ package com.isycat.ktox.lua
 
 import org.junit.After
 import org.junit.Before
+import org.luaj.vm2.lib.jse.JsePlatform
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 /**
- * Tests that the Lua transpiler correctly handles Kotlin sequence chains.
+ * How a program's sequences reach lua: through the runtime library ([KotlinToLuaTranspiler.runtimeLibraryModules]),
+ * Kotlin's sequences written once in Kotlin and transpiled with lua. A program writes `kotlin.sequences` as it always
+ * did; the frontend binds each call to the runtime's function of the same signature, and the file requires the module
+ * that defines it. What each function answers is the conformance corpus's (sequencefunctions/, sequenceterminals/,
+ * ...); this pins the shape: the module required, the functions called by their emitted names, and the result loaded
+ * and run under LuaJ beside the library.
  *
- * Key invariants:
- * - `ktox_require("ktox_sequence")` is emitted whenever `.asSequence()` appears in source.
- * - `asSequence()` itself transpiles to `ktox_asSequence(receiver)` — the sequence entry point.
- * - Every subsequent operation in a sequence chain is emitted as a method call on the sequence
- *   object, e.g. `ktox_asSequence(t):filter(fn):toList()`.  This avoids deeply-nested call
- *   stacks and matches the `KtoxSequence` Lua class API directly.
- * - Files that do not call `.asSequence()` must NOT emit the sequence require.
+ * This replaced the hand-written lua sequence library (ktox_sequence.lua): nil ended a sequence there, a set element
+ * compared by identity, and every function was a second copy of Kotlin's.
  */
 class TranspilerSequenceTest {
-
     private lateinit var transpiler: KotlinToLuaTranspiler
     private lateinit var tempDir: File
 
@@ -37,519 +38,70 @@ class TranspilerSequenceTest {
     }
 
     private fun transpileSource(source: String): String {
-        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        val file = File(tempDir, "Test.kt").apply { writeText(source.trimIndent()) }
         return transpiler.transpile(file, allSourceFiles = listOf(file))
     }
 
-    // -------------------------------------------------------------------------
-    // Require emission
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `asSequence usage triggers ktox_sequence require`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): List<Int> = t.asSequence().toList()
-            """.trimIndent()
-        )
-        assertContains(lua, """ktox_require("ktox_sequence")""")
+    private fun run(lua: String): String {
+        val globals = JsePlatform.standardGlobals()
+        globals.load(checkNotNull(javaClass.getResource("/ktox-lib.lua")).readText(), "ktox-lib.lua").call()
+        LuaTestRuntime.installRequire(globals)
+        globals.load(lua, "Test.lua").call()
+        return globals.get("probe").call().tojstring()
     }
 
     @Test
-    fun `file without asSequence does not emit sequence require`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): List<Int> = t.filter { it > 0 }
-            """.trimIndent()
-        )
-        assertFalse(lua.contains("ktox_sequence"), "ktox_sequence should not appear without .asSequence()")
-    }
-
-    // -------------------------------------------------------------------------
-    // asSequence transpilation
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `asSequence alone transpiles to ktox_asSequence call`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>) = t.asSequence()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t)
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    // -------------------------------------------------------------------------
-    // Intermediate operation chains
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `filter on sequence chain transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): List<Int> =
-                t.asSequence().filter { it > 2 }.toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):filter(function(it)
-                    return it > 2
-                end):toList()
-            end
-            """.trimIndent().trim()
-        )
+    fun `a file using sequences requires the runtime library and calls its functions`() {
+        val lua =
+            transpileSource(
+                """
+                fun probe(): String {
+                    val chain = listOf(3, 1, 2).asSequence().filter { it > 1 }.map { it * 10 }.toList()
+                    val made = sequenceOf(1, null, 2).toList()
+                    val generated = generateSequence(1) { if (it < 4) it + 1 else null }.toList()
+                    return "${'$'}chain ${'$'}made ${'$'}generated"
+                }
+                """,
+            )
+        assertContains(lua, "ktox_require(\"com/isycat/ktox/runtime/KtoxSequences\")")
+        assertContains(lua, "Iterable_asSequence(")
+        assertContains(lua, "Sequence_filter(")
+        assertContains(lua, "Sequence_map(")
+        assertContains(lua, "ktox_sequenceOf(")
+        assertContains(lua, "ktox_generateSequence_T_Fn1(")
+        assertFalse(lua.contains("ktox_sequence\""), "the hand-written library is no more:\n$lua")
+        assertEquals("[30, 20] [1, null, 2] [1, 2, 3, 4]", run(lua), lua)
     }
 
     @Test
-    fun `map on sequence chain transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): List<Int> =
-                t.asSequence().map { it * 2 }.toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):map(function(it)
-                    return ktox_imul(it, 2)
-                end):toList()
-            end
-            """.trimIndent().trim()
-        )
+    fun `a file without sequences requires no runtime library`() {
+        val lua =
+            transpileSource(
+                """
+                fun probe(): String = listOf(1, 2).map { it + 1 }.toString()
+                """,
+            )
+        assertFalse(lua.contains("com/isycat/ktox/runtime"), "nothing of the runtime library is reached:\n$lua")
+        assertEquals("[2, 3]", run(lua), lua)
     }
 
     @Test
-    fun `filter-map chain on sequence produces chained method calls`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): List<Int> =
-                t.asSequence().filter { it % 2 == 0 }.map { it * 10 }.toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):filter(function(it)
-                    return ktox_irem(it, 2) == 0
-                end):map(function(it)
-                    return ktox_imul(it, 10)
-                end):toList()
-            end
-            """.trimIndent().trim()
-        )
-    }
+    fun `a program's own Sequence class is walked by the runtime library's functions`() {
+        val lua =
+            transpileSource(
+                """
+                class Countdown(private val from: Int) : Sequence<Int> {
+                    override fun iterator(): Iterator<Int> =
+                        object : Iterator<Int> {
+                            var next = from
+                            override fun hasNext(): Boolean = next > 0
+                            override fun next(): Int = next--
+                        }
+                }
 
-    @Test
-    fun `take on sequence chain transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): List<Int> =
-                t.asSequence().take(5).toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):take(5):toList()
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `drop on sequence chain transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): List<Int> =
-                t.asSequence().drop(2).toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):drop(2):toList()
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `distinct on sequence chain transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): List<Int> =
-                t.asSequence().distinct().toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):distinct():toList()
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `sorted on sequence chain transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): List<Int> =
-                t.asSequence().sorted().toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):sorted():toList()
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    // -------------------------------------------------------------------------
-    // Terminal operations
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `forEach on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>) {
-                t.asSequence().forEach { println(it) }
-            }
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                ktox_asSequence(t):forEach(function(it)
-                    return println(it)
-                end)
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `fold on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): Int =
-                t.asSequence().fold(0) { acc, v -> acc + v }
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):fold(0, function(acc, v)
-                    return ktox_wrap32(acc + v)
-                end)
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `any on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): Boolean =
-                t.asSequence().any { it > 0 }
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):any(function(it)
-                    return it > 0
-                end)
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `all on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): Boolean =
-                t.asSequence().all { it > 0 }
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):all(function(it)
-                    return it > 0
-                end)
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `find on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): Int? =
-                t.asSequence().find { it > 2 }
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):find(function(it)
-                    return it > 2
-                end)
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `first on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): Int =
-                t.asSequence().first { it > 0 }
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):first(function(it)
-                    return it > 0
-                end)
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `sumOf on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): Int =
-                t.asSequence().sumOf { it * 2 }
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_wrap32(ktox_asSequence(t):sumOf(function(it)
-                    return ktox_imul(it, 2)
-                end))
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `count on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>): Int =
-                t.asSequence().count { it > 0 }
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):count(function(it)
-                    return it > 0
-                end)
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `groupBy on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>) =
-                t.asSequence().groupBy { it % 2 }
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):groupBy(function(it)
-                    return ktox_irem(it, 2)
-                end)
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `toSet on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>) = t.asSequence().toSet()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_markSet(ktox_asSequence(t):toSet())
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `joinToString on sequence transpiles to method call on sequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<String>): String = t.asSequence().joinToString(", ")
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test(t)
-                return ktox_asSequence(t):joinToString(", ")
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    // -------------------------------------------------------------------------
-    // Require emission from sequence constructors
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `sequenceOf usage triggers ktox_sequence require`() {
-        val lua = transpileSource(
-            """
-            fun test(): List<Int> = sequenceOf(1, 2, 3).toList()
-            """.trimIndent()
-        )
-        assertContains(lua, """ktox_require("ktox_sequence")""")
-    }
-
-    @Test
-    fun `emptySequence usage triggers ktox_sequence require`() {
-        val lua = transpileSource(
-            """
-            fun test(): List<Int> = emptySequence<Int>().toList()
-            """.trimIndent()
-        )
-        assertContains(lua, """ktox_require("ktox_sequence")""")
-    }
-
-    @Test
-    fun `generateSequence usage triggers ktox_sequence require`() {
-        val lua = transpileSource(
-            """
-            fun test(): List<Int> = generateSequence(1) { if (it < 5) it + 1 else null }.toList()
-            """.trimIndent()
-        )
-        assertContains(lua, """ktox_require("ktox_sequence")""")
-    }
-
-    // -------------------------------------------------------------------------
-    // Sequence constructors
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `sequenceOf transpiles to ktox_asSequence with table literal`() {
-        val lua = transpileSource(
-            """
-            fun test(): List<Int> = sequenceOf(1, 2, 3).toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test()
-                return ktox_asSequence({1, 2, 3}):toList()
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `emptySequence transpiles to ktox_asSequence with empty table`() {
-        val lua = transpileSource(
-            """
-            fun test(): List<Int> = emptySequence<Int>().toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test()
-                return ktox_asSequence({}):toList()
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `generateSequence transpiles to ktox_generateSequence call`() {
-        val lua = transpileSource(
-            """
-            fun test(): List<Int> = generateSequence(0) { it + 1 }.take(5).toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test()
-                return ktox_generateSequence(0, function(it)
-                    return ktox_wrap32(it + 1)
-                end):take(5):toList()
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `sequenceOf chain with filter and toList emits method chain`() {
-        val lua = transpileSource(
-            """
-            fun test(): List<Int> = sequenceOf(1, 2, 3, 4).filter { it % 2 == 0 }.toList()
-            """.trimIndent()
-        )
-        assertContains(
-            lua,
-            """
-            function test()
-                return ktox_asSequence({1, 2, 3, 4}):filter(function(it)
-                    return ktox_irem(it, 2) == 0
-                end):toList()
-            end
-            """.trimIndent().trim()
-        )
+                fun probe(): String = Countdown(3).map { it * 2 }.joinToString(",") + " " + (Countdown(2) is Sequence<*>)
+                """,
+            )
+        assertEquals("6,4,2 true", run(lua), lua)
     }
 }

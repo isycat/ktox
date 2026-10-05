@@ -65,7 +65,7 @@ class LuaReplaceReferencesConstTest {
             globals.load(lib.readText(), name).call()
         }
         // The emitted files open with `require`s; everything they need is already in these globals.
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         val actual =
             runCatching {
                 emitted.forEach { (name, lua) -> globals.load(lua, "$name.lua").call() }

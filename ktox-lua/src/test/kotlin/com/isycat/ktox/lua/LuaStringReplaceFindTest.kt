@@ -31,7 +31,7 @@ class LuaStringReplaceFindTest {
             globals.load(lib.readText(), name).call()
         }
         // The emitted file opens with `require("ktox-lib")`; the lib is already in these globals.
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         return runCatching {
             globals.load(lua, "Test.lua").call()
             globals.load("return tostring(probe())", "probe.lua").call().tojstring()

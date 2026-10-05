@@ -28,12 +28,12 @@ class LuaGroupingTest {
                 transpiler.close()
             }
         val globals = JsePlatform.standardGlobals()
-        for (name in listOf("/ktox-lib.lua", "/ktox_math.lua", "/ktox_sequence.lua")) {
+        for (name in listOf("/ktox-lib.lua", "/ktox_math.lua")) {
             val lib = checkNotNull(javaClass.getResource(name)) { "$name not on classpath" }
             globals.load(lib.readText(), name).call()
         }
         // The emitted file opens with `require("ktox-lib")`; the libs are already in these globals.
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         val actual =
             runCatching {
                 globals.load(lua, "Test.lua").call()

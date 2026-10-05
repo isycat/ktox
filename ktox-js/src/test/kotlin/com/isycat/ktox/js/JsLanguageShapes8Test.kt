@@ -13,10 +13,6 @@ import kotlin.test.assertEquals
 class JsLanguageShapes8Test {
     private val tempDir: File = Files.createTempDirectory("ktox-js-shapes8").toFile()
 
-    // A sequence source needs the sequence runtime, which a panorama page loads as its own script.
-    private val sequenceLib: String =
-        checkNotNull(javaClass.getResourceAsStream("/ktox_sequence.js")) { "ktox_sequence.js missing" }.bufferedReader().readText()
-
     private fun probe(source: String): String =
         runCatching {
             val transpiler = KotlinToJsTranspiler(useV8 = true)
@@ -29,7 +25,7 @@ class JsLanguageShapes8Test {
                 }
             val result =
                 V8TestEngine.run(
-                    listOf("\"use strict\";", "var $ = { Msg: function () {} };", KtoxJsRuntime.all, sequenceLib, js, "console.log(String(probe()));", "").joinToString(System.lineSeparator()),
+                    listOf("\"use strict\";", "var $ = { Msg: function () {} };", KtoxJsRuntime.all, js, "console.log(String(probe()));", "").joinToString(System.lineSeparator()),
                 )
             if (result.exitCode == 0) result.output.trim() else "!! ${result.output.take(500)}\n--- js:\n$js"
         }.getOrElse { "!! transpile: ${it.message?.take(400)}" }

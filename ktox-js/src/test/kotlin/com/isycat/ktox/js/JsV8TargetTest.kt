@@ -231,7 +231,7 @@ class JsV8TargetTest {
     }
 
     @Test
-    fun `detectStdlibLibs includes ktox_sequence when sequences are used`() {
+    fun `detectStdlibLibs names no sequence library when sequences are used`() {
         val transpiler = KotlinToJsTranspiler()
         transpiler.use {
             val file = File(tempDir, "WithSeq.kt").apply {
@@ -244,7 +244,8 @@ class JsV8TargetTest {
             val parsed = transpiler.parseFile(file)
             val libs = KotlinToJsTranspiler.detectStdlibLibs(listOf(parsed))
             assertFalse("ktox_panorama" in libs, "ktox_panorama must not be added by detectStdlibLibs")
-            assertTrue("ktox_sequence" in libs, "ktox_sequence must be included when asSequence() is used")
+            // A sequence is the runtime library's, which every build deploys as it deploys any library's.
+            assertFalse("ktox_sequence" in libs, "the hand-written sequence library is no more")
         }
     }
 }

@@ -25,54 +25,6 @@ import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.psi.*
 
 /**
- * Returns true when [expr] is (or contains) a `.asSequence()` call or a
- * sequence-constructor call (`sequenceOf`, `emptySequence`, `generateSequence`)
- * as part of a chain of ITERABLE_FUNCTIONS, meaning [expr] evaluates to a
- * [KtoxSequence].
- *
- * Used by [LuaExpressionTranspiler.transpileDotFallback] to decide whether to
- * emit method-call style (`seq:filter(fn)`) instead of the standalone wrapper
- * style (`ktox_filter(seq, fn)`).
- *
- * Example true cases:
- *   - `t.asSequence()`               → direct asSequence call
- *   - `t.asSequence().filter{…}`     → intermediate op on top of asSequence
- *   - `sequenceOf(1, 2, 3)`          → sequence constructor root
- *   - `generateSequence(0){it+1}`    → generate constructor root
- *   - `sequenceOf(1,2).filter{…}`    → intermediate op on top of constructor
- */
-fun isInSequenceChain(expr: KtExpression): Boolean {
-    // Core's answer first (SEQUENCE_VALUE): a Sequence a runtime class answers (`re.findAll(s)`) has no asSequence()
-    // in its spelling, and its map / toList are the KtoxSequence's own methods.
-    if (expr.getUserData(com.isycat.ktox.core.KtoxLoweringPass.SEQUENCE_VALUE) == true) return true
-    var current: KtExpression = expr
-    while (current is KtDotQualifiedExpression) {
-        val selector = current.selectorExpression
-        if (selector is KtCallExpression) {
-            val name = (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
-            if (name == "asSequence") return true
-            // Continue walking only through the LAZY ops — the ones that answer another Sequence.
-            // Walking through ANY iterable name meant a TERMINAL's result was still classified as a
-            // sequence, so `sequenceOf(1,2,3).toList().map { … }` emitted
-            // `ktox_asSequence({1,2,3}):toList():map(fn)` — a colon call on the PLAIN TABLE toList
-            // produced, `attempt to call a nil value (method 'map')` at first run. Same for
-            // `.toSet().contains(…)` and `groupBy { }.mapValues { }`.
-            if (name == null || name !in KotlinMetadata.SEQUENCE_LAZY_FUNCTIONS) return false
-        } else {
-            return false
-        }
-        current = current.receiverExpression
-    }
-    // Also check if the root of the chain is a standalone sequence constructor
-    // (sequenceOf, emptySequence, generateSequence).
-    if (current is KtCallExpression) {
-        val name = (current.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
-        return name in KotlinMetadata.SEQUENCE_CONSTRUCTORS
-    }
-    return false
-}
-
-/**
  * If [call] has exactly one argument that is a null-safe chain (possibly
  * wrapped in `?:`), return the chain; otherwise return null.
  */
@@ -115,12 +67,9 @@ fun destructuredLambdaRoutesToMap(receiverExpr: KtExpression?): Boolean {
     if (receiverExpr == null) return true
     if (entriesReceiverBase(receiverExpr) != null) return true
     if (receiverExpr.resolvesToMapType()) return true
-    // A SEQUENCE is never map-routed. "Not positively a list" caught it, so MAP_ENTRY_ROUTING
-    // renamed the member and the rename was then used as the COLON METHOD on the sequence:
-    // `sequenceOf(7,8).withIndex().map { (i, v) -> … }` emitted `:mapTransform(function(i, v) … end)`
-    // and KtoxSequence has no mapTransform — `attempt to call a nil value`. The sequence takes the
-    // one-element-callback path instead, where the destructured parameter unpacks positionally.
-    if (isInSequenceChain(receiverExpr) || receiverExpr.resolvesToSequenceType()) return false
+    // A SEQUENCE is never map-routed: "not positively a list" caught it, and MAP_ENTRY_ROUTING renamed the member. The
+    // sequence takes the one-element-callback path, where the destructured parameter unpacks positionally.
+    if (receiverExpr.resolvesToSequenceType()) return false
     return !receiverExpr.resolvesToListType()
 }
 

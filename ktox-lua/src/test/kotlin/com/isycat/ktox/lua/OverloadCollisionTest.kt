@@ -37,22 +37,24 @@ class OverloadCollisionTest {
     }
 
     @Test
-    fun `bodied top-level overloads are rejected loudly`() {
-        val ex =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpileSource(
-                    """
-                    fun createTimer(delay: Float): Int {
-                        return 1
-                    }
+    fun `bodied top-level overloads emit one definition per parameter list`() {
+        // They were refused as colliding: a top-level function's name carried no overload suffix, as an extension's and
+        // a member's did. Now each carries its parameter types (conformance: toplevel/TopLevelOverloadsAreTwoFunctions).
+        val lua =
+            transpileSource(
+                """
+                fun createTimer(delay: Float): Int {
+                    return 1
+                }
 
-                    fun createTimer(delay: Float, repeats: Int): Int {
-                        return createTimer(delay) + repeats
-                    }
-                    """,
-                )
-            }
-        assertContains(ex.message ?: "", "createTimer")
+                fun createTimer(delay: Float, repeats: Int): Int {
+                    return createTimer(delay) + repeats
+                }
+                """,
+            )
+        assertContains(lua, "function createTimer_Float(delay)")
+        assertContains(lua, "function createTimer_Float_Int(delay, repeats)")
+        assertContains(lua, "createTimer_Float(delay) + repeats")
     }
 
     @Test

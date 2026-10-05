@@ -46,7 +46,7 @@ class LuaSafeLetStatementTest {
             val lib = checkNotNull(javaClass.getResource(name)) { "$name not on classpath" }
             globals.load(lib.readText(), name).call()
         }
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         globals.load(lua, "Test.lua").call()
         val actual = globals.load("return tostring(probe())", "probe.lua").call().tojstring()
         assertEquals("7", actual, "probe() under LuaJ:\n$lua")

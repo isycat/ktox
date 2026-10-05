@@ -42,6 +42,9 @@ class LuaLibraryHelperCoverageTest {
             // `string.byte` on the other) — the emitter maps these before routing.
             "code" to "routed as ktox_charCode",
             "toChar" to "routed as ktox_charFromCode",
+            // The runtime library's (written in Kotlin): the frontend binds every asSequence there, and nothing routes it
+            // to ktox-lib on lua.
+            "asSequence" to "the runtime library's",
         )
 
     @Test

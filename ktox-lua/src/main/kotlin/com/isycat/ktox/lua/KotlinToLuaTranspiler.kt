@@ -29,7 +29,20 @@ class KotlinToLuaTranspiler(
      * [LuaVersion.LUA_5_3] uses native `&`/`|`/`~`/`<<`/`>>` operators. See [LuaVersion].
      */
     val luaVersion: LuaVersion = LuaVersion.LUA_5_1,
-) : KotlinParser(classpath, KOTLIN_RUNTIME) {
+    /** What this transpiler takes of the runtime written in Kotlin: [KOTLIN_RUNTIME], save for the runtime's own build. */
+    kotlinRuntime: com.isycat.ktox.core.KtoxKotlinRuntime = KOTLIN_RUNTIME,
+) : KotlinParser(classpath, kotlinRuntime) {
+    /**
+     * Where each declaration of the runtime library is required from ([com.isycat.ktox.core.KtoxKotlinRuntime.libraryRoots]):
+     * the symbol index its build wrote, beneath every index a caller hands in.
+     */
+    private val runtimeSymbolIndex: Map<String, String> by lazy {
+        com.isycat.ktox.core.KtoxLibrarySources.readLibrarySymbolIndex(
+            com.isycat.ktox.core.LanguageType.LUA,
+            this.kotlinRuntime.libraryRoots,
+        )
+    }
+
     /**
      * Transpile [sourceFile] and return the resulting Lua source as a string.
      *
@@ -60,7 +73,7 @@ class KotlinToLuaTranspiler(
                 ktFile,
                 skipRequirePackages,
                 rootNamespace,
-                symbolIndex,
+                runtimeSymbolIndex + symbolIndex,
                 kotlinRelativePath,
                 allParsedFiles,
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
@@ -92,7 +105,7 @@ class KotlinToLuaTranspiler(
                 ktFile,
                 skipRequirePackages,
                 rootNamespace,
-                symbolIndex,
+                runtimeSymbolIndex + symbolIndex,
                 kotlinRelativePath,
                 allParsedFiles.toList(),
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
@@ -123,7 +136,7 @@ class KotlinToLuaTranspiler(
                 ktFile,
                 skipRequirePackages,
                 rootNamespace,
-                symbolIndex,
+                runtimeSymbolIndex + symbolIndex,
                 kotlinRelativePath,
                 allParsedFiles,
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
@@ -156,7 +169,7 @@ class KotlinToLuaTranspiler(
                 ktFile,
                 skipRequirePackages,
                 rootNamespace,
-                symbolIndex,
+                runtimeSymbolIndex + symbolIndex,
                 kotlinRelativePath,
                 allParsedFiles.toList(),
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
@@ -202,7 +215,7 @@ class KotlinToLuaTranspiler(
                         ktFile,
                         skipRequirePackages,
                         rootNamespace,
-                        symbolIndex,
+                        runtimeSymbolIndex + symbolIndex,
                         relativePath,
                         allParsedList,
                         emitLuaLsAnnotations = emitLuaLsAnnotations,
@@ -235,7 +248,36 @@ class KotlinToLuaTranspiler(
          * ktox-lib.lua answers as Kotlin does, which stay the library's (one pass over the elements, where the
          * Kotlin would add to a set an element at a time).
          */
-        val KOTLIN_RUNTIME: com.isycat.ktox.core.KtoxKotlinRuntime =
+        val KOTLIN_RUNTIME: com.isycat.ktox.core.KtoxKotlinRuntime by lazy {
+            KOTLIN_RUNTIME_FUNCTIONS.withLibrary(
+                com.isycat.ktox.core.KtoxKotlinRuntime.rootOf(RUNTIME_LIBRARY_OUTPUT, KotlinToLuaTranspiler::class.java.classLoader),
+            )
+        }
+
+        /** A file of lua's transpiled runtime library, by which the library's output is found. */
+        private const val RUNTIME_LIBRARY_OUTPUT = "com/isycat/ktox/runtime/KtoxSequences.lua"
+
+        /**
+         * Every module of lua's transpiled runtime library, by the path a `ktox_require` names it with, and its lua -
+         * what a build deploys beside a program, for whatever runs a program's lua without a build (a test harness).
+         */
+        val runtimeLibraryModules: Map<String, String> by lazy {
+            val loader = KotlinToLuaTranspiler::class.java.classLoader
+            val descriptor =
+                loader.getResource(com.isycat.ktox.core.KtoxLibrarySources.descriptorResourcePath(com.isycat.ktox.core.LanguageType.LUA))
+                    ?: return@lazy emptyMap()
+            val listing = java.util.Properties().apply { descriptor.openStream().use { load(it) } }
+            listing.stringPropertyNames().sorted().associate { output ->
+                val text = checkNotNull(loader.getResource(listing.getProperty(output))) { "ktox: $output is missing" }.readText()
+                output.removeSuffix(".lua") to text
+            }
+        }
+
+        /**
+         * What lua takes of the runtime's functions without its library: what the library's own build
+         * ([LuaRuntimeLibraryBuild]) transpiles with, as the library's output does not exist before it.
+         */
+        val KOTLIN_RUNTIME_FUNCTIONS: com.isycat.ktox.core.KtoxKotlinRuntime =
             com.isycat.ktox.core.KtoxKotlinRuntime.allBut(
                 setOf(
                     "Iterable.toHashSet", "Array.toHashSet",

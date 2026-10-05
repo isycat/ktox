@@ -6,12 +6,12 @@ ktox-cpp/com/isycat/ktox/cpp/transpiler/CppClassTranspiler.kt	1
 ktox-cpp/com/isycat/ktox/cpp/transpiler/CppExpressionTranspiler.kt	25
 ktox-js/com/isycat/ktox/js/transpiler/JsBinaryExpressionTranspiler.kt	21
 ktox-js/com/isycat/ktox/js/transpiler/JsClassTranspiler.kt	1
-ktox-js/com/isycat/ktox/js/transpiler/JsExpressionTranspiler.kt	50
+ktox-js/com/isycat/ktox/js/transpiler/JsExpressionTranspiler.kt	49
 ktox-js/com/isycat/ktox/js/transpiler/JsInterfaceDefaults.kt	1
 ktox-js/com/isycat/ktox/js/transpiler/JsWhenTranspiler.kt	5
-ktox-lua/com/isycat/ktox/lua/transpiler/LuaBinaryExpressionTranspiler.kt	44
+ktox-lua/com/isycat/ktox/lua/transpiler/LuaBinaryExpressionTranspiler.kt	43
 ktox-lua/com/isycat/ktox/lua/transpiler/LuaClassTranspiler.kt	2
-ktox-lua/com/isycat/ktox/lua/transpiler/LuaExpressionTranspiler.kt	57
+ktox-lua/com/isycat/ktox/lua/transpiler/LuaExpressionTranspiler.kt	56
 ktox-lua/com/isycat/ktox/lua/transpiler/LuaExpressionTranspilerUtils.kt	29
 ktox-lua/com/isycat/ktox/lua/transpiler/LuaExpressionUtils.kt	1
 ktox-lua/com/isycat/ktox/lua/transpiler/LuaWhenTranspiler.kt	2

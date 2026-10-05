@@ -8,7 +8,7 @@ import kotlin.test.assertEquals
 
 /**
  * The RUNTIME contract of the SEQUENCE lowerings END TO END — the Kotlin source is TRANSPILED and the
- * emitted lua then EXECUTED under LuaJ with ktox-lib.lua and ktox_sequence.lua loaded, with every
+ * emitted lua then EXECUTED under LuaJ with ktox-lib.lua and the runtime library loaded, with every
  * expected value produced by calling the REAL Kotlin stdlib in this test JVM.
  *
  * lua's sequence RUNTIME is the better of the two ktox has — lazy, stable, faithful on empty receivers.
@@ -52,18 +52,11 @@ class LuaSequenceRuntimeTest {
                 cases.mapIndexed { i, (expr, _) -> "fun case$i() = $expr" }.joinToString("\n\n")
         val lua = transpile(kotlin)
         val globals = JsePlatform.standardGlobals()
-        for (resource in listOf("/ktox-lib.lua", "/ktox_sequence.lua")) {
-            val text = checkNotNull(javaClass.getResource(resource)) { "$resource not on classpath" }.readText()
-            globals.load(text, resource).call()
-        }
-        // Neither `require("ktox-lib")` nor `ktox_require("ktox_sequence")` can resolve in this
-        // harness — both libraries are already loaded above.
-        val body =
-            lua
-                .lineSequence()
-                .filterNot { it.startsWith("require(") || it.startsWith("ktox_require(") }
-                .joinToString("\n")
-        globals.load(body, "Test.lua").call()
+        val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }.readText()
+        globals.load(lib, "ktox-lib.lua").call()
+        // The program's own requires load what a build deploys beside it: the runtime library's sequences.
+        LuaTestRuntime.installRequire(globals)
+        globals.load(lua, "Test.lua").call()
         for ((i, case) in cases.withIndex()) {
             val (expr, kotlinAnswer) = case
             val raw =
@@ -99,7 +92,7 @@ class LuaSequenceRuntimeTest {
                 """.trimIndent(),
             cases =
                 listOf(
-                    // `ipairs(ktox_asSequence(xs))` walks the wrapper's EMPTY array part: zero
+                    // `ipairs` over a sequence walks its EMPTY array part: zero
                     // iterations, no error, and the loop body never ran.
                     "sumOfChain(listOf(1, 2, 3))" to 6,
                     "sumOfConstructed()" to sequenceOf(1, 2, 3).filter { it > 1 }.sum(),

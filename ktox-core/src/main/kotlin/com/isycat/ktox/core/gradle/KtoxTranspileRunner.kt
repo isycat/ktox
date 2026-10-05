@@ -305,7 +305,9 @@ object KtoxTranspileRunner {
             val extractedLibraryPaths =
                 KtoxLibrarySources.copyFromJars(
                     languageType,
-                    com.isycat.ktox.core.KtoxLibraryOverlay.classpathWithout(params.classpath, params.libraryOverlays),
+                    // The runtime library the parser took is deployed as every library on the classpath is.
+                    com.isycat.ktox.core.KtoxLibraryOverlay.classpathWithout(params.classpath, params.libraryOverlays) +
+                        parser.kotlinRuntime.libraryRoots,
                     outDir,
                     overwrite = !params.incremental,
                 ) + params.libraryOverlays.flatMap { it.deployInto(outDir, params.outputFileExtension) }

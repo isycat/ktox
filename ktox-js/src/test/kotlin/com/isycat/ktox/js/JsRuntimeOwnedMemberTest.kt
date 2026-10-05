@@ -35,17 +35,8 @@ class JsRuntimeOwnedMemberTest {
         js: String,
         expected: String,
     ) {
-        // The runtime module a sequence-typed value needs in-engine, loaded the way the engine does.
-        val sequenceLib =
-            if ("KtoxSequence" in js) {
-                checkNotNull(javaClass.getResourceAsStream("/ktox_sequence.js")) { "ktox_sequence.js missing" }
-                    .bufferedReader()
-                    .readText() + "\n"
-            } else {
-                ""
-            }
         val script =
-            "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" + sequenceLib + js + "\n" +
+            "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" + js + "\n" +
                 "const got = String(probe());\n" +
                 "if (got !== \"$expected\") { console.log(\"probe() answered \" + got); process.exit(1); }\n"
         val result = V8TestEngine.run(script)

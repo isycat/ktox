@@ -150,8 +150,6 @@ class LuaMapMemberSurfaceTest {
                 "val r = ro.minByOrNull { it.value }" to "ktox_minByOrNull",
                 "val r = ro.count { it.value > 0 }" to "ktox_count",
                 "val r = ro.any { it.value > 0 }" to "ktox_any",
-                "val r = ro.sumOf { it.value }" to "ktox_sumOf",
-                "val r = ro.sortedBy { it.value }" to "ktox_sortedBy",
             )
         for ((body, helper) in entryIterating) {
             val lua = transpile(body)

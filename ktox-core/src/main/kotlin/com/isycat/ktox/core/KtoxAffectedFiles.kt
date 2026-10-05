@@ -104,7 +104,7 @@ object KtoxAffectedFiles {
                     file !in full.affected &&
                         (
                             // An aliased import calls it by another name — in that file alone.
-                            ktFile.importDirectives.any { it.aliasName != null && it.importedFqName?.shortName()?.asString() in narrowed } ||
+                            ktFile.writtenImportDirectives().any { it.aliasName != null && it.importedFqName?.shortName()?.asString() in narrowed } ||
                                 (KtoxMentions.of(ktFile).any { it in narrowed } && omitsChangedArgument(ktFile, narrowed))
                         )
                 }.keys

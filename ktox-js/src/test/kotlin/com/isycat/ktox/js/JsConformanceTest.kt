@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
  * Two ratchets hold the rest, each a resource file that may only shrink:
  * - `conformance/js-failing.txt` names the programs panorama does not answer yet. A listed program must still fail, and an
  *   unlisted one must pass: a regression cannot hide.
- * - `conformance/js-unexecuted.txt` names the functions of ktox_lib.js and ktox_sequence.js no program executes. Each is
+ * - `conformance/js-unexecuted.txt` names the functions of ktox_lib.js and the runtime library no program executes. Each is
  *   wrapped to record its calls; the build's checkConformanceLedger holds the list to what every shard's JVM
  *   recorded, once the whole corpus ran.
  */
@@ -55,12 +55,6 @@ abstract class JsConformanceTest(
         private val executed: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
         private val tempDir: File by lazy { Files.createTempDirectory("ktox-js-conformance").toFile().apply { deleteOnExit() } }
-
-        private val sequenceLib: String by lazy {
-            checkNotNull(JsConformanceTest::class.java.getResourceAsStream("/ktox_sequence.js")) { "ktox_sequence.js missing" }
-                .bufferedReader()
-                .readText()
-        }
 
         private fun listed(name: String): Set<String> =
             (JsConformanceTest::class.java.getResource(name)?.readText() ?: "")
@@ -105,7 +99,6 @@ abstract class JsConformanceTest(
                     listOf(
                         "var __ktox_before = new Set(Object.getOwnPropertyNames(globalThis));\nvar $ = { Msg: function () {} };",
                         STRICT + KtoxJsRuntime.lib,
-                        STRICT + sequenceLib,
                         WRAP,
                         STRICT + KtoxJsRuntime.panorama,
                         STRICT + js + "\n" + ASK,

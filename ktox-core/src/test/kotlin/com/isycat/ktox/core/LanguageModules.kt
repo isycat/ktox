@@ -11,10 +11,10 @@ import java.io.File
  */
 internal object LanguageModules {
     /**
-     * `ktox-*` modules that render nothing: core decides, the annotations are a consumer-facing surface, and the
-     * conformance corpus is Kotlin every language runs.
+     * `ktox-*` modules that render nothing: core decides, the annotations are a consumer-facing surface, the
+     * conformance corpus is Kotlin every language runs, and the runtime library is Kotlin every language transpiles.
      */
-    val NOT_LANGUAGES = setOf("ktox-core", "ktox-annotations", "ktox-conformance")
+    val NOT_LANGUAGES = setOf("ktox-core", "ktox-annotations", "ktox-conformance", "ktox-runtime")
 
     val repoRoot: File = File("..").absoluteFile.normalize()
 

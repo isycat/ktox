@@ -11,8 +11,14 @@ import java.io.File
  * broken.
  */
 object KtoxJsRuntime {
-    /** The target-agnostic runtime — see `ktox_lib.js`. */
-    val lib: String by lazy { read("ktox_lib.js") }
+    /** The target-agnostic runtime — see `ktox_lib.js` — and the runtime library written in Kotlin, in load order. */
+    val lib: String by lazy { libFile + "\n" + library }
+
+    /** `ktox_lib.js` alone. */
+    val libFile: String by lazy { read("ktox_lib.js") }
+
+    /** The runtime library written in Kotlin, as a build deploys it ([KotlinToJsTranspiler.runtimeLibraryFiles]). */
+    val library: String by lazy { KotlinToJsTranspiler.runtimeLibraryFiles.values.joinToString("\n") }
 
     /** The panorama half: panels, grafting, the view proxy. Needs [lib] loaded first. */
     val panorama: String by lazy { read("ktox_panorama.js") }
@@ -21,11 +27,14 @@ object KtoxJsRuntime {
     val all: String by lazy { lib + "\n" + panorama }
 
     /**
-     * Writes [lib] beside an emitted ESM/CommonJS file so its `import "./ktox_lib.js"` resolves.
-     * A module target names the runtime rather than assuming it is already loaded.
+     * Writes the runtime beside an emitted ESM/CommonJS file so its `import "./ktox_lib.js"` and the runtime library's
+     * imports resolve. A module target names the runtime rather than assuming it is already loaded.
      */
     fun installBeside(directory: File) {
-        File(directory, "ktox_lib.js").writeText(lib)
+        File(directory, "ktox_lib.js").writeText(libFile)
+        for ((path, text) in KotlinToJsTranspiler.runtimeLibraryFiles) {
+            File(directory, path).apply { parentFile.mkdirs() }.writeText(text)
+        }
     }
 
     private fun read(name: String): String =

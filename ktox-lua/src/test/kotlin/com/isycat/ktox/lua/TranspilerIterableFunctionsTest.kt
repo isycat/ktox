@@ -1399,39 +1399,6 @@ class TranspilerIterableFunctionsTest {
     }
 
     @Test
-    fun `asSequence no-arg emits ktox_asSequence`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>) = t.asSequence()
-            """.trimIndent()
-        )
-        assertContains(
-            lua, """
-            function test(t)
-                return ktox_asSequence(t)
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `asSequence usage triggers ktox_sequence require`() {
-        val lua = transpileSource(
-            """
-            fun test(t: List<Int>) = t.asSequence().toList()
-            """.trimIndent()
-        )
-        assertContains(lua, """ktox_require("ktox_sequence")""")
-        assertContains(
-            lua, """
-            function test(t)
-                return ktox_asSequence(t):toList()
-            end
-            """.trimIndent().trim()
-        )
-    }
-
-    @Test
     fun `orEmpty no-arg emits ktox_orEmpty`() {
         val lua = transpileSource(
             """

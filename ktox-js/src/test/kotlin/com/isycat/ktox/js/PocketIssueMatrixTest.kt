@@ -681,17 +681,16 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 198 - a function KtoxSequence DOES carry still falls through`() {
-        // The other half of the gate: most collection names deliberately reach plainDotCall,
-        // because KtoxSequence names its operations after Array's. Rejecting those would break
-        // every sequence chain in the addon.
+    fun `issue 198 - a sequence function is the runtime library's`() {
+        // The other half of the gate: a sequence chain must not be refused. Its functions are the runtime library's,
+        // written in Kotlin, and called as a library's are.
         val js =
             transpileSource(
                 """
                 fun firstTwo(xs: List<Int>): List<Int> = xs.asSequence().take(2).toList()
                 """,
             )
-        assertContains(js, "take(2)", false, "#198: a sequence op keeps its method call: " + js)
+        assertContains(js, "Sequence_N_ext_take(", false, "#198: a sequence op is the library's: " + js)
     }
 
     @Test
@@ -926,10 +925,11 @@ class PocketIssueMatrixTest {
                 }
                 """,
             )
-        assertContains(js, "([index, newOffer, oldOffer]) =>", message = "#246: the 3-ary parameter is a pattern: $js")
+        // An array pattern, in the parameter or as the lambda's first statement.
+        assertContains(js, "[index, newOffer, oldOffer]", message = "#246: the 3-ary parameter is a pattern: $js")
         // The controls — the arities that were always right, in the same chain over the same Triple.
-        assertContains(js, "([index]) =>", message = "#246: the 1-ary parameter is a pattern: $js")
-        assertContains(js, "([_, newOffer]) =>", message = "#246: the 2-ary parameter is a pattern: $js")
+        assertContains(js, "[index]", message = "#246: the 1-ary parameter is a pattern: $js")
+        assertTrue(Regex("""\[(_|__ktox_u\d+), newOffer]""").containsMatchIn(js), "#246: the 2-ary parameter is a pattern: $js")
         assertFalse(
             js.contains("component1"),
             "#246: a Triple is an array and carries no componentN method: $js",

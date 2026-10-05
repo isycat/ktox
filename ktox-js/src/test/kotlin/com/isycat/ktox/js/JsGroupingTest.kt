@@ -25,13 +25,8 @@ class JsGroupingTest {
             } finally {
                 transpiler.close()
             }
-        // A sequence source needs the sequence runtime, which a panorama page loads as its own script.
-        val sequenceLib =
-            checkNotNull(javaClass.getResourceAsStream("/ktox_sequence.js")) { "ktox_sequence.js missing" }
-                .bufferedReader()
-                .readText()
         val script =
-            "\"use strict\";\n" + KtoxJsRuntime.all + "\n" + sequenceLib + "\n" + js + "\nconsole.log(String(probe()));\n"
+            "\"use strict\";\n" + KtoxJsRuntime.all + "\n" + js + "\nconsole.log(String(probe()));\n"
         val result = V8TestEngine.run(script)
         assertEquals(0, result.exitCode, "V8 failed:\n${result.output}\n\n$js")
         assertEquals(expected, result.output.trim(), "probe() on V8:\n$js")

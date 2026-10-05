@@ -1102,6 +1102,7 @@ private fun org.jetbrains.kotlin.psi.KtNamedFunction.emittedNames(): List<String
     if (receiverTypeReference != null) {
         return listOf((declaredNativeName() ?: name).orEmpty() + declaredExtensionOverloadSuffix())
     }
+    getUserData(KtoxLoweringPass.DECLARED_TOP_LEVEL_EMISSION)?.let { return listOf(it) }
     val emission = memberEmission() ?: return listOf((declaredNativeName() ?: name).orEmpty())
     return listOf(emission.name) + emission.aliases
 }
@@ -1593,7 +1594,7 @@ fun resolveImportedClassNativeName(
     file: KtFile,
 ): String? {
     val fqn =
-        file.importDirectives
+        file.writtenImportDirectives()
             .find { it.importedFqName?.shortName()?.asString() == simpleName }
             ?.importedFqName
             ?.asString()
@@ -2063,7 +2064,7 @@ private fun candidatePackagesFor(
     name: String,
 ): List<String> =
     buildList {
-        file.importDirectives
+        file.writtenImportDirectives()
             .mapNotNull { it.importedFqName?.asString() }
             .firstOrNull { it.substringAfterLast('.') == name }
             ?.substringBeforeLast('.', "")
@@ -2073,7 +2074,7 @@ private fun candidatePackagesFor(
             .asString()
             .takeIf { it.isNotEmpty() }
             ?.let { add(it) }
-        file.importDirectives
+        file.writtenImportDirectives()
             .filter { it.isAllUnder }
             .mapNotNull { it.importedFqName?.asString() }
             .forEach { add(it) }
@@ -2201,7 +2202,7 @@ fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
     // build-time cost. Same imports → same answer for a fixed classpath.
     val cacheKey =
         loaderScopedKey(
-            file.importDirectives.joinToString(";") { it.importedFqName?.asString().orEmpty() + if (it.isAllUnder) ".*" else "" },
+            file.writtenImportDirectives().joinToString(";") { it.importedFqName?.asString().orEmpty() + if (it.isAllUnder) ".*" else "" },
         )
     classpathExtensionFunctionsCache[cacheKey]?.let { return it }
     val result = mutableListOf<Pair<String, String>>()
@@ -2248,7 +2249,7 @@ fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
         }
     }
 
-    for (import in file.importDirectives) {
+    for (import in file.writtenImportDirectives()) {
         val fqn = import.importedFqName?.asString() ?: continue
         if (import.isAllUnder) {
             facadeExtensions(fqn, nameFilter = null)
@@ -2280,7 +2281,7 @@ fun resolveTopLevelFunctionReturnType(
     val candidatePackages =
         buildList {
             // 1. Explicit import of the function itself: `import a.b.functionName`.
-            file.importDirectives
+            file.writtenImportDirectives()
                 .mapNotNull { it.importedFqName?.asString() }
                 .firstOrNull { it.substringAfterLast('.') == functionName }
                 ?.substringBeforeLast('.', "")
@@ -2292,7 +2293,7 @@ fun resolveTopLevelFunctionReturnType(
                 .takeIf { it.isNotEmpty() }
                 ?.let { add(it) }
             // 3. Star imports: `import a.b.*`.
-            file.importDirectives
+            file.writtenImportDirectives()
                 .filter { it.isAllUnder }
                 .mapNotNull { it.importedFqName?.asString() }
                 .forEach { add(it) }
@@ -2366,7 +2367,7 @@ fun resolveImportedExtensionNativeName(
     // star-imported package (same precedence as resolveTopLevelFunctionReturnType, minus the root package).
     val candidatePackages =
         buildList {
-            file.importDirectives
+            file.writtenImportDirectives()
                 .mapNotNull { it.importedFqName?.asString() }
                 .firstOrNull { it.substringAfterLast('.') == funcName }
                 ?.substringBeforeLast('.', "")
@@ -2376,7 +2377,7 @@ fun resolveImportedExtensionNativeName(
                 .asString()
                 .takeIf { it.isNotEmpty() }
                 ?.let { add(it) }
-            file.importDirectives
+            file.writtenImportDirectives()
                 .filter { it.isAllUnder }
                 .mapNotNull { it.importedFqName?.asString() }
                 .forEach { add(it) }
@@ -2492,7 +2493,7 @@ fun resolveImportedExtensionPropertyGetterInfo(
 
     val candidatePackages =
         buildList {
-            file.importDirectives
+            file.writtenImportDirectives()
                 .mapNotNull { it.importedFqName?.asString() }
                 .firstOrNull { it.substringAfterLast('.') == propName }
                 ?.substringBeforeLast('.', "")
@@ -2502,7 +2503,7 @@ fun resolveImportedExtensionPropertyGetterInfo(
                 .asString()
                 .takeIf { it.isNotEmpty() }
                 ?.let { add(it) }
-            file.importDirectives
+            file.writtenImportDirectives()
                 .filter { it.isAllUnder }
                 .mapNotNull { it.importedFqName?.asString() }
                 .forEach { add(it) }
@@ -2628,7 +2629,7 @@ fun resolveNativeName(
         // re-reflected the same facade classes thousands of times per module (~1.7s).
         if (file != null) {
             val importedPkgs =
-                file.importDirectives
+                file.writtenImportDirectives()
                     .mapNotNullTo(sortedSetOf()) { importDir ->
                         val importFqn = importDir.importedFqName?.asString() ?: return@mapNotNullTo null
                         if (importDir.isAllUnder) importFqn else importFqn.substringBeforeLast('.')
@@ -2941,7 +2942,7 @@ fun resolveFqn(
     file: org.jetbrains.kotlin.psi.KtFile,
 ): String? {
     // 1. Explicit imports
-    for (import in file.importDirectives) {
+    for (import in file.writtenImportDirectives()) {
         if (import.isAllUnder) continue
         val fqn = import.importedFqName?.asString() ?: continue
         if (fqn.endsWith(".$shortName") || fqn == shortName) {
@@ -2958,7 +2959,7 @@ fun resolveFqn(
     }
 
     // 3. Star imports
-    for (import in file.importDirectives) {
+    for (import in file.writtenImportDirectives()) {
         if (!import.isAllUnder) continue
         val starPkg = import.importedFqName?.asString() ?: continue
         val fqn = "$starPkg.$shortName"

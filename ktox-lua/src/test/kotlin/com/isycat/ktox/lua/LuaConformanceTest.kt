@@ -63,7 +63,7 @@ abstract class LuaConformanceTest(
 
         /** The runtime modules emitted lua requires, as the build ships them. */
         private val runtimeModules: List<String> =
-            listOf("ktox-lib", "ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence")
+            listOf("ktox-lib", "ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime")
 
         private fun resource(name: String): String =
             checkNotNull(LuaConformanceTest::class.java.getResource(name)) { "$name is not on the test classpath" }.readText()
@@ -117,6 +117,14 @@ abstract class LuaConformanceTest(
                     vm.push(resource("/$module.lua"))
                     vm.setGlobal("__ktox_src_" + module.replace('-', '_'))
                 }
+                // The runtime library, as a build deploys it beside the program: required by the program's own lua.
+                val library = KotlinToLuaTranspiler.runtimeLibraryModules
+                vm.push(library.keys.joinToString("\n"))
+                vm.setGlobal("__ktox_library_paths")
+                library.values.forEachIndexed { i, text ->
+                    vm.push(text)
+                    vm.setGlobal("__ktox_library_$i")
+                }
                 vm.push(lua)
                 vm.setGlobal("__ktox_program")
                 return try {
@@ -152,12 +160,22 @@ abstract class LuaConformanceTest(
             local traceback = debug.traceback
             local before = {}
             for k in pairs(_G) do before[k] = true end
-            for _, m in ipairs({"ktox-lib", "ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence"}) do
+            for _, m in ipairs({"ktox-lib", "ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime"}) do
                 package.preload[m] = assert(loadstring(_G["__ktox_src_" .. m:gsub("-", "_")], "@" .. m .. ".lua"))
             end
+            do
+                local i = 0
+                for path in string.gmatch(__ktox_library_paths, "[^\n]+") do
+                    package.preload[path] = assert(loadstring(_G["__ktox_library_" .. i], "@" .. path .. ".lua"))
+                    i = i + 1
+                end
+            end
             require("ktox-lib")
-            for _, m in ipairs({"ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence"}) do
+            for _, m in ipairs({"ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime"}) do
                 ktox_require(m)
+            end
+            for path in string.gmatch(__ktox_library_paths, "[^\n]+") do
+                ktox_require(path)
             end
             local executed, defined = {}, {}
             local function wrap(name, f)
@@ -167,8 +185,11 @@ abstract class LuaConformanceTest(
                     return f(...)
                 end
             end
+            -- ktox_originalTraceback is the VM's own debug.traceback, which the first module to register its source map
+            -- (the runtime library's, loaded above) saves: no function of the runtime's.
             for k, v in pairs(_G) do
-                if not before[k] and type(k) == "string" and k:sub(1, 8) ~= "__ktox_s" and k ~= "__ktox_program" then
+                if not before[k] and type(k) == "string" and k:sub(1, 8) ~= "__ktox_s" and k:sub(1, 14) ~= "__ktox_library"
+                    and k ~= "__ktox_program" and k ~= "ktox_originalTraceback" then
                     if type(v) == "function" then
                         _G[k] = wrap(k, v)
                     elseif type(v) == "table" and k:sub(1, 5) == "ktox_" then

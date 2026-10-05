@@ -42,6 +42,38 @@ kotlin {
     jvmToolchain(21)
 }
 
+// ktox's runtime library (ktox-runtime), transpiled to JS by this module as a ktox library and shipped in its jar: every
+// JS transpile deploys it as it does any library's (KtoxKotlinRuntime.libraryRoots).
+val ktoxRuntimeLibraryBuild: Configuration by configurations.creating
+dependencies {
+    ktoxRuntimeLibraryBuild("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
+}
+val ktoxRuntimeLibrary = layout.buildDirectory.dir("generated/ktox-runtime-library")
+val transpileKtoxRuntimeLibrary by tasks.registering(JavaExec::class) {
+    description = "Transpiles ktox's runtime library to JS, as the library every JS build deploys."
+    val sources = project(":ktox-runtime").file("src/main/kotlin")
+    val scratch = layout.buildDirectory.dir("tmp/ktox-runtime-library")
+    inputs.dir(sources).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("runtimeLibrarySources")
+    outputs.dir(ktoxRuntimeLibrary).withPropertyName("runtimeLibrary")
+    classpath(
+        sourceSets.main.get().output.classesDirs,
+        file("src/main/resources"),
+        configurations.runtimeClasspath,
+        ktoxRuntimeLibraryBuild,
+    )
+    mainClass.set("com.isycat.ktox.js.JsRuntimeLibraryBuild")
+    javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+    maxHeapSize = "2g"
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf(sources.absolutePath, ktoxRuntimeLibrary.get().asFile.absolutePath, scratch.get().asFile.absolutePath)
+        },
+    )
+}
+sourceSets.main {
+    resources.srcDir(transpileKtoxRuntimeLibrary)
+}
+
 tasks.named<Test>("test") {
     dependsOn(":ktox-core:test")
     useJUnit()

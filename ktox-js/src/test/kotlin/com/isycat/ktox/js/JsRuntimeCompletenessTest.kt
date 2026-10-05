@@ -27,18 +27,11 @@ class JsRuntimeCompletenessTest {
 
     private val defined: Set<String> by lazy {
         val libs =
-            listOf(KtoxJsRuntime.lib, KtoxJsRuntime.panorama, sequenceLib())
+            listOf(KtoxJsRuntime.lib, KtoxJsRuntime.panorama)
                 .joinToString("\n")
         // A runtime TYPE (`class ktox_Pair`) is a definition as a helper function is: the emitter renders `new ktox_Pair(`.
         Regex("""(?:function|class)\s+(ktox_[A-Za-z0-9_]*)\s*[(\s{]""").findAll(libs).map { it.groupValues[1] }.toSet()
     }
-
-    private fun sequenceLib(): String =
-        KtoxJsRuntime::class.java.classLoader
-            .getResourceAsStream("ktox_sequence.js")
-            ?.readBytes()
-            ?.decodeToString()
-            ?: File("src/main/resources/ktox_sequence.js").readText()
 
     @Test
     fun `every helper the emitters render has a definition`() {
@@ -66,11 +59,11 @@ class JsRuntimeCompletenessTest {
         // defined and still unreachable — the same ReferenceError, one step further in.
         val declared =
             Regex("""^(?:function|class)\s+(ktox_[A-Za-z0-9_]*)\b""", RegexOption.MULTILINE)
-                .findAll(KtoxJsRuntime.lib)
+                .findAll(KtoxJsRuntime.libFile)
                 .map { it.groupValues[1] }
                 .toSet()
         assertTrue(declared.isNotEmpty(), "ktox_lib.js declares no helpers — the scan is broken")
-        val unpublished = declared.filterNot { KtoxJsRuntime.lib.contains("globalThis.$it = $it;") }
+        val unpublished = declared.filterNot { KtoxJsRuntime.libFile.contains("globalThis.$it = $it;") }
         assertEquals(emptyList(), unpublished, "declared in ktox_lib.js but never published on globalThis")
     }
 
@@ -79,11 +72,11 @@ class JsRuntimeCompletenessTest {
         // A class is in its temporal dead zone until its declaration runs, where a function is hoisted: a
         // publishing block that precedes a class throws at load, and every module that imports the runtime
         // with it.
-        val publish = KtoxJsRuntime.lib.indexOf("if (typeof globalThis !== \"undefined\") {")
+        val publish = KtoxJsRuntime.libFile.indexOf("if (typeof globalThis !== \"undefined\") {")
         assertTrue(publish >= 0, "ktox_lib.js has no publishing block")
         val lastDeclaration =
             Regex("""^(?:function|class|const|let|var)\s+ktox_""", RegexOption.MULTILINE)
-                .findAll(KtoxJsRuntime.lib)
+                .findAll(KtoxJsRuntime.libFile)
                 .last()
                 .range
                 .first

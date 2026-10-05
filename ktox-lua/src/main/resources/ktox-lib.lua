@@ -874,6 +874,29 @@ end
 -- Weak-keyed: a metatable the host drops takes its answers with it.
 _ktox_host_answers = setmetatable({}, {__mode = "k"})
 
+-- Whether v is a value of the standard library interface `fqn` names (core's STANDARD_INTERFACE_CHECK): a value the
+-- runtime holds in a shape of its own - a string is a CharSequence and a Comparable, a list or a set an Iterable - or
+-- an instance whose class records the interface by that name, the runtime library's sequences and iterators among them.
+local _ktox_standardProbes = {}
+function ktox_isStandard(v, fqn)
+    if v == nil or v == ktox_null then return false end
+    local t = type(v)
+    if fqn == "kotlin.CharSequence" then
+        if t == "string" or getmetatable(v) == ktox_StringBuilder_mt then return true end
+    elseif fqn == "kotlin.Comparable" then
+        if t == "string" or t == "number" or t == "boolean" then return true end
+    elseif fqn == "kotlin.collections.Iterable" or fqn == "kotlin.collections.MutableIterable" then
+        if ktox_isKind(v, "collection") then return true end
+    end
+    if t ~= "table" then return false end
+    local probe = _ktox_standardProbes[fqn]
+    if probe == nil then
+        probe = { __ktox_class_name = fqn }
+        _ktox_standardProbes[fqn] = probe
+    end
+    return ktox_isinstance(v, probe)
+end
+
 function ktox_isinstance(obj, cls, ...)
     if obj == nil or cls == nil then return false end
     -- An ENUM's entry is a bare value: it is one of the enum's when the enum names it. And a value of an interface
@@ -2454,11 +2477,8 @@ end
 -- ktox_iter: the stateless-for iterator a `for (x in <range>)` loop uses when the range may be a lazy
 -- SEQUENCE rather than a list.
 --
--- A KtoxSequence is `setmetatable({_gen = factory}, KtoxSequence)` and its ARRAY part is EMPTY, so
--- `ipairs(seq)` yielded nothing and the loop body never ran — no error, no output. Dispatching on the
--- value's own shape also covers a receiver the type oracle cannot classify. ktox_sequence.lua replaces
--- this with the sequence-aware version when it loads; the list form here is the fallback so a plain
--- table still iterates when the sequence module is absent.
+-- A sequence is an object whose ARRAY part is EMPTY, so `ipairs(seq)` yielded nothing and the loop body never ran — no
+-- error, no output. Dispatching on the value's own shape also covers a receiver the type oracle cannot classify.
 function ktox_iter(t)
     local i = 0
     -- A program's own Iterable or Sequence (its class answers `iterator()`) is walked through that iterator, and an
@@ -2946,15 +2966,17 @@ function KtoxIterator:remove()
     if self.__map ~= nil then ktox_removeKey(self.__map, removed.key) end
 end
 
--- `iterator.asSequence()`: the sequence that walks what the iterator has left.
-function KtoxIterator:asSequence()
-    local it = self
-    if not _G.ktox_sequence_loaded then require("ktox_sequence") end
-    return KtoxSequence.walking(function()
-        return function()
-            if it:hasNext() then return it:next() end
-        end
-    end)
+
+-- An Iterable the standard library reads as a list (core's EITHER_COLLECTION_VALUE): a list or a set table is one
+-- already; any other - a program's own Iterable class, a sequence's asIterable() - is walked through its iterator.
+function ktox_iterableAsList(t)
+    if type(t) ~= "table" or type(t.iterator) ~= "function" then return t end
+    local r, n = {}, 0
+    for _, v in ktox_iter(t) do
+        n = n + 1
+        r[n] = box(v)
+    end
+    return r
 end
 
 function ktox_iterator(t)
@@ -2974,16 +2996,30 @@ local function _ktox_builderStep(co)
     return v
 end
 
-function ktox_sequenceBuilder(block)
-    if not _G.ktox_sequence_loaded then require("ktox_sequence") end
-    return KtoxSequence.walking(function()
-        local co = coroutine.create(function() block(nil) end)
-        return function() return _ktox_builderStep(co) end
-    end)
+-- A sequence the runtime makes itself - a builder's: what the runtime library asks of every sequence is its iterator(),
+-- and this one answers a fresh one from `factory` each walk, as Kotlin's does.
+local KtoxNativeSequence = {}
+KtoxNativeSequence.__index = KtoxNativeSequence
+KtoxNativeSequence.__ktox_class_name = "Sequence"
+KtoxNativeSequence.__ktox_interfaces = { "kotlin.sequences.Sequence" }
+
+function KtoxNativeSequence:iterator()
+    return self.__factory()
+end
+
+function ktox_nativeSequence(factory)
+    return setmetatable({__factory = factory}, KtoxNativeSequence)
 end
 
 local KtoxBuilderIterator = {}
 KtoxBuilderIterator.__index = KtoxBuilderIterator
+KtoxBuilderIterator.__ktox_interfaces = { "kotlin.collections.Iterator" }
+
+function ktox_sequenceBuilder(block)
+    return ktox_nativeSequence(function()
+        return setmetatable({__co = coroutine.create(function() block(nil) end)}, KtoxBuilderIterator)
+    end)
+end
 
 function ktox_iteratorBuilder(block)
     return setmetatable({__co = coroutine.create(function() block(nil) end)}, KtoxBuilderIterator)
@@ -3001,37 +3037,18 @@ function KtoxBuilderIterator:next()
     return unbox(v)
 end
 
-function KtoxBuilderIterator:asSequence()
-    local it = self
-    if not _G.ktox_sequence_loaded then require("ktox_sequence") end
-    return KtoxSequence.walking(function()
-        return function()
-            if not it:hasNext() then return nil end
-            local v = it.__ahead
-            it.__ahead = nil
-            return v
-        end
-    end)
-end
 
 -- A builder's yield: the value, boxed, out of the coroutine running the block.
 function ktox_yield(v)
     coroutine.yield(box(v))
 end
 
--- And yieldAll: each value of a list, a sequence or an iterator, in turn.
+-- And yieldAll: each value of a list, a sequence or an iterator, in turn. A sequence - the runtime library's, a builder's,
+-- a program's own - and an Iterable object are walked through the iterator they answer.
 function ktox_yieldAll(xs)
+    if type(xs) == "table" and type(xs.iterator) == "function" then xs = xs:iterator() end
     if type(xs) == "table" and type(xs.hasNext) == "function" then
         while xs:hasNext() do coroutine.yield(box(xs:next())) end
-        return
-    end
-    if getmetatable(xs) == _G.KtoxSequence then
-        local gen = xs._gen()
-        local v = gen()
-        while v ~= nil do
-            coroutine.yield(v)
-            v = gen()
-        end
         return
     end
     for i = 1, #xs do coroutine.yield(xs[i]) end
@@ -3759,8 +3776,8 @@ end
 -- a key that compares structurally; the operation gets the element's own key, as Kotlin hands it.
 function ktox_grouping_aggregateTo(g, dest, op, eq)
     local src, keyOf = g.__ktox_grouping_source, g.__ktox_grouping_keyOf
-    for i = 1, #src do
-        local e = unbox(src[i])
+    -- Any Iterable: a list, or a sequence's (the runtime's Sequence.groupingBy groups its asIterable()).
+    for _, e in ktox_iter(src) do
         local k = keyOf(e)
         local slot = box(k)
         if eq ~= nil then slot = ktox_entryBy(dest, slot, eq) or slot end
@@ -4080,29 +4097,6 @@ end
 function ktox_orEmpty(t)
     if t == nil then return {} end
     return t
-end
-
--- asSequence: creates a KtoxSequence wrapper for lazy chaining.
--- Loads ktox_sequence on first call if available; otherwise returns the table unchanged.
-function ktox_asSequence(t)
-    if not _G.ktox_sequence_loaded then
-        local ok = pcall(require, "ktox_sequence")
-        if not ok then return t end
-    end
-    return KtoxSequence.of(t or {})
-end
-
--- generateSequence: creates an infinite (or finite) lazy KtoxSequence.
--- Supports both Kotlin overloads:
---   generateSequence(seed, nextFn)        -- seed is a value; stop when nextFn returns nil
---   generateSequence(seedFn, nextFn)      -- seedFn() supplies the first element
--- Loads ktox_sequence on first call.
-function ktox_generateSequence(seedOrFn, nextFn)
-    if not _G.ktox_sequence_loaded then
-        local ok = pcall(require, "ktox_sequence")
-        if not ok then return {} end
-    end
-    return KtoxSequence.generate(seedOrFn, nextFn)
 end
 
 -- asIterable: returns the collection as-is (already iterable in Lua).
@@ -6532,7 +6526,7 @@ function KtoxRegex:findAll(s, startIndex)
         n = n + 1; out[n] = m
         m = m:next()
     end
-    return ktox_asSequence(out)
+    return ktox_nativeSequence(function() return ktox_iterator(out) end)
 end
 
 function KtoxRegex:matchEntire(s)

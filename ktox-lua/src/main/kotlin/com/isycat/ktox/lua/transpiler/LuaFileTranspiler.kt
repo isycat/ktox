@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.writtenImportDirectives
 import com.isycat.ktox.core.externRequiredOwners
 import com.isycat.ktox.core.supertypeSimpleNames
 import com.isycat.ktox.core.KotlinMetadata
@@ -458,7 +459,7 @@ class LuaFileTranspiler(
         // Emit require calls for ktox stdlib libraries detected from imports.
         // These are emitted before project requires so they are available first.
         val stdlibLibs = requiredStdlibLibs()
-        for (lib in listOf("ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence")) {
+        for (lib in listOf("ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime")) {
             if (lib in stdlibLibs) writer.line("ktox_require(\"$lib\")")
         }
 
@@ -569,7 +570,7 @@ class LuaFileTranspiler(
      * false.
      */
     fun isSkipRequireType(simpleName: String): Boolean {
-        for (import in file.importDirectives) {
+        for (import in file.writtenImportDirectives()) {
             if (import.isAllUnder) continue
             val fqn = import.importedFqName?.asString() ?: continue
             if (fqn.substringAfterLast('.') != simpleName) continue
@@ -1033,7 +1034,7 @@ class LuaFileTranspiler(
         val propertyMappings = mutableMapOf<String, String>()
         val extFnMappings = mutableMapOf<String, String>()
 
-        for (import in file.importDirectives) {
+        for (import in file.writtenImportDirectives()) {
             val fqn = import.importedFqName?.asString() ?: continue
             when {
                 // kotlin.math
@@ -1146,7 +1147,7 @@ class LuaFileTranspiler(
      */
     internal fun requiredStdlibLibs(): Set<String> {
         val libs = mutableSetOf<String>()
-        for (import in file.importDirectives) {
+        for (import in file.writtenImportDirectives()) {
             val fqn = import.importedFqName?.asString() ?: continue
             when {
                 fqn == "kotlin.math" || fqn.startsWith("kotlin.math.") -> libs.add("ktox_math")
@@ -1156,19 +1157,9 @@ class LuaFileTranspiler(
                 fqn == "kotlinx.datetime" || fqn.startsWith("kotlinx.datetime.") -> libs.add("ktox_datetime")
             }
         }
-        // Detect sequence usage by inspecting actual call expressions.  Kotlin sequences have
-        // no dedicated import, but a raw text scan would also match occurrences inside comments
-        // and string literals (e.g. a commented-out `sequenceOf(...)`), producing a spurious
-        // `ktox_require("ktox_sequence")`.  Walk the PSI for real calls instead.
-        val sequenceCallNames = setOf("asSequence", "sequenceOf", "emptySequence", "generateSequence")
-        val usesSequence =
-            PsiTreeUtil.collectElementsOfType(file, KtCallExpression::class.java).any { call ->
-                (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() in sequenceCallNames
-            }
-        if (usesSequence) libs.add("ktox_sequence")
         // Scalar minOf/maxOf(a, b, …) → ktox_math.min/max and the coerce* receiver extensions →
         // ktox_math.min/max/clamp. Both are auto-imported (no import to key off), so detect their call
-        // form by walking the PSI, like sequences above. The coercion side asks for core's STAMP, not
+        // form by walking the PSI. The coercion side asks for core's STAMP, not
         // the name: the name alone also matches a user's own `fun Grid.coerceAtLeast(…)`, which
         // requires nothing from the math lib.
         val usesMathHelper =

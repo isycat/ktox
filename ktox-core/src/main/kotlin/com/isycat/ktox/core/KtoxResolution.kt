@@ -90,7 +90,7 @@ class KtoxResolution(
         shortName: String,
         file: KtFile,
     ): String? {
-        for (import in file.importDirectives) {
+        for (import in file.writtenImportDirectives()) {
             val fqn = import.importedFqName?.asString() ?: continue
             if (fqn.endsWith(".$shortName") || fqn == shortName) {
                 return fqn
@@ -558,7 +558,7 @@ class KtoxResolution(
         callFile: KtFile,
     ): KtNamedDeclaration? {
         val imported =
-            callFile.importDirectives
+            callFile.writtenImportDirectives()
                 .firstOrNull { !it.isAllUnder && it.importedFqName?.shortName()?.asString() == name }
                 ?.importedFqName
                 ?.asString()
@@ -568,7 +568,7 @@ class KtoxResolution(
             } else {
                 val pkg = callFile.packageFqName.asString()
                 symbolIndex.firstByFqn(if (pkg.isEmpty()) name else "$pkg.$name")
-                    ?: callFile.importDirectives
+                    ?: callFile.writtenImportDirectives()
                         .filter { it.isAllUnder }
                         .firstNotNullOfOrNull { imp ->
                             imp.importedFqName?.asString()?.let { symbolIndex.firstByFqn("$it.$name") }
@@ -1082,7 +1082,7 @@ class KtoxResolution(
         if (normalizedType.contains('.')) return normalizedType
 
         val f = file
-        val imports = f.importDirectives
+        val imports = f.writtenImportDirectives()
         val imported = imports.find { it.importedFqName?.shortName()?.asString() == normalizedType }
         return imported?.importedFqName?.asString()
             ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$normalizedType" else normalizedType
@@ -1499,7 +1499,7 @@ class KtoxResolution(
                 .trim()
                 .trimEnd('?')
         if (base.contains('.')) return typeText
-        declFile.importDirectives
+        declFile.writtenImportDirectives()
             .firstOrNull { !it.isAllUnder && it.importedFqName?.shortName()?.asString() == base }
             ?.importedFqName
             ?.asString()
@@ -1507,7 +1507,7 @@ class KtoxResolution(
         val pkg = declFile.packageFqName.asString()
         val samePackage = if (pkg.isEmpty()) base else "$pkg.$base"
         if (symbolIndex.firstByFqn(samePackage) != null) return samePackage
-        for (imp in declFile.importDirectives.filter { it.isAllUnder }) {
+        for (imp in declFile.writtenImportDirectives().filter { it.isAllUnder }) {
             val candidate = imp.importedFqName?.asString()?.plus(".$base") ?: continue
             if (symbolIndex.firstByFqn(candidate) != null || forName(candidate) != null) return candidate
         }
@@ -2617,7 +2617,12 @@ class KtoxResolution(
         val suffix = decl.parameterTypeSuffix()
         // Two overloads apart only in what a function parameter answers shape alike; both then write that in.
         val alike = peers.count { it.parameterTypeSuffix() == suffix } > 1
-        return if (alike) decl.parameterTypeSuffix(withFunctionResults = true) else suffix
+        if (!alike) return suffix
+        val withResults = decl.parameterTypeSuffix(withFunctionResults = true)
+        // And two apart only in what their receiver holds (`Sequence<Int>.sum()`, `Sequence<Double>.sum()`) shape alike
+        // still; they write the receiver's type arguments in as well. Without it the second silently replaced the first.
+        val stillAlike = peers.count { it.parameterTypeSuffix(withFunctionResults = true) == withResults } > 1
+        return if (stillAlike) decl.receiverArgumentsSuffix() + withResults else withResults
     }
 
     /** [iface] and every extern interface below it, nearest first. */

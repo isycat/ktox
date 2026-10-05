@@ -47,7 +47,7 @@ class LuaLoudElseRuntimeTest {
             val lib = checkNotNull(javaClass.getResource(name)) { "$name not on classpath" }
             globals.load(lib.readText(), name).call()
         }
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         globals.load(lua, "Shapes.lua").call()
         val probe =
             """

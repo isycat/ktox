@@ -111,7 +111,7 @@ object KtoxDeclarationShapes {
             )
         // Imports steer resolution, each through the one name it brings into scope — see [changes].
         val imports =
-            ktFile.importDirectives.associate { directive ->
+            ktFile.writtenImportDirectives().associate { directive ->
                 val name = if (directive.isAllUnder) null else directive.aliasName ?: directive.importedFqName?.shortName()?.asString()
                 digest(directive.text) to (name ?: STAR)
             }

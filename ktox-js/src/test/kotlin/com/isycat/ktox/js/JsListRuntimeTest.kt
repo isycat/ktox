@@ -72,10 +72,6 @@ class JsListRuntimeTest {
             prelude + "\n" +
                 cases.mapIndexed { i, (expr, _) -> "fun case$i() = $expr" }.joinToString("\n\n")
         val js = transpile(kotlin)
-        val sequenceLib =
-            checkNotNull(javaClass.getResourceAsStream("/ktox_sequence.js")) { "ktox_sequence.js missing" }
-                .bufferedReader()
-                .readText()
         val checks =
             cases.mapIndexed { i, (expr, expected) ->
                 "assert.deepStrictEqual(case$i(), ${jsLiteral(expected)}, ${jsString(expr)});"
@@ -88,8 +84,6 @@ class JsListRuntimeTest {
             const assert = require("node:assert/strict");
 
             ${KtoxJsRuntime.lib}
-
-            $sequenceLib
 
             $js
 

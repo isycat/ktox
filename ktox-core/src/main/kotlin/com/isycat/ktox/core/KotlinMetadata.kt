@@ -897,71 +897,6 @@ object KotlinMetadata {
         )
 
     /**
-     * The `Sequence` operations that answer ANOTHER `Sequence` — the LAZY half of the surface.
-     *
-     * This split is the fix for one bug in two emitters. Both chain-classifiers walked through ANY
-     * name in [ITERABLE_FUNCTIONS] looking for an `asSequence`/`sequenceOf` root, and `toList` /
-     * `toSet` / `groupBy` are in that set — so the result of a TERMINAL was still classified as a
-     * sequence and the next op was rendered for one. Lua emitted
-     * `ktox_asSequence({1,2,3}):toList():map(fn)`, a nil method on the plain table `toList` produced;
-     * JS emitted `Array.from(KtoxSequence.of([1,2,3])).chunked(2)` and checked the name against the
-     * SEQUENCE method list rather than Array's, so a materialized array was handed a verbatim
-     * `chunked`/`take`/`distinct` — the #221 guard inversion, one type over.
-     *
-     * A receiver whose outermost selector is NOT in this set has left the lazy chain, so it answers
-     * false and the ordinary list/array path applies.
-     */
-    val SEQUENCE_LAZY_FUNCTIONS: Set<String> =
-        setOf(
-            "asSequence",
-            "map",
-            "mapIndexed",
-            "mapNotNull",
-            "mapIndexedNotNull",
-            "filter",
-            "filterNot",
-            "filterIndexed",
-            "filterNotNull",
-            "filterIsInstance",
-            "flatMap",
-            "flatMapIndexed",
-            "flatten",
-            "take",
-            "takeWhile",
-            "drop",
-            "dropWhile",
-            "distinct",
-            "distinctBy",
-            "sorted",
-            "sortedBy",
-            "sortedByDescending",
-            "sortedDescending",
-            "sortedWith",
-            "reversed",
-            "shuffled",
-            "chunked",
-            "windowed",
-            KotlinInfix.ZIP,
-            "zipWithNext",
-            "withIndex",
-            "plus",
-            "plusElement",
-            "minus",
-            "minusElement",
-            "onEach",
-            "onEachIndexed",
-            "runningFold",
-            "runningFoldIndexed",
-            "runningReduce",
-            "runningReduceIndexed",
-            "scan",
-            "scanIndexed",
-            "ifEmpty",
-            "constrainOnce",
-            "requireNoNulls",
-        )
-
-    /**
      * Kotlin map constructor functions.
      *
      * Examples: `mapOf(...)`, `mutableMapOf(...)`, `emptyMap()`.
@@ -1130,10 +1065,40 @@ object KotlinMetadata {
      * render the same shape, so both emitters read this registry (the hazard
      * [COLLECTION_CLASS_CONSTRUCTORS] already exists for).
      */
-    val TUPLE_CLASS_CONSTRUCTORS: Map<String, Int> = mapOf("Pair" to 2, "Triple" to 3)
+    /**
+     * The standard library's interfaces an `is` check against answers at run time (core's
+     * [KtoxLoweringPass.STANDARD_INTERFACE_CHECK]): by the values a target holds in shapes of its own (a string is a
+     * CharSequence and a Comparable, a list an Iterable), and by every instance whose class implements one, which
+     * records it by this qualified name beside its own interfaces ([KtoxAnalysis.implementedInterfaceNames]) - the
+     * runtime library's sequences among them. A check by the simple name answered whether the value was a LIST, for a
+     * Sequence and a CharSequence alike, and named no class in JS at all.
+     */
+    val STANDARD_INTERFACE_CHECKS: Set<String> =
+        setOf(
+            "kotlin.sequences.Sequence",
+            "kotlin.collections.Iterable",
+            "kotlin.collections.MutableIterable",
+            "kotlin.collections.Iterator",
+            "kotlin.collections.MutableIterator",
+            "kotlin.Comparable",
+            "kotlin.CharSequence",
+        )
+
+    val TUPLE_CLASS_CONSTRUCTORS: Map<String, Int> = mapOf("Pair" to 2, "Triple" to 3, "IndexedValue" to 2)
 
     /** The tuple component parameter names, in slot order — `Pair(second = 2, first = 1)` is legal. */
     val TUPLE_COMPONENT_NAMES: List<String> = listOf("first", "second", "third")
+
+    /**
+     * The constructor parameter names of each of [TUPLE_CLASS_CONSTRUCTORS], in slot order: `IndexedValue(value = v,
+     * index = i)` is legal too. `IndexedValue` is the record `withIndex` answers, which every runtime defines.
+     */
+    val TUPLE_CLASS_COMPONENTS: Map<String, List<String>> =
+        mapOf(
+            "Pair" to TUPLE_COMPONENT_NAMES.take(2),
+            "Triple" to TUPLE_COMPONENT_NAMES,
+            "IndexedValue" to listOf("index", "value"),
+        )
 
     /**
      * Kotlin String extension functions.

@@ -46,7 +46,7 @@ class LuaWhenFallbackTypeTest {
             val lib = checkNotNull(javaClass.getResource(name)) { "$name not on classpath" }
             globals.load(lib.readText(), name).call()
         }
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         globals.load(lua, "Test.lua").call()
         return globals.load("return tostring($expr)", "probe.lua").call().tojstring()
     }

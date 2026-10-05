@@ -158,7 +158,7 @@ object KtoxSourceClosure {
             val mentioned = referencedNames(ktFile)
             val result = ArrayList<File>()
             filesOfPackage(ktFile.packageFqName.asString(), mentioned).filterTo(result) { it != own }
-            for (import in ktFile.importDirectives) {
+            for (import in ktFile.writtenImportDirectives()) {
                 val fqn = import.importedFqName?.asString() ?: continue
                 result += if (import.isAllUnder) filesOfPackage(fqn, mentioned) else resolveImport(fqn)
             }

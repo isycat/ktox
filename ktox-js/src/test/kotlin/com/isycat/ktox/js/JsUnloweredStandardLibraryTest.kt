@@ -54,12 +54,23 @@ class JsUnloweredStandardLibraryTest {
         transpile("listOf(\"b\", \"a\").sortedWith(compareBy<String> { it.length }.reversed())")
     }
 
+    @Test
+    fun `a sequence function the runtime library does not declare fails the build naming it`() {
+        // Every sequence function is the runtime library's, written in Kotlin. One it does not declare - the JVM's
+        // filterIsInstance(Class) - is refused by core, rather than reaching an emitter that has no lowering for it.
+        val refusal =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile("sequenceOf<Any>(1, \"a\").filterIsInstance(String::class.java).toList()")
+            }
+        assertTrue("`filterIsInstance` on a sequence" in refusal.message.orEmpty(), refusal.message)
+    }
+
     private companion object {
         /** Each call with the function the refusal must name. */
         val UNLOWERED_STANDARD_LIBRARY_CALLS: List<Pair<String, String>> =
             listOf(
-                "\"a,b\".splitToSequence(\",\")" to "splitToSequence",
-                "\"abcd\".windowedSequence(2)" to "windowedSequence",
+                // splitToSequence and windowedSequence were here: the runtime library answers them now (conformance:
+                // sequencecoverage/).
                 "\"ab\".encodeToByteArray()" to "encodeToByteArray",
             )
     }

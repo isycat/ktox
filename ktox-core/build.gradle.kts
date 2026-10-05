@@ -26,6 +26,9 @@ repositories {
 
 dependencies {
     api(project(":ktox-annotations"))
+    // The runtime library (KtoxKotlinRuntime.libraryRoots): its classes are what the frontend resolves a program's
+    // sequence calls against, found on this module's own classpath. Nothing here compiles against it.
+    runtimeOnly(project(":ktox-runtime"))
     // kotlin-compiler-embeddable provides the PSI / KtPsiFactory APIs used by
     // KotlinParser (and downstream tools such as ktox-lua). `compileOnly` is correct
     // here: at task execution time, KCE is loaded by the classloader-isolated Worker

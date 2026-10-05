@@ -39,6 +39,17 @@ class LuaUnloweredStandardLibraryTest {
     }
 
     @Test
+    fun `a sequence function the runtime library does not declare fails the build naming it`() {
+        // Every sequence function is the runtime library's, written in Kotlin. One it does not declare - the JVM's
+        // filterIsInstance(Class) - is refused by core, rather than reaching an emitter that has no lowering for it.
+        val refusal =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile("sequenceOf<Any>(1, \"a\").filterIsInstance(String::class.java).toList()")
+            }
+        assertTrue("`filterIsInstance` on a sequence" in refusal.message.orEmpty(), refusal.message)
+    }
+
+    @Test
     fun `a java util Comparator member fails the build naming Kotlin's own spelling`() {
         // A JDK Comparator member binds on the JVM, where Kotlin's Comparator IS java.util.Comparator. Core spells the
         // one-argument `thenComparing` / `thenComparingInt` as Kotlin's `thenComparator` / `thenBy`; the two-argument
@@ -58,8 +69,8 @@ class LuaUnloweredStandardLibraryTest {
         /** Each call with the function the refusal must name. */
         val UNLOWERED_STANDARD_LIBRARY_CALLS: List<Pair<String, String>> =
             listOf(
-                "\"a,b\".splitToSequence(\",\")" to "splitToSequence",
-                "\"abcd\".windowedSequence(2)" to "windowedSequence",
+                // splitToSequence and windowedSequence were here: the runtime library answers them now (conformance:
+                // sequencestrings/).
                 "\"ab\".encodeToByteArray()" to "encodeToByteArray",
             )
     }

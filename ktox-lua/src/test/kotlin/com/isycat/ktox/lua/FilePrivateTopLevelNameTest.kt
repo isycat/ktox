@@ -48,7 +48,7 @@ class FilePrivateTopLevelNameTest {
         val globals = org.luaj.vm2.lib.jse.JsePlatform.standardGlobals()
         val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }
         globals.load(lib.readText(), "ktox-lib.lua").call()
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         chunks.forEachIndexed { i, chunk -> globals.load(chunk, "emitted$i.lua").call() }
         return globals.load("return tostring($expr)", "check.lua").call().tojstring()
     }

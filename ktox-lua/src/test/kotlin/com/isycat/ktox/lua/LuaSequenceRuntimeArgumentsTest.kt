@@ -11,11 +11,12 @@ import kotlin.test.assertEquals
 /**
  * Loading the sequence runtime keeps every argument of indexOf and lastIndexOf, EXECUTED under LuaJ.
  *
- * A file that uses a sequence requires ktox_sequence.lua, which rewraps ktox_indexOf and ktox_lastIndexOf in the shared
- * globals so a sequence receiver dispatches to its own method. The wrappers passed on only the arguments they named, so
- * from then on, in every module, a String search lost ignoreCase (and lastIndexOf its startIndex too), and a list's
- * lastIndexOf lost the element comparer a metatable-less wire record needs. The source below uses a sequence for exactly
- * that reason: the transpiled file loads the runtime the way a real build does.
+ * A file that uses a sequence requires the runtime library. The hand-written sequence library it replaced rewrapped
+ * ktox_indexOf and ktox_lastIndexOf in the shared globals so a sequence receiver dispatched to its own method, and the
+ * wrappers passed on only the arguments they named: from then on, in every module, a String search lost ignoreCase (and
+ * lastIndexOf its startIndex too), and a list's lastIndexOf lost the element comparer a metatable-less wire record needs.
+ * The source below uses a sequence for exactly that reason: the transpiled file loads the runtime the way a real build
+ * does.
  */
 class LuaSequenceRuntimeArgumentsTest {
     private val tempDir: File = Files.createTempDirectory("ktox-lua-sequence-arguments").toFile()

@@ -266,11 +266,15 @@ class KtoxAnalysisFactsTest {
         assertEquals(true, KtoxAnalysis.isOperator(override), "an override of `operator fun invoke` without the keyword")
         assertEquals(false, KtoxAnalysis.isOperator(file.collectDescendantsOfType<KtNamedFunction>().first { it.name == "max" }))
         assertEquals(
-            listOf("Wide", "Marker"),
+            listOf("Wide", "Marker", "kotlin.Comparable"),
             KtoxAnalysis.implementedInterfaceNames(classNamed("Leaf")),
-            "through the superclass, transitively; the stdlib's Comparable contributes nothing",
+            "through the superclass, transitively; the stdlib's Comparable by the qualified name an `is` check reads",
         )
-        assertEquals(emptyList(), KtoxAnalysis.implementedInterfaceNames(classNamed("Ring")), "the stdlib's Iterable is the runtime's")
+        assertEquals(
+            listOf("kotlin.collections.Iterable"),
+            KtoxAnalysis.implementedInterfaceNames(classNamed("Ring")),
+            "the stdlib's Iterable by its qualified name, never as a program interface",
+        )
         assertEquals(listOf("CEngine"), KtoxAnalysis.implementedInterfaceNames(classNamed("Motor")), "an extern interface under its native name")
         assertNull(KtoxAnalysis.boundPropertyOf(expression("tag")), "a source property is its own declaration's")
         assertNull(KtoxAnalysis.boundPropertyOf(expression("size")), "the runtime's property is the lowering's")

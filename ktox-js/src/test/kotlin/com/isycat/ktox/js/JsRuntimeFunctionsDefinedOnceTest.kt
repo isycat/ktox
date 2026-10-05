@@ -12,8 +12,8 @@ class JsRuntimeFunctionsDefinedOnceTest {
 
     @Test
     fun `every JS runtime file defines each top-level function once`() {
-        for (resource in listOf("/ktox_lib.js", "/ktox_sequence.js")) {
-            val text = checkNotNull(javaClass.getResourceAsStream(resource)) { "$resource not on classpath" }.bufferedReader().readText()
+        val files = listOf("ktox_lib.js" to KtoxJsRuntime.libFile) + KotlinToJsTranspiler.runtimeLibraryFiles.toList()
+        for ((resource, text) in files) {
             val names = text.lines().mapNotNull { line -> definition.find(line)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } }
             val twice = names.groupingBy { it }.eachCount().filterValues { it > 1 }.keys.sorted()
             assertEquals(emptyList(), twice, "$resource defines these more than once, and the last definition wins")

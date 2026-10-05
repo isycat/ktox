@@ -501,7 +501,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val leftIsMap = if (declaredOn != null) declaredOn == "Map" else e.left.isMapConstructor || e.left?.resolvesToMapType() == true
         val leftIsList =
             if (declaredOn != null) {
-                declaredOn != "Map" && declaredOn != "Set" && declaredOn != "Sequence"
+                declaredOn != "Map" && declaredOn != "Set"
             } else {
                 e.left.isListConstructor || e.left?.resolvesToListType() == true
             }
@@ -637,19 +637,6 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             "((__s, __v) => { const __r = new Set(__s); __r.delete(__v); return __r; })($left, $right)"
                     }
                 else -> {}
-            }
-        }
-
-        // Kotlin's `Sequence.plus`/`minus` answer a SEQUENCE, lazily, and the runtime's KtoxSequence has both (an
-        // element, an array or a sequence on the right). `concat` is no member of one: `sq + sequenceOf(5)` fell
-        // through to the array concatenation, which V8 answered as the two objects' STRING forms joined.
-        if (declaredOn == "Sequence") {
-            return when (e.operationToken) {
-                KtTokens.PLUS -> "$left.plus($right)"
-                KtTokens.PLUSEQ -> "$left = $left.plus($right)"
-                KtTokens.MINUS -> "$left.minus($right)"
-                KtTokens.MINUSEQ -> "$left = $left.minus($right)"
-                else -> null
             }
         }
 

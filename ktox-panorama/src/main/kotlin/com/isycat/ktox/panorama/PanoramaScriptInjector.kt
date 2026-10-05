@@ -62,15 +62,19 @@ object PanoramaScriptInjector {
                 .toList()
         if (rel.isEmpty()) return ""
 
-        // ktox_lib.js first: it is the runtime ktox_panorama.js and every emitted file call into.
+        // ktox_lib.js first: it is the runtime ktox_panorama.js and every emitted file call into. The runtime library
+        // written in Kotlin next, which it calls into as well and a program's top-level code may call as it loads.
         val priority = listOf("ktox_lib.js", "ktox_panorama.js", "PanoramaPanel.js")
-        val seedOrder =
-            rel.sortedWith(
-                compareBy(
-                    { f -> priority.indexOf(f.substringAfterLast('/')).let { if (it == -1) priority.size else it } },
-                    { f -> f },
-                ),
-            )
+        val runtimeLibrary = com.isycat.ktox.core.KtoxKotlinRuntime.LIBRARY_PACKAGE.replace('.', '/') + "/"
+        fun rank(f: String): Int {
+            val name = priority.indexOf(f.substringAfterLast('/')).let { if (it == -1) priority.size else it }
+            return when {
+                name == 0 -> 0
+                f.startsWith(runtimeLibrary) -> 1
+                else -> name + 1
+            }
+        }
+        val seedOrder = rel.sortedWith(compareBy({ f -> rank(f) }, { f -> f }))
 
         // extends-graph: which file DECLARES each class, and which classes each file extends.
         val classRegex = Regex("""\bclass\s+([A-Za-z_$][\w$]*)""")

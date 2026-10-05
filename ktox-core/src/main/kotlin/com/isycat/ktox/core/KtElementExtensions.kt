@@ -1079,7 +1079,7 @@ private fun resolveReceiverFqnForType(
         }
     if (receiverType.contains('.')) return receiverType
     val file = context.containingKtFile
-    for (import in file.importDirectives) {
+    for (import in file.writtenImportDirectives()) {
         val importFqn = import.importedFqName?.asString() ?: continue
         if (importFqn.endsWith(".$receiverType") || importFqn == receiverType) return importFqn
     }
@@ -1326,7 +1326,7 @@ fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject
     if (arrayExpr is KtNameReferenceExpression) {
         val propName = arrayExpr.getReferencedName()
         val file = arrayExpr.containingFile as? KtFile ?: return null
-        for (importDir in file.importDirectives) {
+        for (importDir in file.writtenImportDirectives()) {
             val shortName = importDir.importedFqName?.shortName()?.asString() ?: continue
             if (shortName != propName) continue
             val fqn = importDir.importedFqName?.asString() ?: continue
@@ -1892,7 +1892,7 @@ internal fun qualifyAgainstDeclaringFile(
             .trim()
             .trimEnd('?')
     if (base.contains('.')) return typeText
-    declFile.importDirectives
+    declFile.writtenImportDirectives()
         .firstOrNull { !it.isAllUnder && it.importedFqName?.shortName()?.asString() == base }
         ?.importedFqName
         ?.asString()
@@ -1900,7 +1900,7 @@ internal fun qualifyAgainstDeclaringFile(
     val pkg = declFile.packageFqName.asString()
     val samePackage = if (pkg.isEmpty()) base else "$pkg.$base"
     if (KtoxSymbolIndex.current()?.firstByFqn(samePackage) != null) return samePackage
-    for (imp in declFile.importDirectives.filter { it.isAllUnder }) {
+    for (imp in declFile.writtenImportDirectives().filter { it.isAllUnder }) {
         val candidate = imp.importedFqName?.asString()?.plus(".$base") ?: continue
         if (KtoxSymbolIndex.current()?.firstByFqn(candidate) != null || forName(candidate) != null) return candidate
     }
@@ -2525,6 +2525,19 @@ fun KtBinaryExpression.resolveComparesNullableOperands(): Boolean {
  * target's operator directly, which is why a `List<Int>` field that arrives from the wire as
  * `{1: 0}` still compares by content and a `val x: Int` still compares as `x == other.x`.
  */
+/**
+ * This file's import directives as the PROGRAM wrote them: the runtime library's
+ * ([KtoxKotlinRuntime.importLibraryInto], and the names it imports one by one), which the parser adds for the
+ * frontend alone, left out. Every by-name
+ * resolution reads these; a wildcard of the runtime's own package read by name claimed any call of a name the runtime
+ * declares - `result.fold(...)` became the runtime's `Sequence.fold`.
+ */
+fun org.jetbrains.kotlin.psi.KtFile.writtenImportDirectives(): List<org.jetbrains.kotlin.psi.KtImportDirective> =
+    importDirectives.filterNot {
+        val fqn = it.importedFqName?.asString()
+        fqn == KtoxKotlinRuntime.LIBRARY_PACKAGE || fqn?.substringBeforeLast('.') == KtoxKotlinRuntime.LIBRARY_PACKAGE
+    }
+
 fun KtParameter.fieldComparesStructurally(): Boolean {
     val ref = typeReference ?: return true
     val text = KtoxAnalysis.typeFqnOfTypeReference(ref) ?: ref.text
@@ -2902,7 +2915,7 @@ private fun inferTypeFromElvisArrayAccess(
     // immediately available without a second import-lookup step.
     val arrType =
         context.resolveLocalVariableType(arrName) ?: run {
-            file.importDirectives
+            file.writtenImportDirectives()
                 .firstOrNull {
                     !it.isAllUnder && it.importedFqName?.shortName()?.asString() == arrName
                 }?.importedFqName
@@ -2916,7 +2929,7 @@ private fun inferTypeFromElvisArrayAccess(
             arrType
         } else {
             var resolved: String? = null
-            for (import in file.importDirectives) {
+            for (import in file.writtenImportDirectives()) {
                 val fqn = import.importedFqName?.asString() ?: continue
                 if (fqn.endsWith(".$arrType") || fqn == arrType) {
                     resolved = fqn
@@ -2936,7 +2949,7 @@ private fun inferTypeFromElvisArrayAccess(
     // 2. Try extension `get` — scan each package that is imported under the name "get".
     //    Kotlin extension functions are compiled as static methods in a file-level class
     //    (a file-facade class) with the receiver as the first parameter.
-    for (import in file.importDirectives) {
+    for (import in file.writtenImportDirectives()) {
         if (import.isAllUnder) continue
         val shortName = import.importedFqName?.shortName()?.asString() ?: continue
         if (shortName != "get") continue
@@ -4125,6 +4138,29 @@ fun KtNamedFunction.parameterTypeSuffix(withFunctionResults: Boolean = false): S
     }
 
 /**
+ * The receiver's type ARGUMENTS as a name-safe suffix - `Sequence<Int>` -> `_OfInt`, `Sequence<Iterable<T>>` ->
+ * `_OfIterable` - for extension overloads apart only in what their receiver holds (`Sequence<Int>.sum()` beside
+ * `Sequence<Double>.sum()`), which read alike by their parameters and the results of their function parameters. Empty
+ * for a receiver with no type arguments.
+ */
+fun KtNamedFunction.receiverArgumentsSuffix(): String {
+    var element = receiverTypeReference?.typeElement
+    if (element is org.jetbrains.kotlin.psi.KtNullableType) element = element.innerType
+    val user = element as? org.jetbrains.kotlin.psi.KtUserType ?: return ""
+    return user.typeArguments.joinToString("") { argument ->
+        val name =
+            argument.typeReference
+                ?.text
+                ?.substringBefore('<')
+                ?.substringAfterLast('.')
+                ?.trimEnd('?')
+                ?.filter { it.isLetterOrDigit() || it == '_' }
+                .orEmpty()
+        "_Of$name"
+    }
+}
+
+/**
  * The frontend's emission of this MEMBER function — the [KtoxLoweringPass.DECLARED_MEMBER_EMISSION]
  * stamp the lowering wrote before touching the tree, else the analysis asked directly (a
  * declaration in a file this run resolves against but never lowers). Null for a non-member, a
@@ -4160,6 +4196,7 @@ fun KtNamedFunction.memberAliases(): List<String> = memberEmission()?.aliases.or
  */
 fun KtNamedFunction.emittedFunctionName(resolveSource: (String) -> KtClassOrObject?): String =
     memberEmission()?.name
+        ?: getUserData(KtoxLoweringPass.DECLARED_TOP_LEVEL_EMISSION)
         ?: declaredNativeName()
         ?: resolveInheritedNativeName(resolveSource)
         ?: name

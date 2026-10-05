@@ -751,7 +751,7 @@ abstract class KtFileTranspiler(
         val ownPackage = file.packageFqName.asString()
         val importedFqns = mutableSetOf<String>()
         val wildcardPackages = mutableSetOf<String>()
-        for (import in file.importDirectives) {
+        for (import in file.writtenImportDirectives()) {
             val fqn = import.importedFqName?.asString() ?: continue
             if (import.isAllUnder) wildcardPackages.add(fqn) else importedFqns.add(fqn)
         }
@@ -826,7 +826,7 @@ abstract class KtFileTranspiler(
         }
 
         // Pass 2: Classpath check for imported names that are Kotlin objects.
-        for (import in file.importDirectives) {
+        for (import in file.writtenImportDirectives()) {
             if (import.isAllUnder) continue
             val fqn = import.importedFqName?.asString() ?: continue
             val simpleName = fqn.substringAfterLast('.')
@@ -908,7 +908,7 @@ abstract class KtFileTranspiler(
         }
 
         // Pass 2: Classpath check for imported names whose class has a Companion field.
-        for (import in file.importDirectives) {
+        for (import in file.writtenImportDirectives()) {
             if (import.isAllUnder) continue
             val fqn = import.importedFqName?.asString() ?: continue
             val simpleName = fqn.substringAfterLast('.')

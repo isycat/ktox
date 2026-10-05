@@ -30,7 +30,7 @@ class LuaStringEqualsNullTest {
             val lib = checkNotNull(javaClass.getResource(name)) { "$name not on classpath" }
             globals.load(lib.readText(), name).call()
         }
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         return runCatching {
             globals.load(lua, "Test.lua").call()
             globals.load("return tostring(probe())", "probe.lua").call().tojstring()

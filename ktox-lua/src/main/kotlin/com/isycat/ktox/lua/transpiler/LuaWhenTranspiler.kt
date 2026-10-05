@@ -234,6 +234,9 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                                 ?: cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.STDLIB_EXCEPTION_CHECK)?.let {
                                     "ktox_isException($target, \"$it\")"
                                 }
+                                ?: cond.getUserData(com.isycat.ktox.core.KtoxLoweringPass.STANDARD_INTERFACE_CHECK)?.let {
+                                    "ktox_isStandard($target, \"$it\")"
+                                }
                                 ?: tr.enumCheck(target, cond)
                                 ?: tr.luaIsCheck(
                                     target,

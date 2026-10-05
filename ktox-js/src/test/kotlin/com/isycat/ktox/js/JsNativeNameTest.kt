@@ -712,7 +712,7 @@ class JsNativeNameTest {
         )
         assertContains(js, "it.SetCatName(\"teacup\")")
         assertContains(js, "it.GetCatName()")
-        assertContains(js, ".every(")
+        assertContains(js, "Sequence_N_ext_all(")
         // `.every(` alone passed for years while the CALLBACK named `TestCatOwooOo.Companion.isCute` —
         // an object that does not exist at runtime, since companion members emit as statics on the
         // class. A well-formed call around a broken callback looks exactly like a working one, so the

@@ -232,6 +232,24 @@ function ktox_isKind(v, kind) {
     }
 }
 
+// Whether v is a value of the standard library interface `fqn` names (core's STANDARD_INTERFACE_CHECK): a value the
+// runtime holds in a shape of its own - a string is a CharSequence and a Comparable, an array or a set an Iterable - or an
+// instance whose class records the interface by that name, the runtime library's sequences and iterators among them.
+function ktox_isStandard(v, fqn) {
+    if (v === null || v === undefined) return false;
+    const t = typeof v;
+    if (fqn === "kotlin.CharSequence") {
+        if (t === "string" || v instanceof ktox_StringBuilder) return true;
+    } else if (fqn === "kotlin.Comparable") {
+        if (t === "string" || t === "number" || t === "boolean") return true;
+    } else if (fqn === "kotlin.collections.Iterable" || fqn === "kotlin.collections.MutableIterable") {
+        // A list, not any array: a Pair and a Triple extend Array here.
+        if (ktox_isListValue(v) || v instanceof Set) return true;
+    }
+    if (t !== "object" && t !== "function") return false;
+    return (v.__ktox_interfaces || (v.constructor || {}).__ktox_interfaces || []).indexOf(fqn) >= 0;
+}
+
 // `v is T` against a reified T's runtime descriptor: a kind, a class (its constructor), or an interface ("#Name",
 // which an implementor records by name).
 function ktox_isOfType(v, d) {
@@ -344,17 +362,29 @@ class ktox_Iterator {
         this.last = -1;
         if (this.onRemove) this.onRemove(removed);
     }
-    asSequence() {
-        return ktox_iteratorAsSequence(this);
+}
+
+// A sequence the runtime makes itself - `sequence { }`'s and Regex.findAll's: a Sequence to the program and to the
+// runtime library's functions, which walk it through the Kotlin iterator its iterator() answers.
+class KtoxNativeSequence {
+    constructor(factory) {
+        this.factory = factory;
+    }
+    iterator() {
+        return this.factory();
+    }
+    // As an emitted class implementing Sequence walks: a `for` over it, in the program or in the runtime library.
+    [Symbol.iterator]() {
+        return ktox_kotlinIterator(this.iterator());
     }
 }
+KtoxNativeSequence.__ktox_interfaces = ["kotlin.sequences.Sequence"];
 
 // `sequence { }` / `iterator { }`: the builder's block is a generator function, run a step to each value its walk
 // asks for, so `sequence { while (true) yield(x) }.take(3)` runs three steps; each walk of a sequence runs it anew.
 function ktox_sequenceBuilder(gen) {
-    return new KtoxSequence(function () {
-        const g = gen(undefined);
-        return function () { return g.next(); };
+    return new KtoxNativeSequence(function () {
+        return new ktox_WalkingIterator({ [Symbol.iterator]: function () { return gen(undefined); } });
     });
 }
 
@@ -435,19 +465,12 @@ class ktox_WalkingIterator {
         this.ahead = null;
         return value;
     }
-    asSequence() {
-        return ktox_iteratorAsSequence(this);
+    [Symbol.iterator]() {
+        return ktox_kotlinIterator(this);
     }
 }
+ktox_WalkingIterator.__ktox_interfaces = ["kotlin.collections.Iterator"];
 
-// `iterator.asSequence()`: the sequence that walks what the iterator has left.
-function ktox_iteratorAsSequence(it) {
-    return new KtoxSequence(function () {
-        return function () {
-            return it.hasNext() ? { value: it.next(), done: false } : { value: undefined, done: true };
-        };
-    });
-}
 
 // A collection whose type did not say which it is (a `MutableCollection` holding a set) answers the iterator its
 // runtime shape has: a Set's or a Map's, whose `remove` reaches the collection; the walking one has no `remove`.
@@ -1045,7 +1068,16 @@ function ktox_indexOfBy(a, v, eq) {
 // A collection read through a type that does not say whether it is a list or a set (an Iterable, a Collection), as
 // the list of its elements: the array itself where it is one, else its elements in the order it answers them.
 function ktox_asList(c) {
-    return c == null || Array.isArray(c) ? c : Array.from(c);
+    if (c == null || Array.isArray(c)) return c;
+    // A program's own Iterable, or a sequence's asIterable() view: the elements its Kotlin iterator walks. Array.from
+    // read nothing from one, which has no JS iterator, and `bag.first()` found an empty list.
+    if (typeof c === "object" && typeof c.iterator === "function") {
+        const out = [];
+        const it = c.iterator();
+        while (it.hasNext()) out.push(it.next());
+        return out;
+    }
+    return Array.from(c);
 }
 
 // The members that CHANGE a collection, reached through a type that does not say whether it is a list or a set (a
@@ -2152,7 +2184,7 @@ class ktox_Regex {
         var out = [];
         var m = this.find(input, startIndex || 0);
         while (m !== null) { out.push(m); m = m.next(); }
-        return typeof KtoxSequence !== "undefined" ? KtoxSequence.of(out) : out;
+        return new KtoxNativeSequence(function () { return new ktox_WalkingIterator(out); });
     }
     matchEntire(input) {
         var re = new RegExp("^(?:" + this._re.source + ")$", this._re.flags);
@@ -2219,8 +2251,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_compare = ktox_compare;
     globalThis.ktox_inRange = ktox_inRange;
     globalThis.ktox_iterator = ktox_iterator;
-    globalThis.ktox_iteratorAsSequence = ktox_iteratorAsSequence;
     globalThis.ktox_WalkingIterator = ktox_WalkingIterator;
+    globalThis.ktox_isStandard = ktox_isStandard;
     globalThis.ktox_setIterator = ktox_setIterator;
     globalThis.ktox_mapIterator = ktox_mapIterator;
     globalThis.ktox_lateinit = ktox_lateinit;

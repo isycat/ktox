@@ -949,12 +949,12 @@ class TranspilerRequireTest {
         File(tempDir, "shared.lua").writeText(
             """
             require("ktox-lib")
-            ktox_require("ktox_sequence")
+            ktox_require("ktox_math")
             ktox_require("features/Shared")
             """.trimIndent(),
         )
         val found = KotlinToLuaTranspiler.detectDeployedRuntimeLibs(tempDir)
-        assertContains(found, "ktox_sequence")
+        assertContains(found, "ktox_math")
         assertFalse(
             found.contains("features/Shared"),
             "project require paths must not be mistaken for runtime libs",

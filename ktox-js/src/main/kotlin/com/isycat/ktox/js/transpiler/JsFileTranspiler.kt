@@ -237,8 +237,16 @@ open class JsFileTranspiler(
         if (moduleSystem == JsModuleSystem.None) return
 
         val included = mutableSetOf<String>()
+        // The runtime library's imports are the parser's, for the frontend: what they bring in is loaded for its side
+        // effect below, as ktox_lib.js is, since its declarations are globals.
+        val runtimeLibraryPaths = linkedSetOf<String>()
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
+            val library = com.isycat.ktox.core.KtoxKotlinRuntime.LIBRARY_PACKAGE
+            if (fqn == library || fqn.substringBeforeLast('.') == library) {
+                runtimeLibraryPaths.addAll(runtimeLibraryPathsOf(import, fqn))
+                continue
+            }
             // Symbol-index entries are library sources that have real output files.
             // They must always emit an import, even if their FQN falls inside a
             // skip-package prefix (e.g. a library function under a skipped package).
@@ -284,50 +292,37 @@ open class JsFileTranspiler(
                 JsModuleSystem.AMD -> writer.line("// AMD: require ktox_lib.js before use")
                 JsModuleSystem.None -> Unit
             }
-            writer.line()
-        }
-
-        // The sequence library import. Kotlin sequences have no import directive to key off, so the
-        // roots are found by a PSI walk over the call expressions — the same predicate LuaFileTranspiler
-        // uses.
-        //
-        // This was a TEXT scan for the literal `.asSequence()`, which missed `sequenceOf(…)`,
-        // `emptySequence()` and `generateSequence(…)` entirely: the body referenced `KtoxSequence.of(…)`
-        // with NO import line above it — `ReferenceError: KtoxSequence is not defined` at load. The
-        // asSequence spelling DID emit the import, which is what kept the gap invisible.
-        if (moduleSystem != JsModuleSystem.None && usesSequenceRuntime(file)) {
-            when (moduleSystem) {
-                JsModuleSystem.ESModules ->
-                    writer.line(
-                        "import { KtoxSequence, ktox_generateSequence } from \"./ktox_sequence.js\";",
-                    )
-                JsModuleSystem.CommonJS ->
-                    writer.line(
-                        "const { KtoxSequence, ktox_generateSequence } = require(\"./ktox_sequence.js\");",
-                    )
-                JsModuleSystem.AMD -> writer.line("// AMD: require ktox_sequence.js before use")
-                JsModuleSystem.None -> Unit
+            for (path in runtimeLibraryPaths) {
+                val jsPath = if (path.endsWith(".js")) path else "$path.js"
+                when (moduleSystem) {
+                    JsModuleSystem.ESModules -> writer.line("import \"./$jsPath\";")
+                    JsModuleSystem.CommonJS -> writer.line("require(\"./$jsPath\");")
+                    JsModuleSystem.AMD -> writer.line("// AMD: require $jsPath before use")
+                    JsModuleSystem.None -> Unit
+                }
             }
             writer.line()
         }
     }
 
     /**
-     * Whether [file] contains any call that produces a `Sequence` — the roots
-     * [com.isycat.ktox.core.KotlinMetadata.SEQUENCE_CONSTRUCTORS] names, plus `asSequence`.
-     *
-     * ONE predicate, so the import emission and the runtime-library list cannot disagree about which
-     * files need `ktox_sequence.js`.
+     * The files of the runtime library a runtime [import] of [fqn] brings in: a name's own, by the symbol index, and for
+     * the package's wildcard what core says this file reaches through it
+     * ([com.isycat.ktox.core.KtoxLoweringPass.WILDCARD_IMPORT_TARGETS]).
      */
-    private fun usesSequenceRuntime(file: org.jetbrains.kotlin.psi.KtFile): Boolean =
-        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-            .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtCallExpression::class.java)
-            .any { call ->
-                val name =
-                    (call.calleeExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression)
-                        ?.getReferencedName()
-                name == "asSequence" || name in com.isycat.ktox.core.KotlinMetadata.SEQUENCE_CONSTRUCTORS
+    private fun runtimeLibraryPathsOf(
+        import: org.jetbrains.kotlin.psi.KtImportDirective,
+        fqn: String,
+    ): List<String> {
+        if (!import.isAllUnder) return listOfNotNull(symbolIndex[fqn])
+        return import
+            .getUserData(com.isycat.ktox.core.KtoxLoweringPass.WILDCARD_IMPORT_TARGETS)
+            .orEmpty()
+            .map { target ->
+                generateSequence(target.fqn) { it.substringBeforeLast('.', "").ifEmpty { null } }.firstNotNullOfOrNull { symbolIndex[it] }
+                    ?: "${fqn.replace('.', '/')}/${target.fileName}"
             }
+    }
 
     /**
      * Maps a Kotlin type string to a JS type comment string (used in JSDoc annotations).

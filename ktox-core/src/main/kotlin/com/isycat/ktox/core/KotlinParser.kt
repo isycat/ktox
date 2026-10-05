@@ -52,13 +52,15 @@ open class KotlinParser(
      * environment below is configured with.
      */
     private val resolutionRoots: List<File> =
-        classpath.toList().filter { it.exists() }.ifEmpty {
-            System
-                .getProperty("java.class.path")
-                .split(File.pathSeparator)
-                .map(::File)
-                .filter { it.exists() }
-        }
+        (
+            classpath.toList().filter { it.exists() }.ifEmpty {
+                System
+                    .getProperty("java.class.path")
+                    .split(File.pathSeparator)
+                    .map(::File)
+                    .filter { it.exists() }
+            } + kotlinRuntime.libraryRoots
+        ).distinct()
 
     val project get() = env.project
 
@@ -668,7 +670,7 @@ open class KotlinParser(
         normalizedText: String,
     ): KtFile =
         psiFactory
-            .createFile(path, normalizedText)
+            .createFile(path, kotlinRuntime.importLibraryInto(normalizedText, psiFactory))
             .also { ktFile ->
                 // @file:KtoxDataFile marks declarative data whose BODIES are never analyzed (full
                 // analysis pays tower call resolution PER STATEMENT; a generated 10k-line data

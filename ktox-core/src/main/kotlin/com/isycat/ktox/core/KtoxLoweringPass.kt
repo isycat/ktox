@@ -315,14 +315,6 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.defaultRandom")
 
         /**
-         * An expression the frontend types as a Sequence, on it: the receiver of a lazy chain step. A target that keeps
-         * a sequence as an object of its own (lua's KtoxSequence) calls that object's methods on it, where its list
-         * helpers walk an array part the object does not have.
-         */
-        val SEQUENCE_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
-            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.sequenceValue")
-
-        /**
          * A `data object` that declares no toString of its own, on the declaration: the name it prints, as Kotlin
          * generates it (`Tick`). The emitters give the object that toString.
          */
@@ -718,6 +710,14 @@ class KtoxLoweringPass(
          * its supertype chain ([KotlinMetadata.EXCEPTION_SUPERTYPES]) - so `e is NoSuchElementException` was a test
          * against an undefined name: a ReferenceError in JS and false in lua, whatever `e` was.
          */
+        /**
+         * On an `is` (or a when-branch `is`) against one of [KotlinMetadata.STANDARD_INTERFACE_CHECKS], as the frontend
+         * resolved its type: that interface's qualified name, which a target's runtime check answers by its own value
+         * shapes and by the membership every class implementing it records.
+         */
+        val STANDARD_INTERFACE_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.standardInterfaceCheck")
+
         val STDLIB_EXCEPTION_CHECK: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.stdlibExceptionCheck")
 
@@ -1482,6 +1482,14 @@ class KtoxLoweringPass(
          * [DECLARED_EXTENSION_FREE_NAME] because a PRIMITIVE receiver's prefix is each language's own
          * (`string_`), so only the suffix can be decided here.
          */
+        /**
+         * Stamped on a TOP-LEVEL function that is not an extension: the name it is emitted under, as the frontend
+         * names its calls ([KtoxAnalysis.topLevelEmission]) - its `@NativeName` or Kotlin name, and the parameter
+         * types of an overload. Read through [KtNamedFunction.emittedFunctionName].
+         */
+        val DECLARED_TOP_LEVEL_EMISSION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredTopLevelEmission")
+
         val DECLARED_EXTENSION_OVERLOAD_SUFFIX: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredExtensionOverloadSuffix")
 
@@ -2313,8 +2321,6 @@ class KtoxLoweringPass(
         // And every Regex built: the runtime's Regex value, with its options as flags.
         pass("stampRegexValues") { stampRegexValues(file) }
         pass("stampSeededRandoms") { stampSeededRandoms(file) }
-        // And every receiver the frontend types as a Sequence.
-        pass("stampSequenceValues") { stampSequenceValues(file) }
         // Which `copy` calls are a data class's, and in what order its properties come.
         pass("stampDataClassCopies") { stampDataClassCopies(file) }
         // Which enclosing locals each object literal reads, and which of them are boxed for it.
@@ -3107,8 +3113,26 @@ class KtoxLoweringPass(
         val wildcards = file.importDirectives.filter { it.isAllUnder && it.importedFqName != null }
         if (wildcards.isEmpty()) return
         val byPackage = HashMap<String, LinkedHashMap<String, WildcardImportTarget>>()
-        for (ref in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
-            val declaration = KtoxAnalysis.declarationOfReference(ref) ?: continue
+        val wildcardPackages = wildcards.mapTo(HashSet()) { checkNotNull(it.importedFqName).asString() }
+        // A LIBRARY's declaration counts too - a ktox library on the classpath, the runtime library among them - by what
+        // the frontend bound: its module is named by the library's symbol index. An operator bound to one counts as
+        // well (`seq + x`), so every simple name is asked, the operation references with the rest.
+        for (ref in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtSimpleNameExpression>()) {
+            if (ref !is KtNameReferenceExpression) {
+                val fqn = KtoxAnalysis.classpathTopLevelTargetFqn(ref) ?: continue
+                val pkg = fqn.substringBeforeLast('.', "")
+                if (pkg !in wildcardPackages) continue
+                byPackage.getOrPut(pkg) { LinkedHashMap() }.putIfAbsent(fqn, WildcardImportTarget(fqn, fqn.substringAfterLast('.')))
+                continue
+            }
+            val declaration = KtoxAnalysis.declarationOfReference(ref)
+            if (declaration == null) {
+                val fqn = KtoxAnalysis.classpathTopLevelTargetFqn(ref) ?: continue
+                val pkg = fqn.substringBeforeLast('.', "")
+                if (pkg !in wildcardPackages) continue
+                byPackage.getOrPut(pkg) { LinkedHashMap() }.putIfAbsent(fqn, WildcardImportTarget(fqn, fqn.substringAfterLast('.')))
+                continue
+            }
             val declaringFile = declaration.containingFile as? KtFile ?: continue
             if (declaringFile === file) continue
             val pkg = declaringFile.packageFqName.asString()
@@ -3870,16 +3894,6 @@ class KtoxLoweringPass(
                 "ktox: RegexOption.$name (${call.containingKtFile.name} line ${call.kotlinLine()}) has no engine in any target; IGNORE_CASE, " +
                     "MULTILINE, DOT_MATCHES_ALL and LITERAL do.",
             )
-        }
-    }
-
-    /** Stamps every qualified expression's receiver the frontend types as a Sequence ([SEQUENCE_VALUE]). */
-    private fun stampSequenceValues(file: KtFile) {
-        for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
-            if (!qualified.isValid) continue
-            val receiver = qualified.receiverExpression
-            val type = KtoxAnalysis.typeFqnOf(receiver)?.substringBefore('<')?.removeSuffix("?") ?: continue
-            if (type == "kotlin.sequences.Sequence") receiver.putUserData(SEQUENCE_VALUE, true)
         }
     }
 
@@ -4959,6 +4973,18 @@ class KtoxLoweringPass(
         for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionIsPattern>()) {
             stdlibException(condition.typeReference)?.let { condition.putUserData(STDLIB_EXCEPTION_CHECK, it) }
         }
+        // The checks against a standard library interface a runtime answers ([STANDARD_INTERFACE_CHECK]), by the type the
+        // frontend resolved: a program's own `Sequence` class is its own.
+        fun standardInterface(type: org.jetbrains.kotlin.psi.KtTypeReference?): String? {
+            val fqn = KtoxAnalysis.typeFqnOfTypeReference(type ?: return null)?.substringBefore('<')?.removeSuffix("?") ?: return null
+            return fqn.takeIf { it in KotlinMetadata.STANDARD_INTERFACE_CHECKS }
+        }
+        for (check in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIsExpression>()) {
+            standardInterface(check.typeReference)?.let { check.putUserData(STANDARD_INTERFACE_CHECK, it) }
+        }
+        for (condition in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtWhenConditionIsPattern>()) {
+            standardInterface(condition.typeReference)?.let { condition.putUserData(STANDARD_INTERFACE_CHECK, it) }
+        }
     }
 
     /** Stamps each call on a Kotlin Grouping ([GROUPING_MEMBER]). */
@@ -5408,8 +5434,13 @@ class KtoxLoweringPass(
         }
         for (call in file.collectDescendantsOfType<KtCallExpression>()) {
             val callee = call.calleeExpression as? KtNameReferenceExpression ?: continue
-            val target = KtoxAnalysis.declarationOfReference(callee) as? KtNamedFunction ?: continue
-            if (target.typeParameters.none { it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.REIFIED_KEYWORD) }) continue
+            val target = KtoxAnalysis.declarationOfReference(callee) as? KtNamedFunction
+            if (target != null) {
+                if (target.typeParameters.none { it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.REIFIED_KEYWORD) }) continue
+            } else if (!KtoxAnalysis.callsReifiedFunctionKtoxEmitted(call)) {
+                // A library's reified function is handed its descriptors as a program's is: ktox emitted it, so it takes them.
+                continue
+            }
             val arguments = KtoxAnalysis.reifiedTypeArgumentsOf(call) ?: continue
             call.putUserData(REIFIED_ARGUMENTS, arguments.map { reifiedDescriptorOf(it, call) })
         }
@@ -6429,7 +6460,7 @@ class KtoxLoweringPass(
                     // An enum's `infix fun` is a function taking the entry too, and `a beats b` the call `a.beats(b)`.
                     ?: (expression as? KtBinaryExpression)?.let { KtoxAnalysis.programEnumInfixCallee(it) }
                     ?: continue
-            val name = callee.declaration?.name ?: continue
+            val name = callee.declaration?.name ?: callee.extensionEmission?.name ?: continue
             lowerExtensionOperator(expression, name, callee)
         }
     }
@@ -6977,7 +7008,7 @@ class KtoxLoweringPass(
             node.treeParent.removeChild(node)
             slot.node.treeParent.replaceChild(slot.node, node)
         }
-        val name = callee.declaration?.name
+        val name = callee.declaration?.name ?: callee.extensionEmission?.name
         val call =
             rewritten.collectDescendantsOfType<KtCallExpression> {
                 (it.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == name && it.parent is KtQualifiedExpression
@@ -8940,6 +8971,15 @@ class KtoxLoweringPass(
     private fun stampResolvedTargets(file: KtFile) {
         KtoxTiming.count("lower.stampResolvedCallParams") {
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
+                // A target taking the runtime library takes every sequence function from it: one the frontend bound to
+                // the standard library's is one the library does not declare, and no target has it.
+                KtoxAnalysis.unwrittenSequenceFunction(call)?.let { name ->
+                    throw KtoxUnsupportedException(
+                        "ktox: `$name` on a sequence (${KtoxUnsupportedException.locationOf(call)}) is a standard library " +
+                            "function ktox's runtime library does not declare (ktox-runtime's KtoxSequences.kt), so no " +
+                            "target has it.",
+                    )
+                }
                 KtoxAnalysis.resolvedCallee(call)?.let { callee ->
                     val emission = callee.memberEmission?.let { respelledMemberEmission(it, callee.declaration) }
                     call.putUserData(RESOLVED_CALLEE, if (emission === callee.memberEmission) callee else callee.copy(memberEmission = emission))
@@ -11084,7 +11124,7 @@ class KtoxLoweringPass(
         val clash =
             when {
                 !type && at is KtExpression && at.isLocalVariableName(name) -> "a local or parameter"
-                file.importDirectives.any { !it.isAllUnder && (it.aliasName ?: it.importedFqName?.shortName()?.asString()) == name && it.importedFqName?.asString() != fqn } ->
+                file.writtenImportDirectives().any { !it.isAllUnder && (it.aliasName ?: it.importedFqName?.shortName()?.asString()) == name && it.importedFqName?.asString() != fqn } ->
                     "another import of that name"
                 file.packageFqName.asString() != pkg && file.declarations.any { it.counts() } -> "a declaration of ${file.name}"
                 generateSequence(at.parent) { it.parent }.filterIsInstance<KtClassOrObject>().any { owner ->
@@ -11103,12 +11143,12 @@ class KtoxLoweringPass(
         file: KtFile,
         fqn: String,
     ) {
-        if (file.importDirectives.any { !it.isAllUnder && it.aliasName == null && it.importedFqName?.asString() == fqn }) return
+        if (file.writtenImportDirectives().any { !it.isAllUnder && it.aliasName == null && it.importedFqName?.asString() == fqn }) return
         val importList = file.importList ?: return
         val directive = factory.createImportDirective(org.jetbrains.kotlin.resolve.ImportPath(org.jetbrains.kotlin.name.FqName(fqn), false))
         // In sorted place, where an IDE puts it: the emitters require in import order, so the rewritten
         // file emits what its hand-imported twin does.
-        val next = file.importDirectives.firstOrNull { (it.importedFqName?.asString() ?: "") > fqn }
+        val next = file.writtenImportDirectives().firstOrNull { (it.importedFqName?.asString() ?: "") > fqn }
         if (next == null) {
             importList.add(factory.createNewLine())
             importList.add(directive)
@@ -11495,8 +11535,10 @@ class KtoxLoweringPass(
      * PassiveLookups.inEffect(unit, find)` over it, and `inEffect.clear()` was `bad argument: table expected, got
      * function` (pocket2). The FUNCTION respells (`inEffect_`), as a member named with a reserved word does: the
      * property's name is the shape of the data, which crosses the wire, and a function's is not. Not a binding
-     * (its name is the engine's), not `@NativeName`d. An open, abstract or overriding function is refused: its
-     * respelling would have to reach every override, and this pass sees one file at a time.
+     * (its name is the engine's), not `@NativeName`d. An open, abstract or overriding function keeps its name - its
+     * respelling would have to reach every override, and this pass sees one file at a time - and a PRIVATE property
+     * beside it respells instead ([isPrivatePropertySharingASlot]): nothing outside the class can name it. Beside
+     * any other property it is refused.
      */
     private fun sharesASlotWithAProperty(declaration: PsiElement?): Boolean {
         val function = declaration as? KtNamedFunction ?: return false
@@ -11504,16 +11546,12 @@ class KtoxLoweringPass(
         val owner = body.parent as? KtClassOrObject ?: return false
         val name = function.getUserData(ORIGINAL_NAME) ?: function.name ?: return false
         if (function.receiverTypeReference != null) return false
-        val stored =
-            owner.declarations.any { it is KtProperty && it.name == name && it.getter == null && it.receiverTypeReference == null } ||
-                (owner as? KtClass)?.primaryConstructorParameters?.any { it.hasValOrVar() && it.name == name } == true
-        if (!stored) return false
+        val stored = storedPropertiesNamed(owner, name)
+        if (stored.isEmpty()) return false
         if (function.isExternalBinding() || function.declaredNativeName() != null) return false
-        if (function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) ||
-            function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPEN_KEYWORD) ||
-            function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD) ||
-            (owner as? KtClass)?.isInterface() == true
-        ) {
+        if (isOverridable(function, owner)) {
+            // A property only this file can name respells instead ([isPrivatePropertySharingASlot]).
+            if (stored.all { isPrivatePropertySharingASlot(it) }) return false
             throw KtoxUnsupportedException(
                 "ktox: '${owner.name}' declares a property and an overridable function both named '$name' " +
                     "(${function.containingKtFile.name} line ${function.kotlinLine()}); the two share one slot in the " +
@@ -11524,13 +11562,67 @@ class KtoxLoweringPass(
         return true
     }
 
+    /** The stored properties of [owner] named [name] - declared in its body or by its constructor - with no getter of their own. */
+    private fun storedPropertiesNamed(
+        owner: KtClassOrObject,
+        name: String,
+    ): List<org.jetbrains.kotlin.psi.KtNamedDeclaration> =
+        owner.declarations.filter { it is KtProperty && it.name == name && it.getter == null && it.receiverTypeReference == null }
+            .map { it as org.jetbrains.kotlin.psi.KtNamedDeclaration } +
+            (owner as? KtClass)?.primaryConstructorParameters?.filter { it.hasValOrVar() && it.name == name }.orEmpty()
+
+    /** Whether [function], a member of [owner], can be overridden or overrides: its name is not this class's to change. */
+    private fun isOverridable(
+        function: KtNamedFunction,
+        owner: KtClassOrObject,
+    ): Boolean =
+        function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) ||
+            function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPEN_KEYWORD) ||
+            function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD) ||
+            (owner as? KtClass)?.isInterface() == true
+
+    /**
+     * Whether [declaration] is a stored property no other file can name - a private one, or one of an object expression or
+     * of a local class - of a class that also declares an open, abstract or overriding member function of its name - the standard library's own `FlatteningSequence` keeps `private val iterator` beside
+     * `override fun iterator()`. The function's name is fixed by what it overrides; the property's is the class's alone,
+     * and it respells (`iterator_`) with every reference to it, all of which are in the class.
+     */
+    private fun isPrivatePropertySharingASlot(declaration: PsiElement?): Boolean {
+        val named = declaration as? org.jetbrains.kotlin.psi.KtNamedDeclaration ?: return false
+        val owner =
+            when (named) {
+                is KtProperty ->
+                    ((named.parent as? org.jetbrains.kotlin.psi.KtClassBody)?.parent as? KtClassOrObject)
+                        ?.takeIf { named.getter == null && named.receiverTypeReference == null }
+                is org.jetbrains.kotlin.psi.KtParameter ->
+                    (named.parent?.parent as? org.jetbrains.kotlin.psi.KtPrimaryConstructor)
+                        ?.takeIf { named.hasValOrVar() }
+                        ?.getContainingClassOrObject()
+                else -> null
+            } ?: return false
+        // Every reference to it is in this file: it is private, or its class is an object EXPRESSION or a local class,
+        // whose members nothing outside the declaring scope can name.
+        val fileScoped =
+            named.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD) ||
+                owner is KtObjectDeclaration && owner.isObjectLiteral() ||
+                owner.isLocal
+        if (!fileScoped) return false
+        val name = named.getUserData(ORIGINAL_NAME) ?: named.name ?: return false
+        return owner.declarations.any {
+            it is KtNamedFunction && (it.getUserData(ORIGINAL_NAME) ?: it.name) == name && it.receiverTypeReference == null &&
+                !it.isExternalBinding() && it.declaredNativeName() == null && isOverridable(it, owner)
+        }
+    }
+
     /**
      * Whether [declaration] is a PROGRAM member named with a word the target reserves for members
      * ([reservedMemberNames]) - a member function, a member property or a constructor `val`/`var` - that respells: not a
-     * binding (its name is the engine's), not `@NativeName`d. Or a member function that [sharesASlotWithAProperty].
+     * binding (its name is the engine's), not `@NativeName`d. Or a member function that [sharesASlotWithAProperty], or a
+     * private property that [isPrivatePropertySharingASlot].
      */
     private fun isReservedMember(declaration: PsiElement?): Boolean {
         if (sharesASlotWithAProperty(declaration)) return true
+        if (isPrivatePropertySharingASlot(declaration)) return true
         if (reservedMemberNames.isEmpty()) return false
         val named = declaration as? org.jetbrains.kotlin.psi.KtNamedDeclaration ?: return false
         val name = named.getUserData(ORIGINAL_NAME) ?: named.name ?: return false
@@ -11560,8 +11652,15 @@ class KtoxLoweringPass(
     private fun renameReservedMembers(file: KtFile) {
         // A reference worth resolving: one spelled with a reserved word, or a call's callee or a callable reference,
         // which is what a function sharing a property's slot is reached through.
+        // The names of the private properties that respell beside an overridable function: a plain read reaches one too.
+        val privateSlotNames =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
+                .filter { isPrivatePropertySharingASlot(it) }
+                .mapNotNullTo(HashSet()) { it.name }
         fun mayNameARespelledMember(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): Boolean =
             ref.getReferencedName() in reservedMemberNames ||
+                ref.getReferencedName() in privateSlotNames ||
                 (ref.parent as? KtCallExpression)?.calleeExpression === ref ||
                 (ref.parent as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression)?.callableReference === ref
         val references =
@@ -13575,6 +13674,10 @@ class KtoxLoweringPass(
                         function.putUserData(EXTENSION_FREE_NAME, it)
                     }
                 }
+                // A top-level function's name, overload suffix included, as its call sites name it.
+                if (function.parent is KtFile && function.receiverTypeReference == null) {
+                    KtoxAnalysis.topLevelEmission(function)?.let { function.putUserData(DECLARED_TOP_LEVEL_EMISSION, it) }
+                }
                 if (function.parent !is org.jetbrains.kotlin.psi.KtClassBody) continue
                 function.putUserData(OVERRIDES_ANY_MEMBER, KtoxAnalysis.overridesAnyMember(function))
                 val emission = respelledMemberEmission(KtoxAnalysis.memberEmission(function) ?: continue, function)
@@ -14940,7 +15043,7 @@ class KtoxLoweringPass(
             return null
         }
         val importFqn =
-            call.containingKtFile.importDirectives
+            call.containingKtFile.writtenImportDirectives()
                 .firstOrNull { !it.isAllUnder && it.importedFqName?.shortName()?.asString() == source }
                 ?.importedFqName ?: return null
         if (importFqn.isRoot || importFqn.parent().isRoot) return null
@@ -15196,7 +15299,19 @@ class KtoxLoweringPass(
         receiverExpr: KtExpression?,
         owner: KtClassOrObject?,
     ) {
-        val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) } ?: return
+        if (receiverExpr == null) return
+        // The frontend's answer first: the call invokes the VALUE the receiver's property holds. By name, a member
+        // function sharing the property's name won - `override fun iterator()` beside `private val iterator: (R) ->
+        // Iterator<E>` (the standard library's own FlatteningSequence) called `self:iterator(x)`, the method, which
+        // handed the receiver to the function value as its first argument.
+        if (source != "invoke" &&
+            call.getUserData(INVOKES_FUNCTION_VALUE) == true &&
+            call.getUserData(RECEIVER_FUNCTION_VALUE_CALL) != true
+        ) {
+            call.putUserData(FUNCTION_PROPERTY_CALL, true)
+            return
+        }
+        val receiverFqn = resolution.getReceiverFqn(receiverExpr, owner) ?: return
         val typeText =
             when (val sym = resolution.resolveSymbolForReceiver(source, receiverFqn)) {
                 is KtProperty -> sym.typeReference?.text
@@ -15445,7 +15560,7 @@ class KtoxLoweringPass(
 
     /** Whether [this] sits inside a `kotlin.contracts.contract { … }` block, which emits nothing (#39). */
     private fun KtElement.isInContractDeclaration(): Boolean {
-        if (containingKtFile.importDirectives.none {
+        if (containingKtFile.writtenImportDirectives().none {
                 it.importedFqName?.asString() == "kotlin.contracts.contract"
             }
         ) {

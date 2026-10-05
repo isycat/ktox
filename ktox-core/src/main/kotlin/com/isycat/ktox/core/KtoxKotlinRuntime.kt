@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import java.io.File
 
 /**
  * Kotlin's own functions that ktox answers in KOTLIN: the part of the standard library written once, as the Kotlin
@@ -30,9 +31,59 @@ class KtoxKotlinRuntime private constructor(
      * for every function of that name.
      */
     val kept: Set<String>,
+    /**
+     * Where the runtime LIBRARY is, for a target that takes it: the classes the frontend resolves its declarations
+     * against, and the target's transpiled output of it, with the records a ktox library carries beside its output
+     * (`META-INF/ktox-<language>-library.properties` and the symbol index). Empty for a target that does not take it.
+     *
+     * The library is the part of the runtime a program reaches through calls it never writes against this package:
+     * every file it reads is given `import com.isycat.ktox.runtime.*` ([importLibraryInto]), which Kotlin ranks above
+     * its default imports and below everything the program declares or imports by name. A `seq.map { }` the program
+     * writes against `kotlin.sequences` is bound by the frontend to the runtime's `map`, and every target renders the
+     * call as it renders a call into any library ktox transpiled.
+     */
+    val libraryRoots: List<File> = emptyList(),
 ) {
+    /** Whether this target takes the runtime library ([libraryRoots]). */
+    val takesLibrary: Boolean get() = libraryRoots.isNotEmpty()
+
     /** What tells this choice from another, for whatever keeps parsers apart by what they read into a file. */
-    val signature: String = if (!takes) "none" else Integer.toHexString(kept.sorted().joinToString(",").hashCode())
+    val signature: String =
+        (if (!takes) "none" else Integer.toHexString(kept.sorted().joinToString(",").hashCode())) +
+            (if (libraryRoots.isEmpty()) "" else "+lib" + Integer.toHexString(libraryRoots.joinToString(",").hashCode()))
+
+    /**
+     * This choice, taking the runtime library as well: its classes, and the target's transpiled output of it found at
+     * [outputsRoot]. A target whose output of the library does not exist (the library's own build, which writes it)
+     * takes no library.
+     */
+    fun withLibrary(outputsRoot: File?): KtoxKotlinRuntime {
+        val classes = libraryClassesRoot ?: return this
+        if (outputsRoot == null) return this
+        return KtoxKotlinRuntime(takes, kept, listOf(classes, outputsRoot))
+    }
+
+    /**
+     * [text] with the runtime library imported, where Kotlin ranks it above its default imports: on the package line, so
+     * no line of the program moves; before the first import or declaration when there is no package.
+     */
+    fun importLibraryInto(
+        text: String,
+        factory: KtPsiFactory,
+    ): String {
+        if (!takesLibrary) return text
+        // A data file's bodies are never analyzed, and its declarations reach nothing of the library.
+        if (text.contains("@file:KtoxDataFile")) return text
+        val import = "import $LIBRARY_PACKAGE.*"
+        val probe = factory.createFile(text)
+        val directive = probe.packageDirective
+        if (directive != null && directive.textLength > 0) {
+            val end = directive.textRange.endOffset
+            return text.substring(0, end) + "; " + import + text.substring(end)
+        }
+        val at = probe.importList?.textRange?.startOffset ?: 0
+        return text.substring(0, at) + import + "; " + text.substring(at)
+    }
 
     /**
      * Declares in each of [files] the functions of the runtime it names and does not declare itself, and marks them
@@ -48,10 +99,15 @@ class KtoxKotlinRuntime private constructor(
         files: Collection<KtFile>,
         factory: KtPsiFactory,
     ) {
+        if (takesLibrary) importBuiltinNamedIn(files, factory)
         if (!takes) return
         val pending = files.filter { it.getUserData(READ) != true && !it.isDataFile() }
         if (pending.isEmpty()) return
-        val functions = functionsOf(factory).filter { it.name !in kept && "${it.receiver}.${it.name}" !in kept }
+        // A target taking the runtime library takes its sequences from there: a copy declared in the file would outrank it.
+        val functions =
+            functionsOf(factory).filter {
+                it.name !in kept && "${it.receiver}.${it.name}" !in kept && !(takesLibrary && it.overSequences)
+            }
         if (functions.isEmpty()) return
         val names = functions.mapTo(HashSet()) { it.name }
         // The top-level functions the program declares, by package.
@@ -92,12 +148,51 @@ class KtoxKotlinRuntime private constructor(
         }
     }
 
+    /**
+     * Imports by name, into each of [files] that names one, the runtime library's functions named like a built-in class
+     * ([BUILTIN_NAMED]). Kotlin ranks a default import of a built-in's name above every star import - `import java.util.*`
+     * does not make `List` the JDK's - so the library's star import never reaches them: `Iterable { }` was the standard
+     * library's inline function, which no target has. A name the program declares at the top level of the file's
+     * package, or imports itself, stays the program's: an explicit import would outrank it.
+     */
+    private fun importBuiltinNamedIn(
+        files: Collection<KtFile>,
+        factory: KtPsiFactory,
+    ) {
+        val pending = files.filter { it.getUserData(LIBRARY_IMPORTED) != true && !it.isDataFile() }
+        if (pending.isEmpty()) return
+        val declared = HashMap<String, MutableSet<String>>()
+        for (file in files) {
+            val own = file.declarations.mapNotNull { (it as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name }.filter { it in BUILTIN_NAMED }
+            if (own.isNotEmpty()) declared.getOrPut(file.packageFqName.asString()) { HashSet() }.addAll(own)
+        }
+        for (file in pending) {
+            file.putUserData(LIBRARY_IMPORTED, true)
+            val words = WORD.findAll(file.text).mapTo(HashSet()) { it.value }
+            val named = BUILTIN_NAMED.filterTo(HashSet()) { it in words }
+            if (named.isEmpty()) continue
+            named.removeAll(declared[file.packageFqName.asString()].orEmpty())
+            for (import in file.importDirectives) {
+                val fqn = import.importedFqName?.asString() ?: continue
+                if (fqn == LIBRARY_PACKAGE) continue
+                if (import.isAllUnder) named.removeAll(declared[fqn].orEmpty()) else named.remove(import.importedName?.asString())
+            }
+            val list = file.importList ?: continue
+            for (name in named.sorted()) {
+                val path = org.jetbrains.kotlin.resolve.ImportPath(org.jetbrains.kotlin.name.FqName("$LIBRARY_PACKAGE.$name"), false)
+                list.add(factory.createImportDirective(path))
+            }
+        }
+    }
+
     private class RuntimeFunction(
         val name: String,
         /** The receiver's type as the source spells it, without type arguments or a `?`; empty for a function with none. */
         val receiver: String,
         val text: String,
         val words: Set<String>,
+        /** Whether its signature names a `Sequence` - its receiver, a parameter or what it answers. */
+        val overSequences: Boolean,
     )
 
     /** The runtime's functions, read once: what they say is text, the same for every parser that asks. */
@@ -114,7 +209,15 @@ class KtoxKotlinRuntime private constructor(
                 // The code alone: a comment is the source's, and a word in one names nothing.
                 val code = function.text.substring(function.docComment?.textLength ?: 0).trimStart()
                 val receiver = function.receiverTypeReference?.text?.substringBefore('<')?.removeSuffix("?").orEmpty()
-                RuntimeFunction(name, receiver, code, WORD.findAll(code).mapTo(HashSet()) { it.value } - name)
+                val signature =
+                    listOfNotNull(function.receiverTypeReference?.text, function.valueParameterList?.text, function.typeReference?.text)
+                RuntimeFunction(
+                    name,
+                    receiver,
+                    code,
+                    WORD.findAll(code).mapTo(HashSet()) { it.value } - name,
+                    signature.any { SEQUENCE_TYPE.containsMatchIn(it) },
+                )
             }
 
     private fun KtFile.isDataFile(): Boolean =
@@ -127,6 +230,15 @@ class KtoxKotlinRuntime private constructor(
         /** On a function [declareIn] wrote into a file: the runtime's, which the program did not write. */
         val DECLARED: Key<Boolean> = Key.create("ktox.kotlinRuntime.declared")
 
+        /** On a file [importBuiltinNamedIn] has read, whatever it imported there. */
+        private val LIBRARY_IMPORTED: Key<Boolean> = Key.create("ktox.kotlinRuntime.libraryImported")
+
+        /**
+         * The runtime library's functions named like a built-in class, which its star import does not reach
+         * ([importBuiltinNamedIn]).
+         */
+        private val BUILTIN_NAMED = setOf("Iterable")
+
         /** On a file [declareIn] has read, whatever it declared there. */
         private val READ: Key<Boolean> = Key.create("ktox.kotlinRuntime.read")
 
@@ -135,7 +247,38 @@ class KtoxKotlinRuntime private constructor(
 
         private val WORD = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
+        /** `Sequence<`, and not `CharSequence`. */
+        private val SEQUENCE_TYPE = Regex("(?<![A-Za-z0-9_])Sequence<")
+
         private const val RESOURCE = "/ktox/runtime/Collections.kt"
+
+        /** The package of the runtime library ([libraryRoots]). */
+        const val LIBRARY_PACKAGE = "com.isycat.ktox.runtime"
+
+        /** A class the runtime library compiles to, by which its classes are found. */
+        private const val LIBRARY_CLASS = "com/isycat/ktox/runtime/KtoxSequencesKt.class"
+
+        /** The classes of the runtime library: the jar (or the directory) holding them on ktox's own classpath. */
+        val libraryClassesRoot: File? by lazy { rootOf(LIBRARY_CLASS, KtoxKotlinRuntime::class.java.classLoader) }
+
+        /**
+         * The classpath root - a jar or a directory - that holds [resource] for [loader], or null where it holds none.
+         */
+        fun rootOf(
+            resource: String,
+            loader: ClassLoader,
+        ): File? {
+            val url = loader.getResource(resource) ?: return null
+            return when (url.protocol) {
+                "jar" -> File(java.net.URI(url.path.substringBefore("!/")))
+                "file" -> {
+                    var root = File(url.toURI())
+                    repeat(resource.count { it == '/' } + 1) { root = root.parentFile }
+                    root
+                }
+                else -> null
+            }
+        }
 
         /** The runtime's Kotlin, as it is written. */
         val source: String by lazy {

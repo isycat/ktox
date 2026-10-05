@@ -118,18 +118,9 @@ import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
 
 /**
- * Every method a collection call can land on WITHOUT a lowering: `Array.prototype`'s own, plus
- * `KtoxSequence`'s, which names its operations after Array's on purpose so one emitted method call
- * serves a list and a lazy sequence alike.
- *
- * Read from the shipped runtime rather than re-listed here, so adding an operation to
- * `ktox_sequence.js` is all it takes for calls to it to be accepted — and so a name that is in
- * NEITHER can be rejected at transpile time instead of throwing in a VM (#198).
- */
-/**
- * What `Array.prototype` actually carries. A `List`/`MutableList` lowers to a bare JS array, so
- * this — and NOT the union with [sequenceMethods] — is what a list receiver may be handed
- * verbatim.
+ * What `Array.prototype` actually carries. A `List`/`MutableList` lowers to a bare JS array, so this is what a list
+ * receiver may be handed verbatim: a name that is not here can be rejected at transpile time instead of throwing in a
+ * VM (#198).
  */
 private val arrayMethods: Set<String> =
     setOf(
@@ -138,9 +129,6 @@ private val arrayMethods: Set<String> =
         "keys", "lastIndexOf", "map", "pop", "push", "reduce", "reduceRight", "reverse", "shift",
         "slice", "some", "sort", "splice", "toString", "unshift", "values",
     )
-
-/** The fold/reduce members KtoxSequence carries under their Kotlin names, with Kotlin's parameter order. */
-private val sequenceFolds: Set<String> = setOf("fold", "reduce", "reduceOrNull", "runningFold", "scan", "runningReduce")
 
 /**
  * A member of the fold/reduce family over the JS array [elements], as an arrow IIFE that takes the array, the [seed]
@@ -228,62 +216,6 @@ private val mapMethods: Set<String> =
     setOf("clear", "delete", "entries", "forEach", "get", "has", "keys", "set", "values")
 
 /**
- * What `KtoxSequence.prototype` carries — only a receiver that IS one may be handed these.
- *
- * Unioning the two sets was the bug: `drop` is on KtoxSequence and not on Array, so a
- * `MutableList.drop(1)` passed the check and emitted `queue.drop(1)`, clean JS and a TypeError the
- * first time it ran (KTOX-ISSUES #221). "Some runtime type has this method" is not the question;
- * "THIS receiver has it" is.
- */
-private val sequenceMethods: Set<String> by lazy {
-    JsExpressionTranspiler::class.java
-        .getResourceAsStream("/ktox_sequence.js")
-        ?.bufferedReader()
-        ?.use { reader ->
-            Regex("""^\s+([A-Za-z]\w*)\s*\(""", RegexOption.MULTILINE)
-                .findAll(reader.readText())
-                .map { it.groupValues[1] }
-                .toSet()
-        }?.minus(setOf("if", "for", "while", "return", "constructor"))
-        ?: error("ktox_sequence.js is missing from the transpiler's resources")
-}
-
-/**
- * Whether this receiver expression is a KtoxSequence at runtime rather than a bare JS array — the
- * type oracle's answer, or a syntactic `asSequence()`/`sequenceOf()` chain when it has none (the
- * intermediate steps of a chain are synthesized nodes the oracle cannot type).
- *
- * The two carry DIFFERENT prototypes, which decides both what may be emitted verbatim and which
- * Array-shaped lowerings apply (#221).
- */
-private fun KtExpression.resolvesToSequenceReceiver(): Boolean {
-    val fqn =
-        com.isycat.ktox.core.KtoxAnalysis
-            .typeFqnOf(this)
-            ?.substringBefore('<')
-            ?.removeSuffix("?")
-    if (fqn == "kotlin.sequences.Sequence") return true
-    if (fqn != null) return false
-    var current: KtExpression? = this
-    while (current is KtQualifiedExpression) {
-        val selector = current.selectorExpression
-        val name =
-            ((selector as? KtCallExpression)?.calleeExpression as? KtNameReferenceExpression)
-                ?.getReferencedName()
-        if (name == "asSequence") return true
-        // Stop at a TERMINAL. Walking past one classified a MATERIALIZED array as a sequence, so the
-        // unlowered-member guard checked `sequenceMethods` instead of `arrayMethods` — the exact
-        // inversion of #221 — and `sequenceOf(1,2,3).toList().chunked(2)` emitted
-        // `Array.from(KtoxSequence.of([1,2,3])).chunked(2)`: a verbatim call that is a TypeError at
-        // first run, and in panorama abandons the rest of the script.
-        if (name == null || name !in com.isycat.ktox.core.KotlinMetadata.SEQUENCE_LAZY_FUNCTIONS) return false
-        current = current.receiverExpression
-    }
-    return ((current as? KtCallExpression)?.calleeExpression as? KtNameReferenceExpression)
-        ?.getReferencedName() in setOf("sequenceOf", "emptySequence", "generateSequence")
-}
-
-/**
  * A three-way natural-order comparison, as a JS arrow EXPRESSION, that prefers a user `compareTo`.
  *
  * Every default sort used `a < b ? -1 : a > b ? 1 : 0` directly, and for a `data class Card(cost) :
@@ -302,7 +234,7 @@ private const val JS_THREE_WAY: String =
  *
  * Self-contained on purpose: a named function expression can recurse, so chaining produces another
  * fully-featured comparator without any `ktox_*` global. The JS emitter has no runtime resource of its
- * own (`ktox_sequence.js` aside), and the panorama-only `ktox_*` helpers are a ReferenceError under a
+ * own, and the panorama-only `ktox_*` helpers are a ReferenceError under a
  * plain js target — see the notes on `ktox_removeFirst` / `ktox_rangeTo`.
  */
 /**
@@ -1900,6 +1832,8 @@ class JsExpressionTranspiler(
         e.getUserData(KtoxLoweringPass.VALUE_CLASS_KIND)?.let { return "${neg}ktox_isKind($expr, \"$it\")" }
         // Against a standard library exception (core's STDLIB_EXCEPTION_CHECK): its name and supertype chain.
         e.getUserData(KtoxLoweringPass.STDLIB_EXCEPTION_CHECK)?.let { return "${neg}ktox_isException($expr, \"$it\")" }
+        // Against a standard library interface (core's STANDARD_INTERFACE_CHECK): the runtime's own shapes and membership.
+        e.getUserData(KtoxLoweringPass.STANDARD_INTERFACE_CHECK)?.let { return "${neg}ktox_isStandard($expr, \"$it\")" }
         enumCheck(expr, e)?.let { return "$neg$it" }
         return "$neg${jsIsCheck(expr, e.typeReference?.text ?: "Object", e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS).orEmpty())}"
     }
@@ -2964,8 +2898,8 @@ class JsExpressionTranspiler(
          * an arrow-function via [lambdaStr].  When the argument is a callable reference
          * or a plain function value ([hasFuncArg] is true, e.g. `all(::isCute)`), returns
          * the already-transpiled [args] string directly — e.g. `Cat.isCute`.
-         * This ensures that constructs like `sequenceOf(Cat()).all(::isCute)` correctly
-         * emit `KtoxSequence.of([new Cat()]).every(Cat.isCute)` rather than `.every()`.
+         * This ensures that constructs like `cats.all(Cat.Companion::isCute)` correctly
+         * emit `cats.every(Cat.isCute)` rather than `.every()`.
          *
          * Note: [implicitReturn] only applies to trailing-lambda path; it has no effect
          * when [hasFuncArg] is true (callable ref is passed through as-is).
@@ -3199,28 +3133,6 @@ class JsExpressionTranspiler(
             }
         val listReceiver = listViewOf(receiver)
 
-        // A Sequence is a KtoxSequence object with its own prototype; everything else list-shaped
-        // is a bare JS array. The two carry DIFFERENT methods, so which one this is decides both
-        // whether a name may be emitted verbatim and whether an Array-shaped lowering applies at
-        // all (#221 — `take` is real on KtoxSequence and absent on Array, and vice versa for
-        // `slice`).
-        // The rendered receiver settles it outright when it IS a KtoxSequence expression — by this
-        // point the chain's earlier steps have already emitted, and a lowered/synthesized node the
-        // oracle cannot type is exactly the case the type check misses.
-        //
-        // The rendered-text check has to be ANCHORED, not a `contains`: a TERMINAL's output still
-        // MENTIONS KtoxSequence (`Array.from(KtoxSequence.of([1,2,3]))` is a plain array), so a
-        // substring test classified a materialized array as a sequence and handed it
-        // `.chunked(2, …)` — the #221 guard inversion the LAZY/TERMINAL split exists to close.
-        val receiverIsSequence =
-            receiver.startsWith("KtoxSequence.") ||
-                receiver.startsWith("ktox_generateSequence(") ||
-                (receiverExpr != null && receiverExpr.resolvesToSequenceReceiver())
-
-        // The elements a TERMINAL walks: a sequence's array, where the receiver is one (a lazy op keeps the
-        // sequence; see each branch), and the list view otherwise.
-        val walkedReceiver = if (receiverIsSequence) "$receiver.toArray()" else listReceiver
-
         // CORE's answer, not a guess: the emitter has no resolution, and "is this receiver a string"
         // is the fact that decides which prototype the reject guard may measure against.
         val receiverIsCharSequence = call.hasCharSequenceReceiver()
@@ -3282,38 +3194,23 @@ class JsExpressionTranspiler(
                 "$listReceiver.forEach(${funcExpr("it", implicitReturn = false)})"
             }
 
-            // The *Indexed family on a SEQUENCE keeps Kotlin's `(index, element)` parameter order and
-            // goes to the KtoxSequence method of the same name. [indexedJsParams] exists ONLY to
-            // compensate for an Array callback's `(element, index)` order — applying it to a sequence
-            // bound the index parameter to the element and the element parameter to `undefined`, so
-            // `sequenceOf(1,2,3).mapIndexed { i, v -> i * v }` answered [NaN, NaN, NaN].
+            // The *Indexed family: [indexedJsParams] compensates for an Array callback's `(element, index)` order against
+            // Kotlin's `(index, element)`.
             "forEachIndexed" -> {
                 // Set.forEach passes (value, value, set) — the index slot carries the VALUE —
                 // so the *Indexed family always iterates the Array snapshot.
-                if (receiverIsSequence) {
-                    "$receiver.forEachIndexed(${funcExpr(implicitReturn = false)})"
-                } else {
-                    "$listReceiver.forEach(${indexedFuncExpr(implicitReturn = false)})"
-                }
+                "$listReceiver.forEach(${indexedFuncExpr(implicitReturn = false)})"
             }
 
             "onEachIndexed" -> {
                 // Walked as a list, and the RECEIVER answered - the set or the map it is, not the list it was walked
                 // as - so the chain continues on what Kotlin's onEachIndexed answers.
-                if (receiverIsSequence) {
-                    "$receiver.onEachIndexed(${funcExpr(implicitReturn = false)})"
-                } else {
-                    "((__c) => { ${listViewOf("__c")}.forEach(${indexedFuncExpr(implicitReturn = false)}); return __c; })($receiver)"
-                }
+                "((__c) => { ${listViewOf("__c")}.forEach(${indexedFuncExpr(implicitReturn = false)}); return __c; })($receiver)"
             }
 
             "onEach" -> {
-                if (receiverIsSequence) {
-                    "$receiver.onEach(${funcExpr("it", implicitReturn = false)})"
-                } else {
-                    "((__c, __f) => { ${listViewOf("__c")}.forEach(__f); return __c; })" +
-                        "($receiver, ${funcExpr("it", implicitReturn = false)})"
-                }
+                "((__c, __f) => { ${listViewOf("__c")}.forEach(__f); return __c; })" +
+                    "($receiver, ${funcExpr("it", implicitReturn = false)})"
             }
 
             "map" -> {
@@ -3322,22 +3219,14 @@ class JsExpressionTranspiler(
 
             // Kotlin's flatMapIndexed: JS's flatMap flattens the array each call answers, one level, as Kotlin's does.
             "flatMapIndexed" -> {
-                if (receiverIsSequence) {
-                    "$receiver.flatMapIndexed(${funcExpr()})"
-                } else {
-                    "$listReceiver.flatMap(${indexedFuncExpr(implicitReturn = true)})"
-                }
+                "$listReceiver.flatMap(${indexedFuncExpr(implicitReturn = true)})"
             }
 
             "mapIndexed" -> {
-                if (receiverIsSequence) {
-                    "$receiver.mapIndexed(${funcExpr()})"
-                } else {
-                    "$listReceiver.map(${indexedFuncExpr(implicitReturn = true)})"
-                }
+                "$listReceiver.map(${indexedFuncExpr(implicitReturn = true)})"
             }
 
-            "withIndex" -> if (receiverIsSequence) plainDotCall() else {
+            "withIndex" -> {
                 // The runtime's IndexedValue: the `[index, value]` array a destructuring `(i, x)` takes apart, read by
                 // `.index`/`.value` and printed as Kotlin prints it.
                 "Array.from($receiver, function (v, i) { return new ktox_IndexedValue(i, v); })"
@@ -3345,7 +3234,7 @@ class JsExpressionTranspiler(
 
             // By the host's generator. A `Random` handed in is a seeded one, which keeps the refusal it had.
             "random", "randomOrNull", "shuffled" ->
-                if (call.valueArguments.isEmpty() && !receiverIsSequence && !receiverIsMap) "ktox_$funcName($listReceiver)" else plainDotCall()
+                if (call.valueArguments.isEmpty() && !receiverIsMap) "ktox_$funcName($listReceiver)" else plainDotCall()
 
             // Kotlin's `Map.filter`/`filterNot` answer a MAP, so the surviving entries are rewrapped
             // — a List answer would leave the caller indexing by key into an array.
@@ -3362,11 +3251,7 @@ class JsExpressionTranspiler(
             }
 
             "filterIndexed" -> {
-                if (receiverIsSequence) {
-                    "$receiver.filterIndexed(${funcExpr()})"
-                } else {
-                    "$listReceiver.filter(${indexedFuncExpr(implicitReturn = true)})"
-                }
+                "$listReceiver.filter(${indexedFuncExpr(implicitReturn = true)})"
             }
 
             // `.slice` CLAMPS, so an out-of-range subList answered a slice where Kotlin reports the
@@ -3439,10 +3324,7 @@ class JsExpressionTranspiler(
 
             "any" -> {
                 when {
-                    // `.length` on a KtoxSequence is a getter that COUNTS the whole sequence, so this
-                    // answered right for a finite one and never returned for an infinite one. Kotlin
-                    // documents any()/none() as short-circuiting on the first element.
-                    receiverIsSequence -> plainDotCall()
+                    // Kotlin documents any()/none() as short-circuiting on the first element.
                     trailingLambda != null -> "$listReceiver.some(${lambdaStr("it", implicitReturn = true)})"
                     hasFuncArg -> "$listReceiver.some($args)"
                     else -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size > 0" else "$receiver.length > 0"
@@ -3455,7 +3337,6 @@ class JsExpressionTranspiler(
 
             "none" -> {
                 when {
-                    receiverIsSequence -> plainDotCall()
                     trailingLambda != null -> "!$listReceiver.some(${lambdaStr("it", implicitReturn = true)})"
                     hasFuncArg -> "!$listReceiver.some($args)"
                     else -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size === 0" else "$receiver.length === 0"
@@ -3487,9 +3368,6 @@ class JsExpressionTranspiler(
             // else entirely. firstOrNull/lastOrNull/getOrNull are the forms that answer null and are
             // correct already.
             //
-            // A KtoxSequence has a `length` GETTER but NO index properties, so on a sequence receiver
-            // `__a[0]` was undefined and `__a.length > 0` was true — the sequence had to be routed to
-            // its own prototype method, which already implements the Kotlin contract.
             // Both faces throw NoSuchElementException in Kotlin, so a clause naming it takes them. A bare Error
             // was taken by every clause while they all tested `instanceof Error`, and by no typed one after.
             "first" -> {
@@ -3500,7 +3378,6 @@ class JsExpressionTranspiler(
                     )
                 val empty = ktoxExceptionValue("NoSuchElementException", "\"List is empty.\"")
                 when {
-                    receiverIsSequence -> plainDotCall()
                     trailingLambda != null || hasFuncArg ->
                         "((__r) => { if (__r === undefined) throw $noMatch; return __r; })" +
                             "($listReceiver.find(${funcExpr("it")}))"
@@ -3518,7 +3395,6 @@ class JsExpressionTranspiler(
                     )
                 val empty = ktoxExceptionValue("NoSuchElementException", "\"List is empty.\"")
                 when {
-                    receiverIsSequence -> plainDotCall()
                     trailingLambda != null || hasFuncArg ->
                         "((__r) => { if (__r === undefined) throw $noMatch; return __r; })" +
                             "($listReceiver.findLast(${funcExpr("it")}))"
@@ -3536,23 +3412,18 @@ class JsExpressionTranspiler(
                 "$listReceiver.findLast(${funcExpr("it")})"
             }
 
-            // KtoxSequence carries these under their KOTLIN names, not Array's — emitting
-            // `findIndex`/`findLastIndex`/`includes` onto one was a TypeError at first use.
             "indexOfFirst" -> {
-                if (receiverIsSequence) plainDotCall() else "$listReceiver.findIndex(${funcExpr("it")})"
+                "$listReceiver.findIndex(${funcExpr("it")})"
             }
 
             "indexOfLast" -> {
-                if (receiverIsSequence) plainDotCall() else "$listReceiver.findLastIndex(${funcExpr("it")})"
+                "$listReceiver.findLastIndex(${funcExpr("it")})"
             }
 
             // The OrNull family returns null (not undefined) on miss; the no-arg forms use an
             // arrow-IIFE so the receiver expression is evaluated exactly once.
-            // A sequence has its own OrNull methods; the Array shapes read `length`, which on a
-            // KtoxSequence is a getter that counts the whole sequence, and then index into nothing.
             "firstOrNull" -> {
                 when {
-                    receiverIsSequence -> plainDotCall()
                     trailingLambda != null || hasFuncArg ->
                         "((__r) => __r === undefined ? null : __r)($listReceiver.find(${funcExpr("it")}))"
                     else -> "((__a) => __a.length > 0 ? __a[0] : null)($listReceiver)"
@@ -3561,7 +3432,6 @@ class JsExpressionTranspiler(
 
             "lastOrNull" -> {
                 when {
-                    receiverIsSequence -> plainDotCall()
                     trailingLambda != null || hasFuncArg ->
                         "((__r) => __r === undefined ? null : __r)($listReceiver.findLast(${funcExpr("it")}))"
                     else -> "((__a) => __a.length > 0 ? __a[__a.length - 1] : null)($listReceiver)"
@@ -3581,12 +3451,8 @@ class JsExpressionTranspiler(
                         "IndexOutOfBoundsException",
                         "\"Index out of bounds: \" + __i",
                     )
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __i) => { if (__i < 0 || __i >= __a.length) throw $outOfBounds; return __a[__i]; })" +
-                        "($listReceiver, $args)"
-                }
+                "((__a, __i) => { if (__i < 0 || __i >= __a.length) throw $outOfBounds; return __a[__i]; })" +
+                    "($listReceiver, $args)"
             }
 
             // A sorted list's search: the key's index, else -(insertion point) - 1. The key may be a comparison lambda.
@@ -3603,20 +3469,12 @@ class JsExpressionTranspiler(
             }
 
             "elementAtOrNull" -> {
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __i) => __i >= 0 && __i < __a.length ? __a[__i] : null)($listReceiver, $args)"
-                }
+                "((__a, __i) => __i >= 0 && __i < __a.length ? __a[__i] : null)($listReceiver, $args)"
             }
 
             "elementAtOrElse" -> {
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __i, __f) => (__i >= 0 && __i < __a.length) ? __a[__i] : __f(__i))" +
-                        "($listReceiver, ${paramArg("index", 0) ?: "0"}, ${funcExpr("it")})"
-                }
+                "((__a, __i, __f) => (__i >= 0 && __i < __a.length) ? __a[__i] : __f(__i))" +
+                    "($listReceiver, ${paramArg("index", 0) ?: "0"}, ${funcExpr("it")})"
             }
 
             // Kotlin's single: one element or a throw, and the throw is a DIFFERENT type for each way it can fail -
@@ -3637,7 +3495,6 @@ class JsExpressionTranspiler(
                         "\"Collection contains more than one matching element.\"",
                     )
                 when {
-                    receiverIsSequence -> plainDotCall()
                     trailingLambda != null || hasFuncArg ->
                         "((__a, __f) => { let __s = null; let __seen = false; " +
                             "for (let __i = 0; __i < __a.length; __i++) { if (!__f(__a[__i])) continue; " +
@@ -3655,44 +3512,32 @@ class JsExpressionTranspiler(
             // Kotlin's partition: the matching elements and the rest, as a Pair - a two-element array here, which
             // is what the destructuring lowering and `.first`/`.second` both read.
             "partition" -> {
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __f) => { const __y = []; const __n = []; " +
-                        "for (let __i = 0; __i < __a.length; __i++) { (__f(__a[__i]) ? __y : __n).push(__a[__i]); } " +
-                        "return new ktox_Pair(__y, __n); })($listReceiver, ${funcExpr("it")})"
-                }
+                "((__a, __f) => { const __y = []; const __n = []; " +
+                    "for (let __i = 0; __i < __a.length; __i++) { (__f(__a[__i]) ? __y : __n).push(__a[__i]); } " +
+                    "return new ktox_Pair(__y, __n); })($listReceiver, ${funcExpr("it")})"
             }
 
             // Kotlin's zip: pairs up to the SHORTER of the two, or the transform of each pair. zipWithNext beside it
             // already did this for adjacent elements; the two-collection form had no lowering at all.
             "zip" -> {
                 val transform = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else "null"
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __b, __f) => { const __r = []; const __n = Math.min(__a.length, __b.length); " +
-                        "for (let __i = 0; __i < __n; __i++) { " +
-                        "__r.push(__f ? __f(__a[__i], __b[__i]) : new ktox_Pair(__a[__i], __b[__i])); } return __r; })" +
-                        "($listReceiver, ${paramArg("other", 0) ?: "[]"}, $transform)"
-                }
+                "((__a, __b, __f) => { const __r = []; const __n = Math.min(__a.length, __b.length); " +
+                    "for (let __i = 0; __i < __n; __i++) { " +
+                    "__r.push(__f ? __f(__a[__i], __b[__i]) : new ktox_Pair(__a[__i], __b[__i])); } return __r; })" +
+                    "($listReceiver, ${paramArg("other", 0) ?: "[]"}, $transform)"
             }
 
             // Kotlin's flatMap: the lambda answers an Iterable - a list, a SET, a map's keys - and every answer is
             // taken apart one level. JS's flatMap takes apart arrays alone, and put a Set answered in as ONE
             // element; on a Set receiver the name reached the guard, which refused it.
             "flatMap" -> {
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "$listReceiver.flatMap((__x) => { const __r = (${funcExpr("it")})(__x); return Array.isArray(__r) ? __r : Array.from(__r); })"
-                }
+                "$listReceiver.flatMap((__x) => { const __r = (${funcExpr("it")})(__x); return Array.isArray(__r) ? __r : Array.from(__r); })"
             }
 
             // Kotlin's flatten: ONE level, of lists and of sets alike. `flat()` takes apart the arrays alone, and left
             // a list of sets as it was.
             "flatten" -> {
-                if (receiverIsSequence) plainDotCall() else "$listReceiver.flatMap((__xs) => Array.isArray(__xs) ? __xs : Array.from(__xs))"
+                "$listReceiver.flatMap((__xs) => Array.isArray(__xs) ? __xs : Array.from(__xs))"
             }
 
             // JS Array.sort() with NO comparator is lexicographic, so listOf(3,10,2).sorted() would be
@@ -3729,19 +3574,11 @@ class JsExpressionTranspiler(
             }
 
             "sorted", "sortedArray" -> {
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __t) => [...__a].sort(__t))($listReceiver, $JS_THREE_WAY)"
-                }
+                "((__a, __t) => [...__a].sort(__t))($listReceiver, $JS_THREE_WAY)"
             }
 
             "sortedDescending", "sortedArrayDescending" -> {
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __t) => [...__a].sort((a, b) => -__t(a, b)))($listReceiver, $JS_THREE_WAY)"
-                }
+                "((__a, __t) => [...__a].sort((a, b) => -__t(a, b)))($listReceiver, $JS_THREE_WAY)"
             }
 
             // IN PLACE, by the comparator: a JS array has no `sortWith`, and its own sort takes the same function.
@@ -3752,19 +3589,15 @@ class JsExpressionTranspiler(
 
             "sortedWith" -> {
                 val comparator = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else args
-                if (receiverIsSequence) plainDotCall() else "[...$listReceiver].sort($comparator)"
+                "[...$listReceiver].sort($comparator)"
             }
 
             "sortedBy" -> {
                 // Bind the selector ONCE per comparison and return 0 on equal keys, so the sort is stable —
                 // the old `($key)(a) < ($key)(b) ? -1 : 1` called the selector twice and never returned 0.
                 val key = funcExpr("it")
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __k, __t) => [...__a].sort((a, b) => __t(__k(a), __k(b))))" +
-                        "($listReceiver, $key, $JS_THREE_WAY)"
-                }
+                "((__a, __k, __t) => [...__a].sort((a, b) => __t(__k(a), __k(b))))" +
+                    "($listReceiver, $key, $JS_THREE_WAY)"
             }
 
             // The fold/reduce family. A JS array's own `reduceRight` hands its callback (accumulator, element), the
@@ -3776,21 +3609,16 @@ class JsExpressionTranspiler(
             "reduceRight", "reduceRightIndexed", "reduceRightOrNull", "reduceRightIndexedOrNull",
             "runningReduce", "runningReduceIndexed",
             -> {
-                if (receiverIsSequence && funcName in sequenceFolds) {
-                    plainDotCall()
-                } else {
-                    val seeded = funcName.startsWith("fold") || funcName.startsWith("runningFold") || funcName.startsWith("scan")
-                    val operation =
-                        if (trailingLambda != null) {
-                            lambdaStr(implicitReturn = true)
-                        } else {
-                            paramArg("operation", if (seeded) 1 else 0)
-                                ?: throw KtoxUnsupportedException("ktox: `$funcName` has no operation to render: ${call.text.take(80)}")
-                        }
-                    val seed = if (seeded) paramArg("initial", 0) else null
-                    val elements = if (receiverIsSequence) "$receiver.toArray()" else listReceiver
-                    foldFamily(funcName, elements, seed, operation)
-                }
+                val seeded = funcName.startsWith("fold") || funcName.startsWith("runningFold") || funcName.startsWith("scan")
+                val operation =
+                    if (trailingLambda != null) {
+                        lambdaStr(implicitReturn = true)
+                    } else {
+                        paramArg("operation", if (seeded) 1 else 0)
+                            ?: throw KtoxUnsupportedException("ktox: `$funcName` has no operation to render: ${call.text.take(80)}")
+                    }
+                val seed = if (seeded) paramArg("initial", 0) else null
+                foldFamily(funcName, listReceiver, seed, operation)
             }
 
             // The ...By... family answers the ELEMENT whose selected value is the least or the greatest, and the ...Of...
@@ -3811,7 +3639,7 @@ class JsExpressionTranspiler(
                 "((__a, __s, __t) => { if (__a.length === 0) $empty let __b = __a[0]; let __k = __s(__b); " +
                     "for (let __i = 1; __i < __a.length; __i++) { const __v = __s(__a[__i]); " +
                     "if (__t(__v, __k) $keep 0) { __b = __a[__i]; __k = __v; } } return $answer; })" +
-                    "($walkedReceiver, ${funcExpr("it")}, $JS_THREE_WAY)"
+                    "($listReceiver, ${funcExpr("it")}, $JS_THREE_WAY)"
             }
 
             // The SELECTOR-LESS family, which reached the VM as nonexistent Array methods: `min`/`max`
@@ -3832,7 +3660,7 @@ class JsExpressionTranspiler(
                 // Through the three-way compare: a Comparable class orders by its compareTo, where `<` on two objects
                 // answered false (or ordered their string forms).
                 "((__a, __t) => { if (__a.length === 0) $empty " +
-                    "return __a.reduce((__x, __y) => (__t(__y, __x) $keep 0 ? __y : __x)); })($walkedReceiver, $JS_THREE_WAY)"
+                    "return __a.reduce((__x, __y) => (__t(__y, __x) $keep 0 ? __y : __x)); })($listReceiver, $JS_THREE_WAY)"
             }
 
             "maxWithOrNull", "minWithOrNull", "maxWith", "minWith" -> {
@@ -3845,25 +3673,19 @@ class JsExpressionTranspiler(
                     }
                 val comparator = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else args
                 "((__a, __c) => { if (__a.length === 0) $empty " +
-                    "return __a.reduce((__x, __y) => (__c(__y, __x) $keep 0 ? __y : __x)); })($walkedReceiver, $comparator)"
+                    "return __a.reduce((__x, __y) => (__c(__y, __x) $keep 0 ? __y : __x)); })($listReceiver, $comparator)"
             }
 
             "sortedByDescending" -> {
                 val key = funcExpr("it")
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __k, __t) => [...__a].sort((a, b) => -__t(__k(a), __k(b))))" +
-                        "($listReceiver, $key, $JS_THREE_WAY)"
-                }
+                "((__a, __k, __t) => [...__a].sort((a, b) => -__t(__k(a), __k(b))))" +
+                    "($listReceiver, $key, $JS_THREE_WAY)"
             }
 
             "reversed" -> {
                 // A COMPARATOR's reversed (core's COMPARATOR_VALUE on the receiver) is the comparator's own member.
                 if (receiverExpr?.getUserData(KtoxLoweringPass.COMPARATOR_VALUE) == true) {
                     "$receiver.reversed()"
-                } else if (receiverIsSequence) {
-                    plainDotCall()
                 } else {
                     "[...$listReceiver].reverse()"
                 }
@@ -3879,30 +3701,20 @@ class JsExpressionTranspiler(
             // `joinToString(limit = 2)` answered "32122", and a transform lambda was DROPPED outright.
             // All four run clean and answer the wrong string.
             "joinToString" -> {
-                if (receiverIsSequence) {
-                    // Explicit slots, NOT plainDotCall: the reorderer has no declared parameters for a
-                    // stdlib extension, so it emits them in SOURCE order — `joinToString(prefix = "[",
-                    // postfix = "]")` would land the prefix in the separator slot all over again.
-                    val transform = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
-                    "$receiver.joinToString(${paramArg("separator", 0) ?: "\", \""}, " +
-                        "${paramArg("prefix", 1) ?: "\"\""}, ${paramArg("postfix", 2) ?: "\"\""}, " +
-                        "${paramArg("limit", 3) ?: "-1"}, ${paramArg("truncated", 4) ?: "\"...\""}, $transform)"
-                } else {
-                    val sep = paramArg("separator", 0) ?: "\", \""
-                    val prefix = paramArg("prefix", 1) ?: "\"\""
-                    val postfix = paramArg("postfix", 2) ?: "\"\""
-                    val limit = paramArg("limit", 3) ?: "-1"
-                    val truncated = paramArg("truncated", 4) ?: "\"...\""
-                    val transform = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
-                    "((__a, __s, __p, __q, __l, __tr, __f) => { " +
-                        "const __n = __l >= 0 ? Math.min(__l, __a.length) : __a.length; const __r = []; " +
-                        // Each element as Kotlin's toString has it: a nested list is `[9, 5]` (String() gave `9,5`).
-                        "for (let __i = 0; __i < __n; __i++) __r.push(__f ? __f(__a[__i]) : ktox_toString(__a[__i])); " +
-                        "let __b = __r.join(__s); " +
-                        "if (__l >= 0 && __a.length > __l) __b += (__r.length ? __s : \"\") + __tr; " +
-                        "return __p + __b + __q; })" +
-                        "($listReceiver, $sep, $prefix, $postfix, $limit, $truncated, $transform)"
-                }
+                val sep = paramArg("separator", 0) ?: "\", \""
+                val prefix = paramArg("prefix", 1) ?: "\"\""
+                val postfix = paramArg("postfix", 2) ?: "\"\""
+                val limit = paramArg("limit", 3) ?: "-1"
+                val truncated = paramArg("truncated", 4) ?: "\"...\""
+                val transform = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
+                "((__a, __s, __p, __q, __l, __tr, __f) => { " +
+                    "const __n = __l >= 0 ? Math.min(__l, __a.length) : __a.length; const __r = []; " +
+                    // Each element as Kotlin's toString has it: a nested list is `[9, 5]` (String() gave `9,5`).
+                    "for (let __i = 0; __i < __n; __i++) __r.push(__f ? __f(__a[__i]) : ktox_toString(__a[__i])); " +
+                    "let __b = __r.join(__s); " +
+                    "if (__l >= 0 && __a.length > __l) __b += (__r.length ? __s : \"\") + __tr; " +
+                    "return __p + __b + __q; })" +
+                    "($listReceiver, $sep, $prefix, $postfix, $limit, $truncated, $transform)"
             }
 
             // The map-PRODUCING builders. All four threw KtoxUnsupportedException at transpile time,
@@ -3941,8 +3753,7 @@ class JsExpressionTranspiler(
             // A Grouping: the source and its key selector, which the Grouping operations aggregate (KtoxGrouping). It was
             // refused as a member a JS array lacks.
             "groupingBy" -> {
-                val source = if (receiverIsSequence) "$receiver.toArray()" else listReceiver
-                "ktox_groupingBy($source, ${paramArg("keySelector", 0) ?: funcExpr("it")})"
+                "ktox_groupingBy($listReceiver, ${paramArg("keySelector", 0) ?: funcExpr("it")})"
             }
 
             "groupBy" -> {
@@ -3983,17 +3794,8 @@ class JsExpressionTranspiler(
                     "for (const __v of __a) __s += __v; return __s / __a.length; })($listReceiver)"
             }
 
-            // Sequence operations — asSequence() wraps the receiver in a lazy KtoxSequence.
-            // Subsequent collection operations (filter, map, …) are handled by the
-            // KtoxSequence prototype methods which have the same signatures as
-            // native Array methods, so the existing filter/map/… handlers work on both.
-            "asSequence" -> {
-                "KtoxSequence.of($receiver)"
-            }
-
             // toList / asIterable — materialise to a plain Array.
-            // Array.from() accepts any iterable (KtoxSequence implements Symbol.iterator)
-            // and also works on plain Arrays, making it the correct universal implementation.
+            // Array.from() accepts any iterable and plain Arrays alike, making it the correct universal implementation.
             "asIterable", "toList", "toMutableList" -> {
                 // A map's toList is its entries as Pairs, which print `(k, v)`; its raw [k, v] arrays printed `[k, v]`.
                 // Its asIterable is its ENTRIES, each carrying `key` and `value`: a bare `Array.from(map)` answered the
@@ -4034,7 +3836,6 @@ class JsExpressionTranspiler(
             // introduced here.
             "distinct" ->
                 when {
-                    receiverIsSequence -> plainDotCall()
                     // A Set de-dupes by SameValueZero, which is identity for anything not a
                     // primitive: two equal data-class instances both survived.
                     elementComparer(receiverExpr) != null -> {
@@ -4047,7 +3848,6 @@ class JsExpressionTranspiler(
 
             "distinctBy" ->
                 when {
-                    receiverIsSequence -> plainDotCall()
                     else -> {
                         // The seen-set is keyed on the SELECTOR's result, whose type only the
                         // selector body names — a structural key never collapsed two equal records.
@@ -4072,7 +3872,6 @@ class JsExpressionTranspiler(
                 //
                 // A `.values`/`.entries` view is Array-shaped despite `entries` typing as a Set, which is why
                 // `receiverIsMapOrSet`/`resolvesToSetType` are both filtered through `isMapViewArrayRead`.
-                if (receiverIsSequence) return plainDotCall()
                 // `includes`, `Set.has` and a Map key are all SameValueZero — identity for anything
                 // not a primitive — so a container of data-class instances answered false for a
                 // value equal to one it holds. ktox_hasBy iterates whatever shape the receiver
@@ -4410,52 +4209,36 @@ class JsExpressionTranspiler(
                 }
             }
 
-            // Real methods, wrong prototype: KtoxSequence has drop/take and no slice, an Array has
-            // slice and neither of the others, and emitting either onto the wrong one is a
-            // TypeError at first use (#221). A sequence keeps its own method call.
             // `slice` is an Array method; a Set has none, so these took the shape-aware snapshot.
             // Kotlin's `require(n >= 0)`. `take(-1)` was `slice(0, -1)`, which drops the LAST element,
             // and `drop(-1)` was `slice(-1)`, which KEEPS only the last — both answered a plausible
             // list where Kotlin throws IllegalArgumentException.
             // Kotlin's takeWhile / dropWhile on a list: JS's array has neither; the predicate runs until it first fails.
             "takeWhile" ->
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __p) => { const __r = []; for (const __x of __a) { if (!__p(__x)) break; __r.push(__x); } return __r; })" +
-                        "($listReceiver, ${funcExpr("it")})"
-                }
+                "((__a, __p) => { const __r = []; for (const __x of __a) { if (!__p(__x)) break; __r.push(__x); } return __r; })" +
+                    "($listReceiver, ${funcExpr("it")})"
             "dropWhile" ->
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __p) => { let __i = 0; while (__i < __a.length && __p(__a[__i])) __i++; return __a.slice(__i); })" +
-                        "($listReceiver, ${funcExpr("it")})"
-                }
-            "drop" ->
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    val negative =
-                        ktoxExceptionValue(
-                            "IllegalArgumentException",
-                            "\"Requested element count \" + __n + \" is less than zero.\"",
-                        )
-                    "((__a, __n) => { if (__n < 0) throw $negative; " +
-                        "return __a.slice(__n); })($listReceiver, $args)"
-                }
-            "take" ->
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    val negative =
-                        ktoxExceptionValue(
-                            "IllegalArgumentException",
-                            "\"Requested element count \" + __n + \" is less than zero.\"",
-                        )
-                    "((__a, __n) => { if (__n < 0) throw $negative; " +
-                        "return __a.slice(0, __n); })($listReceiver, $args)"
-                }
+                "((__a, __p) => { let __i = 0; while (__i < __a.length && __p(__a[__i])) __i++; return __a.slice(__i); })" +
+                    "($listReceiver, ${funcExpr("it")})"
+            "drop" -> {
+                val negative =
+                    ktoxExceptionValue(
+                        "IllegalArgumentException",
+                        "\"Requested element count \" + __n + \" is less than zero.\"",
+                    )
+                "((__a, __n) => { if (__n < 0) throw $negative; " +
+                    "return __a.slice(__n); })($listReceiver, $args)"
+            }
+
+            "take" -> {
+                val negative =
+                    ktoxExceptionValue(
+                        "IllegalArgumentException",
+                        "\"Requested element count \" + __n + \" is less than zero.\"",
+                    )
+                "((__a, __n) => { if (__n < 0) throw $negative; " +
+                    "return __a.slice(0, __n); })($listReceiver, $args)"
+            }
 
             // The tail-anchored twins, absent from every registry and so emitted verbatim onto an
             // array that has no such method. The receiver's LENGTH is read twice, so it is bound once.
@@ -4567,32 +4350,24 @@ class JsExpressionTranspiler(
             "chunked" -> {
                 val size = paramArg("size", 0) ?: "1"
                 val transform = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
-                if (receiverIsSequence) {
-                    "$receiver.chunked($size, $transform)"
-                } else {
-                    // Kotlin's `require(size > 0)`: an IllegalArgumentException a clause can take.
-                    val badSize =
-                        ktoxExceptionValue(
-                            "IllegalArgumentException",
-                            "\"size \" + __n + \" must be greater than zero.\"",
-                        )
-                    "((__a, __n, __f) => { if (__n <= 0) throw $badSize; const __r = []; " +
-                        "for (let __i = 0; __i < __a.length; __i += __n) { const __c = __a.slice(__i, __i + __n); " +
-                        "__r.push(__f ? __f(__c) : __c); } return __r; })($listReceiver, $size, $transform)"
-                }
+                // Kotlin's `require(size > 0)`: an IllegalArgumentException a clause can take.
+                val badSize =
+                    ktoxExceptionValue(
+                        "IllegalArgumentException",
+                        "\"size \" + __n + \" must be greater than zero.\"",
+                    )
+                "((__a, __n, __f) => { if (__n <= 0) throw $badSize; const __r = []; " +
+                    "for (let __i = 0; __i < __a.length; __i += __n) { const __c = __a.slice(__i, __i + __n); " +
+                    "__r.push(__f ? __f(__c) : __c); } return __r; })($listReceiver, $size, $transform)"
             }
 
             // Kotlin's zipWithNext: adjacent PAIRS, or the transform of each adjacent pair. A Pair is
             // a two-element array here, which is what the destructuring lowering reads.
             "zipWithNext" -> {
                 val transform = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else "null"
-                if (receiverIsSequence) {
-                    "$receiver.zipWithNext($transform)"
-                } else {
-                    "((__a, __f) => { const __r = []; for (let __i = 0; __i + 1 < __a.length; __i++) { " +
-                        "__r.push(__f ? __f(__a[__i], __a[__i + 1]) : new ktox_Pair(__a[__i], __a[__i + 1])); } return __r; })" +
-                        "($listReceiver, $transform)"
-                }
+                "((__a, __f) => { const __r = []; for (let __i = 0; __i + 1 < __a.length; __i++) { " +
+                    "__r.push(__f ? __f(__a[__i], __a[__i + 1]) : new ktox_Pair(__a[__i], __a[__i + 1])); } return __r; })" +
+                    "($listReceiver, $transform)"
             }
 
             "windowed" -> {
@@ -4600,20 +4375,16 @@ class JsExpressionTranspiler(
                 val step = paramArg("step", 1) ?: "1"
                 val partial = paramArg("partialWindows", 2) ?: "false"
                 val transform = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
-                if (receiverIsSequence) {
-                    "$receiver.windowed($size, $step, $partial, $transform)"
-                } else {
-                    // Kotlin's `require(size > 0 && step > 0)`: an IllegalArgumentException a clause can take.
-                    val badSize =
-                        ktoxExceptionValue(
-                            "IllegalArgumentException",
-                            "\"size \" + __n + \" and step \" + __st + \" must be greater than zero.\"",
-                        )
-                    "((__a, __n, __st, __p, __f) => { if (__n <= 0 || __st <= 0) throw $badSize; const __r = []; " +
-                        "for (let __i = 0; __i < __a.length; __i += __st) { const __w = __a.slice(__i, __i + __n); " +
-                        "if (__w.length === __n || __p) __r.push(__f ? __f(__w) : __w); } return __r; })" +
-                        "($listReceiver, $size, $step, $partial, $transform)"
-                }
+                // Kotlin's `require(size > 0 && step > 0)`: an IllegalArgumentException a clause can take.
+                val badSize =
+                    ktoxExceptionValue(
+                        "IllegalArgumentException",
+                        "\"size \" + __n + \" and step \" + __st + \" must be greater than zero.\"",
+                    )
+                "((__a, __n, __st, __p, __f) => { if (__n <= 0 || __st <= 0) throw $badSize; const __r = []; " +
+                    "for (let __i = 0; __i < __a.length; __i += __st) { const __w = __a.slice(__i, __i + __n); " +
+                    "if (__w.length === __n || __p) __r.push(__f ? __f(__w) : __w); } return __r; })" +
+                    "($listReceiver, $size, $step, $partial, $transform)"
             }
 
             // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153);
@@ -5497,8 +5268,8 @@ class JsExpressionTranspiler(
                 // emitted verbatim as a method call on the receiver's runtime representation. That
                 // is only correct when that representation actually carries the method.
                 //
-                // A `List`/`MutableList` is a bare JS array; a `Sequence` is a KtoxSequence. The
-                // check used to accept the UNION of both prototypes, so every sequence-only name
+                // A `List`/`MutableList` is a bare JS array. The check once accepted the UNION of the
+                // array's and a hand-written sequence's methods, so every sequence-only name
                 // (`drop`, `take`, `chunked`, `distinct`, `withIndex`, …) sailed through on a list
                 // receiver and emitted clean JS that throws at first use — and panorama abandons
                 // the whole script on an uncaught throw, so one such call takes the panel and its
@@ -5512,7 +5283,6 @@ class JsExpressionTranspiler(
                 call.stringSurfaceRejection()?.let { throw KtoxUnsupportedException(it) }
                 val available =
                     when {
-                        receiverIsSequence -> sequenceMethods
                         receiverIsMap -> mapMethods
                         receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewArrayRead() -> setMethods
                         // A Kotlin String is a bare JS string, so the only names it may be handed
@@ -5551,7 +5321,6 @@ class JsExpressionTranspiler(
                 if (kotlinCollectionMember && funcName !in available) {
                     val shape =
                         when {
-                            receiverIsSequence -> "KtoxSequence"
                             receiverIsMap -> "a JS Map"
                             available === setMethods -> "a JS Set"
                             available === stringMethods -> "a JS string"
@@ -5928,11 +5697,6 @@ class JsExpressionTranspiler(
                     }
                     return "new Map([$entries])"
                 }
-
-                // sequenceOf → KtoxSequence.of([])
-                calleeName == "sequenceOf" -> return "KtoxSequence.of([$args])"
-                calleeName == "emptySequence" -> return "KtoxSequence.of([])"
-                calleeName == "generateSequence" -> return "ktox_generateSequence($args)"
 
                 // listOfNotNull → compact filter expression
                 calleeName in KotlinMetadata.NOT_NULL_LIST_CONSTRUCTORS ->
@@ -6658,14 +6422,14 @@ class JsExpressionTranspiler(
         val positional = e.valueArguments.filter { it.getArgumentName() == null }
         var nextPositional = 0
         val rendered =
-            KotlinMetadata.TUPLE_COMPONENT_NAMES.take(arity).map { slot ->
+            KotlinMetadata.TUPLE_CLASS_COMPONENTS.getValue(calleeName).map { slot ->
                 val named = e.valueArguments.firstOrNull { it.getArgumentName()?.asName?.identifier == slot }
                 val arg = named ?: positional.getOrNull(nextPositional++)
                 arg?.getArgumentExpression()?.let { asExpression(it, context) } ?: "undefined"
             }
         // The runtime's own type (ktox_Pair / ktox_Triple): the array as a subclass carrying Kotlin's equality,
         // printed form and member names.
-        return "new ktox_${if (arity == 2) "Pair" else "Triple"}(${rendered.joinToString(", ")})"
+        return "new ktox_$calleeName(${rendered.joinToString(", ")})"
     }
 
     /**

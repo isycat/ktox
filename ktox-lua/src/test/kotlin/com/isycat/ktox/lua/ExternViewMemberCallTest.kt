@@ -46,7 +46,7 @@ class ExternViewMemberCallTest {
         val globals = JsePlatform.standardGlobals()
         val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }
         globals.load(lib.readText(), "ktox-lib.lua").call()
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         globals.load(lua, "@Test.lua").call()
         globals.load("handle = $handle", "@handle.lua").call()
         return globals.get("probe").call(globals.get("handle")).tojstring()

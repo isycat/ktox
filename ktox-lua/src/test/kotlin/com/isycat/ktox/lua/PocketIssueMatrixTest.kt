@@ -5092,9 +5092,13 @@ class PocketIssueMatrixTest {
                 }
                 """,
             )
-        assertContains(lua, "local index = __ktox_e[1]", message = "#246: entry 1 is a record read:$NL$lua")
-        assertContains(lua, "local newOffer = __ktox_e[2]", message = "#246: entry 2 is a record read:$NL$lua")
-        assertContains(lua, "local oldOffer = __ktox_e[3]", message = "#246: entry 3 is a record read:$NL$lua")
+        // The element's local is the lambda's parameter (the runtime library's forEach takes the lambda) or the loop's.
+        for ((name, slot) in listOf("index" to 1, "newOffer" to 2, "oldOffer" to 3)) {
+            assertTrue(
+                Regex("local $name = __ktox_[a-z]\\[$slot\\]").containsMatchIn(lua),
+                "#246: entry $slot is a record read:$NL$lua",
+            )
+        }
         assertFalse(
             lua.contains("component1"),
             "#246: a Triple carries no componentN method: " + NL + lua,
@@ -5221,7 +5225,7 @@ class PocketIssueMatrixTest {
         }
         // The emitted file opens with `require("ktox-lib")`; the lib is already in these globals, and
         // LuaJ's package path cannot find it by name.
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         globals.load(lua, "emitted.lua").call()
         return globals.load("return tostring($expr)", "check.lua").call().tojstring()
     }

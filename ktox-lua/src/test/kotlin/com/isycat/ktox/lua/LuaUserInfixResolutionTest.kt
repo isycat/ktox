@@ -28,7 +28,7 @@ class LuaUserInfixResolutionTest {
         val globals = JsePlatform.standardGlobals()
         val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }
         globals.load(lib.readText(), "ktox-lib.lua").call()
-        globals.load("require = function() end", "stub.lua").call()
+        LuaTestRuntime.installRequire(globals)
         globals.load(lua, "@Test.lua").call()
         return globals.get("probe").call().tojstring()
     }

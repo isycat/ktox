@@ -46,6 +46,7 @@ collectionsurface/G050CoerceInToTripleTrueToList  # does not compile: no member 
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
 comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no matching function for call to 'compareValues' - a value held as Comparable has no ordering in C++
 comparatorminmax/AMinOrMaxOfTwoValuesByAComparer  # does not compile: no matching conversion from 'const ktox::Comparator<...>' to 'std::string' (maxOf with a comparer)
+comparatornulls/NullsFirstAndNullsLastOrderAListHoldingNulls  # does not compile: no matching function for call to object of type (lambda) (nullsFirst/nullsLast given a comparator over a list of Int?)
 compoundoperators/ABareStepThroughAGetterOfItsOwnReadsItAgain  # does not compile: binding reference of type 'int32_t' to value of type 'const int32_t' drops 'const' qualifier - a getter is emitted const, and its body writes a member
 compoundoperators/AnEnumEntrysPropertyTakesWhatTheOperatorAnswers  # does not compile: unknown type name 'Rack' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
 conditionalvalues/AConditionalOfTwoTypesIntoAnyKeepsEither  # does not compile: incompatible operand types ('bool' and 'const char *') (a conditional of two types into Any)
@@ -130,6 +131,7 @@ objectexpressionsupertype/OverloadsOfAnObjectExpressionEmitAndRouteUnderTheirOwn
 objectsupertype/AnExtensionOnAnObjectReachesItsMembersWithoutShiftingTheirAr  # does not compile: use of undeclared identifier 'at'
 objectsupertype/AnObjectAnswersAnIsCheckForItsBaseAndForTheInterfacesItDecla  # does not compile: taking the address of a temporary object of type 'std::shared_ptr<Reflect>' -Waddress-of-temporary
 objectsupertype/AnObjectCarriesTheConstructorPropertiesItsBaseDeclares  # does not compile: no matching constructor for initialization of 'Effect'
+programiterables/TheStandardLibraryWalksAProgramsOwnIterable  # does not compile: member reference base type 'const int' is not a structure or union (a constructor's vararg)
 programiterators/AForLoopWalksAProgramsIteratorAndIterable  # does not compile: no matching function for call to 'walkIterator' - a program's Iterator class does not deduce as a generic Iterator<T> parameter
 programiterators/AProgramsSequenceAndAnIteratorWrittenAsAnObjectAreWalked  # refused: ktox-cpp cannot emit an object literal with a FUNCTION member ('hasNext')
 propertydelegation/ACompanionNotNullDelegateEmitsAStaticAccessor  # does not compile: no viable conversion from returned value of type 'const std::optional<std::string>' (aka 'const optional<basic_string<char>>') to fu
@@ -150,15 +152,23 @@ safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member 
 sequencebuilders/ASequenceBuilderYieldsOnlyWhatIsAsked  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AYieldInsideALoopOrAnInlineLambdaYieldsFromTheBuilder  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AnIteratorBuilderAnswersItsYieldsOneByOne  # refused: the `iterator { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
+sequencecoverage/ANumberSequenceSumsAveragesAndOrdersByItsType  # answers 7.0 where Kotlin answers 7: the sum of a Byte, Short or Long sequence is a Double
+sequencecoverage/ArraysAndTextAnswerSequencesOfTheirElements  # does not compile: no member named 'chunkedSequence' in 'std::string' (C++ does not take the runtime library yet)
+sequencecoverage/CollectionsAndMapsTakeASequenceAsTheirElements  # does not compile: variable has incomplete type 'const void' (a collection given a sequence; C++ does not take the runtime library yet)
+sequencecoverage/TheLesserSequenceFunctionsAnswerKotlins  # does not compile: member reference type 'Animal' is not a pointer (a sequence's filterIsInstance; C++ does not take the runtime library yet)
 sequencefunctions/ASequenceAnswersWhatItsFunctionsAnswer  # does not compile: no matching function for call to 'Sequence_requireNoNulls' - a Sequence<T?> receiver does not deduce from a Sequence<int>
+sequencenulls/ASequenceHoldsANullAsAnElement  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
+slotsharing/AFileScopedPropertyRespellsBesideAnOverrideOfItsName  # refused: an object literal with a function member ('hasNext')
 sortedcollections/ASortedMapHoldsOneKeyOfWhatItsComparatorCannotTellApart  # does not compile: use of undeclared identifier 'SortedMap'
 sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no template named 'SortedMap'
 sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp
 sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not compile: use of undeclared identifier 'TreeMap'
+standardinterfaces/AnIsCheckAgainstAStandardInterfaceAnswersKotlins  # does not compile: invalid operands to binary expression ('std::ostringstream' and 'const ktox::KtoxSequence<int>') (a sequence held as Any)
 statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
 stringmembers/AStringAndABuilderAnswerTheirLesserMembers  # does not compile: no member named 'has_value' in 'std::string' - isNullOrBlank on a String that is never null reads it as an optional
 stringtonumber/ATextIsReadAsADoubleAsTheJvmReadsIt  # does not compile: no member named 'toFloatOrNull' in 'std::string'
 stringvarargspread/ASpreadReachesAStringFunctionsVararg  # does not compile: no viable constructor or deduction guide for deduction of template arguments of 'ktox::List' (a spread array in a text function's vararg)
+toplevel/AFunctionNamedLikeAClassIsCalled  # does not compile: use of undeclared identifier 'Sequencektox' (Sequence { } and Iterable { })
 tostring/AnObjectWithoutToStringPrintsItsJvmName  # does not compile: an object passed as Any has no string form (ktox::toString of the object's struct)
 typechecks/APairOrATripleIsToldFromAListAndAMap  # does not compile: invalid operands to binary expression ('const std::nullopt_t' and 'const std::nullopt_t') - a Triple or a Pair built with a null holds std::nullopt_t, which compares to nothing
 unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching function for call to 'keep' (a generic over Unit: C++ types a Unit as void)

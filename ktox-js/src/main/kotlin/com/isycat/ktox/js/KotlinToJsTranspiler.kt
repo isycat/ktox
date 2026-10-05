@@ -33,7 +33,20 @@ class KotlinToJsTranspiler(
      * error message.  Set to `false` to restore the legacy `/* unsupported */` comment behaviour.
      */
     val failOnUnsupported: Boolean = true,
-) : KotlinParser(classpath, KOTLIN_RUNTIME) {
+    /** What this transpiler takes of the runtime written in Kotlin: [KOTLIN_RUNTIME], save for the runtime's own build. */
+    kotlinRuntime: com.isycat.ktox.core.KtoxKotlinRuntime = KOTLIN_RUNTIME,
+) : KotlinParser(classpath, kotlinRuntime) {
+    /**
+     * Where each declaration of the runtime library is loaded from ([com.isycat.ktox.core.KtoxKotlinRuntime.libraryRoots]):
+     * the symbol index its build wrote, beneath every index a caller hands in.
+     */
+    private val runtimeSymbolIndex: Map<String, String> by lazy {
+        com.isycat.ktox.core.KtoxLibrarySources.readLibrarySymbolIndex(
+            com.isycat.ktox.core.LanguageType.JS,
+            this.kotlinRuntime.libraryRoots,
+        )
+    }
+
     /**
      * Transpile [sourceFile] and return the resulting JavaScript source as a string.
      *
@@ -130,19 +143,49 @@ class KotlinToJsTranspiler(
         rootNamespace: String,
         symbolIndex: Map<String, String>,
         allFiles: List<KtFile>,
-    ): JsFileTranspiler =
-        if (useV8) {
-            V8JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig, failOnUnsupported)
+    ): JsFileTranspiler {
+        val index = if (runtimeSymbolIndex.isEmpty()) symbolIndex else runtimeSymbolIndex + symbolIndex
+        return if (useV8) {
+            V8JsFileTranspiler(file, skipImportPackages, rootNamespace, index, allFiles, envConfig, failOnUnsupported)
         } else {
-            JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig, failOnUnsupported)
+            JsFileTranspiler(file, skipImportPackages, rootNamespace, index, allFiles, envConfig, failOnUnsupported)
         }
+    }
 
     companion object {
         /**
          * What JS takes of the standard library written in Kotlin: every function the runtime declares but the ones
-         * this target answers as Kotlin does with what JS has itself.
+         * this target answers as Kotlin does with what JS has itself, and the runtime library.
          */
-        val KOTLIN_RUNTIME: com.isycat.ktox.core.KtoxKotlinRuntime =
+        val KOTLIN_RUNTIME: com.isycat.ktox.core.KtoxKotlinRuntime by lazy {
+            KOTLIN_RUNTIME_FUNCTIONS.withLibrary(
+                com.isycat.ktox.core.KtoxKotlinRuntime.rootOf(RUNTIME_LIBRARY_OUTPUT, KotlinToJsTranspiler::class.java.classLoader),
+            )
+        }
+
+        /** A file of JS's transpiled runtime library, by which the library's output is found. */
+        private const val RUNTIME_LIBRARY_OUTPUT = "com/isycat/ktox/runtime/KtoxSequences.js"
+
+        /**
+         * Every file of JS's transpiled runtime library, by its path, and its JS, in the order they load - what a build
+         * deploys beside a program, for whatever runs a program's JS without a build (a test harness).
+         */
+        val runtimeLibraryFiles: Map<String, String> by lazy {
+            val loader = KotlinToJsTranspiler::class.java.classLoader
+            val descriptor =
+                loader.getResource(com.isycat.ktox.core.KtoxLibrarySources.descriptorResourcePath(com.isycat.ktox.core.LanguageType.JS))
+                    ?: return@lazy emptyMap()
+            val listing = java.util.Properties().apply { descriptor.openStream().use { load(it) } }
+            listing.stringPropertyNames().sorted().associateWith { output ->
+                checkNotNull(loader.getResource(listing.getProperty(output))) { "ktox: $output is missing" }.readText()
+            }
+        }
+
+        /**
+         * What JS takes of the runtime's functions without its library: what the library's own build
+         * ([JsRuntimeLibraryBuild]) transpiles with, as the library's output does not exist before it.
+         */
+        val KOTLIN_RUNTIME_FUNCTIONS: com.isycat.ktox.core.KtoxKotlinRuntime =
             com.isycat.ktox.core.KtoxKotlinRuntime.allBut(
                 setOf(
                     "M.onEach", "M.onEachIndexed", "Map.ifEmpty", "Map.orEmpty", "MutableMap.putAll",
@@ -171,8 +214,7 @@ class KotlinToJsTranspiler(
          * Scans [parsedFiles] and returns the set of JS companion library names needed at
          * runtime by the transpiled code.  Does not require a transpiler instance.
          *
-         * Only source-driven libs are returned here (e.g. `ktox_sequence` when the source
-         * uses `.asSequence()`).  Environment-specific companion libs
+         * Only source-driven libs are returned here.  Environment-specific companion libs
          * are injected by the consuming plugin via
          * [com.isycat.ktox.js.gradle.TranspileKotlinToJsTask.additionalCompanionLibs] and are
          * never added unconditionally here.
@@ -182,18 +224,7 @@ class KotlinToJsTranspiler(
             // dozens of paths and no source-text predicate can keep up with them, which is the
             // drift `usesSequenceRuntime` exists to avoid one library over. ktox-lua ships its
             // lib the same way, with an unconditional require in every emitted file.
-            val libs = mutableSetOf(RUNTIME_LIB)
-            for (ktFile in parsedFiles) {
-                val text = ktFile.text
-                if (text.contains(".asSequence()") ||
-                    text.contains("sequenceOf(") ||
-                    text.contains("emptySequence") ||
-                    text.contains("generateSequence(")
-                ) {
-                    libs.add("ktox_sequence")
-                }
-            }
-            return libs
+            return setOf(RUNTIME_LIB)
         }
     }
 }
