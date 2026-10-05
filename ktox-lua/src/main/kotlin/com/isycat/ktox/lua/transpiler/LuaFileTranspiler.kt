@@ -21,6 +21,7 @@ import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.classpathExtensionFunctions
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.varargHoldsNulls
 import com.isycat.ktox.core.extensionFreeReceiverPrefix
 import com.isycat.ktox.core.extensionFreeSetterName
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
@@ -690,29 +691,21 @@ class LuaFileTranspiler(
     ): String = buildParamDefaults(func.valueParameters, context)
 
     /**
-     * [buildParamDefaults] over an explicit parameter list (e.g. a class's primary constructor).
-     *
-     * [emitVarargLocals] gathers a vararg parameter's tail as `local items = {...}`, which is correct
-     * only where the emitted signature actually ends in `...` (a function body). A constructor's
-     * `ClassName:new(...)` signature lists the vararg by NAME instead, so the ctor path passes
-     * `false` — emitting the `{...}` there would overwrite the real param with an empty table.
-     *
-     * Known limitation (docs/known-limitations.md): a vararg CONSTRUCTOR param is thus still only
-     * bound to its first element (the trailing arguments are dropped) — take a `List`/array instead.
+     * [buildParamDefaults] over an explicit parameter list (e.g. a class's primary constructor, whose `ClassName:new`
+     * signature ends in `...` for a last vararg as a function's does).
      */
     internal fun buildParamDefaults(
         params: List<KtParameter>,
         context: TranspilerContext,
-        emitVarargLocals: Boolean = true,
     ): String {
         val lines = mutableListOf<String>()
         for (param in params) {
             if (param.isVarArg) {
-                if (!emitVarargLocals) continue
                 // A vararg that is not last arrives as the table already (packed by core).
                 if (param !== params.last()) continue
                 val name = luaSafeLocalName(param.name ?: continue, param)
-                lines.add("local $name = {...}")
+                // A null among the arguments is held as a collection holds one: `{...}` ends at the first nil.
+                lines.add(if (param.varargHoldsNulls()) "local $name = ktox_varargs(...)" else "local $name = {...}")
             } else {
                 val default = param.defaultValue ?: continue
                 val name = luaSafeLocalName(param.name ?: continue, param)

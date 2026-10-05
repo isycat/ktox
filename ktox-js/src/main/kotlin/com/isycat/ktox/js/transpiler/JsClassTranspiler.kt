@@ -155,9 +155,10 @@ object JsClassTranspiler : KtClassTranspiler {
                 ?.arguments
                 // Transpiled like any expression — raw Kotlin text leaked `!!`, suffixed
                 // literals and Kotlin-only call syntax into the emitted super(...)
-                // (KTOX-ISSUES #24).
+                // (KTOX-ISSUES #24). A `*spread` argument's elements are the arguments.
                 ?.map { arg ->
-                    arg.getArgumentExpression()?.let { expr.asExpression(it, context) } ?: arg.text
+                    arg.getArgumentExpression()?.let { (if (arg.getSpreadElement() != null) "..." else "") + expr.asExpression(it, context) }
+                        ?: arg.text
                 }
                 .orEmpty()
         val superCtorArgs = superCtorArgList.joinToString(", ")
@@ -210,7 +211,10 @@ object JsClassTranspiler : KtClassTranspiler {
                     // Transpiled like any expression — raw Kotlin text leaked suffixed literals
                     // (`0.03f`) and Kotlin-only call syntax into JS (KTOX-ISSUES #24).
                     val default = param.defaultValue?.let { " = ${expr.asExpression(it, context)}" } ?: ""
-                    "$pName$default"
+                    // A vararg that is last gathers its arguments, as a function's does (one followed by other
+                    // parameters arrives packed by core): listed by name, `VP(1, 2, 3)` kept the first and dropped
+                    // the rest.
+                    if (param.isVarArg && param === ctorParams.last()) "...$pName" else "$pName$default"
                 }
             writer.beginBlock("constructor($paramList)")
 

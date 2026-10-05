@@ -488,17 +488,28 @@ class LuaExpressionTranspiler(
                 result
             }
 
-        val all = argsWithDefaultPlaceholders + trailingLambdas
+        return renderArguments(argsWithDefaultPlaceholders + trailingLambdas, context)
+    }
+
+    /**
+     * A call's arguments in their slots, a null slot (an omitted argument) as `nil`. A constructor's superclass call
+     * renders its arguments here too.
+     */
+    internal fun renderArguments(
+        all: List<KtExpression?>,
+        context: TranspilerContext,
+    ): String {
         // A `*spread` argument's ELEMENTS are the arguments: a lua call cannot splice a table into its argument list,
         // and an `unpack` anywhere but last is cut to one value - so the whole list goes through ktox_spreadArgs,
         // each plain argument in a one-element table and each spread as the table it is, concatenated and unpacked.
         // Rendered as the table itself, `total(*arr)` passed ONE argument that happened to be a table (an arithmetic
-        // error on the callee's first add).
+        // error on the callee's first add). A plain argument's table is ktox_varargs', which holds a null as the
+        // sentinel: `{nil}` is empty, and `f(null, *arr)` lost its null.
         if (all.any { isSpreadArgument(it) }) {
             return "ktox_spreadArgs(" +
                 all.joinToString(", ") { arg ->
                     val rendered = transpileExpression(arg, context)
-                    if (isSpreadArgument(arg)) rendered else "{$rendered}"
+                    if (isSpreadArgument(arg)) rendered else "ktox_varargs($rendered)"
                 } + ")"
         }
         return all.joinToString(", ") { transpileExpression(it, context) }
@@ -548,6 +559,13 @@ class LuaExpressionTranspiler(
                     when {
                         filling.isEmpty() -> "nil"
                         filling.size == 1 -> transpileExpression(filling.single(), context)
+                        // A `*spread` among them gives its elements, not itself: `split('-', *more)` packed the array
+                        // into the table as one delimiter.
+                        filling.any { isSpreadArgument(it) } ->
+                            filling.joinToString(", ", "ktox_concatLists(", ")") {
+                                val rendered = transpileExpression(it, context)
+                                if (isSpreadArgument(it)) rendered else "ktox_varargs($rendered)"
+                            }
                         // A vararg with several arguments becomes ONE lua table: a helper cannot take a
                         // variable-length slot in the middle of a fixed signature, and reading
                         // delimiter #2 as the NEXT parameter is exactly how `split("1", "2")` came to

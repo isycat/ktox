@@ -2533,6 +2533,9 @@ fun KtParameter.fieldComparesStructurally(): Boolean {
     return normalized.substringAfterLast('.') !in KotlinMetadata.PRIMITIVE_EQUALITY_TYPE_BASES
 }
 
+/** Whether this `vararg` parameter's elements may be null ([KtoxLoweringPass.VARARG_HOLDS_NULLS]). */
+fun KtParameter.varargHoldsNulls(): Boolean = getUserData(KtoxLoweringPass.VARARG_HOLDS_NULLS) == true
+
 /** Map type bases and factories that produce a MUTABLE map. */
 private val MUTABLE_MAP_TYPE_BASES =
     setOf("MutableMap", "HashMap", "LinkedHashMap", "SortedMap", "TreeMap")

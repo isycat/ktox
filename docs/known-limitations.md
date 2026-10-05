@@ -251,23 +251,6 @@ manifested as every ground drop landing in an emptied, invisible container.
   handle, a member probe (`hasEngineMethod`), or a contract-backed predicate. A transpiled source
   class or interface is unaffected (`as?` emits a real instance check for those).
 
-### `vararg` constructor parameter — trailing elements dropped
-
-```kotlin
-class VP(val name: String, vararg val items: Int)
-VP("a", 1, 2, 3)
-```
-
-A constructor emits its signature with the vararg listed **by name** (`function VP:new(name, items)`),
-not as `...`, so the call `VP:new("a", 1, 2, 3)` binds `items = 1` and discards `2, 3` — and `items`
-is a scalar, not the expected array/table. The output loads cleanly, so no check fires.
-
-- **Backends:** Lua (verified); JS/C++ constructors share the shape.
-- **Workaround:** in a constructor take `items: List<Int>` (or `IntArray`) instead of `vararg`.
-- Note: a *function* vararg (`fun f(vararg xs: Int)`) is handled correctly, last or not (a vararg
-  followed by other parameters is packed into one array at every call site); only the constructor
-  path is affected.
-
 ### Named arguments on a **non-Kotlin** classpath class — collapse positionally
 
 ```kotlin

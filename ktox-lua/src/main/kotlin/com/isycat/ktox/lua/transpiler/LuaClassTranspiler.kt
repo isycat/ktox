@@ -96,10 +96,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             } else {
                 rawArgs.map { it.getArgumentExpression() }
             }
-        val args =
-            ordered
-                .dropLastWhile { it == null }
-                .joinToString(", ") { expr -> expr?.let { context.expression(it) } ?: "nil" }
+        val args = (context.expressionTranspiler as LuaExpressionTranspiler).renderArguments(ordered.dropLastWhile { it == null }, context)
         return "$base:new($args)"
     }
 
@@ -185,8 +182,10 @@ object LuaClassTranspiler : KtClassTranspiler {
         val ctorParams = ctor?.valueParameters ?: emptyList()
         // A ctor param named `self` must not collide with the emitted instance local
         // (`local self = setmetatable(...)`) — pocket2 #106: `self.self = self` stored the
-        // INSTANCE in the field.
-        val paramNames = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_", it) }
+        // INSTANCE in the field. A vararg that is last takes lua's `...`, as a function's does (a vararg followed by
+        // other parameters arrives packed by core).
+        val paramNames =
+            ctorParams.joinToString(", ") { if (it.isVarArg && it === ctorParams.last()) "..." else luaSafeLocalName(it.name ?: "_", it) }
 
         // A class declaring indexed operator get/set gets __index/__newindex metamethods
         // (emitOperatorMetamethods). Lua metamethods fire on MISSING keys, so the ctor's own
@@ -216,13 +215,12 @@ object LuaClassTranspiler : KtClassTranspiler {
                 luaContext.makeInner(writer, ctorExpr) as LuaFileTranspiler.LuaTranspilerContext
             } ?: context
         // Kotlin default values: an omitted (nil) argument takes its declared default, exactly
-        // as in a transpiled function body — callers pass explicit nils for skipped slots. A vararg
-        // ctor param stays a named parameter (emitVarargLocals = false; the `{...}` form needs a
-        // trailing `...` in the signature, which a ctor does not have).
+        // as in a transpiled function body — callers pass explicit nils for skipped slots — and a
+        // vararg gathers its arguments as a function body's does.
         val ctorDefaults =
             luaContext
                 ?.fileTranspiler
-                ?.buildParamDefaults(ctorParams, ctorContext, emitVarargLocals = false)
+                ?.buildParamDefaults(ctorParams, ctorContext)
                 .orEmpty()
         if (ctorDefaults.isNotEmpty()) {
             for (line in ctorDefaults.lines()) writer.line(line)
@@ -250,9 +248,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                     rawArgs.map { it.getArgumentExpression() }
                 }
             val superArgs =
-                ordered
-                    .dropLastWhile { it == null }
-                    .joinToString(", ") { expr -> expr?.let { ctorContext.expression(it) } ?: "nil" }
+                (ctorContext.expressionTranspiler as LuaExpressionTranspiler).renderArguments(ordered.dropLastWhile { it == null }, ctorContext)
             writer.line("local self = $superClass:new($superArgs)")
             if (hasIndexedOperators) {
                 writer.line("setmetatable(self, {__index = $name})")

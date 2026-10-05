@@ -77,6 +77,17 @@ function ktox_box(v)
     return v
 end
 
+--- A vararg's arguments as the array a function receives them in, a null held as the sentinel a collection holds it
+--- as: `{...}` ends at the first nil, and select("#", ...) counts every argument, a trailing nil included.
+function ktox_varargs(...)
+    local n = select("#", ...)
+    local t = { ... }
+    for i = 1, n do
+        if t[i] == nil then t[i] = ktox_null end
+    end
+    return t
+end
+
 --- The value that comes OUT of a collection slot: the sentinel becomes a null, everything else is itself.
 function ktox_unbox(v)
     if v == ktox_null then
@@ -2475,9 +2486,21 @@ end
 -- spreadArgs: the argument list of a call with a `*spread` in it - each plain argument in its own one-element table
 -- and each spread as the table it is, concatenated and unpacked. A call cannot splice a table into its arguments,
 -- and an `unpack` anywhere but last is cut to one value.
+--
+-- A null is an argument like any other. A plain one comes as ktox_varargs' one-element table holding the sentinel
+-- (`{nil}` is empty, and dropped the argument), a spread array holds it as the sentinel, and each goes to the callee
+-- as the nil it is - every slot unpacked, a trailing nil included, so a vararg counts it and a parameter reads it.
 local ktox_args_unpack = table.unpack or unpack
 function ktox_spreadArgs(...)
-    return ktox_args_unpack(ktox_concatLists(...))
+    local r, n = {}, 0
+    for i = 1, select("#", ...) do
+        local part = select(i, ...)
+        for k = 1, #part do
+            n = n + 1
+            r[n] = unbox(part[k])
+        end
+    end
+    return ktox_args_unpack(r, 1, n)
 end
 
 -- -------------------------------------------------------------------------

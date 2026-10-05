@@ -2703,10 +2703,18 @@ class JsExpressionTranspiler(
                 else -> asExpression(predicate, context)
             }
         }
-        val chars = call.stdlibVarargArguments("chars").map { asExpression(it, context) }
-        if (chars.isEmpty()) return null
+        val arguments = call.stdlibVarargArguments("chars")
+        if (arguments.isEmpty()) return null
+        if (arguments.any { spreadPrefix(it).isNotEmpty() }) return "((__c) => [${varargElements(arguments, context)}].includes(__c))"
+        val chars = arguments.map { asExpression(it, context) }
         return "((__c) => ${chars.joinToString(" || ") { "__c === $it" }})"
     }
+
+    /** A vararg's arguments as the elements of an array literal: a `*spread` argument's own elements spread into it. */
+    private fun varargElements(
+        arguments: List<KtExpression>,
+        context: TranspilerContext,
+    ): String = arguments.joinToString(", ") { spreadPrefix(it) + asExpression(it, context) }
 
     /**
      * A parser IIFE with Kotlin's contract: an optional sign, at least one digit VALID IN THE RADIX,
@@ -5017,7 +5025,7 @@ class JsExpressionTranspiler(
                 if (limit == null && ignoreCase == null && delimiterArgs.singleOrNull()?.isNonEmptyLiteral() == true) {
                     "$receiver.split(${delimiters.single()})"
                 } else {
-                    "ktox_split($receiver, [${delimiters.joinToString(", ")}], ${ignoreCase ?: "false"}, ${limit ?: "0"})"
+                    "ktox_split($receiver, [${varargElements(delimiterArgs, context)}], ${ignoreCase ?: "false"}, ${limit ?: "0"})"
                 }
             }
 

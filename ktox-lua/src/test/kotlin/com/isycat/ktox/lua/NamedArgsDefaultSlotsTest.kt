@@ -158,9 +158,9 @@ class NamedArgsDefaultSlotsTest {
     }
 
     @Test
-    fun `vararg constructor param keeps its value, not an empty table`() {
-        // A ctor lists the vararg by name in the signature, so the `local items = {...}` form (which
-        // needs a trailing `...`) must NOT be emitted — it would blank the real param.
+    fun `a vararg constructor param gathers every argument it is given`() {
+        // A ctor's last vararg takes lua's `...` and gathers it, as a function's does: listed by name, `VP("a", 1, 2)`
+        // kept 1 and dropped the rest (varargconstructors in the conformance corpus runs it).
         val file = File(tempDir, "Test.kt")
         file.writeText(
             """
@@ -168,10 +168,8 @@ class NamedArgsDefaultSlotsTest {
             """.trimIndent(),
         )
         val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
-        assertFalse(
-            lua.contains("local items = {...}"),
-            "the vararg {...} form must not appear in a constructor:\n$lua",
-        )
+        assertTrue(lua.contains("function VP:new(name, ...)"), "the constructor takes the vararg's arguments:\n$lua")
+        assertTrue(lua.contains("local items = {...}"), "and gathers them:\n$lua")
         assertTrue(lua.contains("if name == nil then name = \"x\" end"), "non-vararg defaults still apply:\n$lua")
     }
 }

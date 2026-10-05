@@ -4000,6 +4000,20 @@ object KtoxAnalysis {
      * see [KtoxLoweringPass.rewriteComponentNDestructuredLambda]. Null means "unknown", and the
      * caller must treat unknown as the conservative case, never as "not a tuple".
      */
+    /**
+     * Whether a `vararg` parameter's elements may be null - an element type that is nullable, or a type parameter
+     * that may stand for one (`sequenceOf(vararg elements: T)`). Null without analysis.
+     */
+    fun varargMayHoldNull(param: org.jetbrains.kotlin.psi.KtParameter): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.varargMayHoldNull") {
+            val context = providers[param.project]?.get()?.invoke(param) ?: return@count null
+            val descriptor =
+                context[BindingContext.VALUE_PARAMETER, param] as? org.jetbrains.kotlin.descriptors.ValueParameterDescriptor
+                    ?: return@count null
+            val element = descriptor.varargElementType ?: return@count false
+            org.jetbrains.kotlin.types.TypeUtils.isNullableType(element)
+        }
+
     fun destructuredParameterTypeFqn(param: org.jetbrains.kotlin.psi.KtParameter): String? =
         KtoxTiming.count("KtoxAnalysis.destructuredParameterTypeFqn") {
             val context = providers[param.project]?.get()?.invoke(param) ?: return@count null

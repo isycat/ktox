@@ -1267,6 +1267,15 @@ class KtoxLoweringPass(
         val EXTENSION_PROPERTY_READ: org.jetbrains.kotlin.com.intellij.openapi.util.Key<KtProperty> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.extensionPropertyRead")
 
+        /**
+         * On a `vararg` parameter whose elements may be null - a nullable element type, or a type parameter that may
+         * stand for one. A target that gathers a vararg's arguments into a collection of its own holds those nulls as
+         * a collection holds them; gathered as they arrive, a lua table ends at its first nil
+         * (`sequenceOf(1, null, 2)` held one element).
+         */
+        val VARARG_HOLDS_NULLS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.varargHoldsNulls")
+
         /** A program's `inline fun <reified T>`, on the declaration: its reified type parameters' names, in order. */
         val REIFIED_PARAMETERS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.reifiedParameters")
@@ -2173,6 +2182,8 @@ class KtoxLoweringPass(
         pass("stampDataObjects") { stampDataObjects(file) }
         // Reified type parameters, their arguments and the checks against them.
         pass("stampReifiedTypes") { stampReifiedTypes(file) }
+        // Which vararg parameters may receive a null, while their declarations still carry their bindings.
+        pass("stampNullableVarargs") { stampNullableVarargs(file) }
         // A standard library exception's message and cause, and the checks against value classes.
         pass("stampStdlibExceptionConstructions") { stampStdlibExceptionConstructions(file) }
         pass("stampValueClassChecks") { stampValueClassChecks(file) }
@@ -5442,6 +5453,14 @@ class KtoxLoweringPass(
         if (simple == "Char") return ReifiedDescriptor("string")
         val cls = resolution.resolveSymbols(simple).filterIsInstance<KtClass>().firstOrNull()
         return ReifiedDescriptor(if (cls?.isInterface() == true) "interface" else "class", cls?.nativeName() ?: simple)
+    }
+
+    /** Stamps every `vararg` parameter whose elements may be null ([VARARG_HOLDS_NULLS]). */
+    private fun stampNullableVarargs(file: KtFile) {
+        for (parameter in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtParameter>()) {
+            if (!parameter.isVarArg) continue
+            if (KtoxAnalysis.varargMayHoldNull(parameter) != false) parameter.putUserData(VARARG_HOLDS_NULLS, true)
+        }
     }
 
     /** Stamps every `data object` declaring no toString with the name its generated one prints ([DATA_OBJECT_NAME]). */
