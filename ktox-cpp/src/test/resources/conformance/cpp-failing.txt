@@ -109,11 +109,8 @@ propertyreferences/ABoundReferenceHoldsTheReceiverItWasMadeWith  # does not comp
 propertyreferences/AReferenceToANameSharedByAPropertyAndAFunctionNamesTheOneItsTypeTakes  # does not compile: 'Cfg' does not refer to a value (an object's member as a value, as callablereferences/AnObjectMemberReference...)
 qualifiedstandardlibrary/StandardLibraryCallsSpelledWithTheirPackageReachTheStandardL  # does not compile: use of undeclared identifier 'Random'
 resultcatching/RunCatchingHoldsWhatWasThrownAndLetsAReturnThrough  # does not compile: dynamic_cast from 'const std::optional<Throwable> *' to 'DomainError *' casts away qualifiers (an `is` on the Throwable? it holds)
-runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte::Doubler'
-runtimeownedmember/AReceiverFunctionValueAndAUserInvokeOperatorRouteByTheFronte2  # does not compile: no member named 'invoke' in 'conformance::runtimeownedmember::areceiverfunctionvalueandauserinvokeoperatorroutebythefronte2::Doubler
 runtimeownedmember/AStdlibTypedMemberReadKeepsTheCollectionLoweringBesideAUserM  # does not compile: use of undeclared identifier 'kotlin'
 runtimeownedmember/AnExplicitInvokeOnAFunctionValueIsTheValueSCallAndADelegateS  # does not compile: no template named 'KFunction1'
-safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member named 'invoke' in 'conformance::safefalseresult::anoperatorinvokethroughasafecall::Pred'
 sequencebuilders/ASequenceBuilderYieldsOnlyWhatIsAsked  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AYieldInsideALoopOrAnInlineLambdaYieldsFromTheBuilder  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AnIteratorBuilderAnswersItsYieldsOneByOne  # refused: the `iterator { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
@@ -138,7 +135,6 @@ tostring/AnObjectWithoutToStringPrintsItsJvmName  # does not compile: an object 
 typechecks/APairOrATripleIsToldFromAListAndAMap  # does not compile: invalid operands to binary expression ('const std::nullopt_t' and 'const std::nullopt_t') - a Triple or a Pair built with a null holds std::nullopt_t, which compares to nothing
 unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching function for call to 'keep' (a generic over Unit: C++ types a Unit as void)
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
-useroperator/AnImplicitInvokeCallsTheMember  # does not compile: no member named 'invoke' in 'conformance::useroperator::animplicitinvokecallsthemember::Doubler'
 uuids/AUuidHashesOrdersAndConvertsAsTheStandardLibrary  # does not compile: `Uuid` is undeclared - C++ does not take the runtime library, whose KtoxUuid.kt the dynamic targets take
 uuids/AUuidReadsAndWritesItsText  # does not compile: `Uuid` is undeclared - the C++ runtime has no kotlin.uuid
 valueconversions/ListsBecomeArraysAndPairsCompareByValue  # does not compile: member reference base type 'const char *' is not a structure or union - a Pair built from a String literal holds a const char*

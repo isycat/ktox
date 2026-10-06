@@ -38,11 +38,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             // `Money.invoke(3)`); a static `operator()` is not C++.
             // A MEMBER's only: an EXTENSION invoke is the free function its calls name (`V_invoke(v, 1)`), and a free
             // `operator()` is not C++.
-            if (name == "invoke" &&
-                element.receiverTypeReference == null &&
-                element.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
-                (element.containingClassOrObject as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() != true
-            ) {
+            if (name == "invoke" && element.isMemberOperatorInvoke()) {
                 "operator()"
             } else {
                 enumCompanionOf?.let { "${it}_$name" } ?: element.getUserData(KtoxLoweringPass.EXTENSION_FREE_NAME) ?: name
@@ -140,6 +136,19 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             return
         }
 
+        // `d.invoke(4)`, `p?.invoke()`, `D::invoke` name the operator by its Kotlin name: a class with an operator invoke
+        // answers to it too, forwarding to its `operator()`. One template for every overload, written beside the first.
+        if (resolvedName == "operator()" &&
+            element.containingClassOrObject?.body?.functions?.firstOrNull { it.isMemberOperatorInvoke() } == element
+        ) {
+            writer.line("template <typename... A> auto invoke(A&&... a) -> decltype((*this)(std::forward<A>(a)...)) {")
+            writer.line("    return (*this)(std::forward<A>(a)...);")
+            writer.line("}")
+            writer.line("template <typename... A> auto invoke(A&&... a) const -> decltype((*this)(std::forward<A>(a)...)) {")
+            writer.line("    return (*this)(std::forward<A>(a)...);")
+            writer.line("}")
+        }
+
         // An inner class's member dereferences the outer, complete only after it (core's INNER_CLASS_OUTER;
         // CppFileTranspiler.deferDefinition): declared here, defined after the outer, `inline` as a header's definition
         // is. A generic member, an extension and an abstract one stay where they are.
@@ -212,3 +221,10 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         writer.line()
     }
 }
+
+/** A member `operator fun invoke` C++ declares as its `operator()`: not an extension's, nor a companion's static. */
+private fun KtNamedFunction.isMemberOperatorInvoke(): Boolean =
+    name == "invoke" &&
+        receiverTypeReference == null &&
+        hasModifier(KtTokens.OPERATOR_KEYWORD) &&
+        (containingClassOrObject as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() != true

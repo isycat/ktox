@@ -373,7 +373,8 @@ class TranspilerMissingFeaturesTest {
             }
             """.trimIndent(),
         )
-        // operator() must be a member function — emitted inside the class body
+        // operator() must be a member function — emitted inside the class body, beside an `invoke` forwarding to it for
+        // the calls that name it (`a.invoke(1)`)
         assertContains(
             cpp,
             """
@@ -383,6 +384,12 @@ class TranspilerMissingFeaturesTest {
 
                 Adder(int32_t n) : n(n) {}
 
+                template <typename... A> auto invoke(A&&... a) -> decltype((*this)(std::forward<A>(a)...)) {
+                    return (*this)(std::forward<A>(a)...);
+                }
+                template <typename... A> auto invoke(A&&... a) const -> decltype((*this)(std::forward<A>(a)...)) {
+                    return (*this)(std::forward<A>(a)...);
+                }
                 int32_t operator()(int32_t x) {
                     return ktox::add32(x, n);
                 }
@@ -418,6 +425,12 @@ class TranspilerMissingFeaturesTest {
             public:
                 int32_t count = 0;
 
+                template <typename... A> auto invoke(A&&... a) -> decltype((*this)(std::forward<A>(a)...)) {
+                    return (*this)(std::forward<A>(a)...);
+                }
+                template <typename... A> auto invoke(A&&... a) const -> decltype((*this)(std::forward<A>(a)...)) {
+                    return (*this)(std::forward<A>(a)...);
+                }
                 int32_t operator()() {
                     ktox::postInc32(count);
                     return count;

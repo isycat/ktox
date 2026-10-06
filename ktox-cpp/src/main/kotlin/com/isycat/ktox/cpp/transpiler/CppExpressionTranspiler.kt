@@ -2007,6 +2007,21 @@ class CppExpressionTranspiler(
             val passed = buildArgList(call, context)
             return if (passed.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $passed)"
         }
+        // An implicit `operator fun invoke` on a PROPERTY's value (`b.pred()`, and `b?.pred()` through the safe call's
+        // own lambda; core's OPERATOR_INVOKE_CALL): the property's value is the object whose `invoke` is the call. As a
+        // member call it named a function the receiver's class does not have.
+        if (call.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
+            val plain = call.parent?.getUserData(KtoxLoweringPass.PLAIN_MEMBER_ACCESS) == true
+            val value =
+                if (!plain && funcName in fileTranspiler.computedPropertyNames) {
+                    "$receiver${resolvedSep}get${funcName.replaceFirstChar { it.uppercaseChar() }}()"
+                } else {
+                    "$receiver$resolvedSep$funcName"
+                }
+            val invoked = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.receiverFqn?.substringBefore('<')?.substringAfterLast('.')
+            val valueSep = if (invoked != null && fileTranspiler.typeModel.isPointer(invoked)) "->" else "."
+            return "$value${valueSep}invoke(${buildArgList(call, context)})"
+        }
         // A Grouping's member (core's GROUPING_MEMBER): the runtime Grouping's own, every argument in its place - a lambda
         // written in parentheses (`fold({ k, _ -> 0 }, { .. })`) and a seed beside a trailing one (`foldTo(dest, 0) { }`).
         // `aggregate` names the map it answers: its accumulator is that map's value, which a generic lambda cannot say.
