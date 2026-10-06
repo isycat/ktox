@@ -11,6 +11,7 @@ classsimplename/APlainClassAndItsSubclassEachAnswerTheirOwnName  # refused: ktox
 classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 collectionabstract/Cs015ZipToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionabstract/Is045WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
+collectiondestinations/TheToFunctionsFillTheDestinationTheyAreGiven  # does not compile: use of undeclared identifier 'MutableList' (a destination's type written as the call's type argument)
 collectionextras/TheLesserListMapAndComparatorFunctionsAnswerKotlins  # does not compile: member reference base type 'const char *' is not a structure or union
 collectioninterfaces/AnArrayIsSearchedAndReducedFromTheRight  # does not compile: no member named 'reduceRightIndexed' in 'ktox::List<std::string>'
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
