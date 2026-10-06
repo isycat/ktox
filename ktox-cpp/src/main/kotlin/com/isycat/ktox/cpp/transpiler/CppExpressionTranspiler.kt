@@ -2130,7 +2130,8 @@ class CppExpressionTranspiler(
         // Kotlin's `?.invoke()` reaches here through the safe call's own lambda. Which receivers are function values
         // is core's ([KtoxLoweringPass.FUNCTION_VALUE_INVOKE]), so a class of the program's own that declares
         // `operator fun invoke` still gets its method.
-        if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) return "$receiver($args)"
+        // Every argument, the trailing lambda's too: `twice.invoke(1) { 2 }` went out as `twice(1)`.
+        if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) return "$receiver(${buildArgList(call, context)})"
 
         fun plainDotCall(): String {
             // The FINAL callee name, already resolved by CORE against the receiver's type and passed
@@ -3821,6 +3822,10 @@ class CppExpressionTranspiler(
             val declared = if (materializeAllDefaults) psiParams?.size ?: params.size else params.size.takeIf { it == psiParams?.size } ?: 0
             while (reordered.size < declared) reordered.add(null)
         }
+        // The reorderer leaves the trailing lambda's slot as a final null only where it found the callee's parameters. A
+        // call through a function VALUE has none to find (`find(3) { "x" }`), and its last value argument was skipped as
+        // the lambda's slot: `find(3) { "x" }` went out as `find([&]() { ... })`.
+        if (trailingLambda != null && reordered.lastOrNull() != null) reordered.add(null)
         val lambdaSlotIndex = if (trailingLambda != null) reordered.lastIndex else -1
         val lastProvided = maxOf(reordered.indexOfLast { it != null }, lambdaSlotIndex)
         val rendered = mutableListOf<String>()

@@ -60,7 +60,6 @@ extensionimplicitreceivermember/AnExtensionReadsItsBuiltinReceiverSMembersWithou
 extensionthisvalue/AWhenOnThisInAClassExtensionSExpressionBody2  # does not compile: no member named 'side' in 'conformance::extensionthisvalue::awhenonthisinaclassextensionsexpressionbody2::Shape'
 fold/AStringFoldsAndReducesOverItsCharacters  # does not compile: assigning to 'const char *' from incompatible type 'basic_string<char, std::char_traits<char>, std::allocator<char>>'
 frontendresolution/AMemberCallNeverRoutesToASameNamedExtension  # does not compile: use of undeclared identifier 'label'
-functionvalueinvokearguments/ACallThroughAFunctionValuePassesExactlyItsOwnArguments  # does not compile: no matching function for call to object of type 'const std::function<int32_t (int32_t, std::function<int32_t ()>)>' (aka 'const func
 funinterfaceshapes/AConversionToAFunInterfaceWithDefaultMembersIsRefused  # refused: fun interface conversion: C++ builds a conformance.funinterfaceshapes.aconversiontoafuninterfacewithdefaultmembersisrefused.Greeter object on
 funinterfaceshapes/Probe  # refused: fun interface conversion: C++ builds a conformance.funinterfaceshapes.probe.Greeter object only for a source fun interface with no default me
 innerclass/AnInnerClassOfAnInnerClassReachesTheOutermost  # does not compile: member access into incomplete type (an inner class is defined before the outer it reads through)
