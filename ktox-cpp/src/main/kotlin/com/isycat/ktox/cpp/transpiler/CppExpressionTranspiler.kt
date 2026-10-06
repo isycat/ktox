@@ -3639,6 +3639,15 @@ class CppExpressionTranspiler(
         }
         if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && stdlibFactory) {
             val typeArgs = buildTypeArgString(e)
+            // `mapOf("z" to 0, *pairs)`: a spread's entries cannot be braced either; the runtime builds the entries in
+            // order and the map of them, typed by the call's type arguments or by what analysis names for the literal.
+            val entries = e.valueArguments.filter { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }.mapNotNull { it.getArgumentExpression() }
+            if (entries.any { isSpreadArgument(it) }) {
+                val keyAndValue =
+                    typeArgs.takeIf { it.isNotEmpty() }
+                        ?: literalCppType(e)?.takeIf { it.startsWith("ktox::LinkedMap<") }?.removePrefix("ktox::LinkedMap<")?.removeSuffix(">")
+                return "ktox::toMap(${spreadArgsCall(entries, keyAndValue?.let { "std::pair<$it>" }, context)})"
+            }
             if (typeArgs.isNotEmpty()) return "ktox::LinkedMap<$typeArgs>{$args}"
             // No entry and no type argument: the declared type this initializes names the key and the value type,
             // and an empty `ktox::LinkedMap{}` deduces neither.

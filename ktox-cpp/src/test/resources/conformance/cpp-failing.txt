@@ -72,9 +72,6 @@ localtyping/ALocalIsWhatItsInitializerAnswers  # does not compile: no member nam
 mapkeysfromone/G006MMapOfToMmPutIfAbsent  # answers {1=10, 2=20} where Kotlin answers {}: `mm -= listOf(1, 2)` (the overload taking keys) removes nothing - the list is read as one key
 mapkeysfromone/G012BuildMapPutPutToMutableMapOfApplyThis  # does not compile: use of undeclared identifier 'SortedMap'
 mapnotnullchain/AKeyTheTableDoesNotCarryIsDroppedNotAssertedOn  # does not compile: type 'std::pair<std::string, std::shared_ptr<conformance::mapnotnullchain::akeythetabledoesnotcarryisdroppednotassertedon::Move>>' d
-mapspreadruntime/ASpreadBetweenPlainEntriesKeepsInsertionOrder  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')
-mapspreadruntime/ASpreadOfPairsBecomesTheMapSEntries  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')
-mapspreadruntime/AVarargPassThroughBuildsTheCallerSEntries  # does not compile: no matching constructor for initialization of 'ktox::LinkedMap<std::string, int32_t>' (aka 'LinkedMap<basic_string<char>, int>')
 mapviews/AMapSKeysAreASet  # does not compile: no viable conversion from 'List<int>' to 'const ktox::LinkedSet<int32_t>'
 mathfunctions/TheMathFunctionsAnswerWhatKotlinAnswers  # does not compile: invalid suffix '.IEEErem' on floating constant - a kotlin.math receiver extension on a literal is written as a member
 memberoverloadfaces/ABareReferenceToATopLevelFunctionBesideASameNamedMemberTakes  # does not compile: reference to non-static member function must be called
