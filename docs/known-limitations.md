@@ -423,6 +423,13 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   (`xs.map { yield(it) }`) fails the build naming the line. lua runs the block in a coroutine, where a yield
   suspends from anywhere; C++ has no builder yet (`cpp-failing.txt`).
 
+- **A class or an object expression declaring its own equality under a host's type** — a data class, or an `equals`
+  override, under a type the host makes the values of (an engine's, declared extern with its runtime name, such as
+  dota's `BaseNPC`). Every target compares a host type's values as the host's objects, by identity, wherever a comparison
+  reads them through that type (`==`, `contains`, a set, a map's key), as cheaply as the host's own comparison; an
+  equality a program class under it declared would answer only where a comparison names that class. The transpile is
+  refused naming the host type. Compare through a function of your own.
+
 - **`super.property` read in lua / JS, of a base property with no getter body** — those targets keep
   fields on the INSTANCE, where an override that stores its own value shares the slot, so the base's
   value is gone. A base property WITH a getter body is its getter's super call on every target, as is

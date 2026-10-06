@@ -726,9 +726,38 @@ function ktox_anyEquals(a, b) {
     if (typeof a !== "object" || typeof b !== "object") return false;
     if (Array.isArray(a) || a instanceof Map || a instanceof Set) return ktox_deepEquals(a, b);
     if (Array.isArray(b) || b instanceof Map || b instanceof Set) return false;
-    var owner = a.constructor != null && typeof a.constructor.__ktox_eq === "function" ? a.constructor : b.constructor;
+    // `a`'s equals decides, as Kotlin's `a == b` calls it: its class's comparer, or the override an object expression
+    // carries `__ktox_equals: true` for. A plain object - a record from the wire, of no class - is compared by the class
+    // of the value it meets; an instance of a class declaring no equality is equal only to itself.
+    var owner = a.constructor;
     if (owner != null && typeof owner.__ktox_eq === "function") return owner.__ktox_eq(a, b) === true;
+    if (a.__ktox_equals === true) return a.equals(b) === true;
+    if (owner == null || owner === Object) {
+        var other = b.constructor;
+        if (other != null && typeof other.__ktox_eq === "function") return other.__ktox_eq(a, b) === true;
+    }
     return false;
+}
+
+// The comparer of values whose type does not say what they are equal to (core's OWN_EQUALITY_COMPARER: the elements of a
+// List<Event>, the keys of a Map<Any, V>): each value's own equals.
+const ktox_OwnEquality = { __ktox_eq: (a, b) => ktox_anyEquals(a, b) };
+
+/**
+ * Whether `==` on `v` answers by its identity alone, so that a Map's or a Set's own lookup is the whole of a search by
+ * ktox_OwnEquality: a primitive, or an instance of a class that declares no equality (an engine's object, a class with
+ * no comparer). A plain object is a record from the wire, equal to a data class of the same fields; an array, a Map and
+ * a Set are equal by their contents; an object expression overriding equals says so itself.
+ *
+ * @param {*} v
+ * @returns {boolean}
+ */
+function ktox_identityEqual(v) {
+    if (v === null || typeof v !== "object") return true;
+    if (v.__ktox_equals === true || Array.isArray(v) || v instanceof Map || v instanceof Set) return false;
+    var c = v.constructor;
+    if (c == null || c === Object) return false;
+    return typeof c.__ktox_eq !== "function";
 }
 
 /**
@@ -1198,7 +1227,11 @@ function ktox_addEach(dst, values, eq) {
 }
 
 function ktox_hasBy(c, v, eq) {
-    if (typeof c.has === "function" && c.has(v)) return true;
+    if (typeof c.has === "function") {
+        if (c.has(v)) return true;
+        // A value equal only to itself is the one the Set's own lookup finds, or none.
+        if (eq === ktox_OwnEquality.__ktox_eq && ktox_identityEqual(v)) return false;
+    }
     for (var e of c) {
         if (eq(e, v)) return true;
     }
@@ -1219,6 +1252,8 @@ function ktox_hasBy(c, v, eq) {
  */
 function ktox_entryBy(m, k, eq) {
     if (m.has(k)) return [k, m.get(k)];
+    // A key equal only to itself is the one the Map's own lookup finds, or none.
+    if (eq === ktox_OwnEquality.__ktox_eq && ktox_identityEqual(k)) return undefined;
     for (var e of m) {
         if (eq(e[0], k)) return e;
     }
@@ -1236,7 +1271,14 @@ function ktox_entryBy(m, k, eq) {
  */
 function ktox_dedupeBy(iterable, eq) {
     var r = [];
+    // The values equal only to themselves are told apart by identity, in a Set: a set of an interface's handles is
+    // built in one pass. No other value is equal to one of them (ktox_identityEqual).
+    var seen = eq === ktox_OwnEquality.__ktox_eq ? new Set() : null;
     for (var v of iterable) {
+        if (seen !== null && ktox_identityEqual(v)) {
+            if (!seen.has(v)) { seen.add(v); r.push(v); }
+            continue;
+        }
         if (!ktox_hasBy(r, v, eq)) r.push(v);
     }
     return r;
@@ -1252,7 +1294,17 @@ function ktox_dedupeBy(iterable, eq) {
  */
 function ktox_entriesDedupeBy(entries, eq) {
     var r = [];
+    // A key equal only to itself keeps its slot by identity, in a Map (see ktox_dedupeBy).
+    var seen = eq === ktox_OwnEquality.__ktox_eq ? new Map() : null;
     outer: for (var e of entries) {
+        if (seen !== null && ktox_identityEqual(e[0])) {
+            var held = seen.get(e[0]);
+            if (held !== undefined) { held[1] = e[1]; continue; }
+            var fresh = [e[0], e[1]];
+            seen.set(e[0], fresh);
+            r.push(fresh);
+            continue;
+        }
         for (var q of r) {
             if (eq(q[0], e[0])) { q[1] = e[1]; continue outer; }
         }
@@ -2269,6 +2321,8 @@ class ktox_Regex {
 if (typeof globalThis !== "undefined") {
     globalThis.ktox_sam = ktox_sam;
     globalThis.ktox_DeepElements = ktox_DeepElements;
+    globalThis.ktox_OwnEquality = ktox_OwnEquality;
+    globalThis.ktox_identityEqual = ktox_identityEqual;
     globalThis.ktox_DeepUnorderedElements = ktox_DeepUnorderedElements;
     globalThis.ktox_destructure = ktox_destructure;
     globalThis.ktox_samFn = ktox_samFn;

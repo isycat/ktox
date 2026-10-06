@@ -475,6 +475,9 @@ object JsClassTranspiler : KtClassTranspiler {
 
         if (KotlinInfix.EQUALS !in definedMethods) {
             writer.beginBlock("equals(other)")
+            // Kotlin's generated equals answers false for a value of another class - which a comparison reaching it
+            // through an interface or Any hands it. A value from the wire is a plain object, and is compared by its fields.
+            writer.line("if (other == null || (other.constructor != null && other.constructor !== Object && !(other instanceof $name))) return false;")
             if (fields.isEmpty()) {
                 writer.line("return true;")
             } else {

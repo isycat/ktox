@@ -211,6 +211,9 @@ class TranspilerPackageAndFunctionTest {
                 end
 
                 function Point:equals(other)
+                    if type(other) ~= "table" then return false end
+                    local __mt = getmetatable(other)
+                    if __mt ~= nil and __mt ~= Point and not (type(__mt) == "table" and __mt.__index == Point) then return false end
                     return self.x == other.x and self.y == other.y
                 end
                 Point.__eq = function(a, b) return a:equals(b) end

@@ -3456,6 +3456,86 @@ object KtoxAnalysis {
             }
         }
 
+    /**
+     * Whether `==` on a value of [expression]'s type is the VALUE's own `equals`, which the type does not name: what
+     * [isOfNoSayingType] answers, and an interface or a class open to subclasses - a data class implementing a sealed
+     * interface is equal by its properties and an object expression by its override, whatever type the comparison reads
+     * them through. A type naming its own equality (a data class, an `equals` override) is the class comparer's, asked
+     * first; a final class without one, an enum, an object, a function type and the HOST's types ([isHostType]) are
+     * equal only to themselves.
+     */
+    fun equalityIsTheValuesOwn(expression: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.equalityIsTheValuesOwn") {
+            typeOf(expression)?.let { asksTheValueForEquality(it, expression.project) } ?: false
+        }
+
+    /**
+     * [equalityIsTheValuesOwn] asked of the ELEMENT type of [expression]'s type - its type argument [index], a list's or a
+     * set's element and a map's key at 0 - for an element that is not itself a collection, whose contents decide
+     * ([resolveElementDeepEqualityHelper]). `listOf<Event>(Click(1)).contains(Click(1))` is true in Kotlin.
+     */
+    fun elementEqualityIsTheValuesOwn(
+        expression: KtExpression,
+        index: Int = 0,
+    ): Boolean =
+        KtoxTiming.count("KtoxAnalysis.elementEqualityIsTheValuesOwn") {
+            val argument = typeOf(expression)?.arguments?.getOrNull(index) ?: return@count false
+            if (argument.isStarProjection) return@count false
+            val element = argument.type
+            if (isEitherCollection(element) || isMapType(element) || isCollectionTyped(element)) return@count false
+            asksTheValueForEquality(element, expression.project)
+        }
+
+    private fun isCollectionTyped(type: KotlinType): Boolean =
+        type.constructor.declarationDescriptor?.let { isCollectionInterface(it) } == true
+
+    private fun asksTheValueForEquality(
+        type: KotlinType,
+        project: Project,
+    ): Boolean =
+        when (val classifier = type.constructor.declarationDescriptor) {
+            is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor -> true
+            is ClassDescriptor ->
+                when {
+                    KotlinBuiltIns.isAny(classifier) || isEitherCollection(type) -> true
+                    type.isBuiltinFunctionalTypeOrSubtype || classifier is FunctionClassDescriptor -> false
+                    classifier.kind == ClassKind.INTERFACE ->
+                        !isCollectionInterface(classifier) && !isMapType(type) && !isHostType(classifier, project)
+                    classifier.kind == ClassKind.CLASS ->
+                        classifier.modality != org.jetbrains.kotlin.descriptors.Modality.FINAL && !isHostType(classifier, project)
+                    else -> false
+                }
+            else -> false
+        }
+
+    /**
+     * Whether [descriptor] is a type the HOST makes the values of - an engine's class (dota's `BaseNPC`, the engine's
+     * `CDOTA_BaseNPC`), declared extern by a library and never emitted by ktox. Its values are the host's objects, each
+     * equal only to itself; a program class under one declares no equality of its own (core refuses one that does).
+     */
+    private fun isHostType(
+        descriptor: ClassDescriptor,
+        project: Project,
+    ): Boolean {
+        if (sourceOf(descriptor) != null || isRuntimeOwned(descriptor, project) || isEmittedByKtox(descriptor, project)) return false
+        return descriptor.isExternal || isDefinitionSuppressedClass(descriptor)
+    }
+
+    /**
+     * A HOST type ([isHostType]) among [cls]'s supertypes, as its FQN, or null when it has none. A host type's values are
+     * compared as the host's objects, by identity, wherever a comparison reads them through it.
+     */
+    fun hostSupertypeOf(cls: KtClassOrObject): String? =
+        KtoxTiming.count("KtoxAnalysis.hostSupertypeOf") {
+            val descriptor = classDescriptorOfDeclaration(cls) ?: return@count null
+            org.jetbrains.kotlin.types.TypeUtils
+                .getAllSupertypes(descriptor.defaultType)
+                .mapNotNull { it.constructor.declarationDescriptor as? ClassDescriptor }
+                .firstOrNull { isHostType(it, cls.project) }
+                ?.fqNameSafe
+                ?.asString()
+        }
+
     /** Whether [expression]'s type is a SET's: `Set`, `MutableSet`, or a class that is one (`HashSet`, `LinkedHashSet`). */
     fun isSetTyped(expression: KtExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.isSetTyped") { typeOf(expression)?.let { isSetType(it) } ?: false }

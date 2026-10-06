@@ -2159,6 +2159,8 @@ class KtoxLoweringPass(
         pass("lowerSecondaryConstructors") { lowerSecondaryConstructors(file) }
         // An `Any()` is an object of its own, and `x is Any` asks whether x is there.
         pass("stampPlainObjects") { stampPlainObjects(file) }
+        // A host's type is compared as the host's objects: a program class under one declares no equality of its own.
+        pass("refuseEqualityOverHostClasses") { refuseEqualityOverHostClasses(file) }
         pass("stampCollectionInterfaceIfs") { stampCollectionInterfaceIfs(file) }
         // And before anything reads a receiver: a nullable receiver Kotlin knows is there is the value it holds,
         pass("writeNullDroppingReceivers") { writeNullDroppingReceivers(file) }
@@ -5037,6 +5039,26 @@ class KtoxLoweringPass(
             val call = qualified.selectorExpression as? KtCallExpression ?: continue
             if (KtoxAnalysis.typeFqnOf(qualified.receiverExpression)?.removeSuffix("?") != "kotlin.collections.Grouping") continue
             call.putUserData(GROUPING_MEMBER, KtoxAnalysis.expressionTypeText(qualified).orEmpty())
+        }
+    }
+
+    /**
+     * Refuses a class or an object expression that declares an equality of its own - a data class, an `equals` override -
+     * under a HOST type ([KtoxAnalysis.hostSupertypeOf], an engine's): a comparison reading values through the host's
+     * type compares them as the host's objects, by identity, so the equality would answer only where a comparison names
+     * the program's class. Loud, where it would have been a `==` answering false.
+     */
+    private fun refuseEqualityOverHostClasses(file: KtFile) {
+        for (cls in file.collectDescendantsOfType<KtClassOrObject>()) {
+            val declares = (cls as? org.jetbrains.kotlin.psi.KtClass)?.isData() == true || cls.body?.functions.orEmpty().any { it.isEqualsOverride() }
+            if (!declares) continue
+            val host = KtoxAnalysis.hostSupertypeOf(cls) ?: continue
+            throw KtoxUnsupportedException(
+                "ktox: '${cls.name ?: "object expression"}' declares its own equality under the host's type $host " +
+                    "(${KtoxUnsupportedException.locationOf(cls)}) - the host's values are compared by identity wherever a " +
+                    "comparison reads them through its type, so this equality would answer only where one names " +
+                    "'${cls.name ?: "the object"}'. Compare through a function of your own instead.",
+            )
         }
     }
 

@@ -101,7 +101,9 @@ nullelement/AnOrderingSeesTheNullTheListHolds  # does not compile: no matching c
 objectexpression/AMemberBodyWritesItsEnclosingInstance  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/APropertyInitializerReadsASiblingMember  # does not compile: use of undeclared identifier (a designated initialiser cannot read the member before it)
 objectexpression/ASiblingReadBuildsEachPropertyInOrder  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
+objectexpression/AnInterfaceComparesWithTheValuesOwnEquals  # answers false for two equal data classes held as a sealed interface: a reference interface is no root, so ktox::eq compares two of its references by identity
 objectexpression/AnObjectExpressionInAnInnerClassReachesBothInstances  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
+objectexpression/AnObjectWithMembersIsEqualOnlyToItself  # refused: ktox-cpp: cannot emit an object literal with a FUNCTION member ('equals')
 objectexpression/MembersReachTheEnclosingInstanceEveryWay  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpressionsupertype/AnInitBlockInsideAnObjectExpressionRunsInDeclarationOrder  # does not compile: cannot deduce actual type for variable 'o' with type 'const auto' from initializer list
 objectexpressionsupertype/AnObjectExpressionWithNothingToInheritStaysAPlainTable  # does not compile: cannot deduce actual type for variable 'o' with type 'const auto' from initializer list

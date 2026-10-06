@@ -43,6 +43,7 @@ import com.isycat.ktox.core.stringElementOp
 import com.isycat.ktox.core.stringSurfaceRejection
 import com.isycat.ktox.core.implementedSourceInterfaceNames
 import com.isycat.ktox.core.inheritsAnything
+import com.isycat.ktox.core.isEqualsOverride
 import com.isycat.ktox.core.isDefinitionSuppressed
 import com.isycat.ktox.core.boundClasspathExtension
 import com.isycat.ktox.core.boundToStandardLibrary
@@ -1633,6 +1634,9 @@ class JsExpressionTranspiler(
             if (fn.bodyExpression == null) return@forEach
             if (fn.replaceReferencesWithLiteral() != null || fn.isDefinitionSuppressed()) return@forEach
             members.add(transpileObjectLiteralMethod(fn, declaration, context))
+            // Its equals override is the equality `==` asks for (ktox_anyEquals): a method named equals may be an
+            // overload, which `==` never calls.
+            if (fn.isEqualsOverride()) members.add("__ktox_equals: true")
             // An override whose roots emit under different names answers to every one.
             val emitted = fn.objectExpressionMemberName { resolveSourceSymbol(it) as? KtClassOrObject } ?: "_"
             for (alias in fn.memberAliases()) {
@@ -3842,19 +3846,14 @@ class JsExpressionTranspiler(
             // Both were BUILD REJECTIONS on a list receiver while `toSet` right beside them was
             // lowered — and the LAZY/TERMINAL split now sends `seq.toList().distinct()` down the list
             // path, so the rejection became reachable from ordinary sequence code.
-            //
-            // NOTE: a JS Set compares by IDENTITY, so this dedupes non-primitive elements by reference
-            // where Kotlin dedupes by equals. That is the same limitation `toSet`/`contains`/`indexOf`
-            // already have in this emitter (no structural equality anywhere in it) — reported, not
-            // introduced here.
             "distinct" ->
                 when {
                     // A Set de-dupes by SameValueZero, which is identity for anything not a
-                    // primitive: two equal data-class instances both survived.
+                    // primitive: two equal data-class instances both survived. The first of each
+                    // equal run is kept, as Kotlin's does.
                     elementComparer(receiverExpr) != null -> {
                         val eq = elementComparer(receiverExpr)
-                        "((__xs) => __xs.filter((__e, __i) => " +
-                            "__xs.findIndex((__o) => $eq.__ktox_eq(__o, __e)) === __i))($listReceiver)"
+                        "ktox_dedupeBy($listReceiver, $eq.__ktox_eq)"
                     }
                     else -> "Array.from(new Set($listReceiver))"
                 }
@@ -3865,9 +3864,10 @@ class JsExpressionTranspiler(
                         // The seen-set is keyed on the SELECTOR's result, whose type only the
                         // selector body names — a structural key never collapsed two equal records.
                         call.resolveSelectorComparerClass(fileTranspiler?.resolution)?.let { eq ->
-                            return "((__a, __k) => { const __seen = []; const __r = []; " +
+                            // A Set, so a key equal only to itself is found by its own lookup (ktox_hasBy).
+                            return "((__a, __k) => { const __seen = new Set(); const __r = []; " +
                                 "for (const __v of __a) { const __key = __k(__v); " +
-                                "if (!ktox_hasBy(__seen, __key, $eq.__ktox_eq)) { __seen.push(__key); __r.push(__v); } } " +
+                                "if (!ktox_hasBy(__seen, __key, $eq.__ktox_eq)) { __seen.add(__key); __r.push(__v); } } " +
                                 "return __r; })($listReceiver, ${funcExpr("it")})"
                         }
                         "((__a, __k) => { const __seen = new Set(); const __r = []; " +

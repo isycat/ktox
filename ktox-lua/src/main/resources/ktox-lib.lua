@@ -1014,12 +1014,19 @@ function ktox_isinstance(obj, cls, ...)
     return answer
 end
 
--- An object with nothing but its identity (core's PLAIN_OBJECT): an `Any()`, an `object {}`. Its class keeps
--- ktox_anyEquals and ktox_hashCode from reading it as an empty collection, so it is equal only to itself.
+-- An object of its own: an `Any()`, an `object {}` (core's PLAIN_OBJECT), and an object expression with members, which
+-- are its fields. Its class keeps ktox_anyEquals and ktox_hashCode from reading it as a record or a collection, so it is
+-- equal only to itself - unless it overrides equals, which then decides: an object expression that does carries
+-- `__ktox_equals = true` beside its members, since a member named equals may be an overload `==` never calls.
 ktox_Object = {}
 ktox_Object.__index = ktox_Object
-function ktox_object()
-    return setmetatable({}, ktox_Object)
+ktox_Object.__ktox_eq = function(a, b)
+    if rawequal(a, b) then return true end
+    if type(a) == "table" and rawget(a, "__ktox_equals") == true then return a.equals(a, b) == true end
+    return false
+end
+function ktox_object(members)
+    return setmetatable(members or {}, ktox_Object)
 end
 
 -- A class the RUNTIME defines (core's NATIVE_CLASS_CHECK): the table the runtime holds under `name` (a dotted name walks
@@ -4334,6 +4341,8 @@ end
 function ktox_entryBy(m, key, eq)
     local bk = box(key)
     if m[bk] ~= nil then return bk end
+    -- A key equal only to itself is the one the lookup above finds, or none.
+    if eq == ktox_OwnEquality.__ktox_eq and ktox_identityEqual(key) then return nil end
     for k in pairs(m) do
         if slotEq(k, bk, eq) then return k end
     end
@@ -6749,9 +6758,31 @@ function ktox_anyEquals(a, b)
     if ktox_isMapValue(a) or ktox_isMapValue(b) then
         return ktox_isMapValue(a) and ktox_isMapValue(b) and ktox_deepEquals(a, b)
     end
-    local eq = (type(ma) == "table" and ma.__ktox_eq) or (type(mb) == "table" and mb.__ktox_eq)
+    -- `a`'s equals decides, as Kotlin's `a == b` calls it: its class's comparer, or the override an object expression
+    -- marks with `__ktox_equals` over a class that declares none. A record from the wire, of no class, is compared by
+    -- the class of the value it meets; an instance of a class declaring no equality is equal only to itself.
+    local eq = (ma == nil and type(mb) == "table" and mb.__ktox_eq) or (type(ma) == "table" and ma.__ktox_eq)
     if type(eq) == "function" then return eq(a, b) == true end
+    if rawget(a, "__ktox_equals") == true then return a.equals(a, b) == true end
     return false
+end
+
+-- The comparer of values whose type does not say what they are equal to (core's OWN_EQUALITY_COMPARER: the elements of a
+-- List<Event>, the keys of a Map<Any, V>): each value's own equals.
+ktox_OwnEquality = {}
+ktox_OwnEquality.__ktox_eq = function(a, b) return ktox_anyEquals(a, b) end
+
+-- Whether `==` on v answers by v's identity alone, so that a raw lookup is the whole of a search by ktox_OwnEquality: a
+-- scalar (a table key finds its equal), or a value of a class that declares no equality - an engine's handle, an
+-- instance with no comparer, an object expression that overrides nothing. A table without a class is a record or a
+-- collection, equal to another by its contents. A map keyed by an interface stays a lookup for the units it holds.
+function ktox_identityEqual(v)
+    if type(v) ~= "table" then return true end
+    if rawget(v, "__ktox_equals") == true or _ktox_sets[v] then return false end
+    local mt = getmetatable(v)
+    if type(mt) ~= "table" then return false end
+    if mt == ktox_Object then return true end
+    return mt.__ktox_eq == nil and rawget(mt, "__ktox_keys") == nil
 end
 
 function ktox_deepEqualsUnordered(a, b)
@@ -6969,6 +7000,8 @@ function ktox_tostring(v)
         local range = ktox_rangeText(v)
         if range ~= nil then return range end
         local meta = getmetatable(v)
+        -- An object expression prints by its own toString when it overrides one.
+        if meta == ktox_Object and type(v.toString) == "function" then return v.toString(v) end
         if meta == nil or meta.__tostring == nil then
             -- An ordered map IS a map, whatever its keys: an integer-keyed one has an array
             -- part, and the `#v > 0` sniff below would print it as a LIST. The sidecar is the

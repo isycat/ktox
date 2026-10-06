@@ -57,6 +57,7 @@ import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.implementedSourceInterfaceNames
 import com.isycat.ktox.core.inheritsAnything
+import com.isycat.ktox.core.isEqualsOverride
 import com.isycat.ktox.core.isDefinitionSuppressed
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.memberAliases
@@ -3156,8 +3157,10 @@ class LuaExpressionTranspiler(
     }
 
     /**
-     * An object expression with nothing to inherit — a plain table, which is also the shape an
-     * @NativeName-keyed engine options bag has to keep. Property initializers transpile in the
+     * An object expression with nothing to inherit — a table of its members, which is also the shape an
+     * @NativeName-keyed engine options bag has to keep, under the runtime's object class (`ktox_object`), which
+     * adds no key: it makes the object equal only to itself, or to what its own equals override says, where a
+     * metatable-less table compared field by field. Property initializers transpile in the
      * ENCLOSING context on purpose: a table constructor evaluates its values in the surrounding
      * scope, so an enclosing member read there is correct as-is.
      */
@@ -3166,7 +3169,7 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val declarations = e.objectDeclaration.declarations
-        if (declarations.isEmpty()) return "{}"
+        if (declarations.isEmpty()) return "ktox_object()"
 
         val indent = writer.indentOf(writer.currentIndent)
         val innerIndent = writer.indentOf(writer.currentIndent + 1)
@@ -3177,6 +3180,8 @@ class LuaExpressionTranspiler(
                 is KtNamedFunction -> {
                     val name = emittedObjectMemberName(decl) ?: continue
                     parts.add("$innerIndent$name = ${objectMemberFunction(decl, e, context)}")
+                    // Its equals override is the equality `==` asks for (see ktox_Object).
+                    if (decl.isEqualsOverride()) parts.add("${innerIndent}__ktox_equals = true")
                 }
 
                 is KtProperty -> {
@@ -3208,8 +3213,8 @@ class LuaExpressionTranspiler(
             }
         }
 
-        if (parts.isEmpty()) return "{}"
-        return "{\n${parts.joinToString(",\n")},\n$indent}"
+        if (parts.isEmpty()) return "ktox_object()"
+        return "ktox_object({\n${parts.joinToString(",\n")},\n$indent})"
     }
 
     /**
@@ -3242,7 +3247,7 @@ class LuaExpressionTranspiler(
         val memberExpr = luaContext.fileTranspiler.makeExpression(declaration).makeInner(inner)
         val memberContext = luaContext.makeInner(inner, memberExpr)
 
-        inner.line("local self = ${base ?: "{}"}")
+        inner.line("local self = ${base ?: "ktox_object()"}")
         if (interfaces.isNotEmpty()) {
             inner.line("self.__ktox_interfaces = {${interfaces.joinToString(", ") { "\"$it\"" }}}")
         }
@@ -3253,6 +3258,8 @@ class LuaExpressionTranspiler(
                     inner.line("${luaDot("self", name)} = ${objectMemberFunction(decl, e, memberContext)}")
                     // An override whose roots emit under different names answers to every one.
                     for (alias in decl.memberAliases()) inner.line("${luaDot("self", alias)} = ${luaDot("self", name)}")
+                    // Its equals override is the equality `==` asks for (see ktox_Object).
+                    if (decl.isEqualsOverride()) inner.line("self.__ktox_equals = true")
                 }
 
                 is KtProperty -> {

@@ -2449,16 +2449,19 @@ fun whenSubjectComparer(
 ): String? {
     val e = subject ?: return null
     resolution?.structuralEqualityClassName(KtoxAnalysis.typeFqnOf(e))?.let { return "$it.__ktox_eq" }
-    if (!e.isCollectionValued()) return null
-    return if (e.resolvesToSetType()) "ktox_deepEqualsUnordered" else "ktox_deepEquals"
+    if (e.isCollectionValued()) return if (e.resolvesToSetType()) "ktox_deepEqualsUnordered" else "ktox_deepEquals"
+    // A subject whose type does not say what it is equal to: the value's own equals decides each branch.
+    return if (KtoxAnalysis.equalityIsTheValuesOwn(e)) "ktox_anyEquals" else null
 }
 
 /**
  * Whether this `==`/`!=` compares values whose TYPE does not say what they are - `Any`, a type parameter, a
- * collection read through `Collection` or `Iterable` - the [KtoxLoweringPass.EQUALITY_OF_ANY] stamp's rule. Kotlin's
- * `==` is the value's own `equals`: a list's or a set's contents, a map's entries, a data class's properties. Where
- * the type names a class or a collection, [structuralEqualityClassName] and [comparesCollections] have answered
- * already; where it names nothing, every target compared identities, and two lists held as `Any` were never equal.
+ * collection read through `Collection` or `Iterable`, an interface or a class open to subclasses
+ * ([KtoxAnalysis.equalityIsTheValuesOwn]) - the [KtoxLoweringPass.EQUALITY_OF_ANY] stamp's rule. Kotlin's `==` is the
+ * value's own `equals`: a list's or a set's contents, a map's entries, a data class's properties, an object's
+ * override. Where the type names a class or a collection, [structuralEqualityClassName] and [comparesCollections] have
+ * answered already; where it names nothing, every target compared identities, and two lists held as `Any` were never
+ * equal, nor two data classes held as the sealed interface they implement.
  */
 fun KtBinaryExpression.resolveComparesValuesOfNoSayingType(resolution: KtoxResolution?): Boolean {
     if (operationToken != KtTokens.EQEQ && operationToken != KtTokens.EXCLEQ) return false
@@ -2466,7 +2469,7 @@ fun KtBinaryExpression.resolveComparesValuesOfNoSayingType(resolution: KtoxResol
     val r = right ?: return false
     if (l.text == "null" || r.text == "null") return false
     if (resolveStructuralEqualityClassName(resolution) != null || comparesCollections()) return false
-    return KtoxAnalysis.isOfNoSayingType(l) || KtoxAnalysis.isOfNoSayingType(r)
+    return KtoxAnalysis.equalityIsTheValuesOwn(l) || KtoxAnalysis.equalityIsTheValuesOwn(r)
 }
 
 /** Whether [this] is statically known to be a List, Set or Map. */
@@ -3612,7 +3615,7 @@ fun org.jetbrains.kotlin.psi.KtUnaryExpression.resolveCharStep(): String? {
 fun KtExpression.resolveElementComparerClass(resolution: KtoxResolution?): String? {
     val receiverType = KtoxAnalysis.typeFqnOf(this)?.trimEnd('?') ?: return null
     if (receiverType !in LIST_SHAPED_RECEIVERS && receiverType !in SET_SHAPED_RECEIVERS) return null
-    return resolution.structuralElementClass(KtoxAnalysis.typeArgumentFqns(this).firstOrNull())
+    return resolution.structuralElementClass(KtoxAnalysis.typeArgumentFqns(this).firstOrNull()) ?: valuesOwnEquality(this)
 }
 
 /**
@@ -3627,7 +3630,7 @@ fun KtExpression.resolveElementComparerClass(resolution: KtoxResolution?): Strin
 fun KtExpression.resolveKeyComparerClass(resolution: KtoxResolution?): String? {
     val receiverType = KtoxAnalysis.typeFqnOf(this)?.trimEnd('?') ?: return null
     if (receiverType !in MAP_SHAPED_RECEIVERS) return null
-    return resolution.structuralElementClass(KtoxAnalysis.typeArgumentFqns(this).firstOrNull())
+    return resolution.structuralElementClass(KtoxAnalysis.typeArgumentFqns(this).firstOrNull()) ?: valuesOwnEquality(this)
 }
 
 /**
@@ -3638,7 +3641,7 @@ fun KtExpression.resolveKeyComparerClass(resolution: KtoxResolution?): String? {
 fun KtCallExpression.resolveSelectorComparerClass(resolution: KtoxResolution?): String? {
     val body = lambdaArguments.firstOrNull()?.getLambdaExpression()?.bodyExpression ?: return null
     val last = body.statements.lastOrNull() ?: return null
-    return resolution.structuralElementClass(KtoxAnalysis.typeFqnOf(last))
+    return resolution.structuralElementClass(KtoxAnalysis.typeFqnOf(last)) ?: OWN_EQUALITY_COMPARER.takeIf { KtoxAnalysis.equalityIsTheValuesOwn(last) }
 }
 
 /**
@@ -3661,6 +3664,16 @@ fun KtExpression.resolveElementDeepEqualityHelper(): String? {
         else -> null
     }
 }
+
+/**
+ * The comparer of elements (or keys) of a type that does not say what its values are equal to - an interface, a class
+ * open to subclasses, `Any`, a type parameter ([KtoxAnalysis.elementEqualityIsTheValuesOwn]): each value's own equals,
+ * which every target's runtime defines under this name. A data class held in a `List<Event>` is found by its properties.
+ */
+const val OWN_EQUALITY_COMPARER: String = "ktox_OwnEquality"
+
+private fun valuesOwnEquality(collection: KtExpression): String? =
+    OWN_EQUALITY_COMPARER.takeIf { KtoxAnalysis.elementEqualityIsTheValuesOwn(collection) }
 
 /** The shared predicate of the three comparer gates: a SOURCE class declaring structural equality. */
 private fun KtoxResolution?.structuralElementClass(elementFqn: String?): String? {
@@ -4249,6 +4262,14 @@ fun externInterfaceDefaultFreeName(
     iface: KtClass,
     emittedMemberName: String,
 ): String = "${iface.name}_$emittedMemberName"
+
+/**
+ * Whether this function is the override of `Any.equals(other: Any?)`, the equality Kotlin's `==` calls - not an
+ * overload such as `fun equals(other: Word)`, which only an explicit call reaches. `override` with one parameter can
+ * only be that signature: any other overrides nothing.
+ */
+fun KtNamedFunction.isEqualsOverride(): Boolean =
+    name == KotlinInfix.EQUALS && hasModifier(KtTokens.OVERRIDE_KEYWORD) && valueParameters.size == 1
 
 /**
  * Whether this declaration inherits ANYTHING an emitter has to construct or materialize: a

@@ -487,6 +487,11 @@ object LuaClassTranspiler : KtClassTranspiler {
         // equals()
         if (KotlinInfix.EQUALS !in definedMethods) {
             writer.beginBlock("function $name:equals(other)")
+            // Kotlin's generated equals answers false for a value of another class - which a comparison reaching it
+            // through an interface or Any hands it. A value from the wire carries no class, and is compared by its fields.
+            writer.line("if type(other) ~= \"table\" then return false end")
+            writer.line("local __mt = getmetatable(other)")
+            writer.line("if __mt ~= nil and __mt ~= $name and not (type(__mt) == \"table\" and __mt.__index == $name) then return false end")
             if (fields.isEmpty()) {
                 writer.line("return true")
             } else {
