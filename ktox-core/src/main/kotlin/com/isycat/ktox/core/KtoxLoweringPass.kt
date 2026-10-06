@@ -647,10 +647,11 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.owedInterfaceDefaults")
 
         /**
-         * The operand of an `is`, the value of an `as`/`as?`, or the subject of a `when` is typed `Any` (or `Any?`):
-         * a statically typed target holds such a value in its type-erased box, and asks the box what it holds rather
-         * than casting the box. A dynamic target needs it too, for a range check: `x in 1..9` on a String subject is
-         * an error in lua, false in Kotlin.
+         * The operand of an `is`, the value of an `as`/`as?`, or the subject of a `when` is typed `Any` or `Number`
+         * (nullable or not), a type whose values are of several kinds ([BOXED_VALUE_TYPES]): a statically typed target
+         * holds such a value in its type-erased box, and asks the box what it holds rather than casting the box. A
+         * dynamic target needs it too, for a range check: `x in 1..9` on a String subject is an error in lua, false in
+         * Kotlin.
          */
         val ANY_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.anyValue")
@@ -901,8 +902,9 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.samConstructorCall")
 
         /**
-         * A smart-cast reference ([SMART_CAST_TYPE]) whose DECLARED type is `Any`/`Any?`: the narrowing takes the
-         * value out of the box (C++'s anyAs), where a narrowing between classes converts the reference.
+         * A smart-cast reference ([SMART_CAST_TYPE]) whose DECLARED type is `Any` or `Number`, nullable or not
+         * ([BOXED_VALUE_TYPES]): the narrowing takes the value out of the box (C++'s anyAs), where a narrowing between
+         * classes converts the reference.
          */
         val SMART_CAST_FROM_ANY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.smartCast.fromAny")
@@ -3847,6 +3849,13 @@ class KtoxLoweringPass(
         }
     }
 
+    /**
+     * The types whose values are of several kinds a check tells apart: `Any`, and `Number`, which is an Int, a Long, a
+     * Double, a Float, a Short or a Byte - and is still that number, printing, converting and comparing as it
+     * ([ANY_VALUE], [SMART_CAST_FROM_ANY]).
+     */
+    private val BOXED_VALUE_TYPES: Set<String> = setOf("kotlin.Any", "kotlin.Number")
+
     /** A progression's `first`, `last` and `step`, and the ClosedRange faces of the two bounds, `start` and `endInclusive`. */
     private val RANGE_BOUND_NAMES: Set<String> = setOf("first", "last", "step", "start", "endInclusive")
 
@@ -3866,7 +3875,7 @@ class KtoxLoweringPass(
             reference.putUserData(SMART_CAST_TYPE, narrowed.removeSuffix("?"))
             if (KtoxAnalysis.smartCastDropsNull(reference)) reference.putUserData(SMART_CAST_DROPS_NULL, true)
             val declared = KtoxAnalysis.declaredTypeFqnOf(reference)?.removeSuffix("?")
-            if (declared == "kotlin.Any") {
+            if (declared in BOXED_VALUE_TYPES) {
                 reference.putUserData(SMART_CAST_FROM_ANY, true)
             }
             if (declared != null && resolution.resolveSymbols(declared.substringAfterLast('.')).any { it is KtClass && it.isInterface() }) {
@@ -4039,7 +4048,8 @@ class KtoxLoweringPass(
 
     /** Stamps the `is` operands, cast values, `when` subjects and elvis expressions described at [ANY_VALUE] and [ELVIS_NULLABLE_FALLBACK]. */
     private fun stampAnyValues(file: KtFile) {
-        fun isAny(e: KtExpression?): Boolean = e != null && KtoxAnalysis.typeFqnOf(e)?.removeSuffix("?") == "kotlin.Any"
+        fun isAny(e: KtExpression?): Boolean =
+            e != null && KtoxAnalysis.typeFqnOf(e)?.removeSuffix("?") in BOXED_VALUE_TYPES
         for (e in file.collectDescendantsOfType<KtExpression>()) {
             if (!e.isValid) continue
             when (e) {

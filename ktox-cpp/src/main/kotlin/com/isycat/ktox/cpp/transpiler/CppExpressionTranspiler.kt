@@ -3060,6 +3060,9 @@ class CppExpressionTranspiler(
                     // The runtime's, which parses a String and widens a number: a `T : Number` receiver is either.
                     "toDouble" -> "ktox::toDouble($receiver)"
                     "toFloat" -> "ktox::toFloat($receiver)"
+                    // The runtime's too: a Number receiver converts as the kind of number it holds.
+                    "toShort" -> "ktox::toShort($receiver)"
+                    "toByte" -> "ktox::toByte($receiver)"
                     else -> "static_cast<${CPP_NUMERIC_TYPES.getValue(KotlinMetadata.NUMERIC_CONVERSIONS.getValue(funcName))}>($receiver)"
                 }
             }

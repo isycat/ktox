@@ -5800,6 +5800,17 @@ template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
 double toDouble(T value) { return static_cast<double>(value); }
 template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
 float toFloat(T value) { return static_cast<float>(value); }
+// toShort / toByte on a `T : Number`: an integral number keeps its low bits, a floating one is its toInt's.
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+int16_t toShort(T value) {
+    if constexpr (std::is_floating_point_v<T>) return static_cast<int16_t>(toInt32(value));
+    else return static_cast<int16_t>(value);
+}
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+int8_t toByte(T value) {
+    if constexpr (std::is_floating_point_v<T>) return static_cast<int8_t>(toInt32(value));
+    else return static_cast<int8_t>(value);
+}
 
 template<typename C, typename R, typename F>
 R foldRight(const C& container, R initial, F operation) {
@@ -6314,6 +6325,30 @@ public:
 // check refused every set, which is a Collection as much as a list is.
 struct StarCollection {};
 
+// `is Number` / `as Number`: whether the box holds a number of any kind. A Number value is the box itself, which keeps
+// the kind of number it holds (an Int prints "7", a Long converts as a Long).
+struct NumberCheck {};
+
+inline bool isNumber(const Any& any) {
+    if (any.object) return false;
+    const std::type_info& held = any.value.type();
+    return held == typeid(int32_t) || held == typeid(int64_t) || held == typeid(double) || held == typeid(float) ||
+           held == typeid(int16_t) || held == typeid(int8_t);
+}
+
+/** The number [any] holds, handed to [f] as the type it is; Kotlin's ClassCastException when it holds none. */
+template <typename F>
+auto withNumber(const Any& any, F f) {
+    const std::type_info& held = any.value.type();
+    if (held == typeid(int32_t)) return f(std::any_cast<int32_t>(any.value));
+    if (held == typeid(int64_t)) return f(std::any_cast<int64_t>(any.value));
+    if (held == typeid(double)) return f(std::any_cast<double>(any.value));
+    if (held == typeid(float)) return f(std::any_cast<float>(any.value));
+    if (held == typeid(int16_t)) return f(std::any_cast<int16_t>(any.value));
+    if (held == typeid(int8_t)) return f(std::any_cast<int8_t>(any.value));
+    throw ClassCastException("the value is not a Number");
+}
+
 template <typename T>
 inline constexpr bool IsStarProjectedList = std::is_same_v<T, List<std::optional<Any>>>;
 template <typename T>
@@ -6340,6 +6375,8 @@ bool isA(const Any& any) {
         return true;
     } else if constexpr (std::is_same_v<T, StarCollection>) {
         return any.asList != nullptr || any.asSet != nullptr;
+    } else if constexpr (std::is_same_v<T, NumberCheck>) {
+        return isNumber(any);
     // A T already held by reference (a reified or generic T instantiated with a class, `shared_ptr<Named>`): the class.
     } else if constexpr (IsSharedPtr<T>::value) {
         return isA<typename T::element_type>(any);
@@ -6378,6 +6415,10 @@ auto anyAs(const Any& any) {
         if (any.asList) return any.asList(any.value);
         if (any.asSet) return List<std::optional<Any>>(any.asSet(any.value));
         throw ClassCastException("the value is not a Collection");
+    // A Number: the box, which a Number is.
+    } else if constexpr (std::is_same_v<T, NumberCheck>) {
+        if (!isNumber(any)) throw ClassCastException("the value is not a Number");
+        return any;
     // A star-projected container (`as List<*>`, a smart cast from `is List<*>`): the elements, boxed.
     } else if constexpr (IsStarProjectedList<T>) {
         if (!any.asList) throw ClassCastException("the value is not a List");
@@ -6528,6 +6569,39 @@ bool containsAny(const R& range, const Any& any) {
 }
 template <typename R>
 bool containsAny(const R& range, const std::optional<Any>& any) { return any.has_value() && containsAny(range, *any); }
+
+// A Number's conversions, as the kind of number it holds converts: a Long's toInt keeps its low bits, a Double's
+// saturates. Templates that take the box alone: a String literal converts to a box as readily as to a String.
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+int32_t toInt(const A& number) {
+    return withNumber(number, [](auto v) -> int32_t {
+        if constexpr (std::is_floating_point_v<decltype(v)>) return toInt32(v);
+        else return static_cast<int32_t>(v);
+    });
+}
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+int64_t toLong(const A& number) {
+    return withNumber(number, [](auto v) -> int64_t {
+        if constexpr (std::is_floating_point_v<decltype(v)>) return toInt64(v);
+        else return static_cast<int64_t>(v);
+    });
+}
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+int16_t toShort(const A& number) {
+    return withNumber(number, [](auto v) -> int16_t { return toShort(v); });
+}
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+int8_t toByte(const A& number) {
+    return withNumber(number, [](auto v) -> int8_t { return toByte(v); });
+}
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+double toDouble(const A& number) {
+    return withNumber(number, [](auto v) -> double { return static_cast<double>(v); });
+}
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+float toFloat(const A& number) {
+    return withNumber(number, [](auto v) -> float { return static_cast<float>(v); });
+}
 
 // `a ?: b` where b is itself nullable: the whole is nullable.
 template <typename T, typename U>

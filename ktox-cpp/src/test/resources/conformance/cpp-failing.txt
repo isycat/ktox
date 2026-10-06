@@ -117,7 +117,6 @@ safefalseresult/AnOperatorInvokeThroughASafeCall  # does not compile: no member 
 sequencebuilders/ASequenceBuilderYieldsOnlyWhatIsAsked  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AYieldInsideALoopOrAnInlineLambdaYieldsFromTheBuilder  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AnIteratorBuilderAnswersItsYieldsOneByOne  # refused: the `iterator { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
-sequencecoverage/ANumberSequenceSumsAveragesAndOrdersByItsType  # answers 7.0 where Kotlin answers 7: the sum of a Byte, Short or Long sequence is a Double
 sequencecoverage/ArraysAndTextAnswerSequencesOfTheirElements  # does not compile: no member named 'chunkedSequence' in 'std::string' (C++ does not take the runtime library yet)
 sequencecoverage/CollectionsAndMapsTakeASequenceAsTheirElements  # does not compile: variable has incomplete type 'const void' (a collection given a sequence; C++ does not take the runtime library yet)
 sequencecoverage/TheLesserSequenceFunctionsAnswerKotlins  # does not compile: member reference type 'Animal' is not a pointer (a sequence's filterIsInstance; C++ does not take the runtime library yet)

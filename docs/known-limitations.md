@@ -115,11 +115,12 @@ an `Any` holding one cannot tell them apart (a fractional Double is still recogn
 whole-number Double answers the Int's hash (a fractional Double hashes exactly as Kotlin's, from its
 IEEE bits), and so does a negative Long within the Int range. A whole-number Double the STATIC type names
 prints `2.0` as Kotlin prints it (a `Double` local, a `List<Double>`, a `Map<String, Double>`'s values);
-one held by an `Any` prints as the Int it is there.
+one held by an `Any` or a `Number` prints as the Int it is there.
 
-- **Backends:** Lua and JS/panorama. C++ has distinct numeric types and hashes them exactly.
-- **Workaround:** keep an `Any` that may hold a number typed as `Number`/`Int`/`Double` where the
-  distinction matters; do not key a map by a whole-number Double's hash across targets.
+- **Backends:** Lua and JS/panorama. C++ has distinct numeric types and hashes them exactly, and an `Any` or a
+  `Number` there keeps the kind of number it holds.
+- **Workaround:** keep a number typed as `Int`/`Double` where the distinction matters; do not key a map by a
+  whole-number Double's hash across targets.
 
 ---
 

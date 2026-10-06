@@ -433,6 +433,8 @@ class CppFileTranspiler(
         if (base in STAR_COLLECTION_TYPES && stars.isNotEmpty() && stars.all { it == "*" } && typeModel.kindOf(base) == null) {
             return "ktox::StarCollection"
         }
+        // `is Number`: whether the box holds a number of any kind. A Number is itself the box, which every value is.
+        if (base == "Number" && typeModel.kindOf(base) == null) return "ktox::NumberCheck"
         return mapType(kotlinType, wrapPointer = false)
     }
 
@@ -856,7 +858,9 @@ class CppFileTranspiler(
                         "Unit" to "void",
                         "Any" to "ktox::Any",
                         "Nothing" to "void",
-                        "Number" to "double",
+                        // A Number is still the number it was - an Int prints "7", a Long converts as a Long - so it is
+                        // held in the runtime's box, which keeps its kind. As a double, `listOf(7, 2.5)` printed "7.0".
+                        "Number" to "ktox::Any",
                         // A range or progression is the runtime's Range of its element (`1..9` builds one): named as a
                         // parameter's or a property's type, `IntRange` went out under its Kotlin name, which names no
                         // C++ type.
