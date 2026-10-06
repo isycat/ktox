@@ -311,9 +311,17 @@ class CppFileTranspiler(
             emitPrototypesFor(declaration, index)
             // An inner class (core's INNER_CLASS_OUTER) precedes the outer that types its `__ktox_outer`: the outer is
             // declared ahead of it, and the members that dereference the outer are defined after the outer.
-            (declaration as? org.jetbrains.kotlin.psi.KtClass)?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INNER_CLASS_OUTER)?.let { outer ->
-                if (forwardDeclared.add(outer)) {
-                    val outerClass = emittedDeclarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>().firstOrNull { it.name == outer }
+            // Every class up the chain of inner classes: an inner class of an inner class names its outer's outer too
+            // (`fun outerOf(): Outer = this@Outer`), and its member was declared before that class was.
+            (declaration as? org.jetbrains.kotlin.psi.KtClass)?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INNER_CLASS_OUTER)?.let { first ->
+                val classes = emittedDeclarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+                val chain =
+                    generateSequence(first) { name ->
+                        classes.firstOrNull { it.name == name }?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INNER_CLASS_OUTER)
+                    }
+                for (outer in chain) {
+                    if (!forwardDeclared.add(outer)) continue
+                    val outerClass = classes.firstOrNull { it.name == outer }
                     val typeParams = outerClass?.typeParameters.orEmpty()
                     if (typeParams.isNotEmpty()) writer.line("template <${typeParams.joinToString(", ") { "typename ${it.name ?: "T"}" }}>")
                     writer.line("class $outer;")

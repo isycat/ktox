@@ -15,6 +15,7 @@ import com.isycat.ktox.core.memberEmission
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.core.usesBackingField
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
@@ -53,7 +54,14 @@ object CppClassTranspiler : KtClassTranspiler {
         val savedOutOfLineAfter = fileTranspiler.outOfLineAfter
         cls.getUserData(KtoxLoweringPass.INNER_CLASS_OUTER)?.takeIf { cls.typeParameters.isEmpty() }?.let { outer ->
             fileTranspiler.outOfLineOwner = name
-            fileTranspiler.outOfLineAfter = outer
+            // After the OUTERMOST class the chain of inner classes reaches: an inner class of an inner class reads
+            // through both outers, and each is defined after the class it holds, so its outer's outer was still
+            // incomplete after its outer ("member access into incomplete type").
+            fileTranspiler.outOfLineAfter =
+                generateSequence(cls as org.jetbrains.kotlin.psi.KtClassOrObject) { it.containingClassOrObject }
+                    .takeWhile { it.getUserData(KtoxLoweringPass.INNER_CLASS_OUTER) != null }
+                    .last()
+                    .getUserData(KtoxLoweringPass.INNER_CLASS_OUTER) ?: outer
         }
         val isOpen = cls.hasModifier(KtTokens.OPEN_KEYWORD)
         val isAbstract = cls.hasModifier(KtTokens.ABSTRACT_KEYWORD)
