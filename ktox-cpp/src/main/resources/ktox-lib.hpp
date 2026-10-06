@@ -4267,6 +4267,16 @@ inline bool is_blank(const std::string& s) {
     return std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isspace(c); });
 }
 
+// isNullOrBlank / isNullOrEmpty on a value that may be null, and on one that never is (`"x".isNullOrBlank()`, which
+// Kotlin allows): read as an optional, the second did not compile.
+inline bool isNullOrBlank(const std::string& s) { return is_blank(s); }
+inline bool isNullOrBlank(const std::optional<std::string>& s) { return !s.has_value() || is_blank(*s); }
+inline bool isNullOrEmpty(const std::string& s) { return s.empty(); }
+template <typename C, typename = decltype(std::declval<const C&>().empty())>
+bool isNullOrEmpty(const C& c) { return c.empty(); }
+template <typename C>
+bool isNullOrEmpty(const std::optional<C>& c) { return !c.has_value() || isNullOrEmpty(*c); }
+
 inline std::string pad_start(const std::string& s, int32_t length, char pad = ' ') {
     if (static_cast<int32_t>(s.size()) >= length) return s;
     return std::string(length - s.size(), pad) + s;

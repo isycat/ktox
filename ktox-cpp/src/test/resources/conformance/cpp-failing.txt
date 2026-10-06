@@ -114,7 +114,7 @@ sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSe
 sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not compile: use of undeclared identifier 'TreeMap'
 standardinterfaces/AnIsCheckAgainstAStandardInterfaceAnswersKotlins  # does not compile: invalid operands to binary expression ('std::ostringstream' and 'const ktox::KtoxSequence<int>') (a sequence held as Any)
 statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
-stringmembers/AStringAndABuilderAnswerTheirLesserMembers  # does not compile: no member named 'has_value' in 'std::string' - isNullOrBlank on a String that is never null reads it as an optional
+stringmembers/AStringAndABuilderAnswerTheirLesserMembers  # does not compile: no member named 'toFloatOrNull' in 'std::string' (a String's toFloatOrNull)
 stringtonumber/ATextIsReadAsADoubleAsTheJvmReadsIt  # does not compile: no member named 'toFloatOrNull' in 'std::string'
 stringvarargspread/ASpreadReachesAStringFunctionsVararg  # does not compile: no viable constructor or deduction guide for deduction of template arguments of 'ktox::List' (a spread array in a text function's vararg)
 timemarks/ATimeMarkMeasuresForward  # does not compile: `TimeSource` is undeclared - the C++ runtime has no kotlin.time

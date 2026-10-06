@@ -1739,6 +1739,19 @@ function ktox_tostring_float(v) {
     return ktox_floating_string(v, true);
 }
 
+// isNullOrEmpty: null, or a String, a list, a Map or a Set with nothing in it, the receiver read once. Rendered as
+// `v == null || v.length === 0` it read the receiver twice, and an empty Map or Set, which has no length, was not empty.
+function ktox_isNullOrEmpty(v) {
+    if (v == null) return true;
+    if (typeof v === "string" || Array.isArray(v)) return v.length === 0;
+    return v.size === 0;
+}
+
+// isNullOrBlank: null, or a String of nothing but whitespace, the receiver read once.
+function ktox_isNullOrBlank(s) {
+    return s == null || s.trim().length === 0;
+}
+
 function ktox_toString(v) {
     if (v === null || v === undefined) return "null";
     if (v instanceof ktox_Pair || v instanceof ktox_Triple || v instanceof ktox_IndexedValue) return v.toString();
@@ -2323,6 +2336,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_DeepElements = ktox_DeepElements;
     globalThis.ktox_OwnEquality = ktox_OwnEquality;
     globalThis.ktox_identityEqual = ktox_identityEqual;
+    globalThis.ktox_isNullOrEmpty = ktox_isNullOrEmpty;
+    globalThis.ktox_isNullOrBlank = ktox_isNullOrBlank;
     globalThis.ktox_DeepUnorderedElements = ktox_DeepUnorderedElements;
     globalThis.ktox_destructure = ktox_destructure;
     globalThis.ktox_samFn = ktox_samFn;

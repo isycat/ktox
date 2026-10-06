@@ -5222,12 +5222,13 @@ class JsExpressionTranspiler(
                 "ktox_toString($receiver)"
             }
 
+            // The runtime's: the receiver read once, and a Map or a Set asked its size.
             "isNullOrEmpty" -> {
-                "($receiver == null || $receiver.length === 0)"
+                "ktox_isNullOrEmpty($receiver)"
             }
 
             "isNullOrBlank" -> {
-                "($receiver == null || $receiver.trim().length === 0)"
+                "ktox_isNullOrBlank($receiver)"
             }
 
             // Math / number

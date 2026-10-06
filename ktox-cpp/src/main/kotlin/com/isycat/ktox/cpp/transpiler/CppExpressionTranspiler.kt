@@ -3030,12 +3030,13 @@ class CppExpressionTranspiler(
                 "!ktox::is_blank($receiver)"
             }
 
+            // The runtime's, which takes a value that may be null and one that never is.
             "isNullOrBlank" -> {
-                "(!$receiver.has_value() || ktox::is_blank($receiver.value()))"
+                "ktox::isNullOrBlank($receiver)"
             }
 
             "isNullOrEmpty" -> {
-                "(!$receiver.has_value() || $receiver.value().empty())"
+                "ktox::isNullOrEmpty($receiver)"
             }
 
             "padStart" -> {
