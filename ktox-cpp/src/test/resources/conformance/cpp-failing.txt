@@ -109,7 +109,6 @@ propertyreferences/AReferenceToANameSharedByAPropertyAndAFunctionNamesTheOneItsT
 qualifiedstandardlibrary/StandardLibraryCallsSpelledWithTheirPackageReachTheStandardL  # does not compile: use of undeclared identifier 'Random'
 resultcatching/RunCatchingHoldsWhatWasThrownAndLetsAReturnThrough  # does not compile: dynamic_cast from 'const std::optional<Throwable> *' to 'DomainError *' casts away qualifiers (an `is` on the Throwable? it holds)
 runtimeownedmember/AStdlibTypedMemberReadKeepsTheCollectionLoweringBesideAUserM  # does not compile: use of undeclared identifier 'kotlin'
-runtimeownedmember/AnExplicitInvokeOnAFunctionValueIsTheValueSCallAndADelegateS  # does not compile: no template named 'KFunction1'
 sequencebuilders/ASequenceBuilderYieldsOnlyWhatIsAsked  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AYieldInsideALoopOrAnInlineLambdaYieldsFromTheBuilder  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AnIteratorBuilderAnswersItsYieldsOneByOne  # refused: the `iterator { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet

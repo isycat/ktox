@@ -972,9 +972,9 @@ class CppFileTranspiler(
         /**
          * Kotlin's own name for a function type, which the frontend answers with where the source wrote an arrow:
          * `Function1<Int, Int>` IS `(Int) -> Int`, the last argument being what it returns. Mapped verbatim it named
-         * a C++ template nothing declares.
+         * a C++ template nothing declares. A function REFERENCE's type, `KFunction1<Int, Int>`, is one too.
          */
-        private val FUNCTION_INTERFACE = Regex("""Function\d+""")
+        private val FUNCTION_INTERFACE = Regex("""K?Function\d+""")
 
         /**
          * A NESTED classifier's name, flat — `Outer.Nested` is `Nested`, as core flattens the same reference in
