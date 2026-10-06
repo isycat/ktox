@@ -106,12 +106,8 @@ objectsupertype/AnObjectCarriesTheConstructorPropertiesItsBaseDeclares  # does n
 programiterables/TheStandardLibraryWalksAProgramsOwnIterable  # does not compile: member reference base type 'const int' is not a structure or union (a constructor's vararg)
 programiterators/AForLoopWalksAProgramsIteratorAndIterable  # does not compile: no matching function for call to 'walkIterator' - a program's Iterator class does not deduce as a generic Iterator<T> parameter
 programiterators/AProgramsSequenceAndAnIteratorWrittenAsAnObjectAreWalked  # refused: ktox-cpp cannot emit an object literal with a FUNCTION member ('hasNext')
-propertydelegation/ACompanionNotNullDelegateEmitsAStaticAccessor  # does not compile: no viable conversion from returned value of type 'const std::optional<std::string>' (aka 'const optional<basic_string<char>>') to fu
-propertydelegation/ALocalIsObservedVetoedAndChecked  # does not compile: no viable overloaded '=' (a local's storage declared without its type)
-propertydelegation/ANotNullDelegateThrowsOnUnassignedReadNamingTheProperty  # does not compile: no viable conversion from returned value of type 'const std::optional<int32_t>' (aka 'const optional<int>') to function return type
 propertydelegation/AProvideDelegateProviderStoresWhatItProvidesOnce  # does not compile: no member named 'provideDelegate' in 'std::shared_ptr<conformance::propertydelegation::aprovidedelegateproviderstoreswhatitprovideso
 propertydelegation/AProvidedDelegatedVarWritesThroughTheProvidedSetValue  # does not compile: no member named 'provideDelegate' in 'std::shared_ptr<conformance::propertydelegation::aprovideddelegatedvarwritesthroughtheprovided
-propertydelegation/TopLevelObservableAndNotNullDelegatesWork  # does not compile: no viable conversion from returned value of type 'const std::optional<int32_t>' (aka 'const optional<int>') to function return type
 propertyreferences/ABoundReferenceHoldsTheReceiverItWasMadeWith  # does not compile: the lambda a held receiver's `let` answers is not callable as one (no matching function for call to 'decltype(block(obj))')
 propertyreferences/AReferenceToANameSharedByAPropertyAndAFunctionNamesTheOneItsTypeTakes  # does not compile: 'Cfg' does not refer to a value (an object's member as a value, as callablereferences/AnObjectMemberReference...)
 qualifiedstandardlibrary/StandardLibraryCallsSpelledWithTheirPackageReachTheStandardL  # does not compile: use of undeclared identifier 'Random'

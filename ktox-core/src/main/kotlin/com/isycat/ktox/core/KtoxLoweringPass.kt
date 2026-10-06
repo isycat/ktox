@@ -10753,23 +10753,33 @@ class KtoxLoweringPass(
         property.takeDelegateNode()
         insertHolder(property, "private $keyword $holder: ${target.valueTypeText}? = null")
         ensureDeclaredType(property, target)
-        attachAccessors(
-            property,
-            "val $name: ${target.valueTypeText}\n" +
-                "    get() {\n" +
-                "        val __ktox_v = $holder\n" +
-                "        if (__ktox_v == null) {\n" +
-                "            throw IllegalStateException(\"Property $name should be initialized " +
-                "before get.\")\n" +
-                "        }\n" +
-                "        return __ktox_v\n" +
-                "    }" +
-                if (property.isVar) {
-                    "\n    set(__ktox_value) {\n        $holder = __ktox_value\n    }"
-                } else {
-                    ""
-                },
-        )
+        val accessors =
+            attachAccessors(
+                property,
+                "val $name: ${target.valueTypeText}\n" +
+                    "    get() {\n" +
+                    "        val __ktox_v = $holder\n" +
+                    "        if (__ktox_v == null) {\n" +
+                    "            throw IllegalStateException(\"Property $name should be initialized " +
+                    "before get.\")\n" +
+                    "        }\n" +
+                    "        return __ktox_v\n" +
+                    "    }" +
+                    if (property.isVar) {
+                        "\n    set(__ktox_value) {\n        $holder = __ktox_value\n    }"
+                    } else {
+                        ""
+                    },
+            )
+        // The value the getter answers is the holder's, known there by the null check above it, as Kotlin smart-casts
+        // it: written here, after analysis, it carries no smart cast of its own, and a target holding a nullable apart
+        // from its value (C++'s optional) answered the optional.
+        accessors.firstOrNull { it.isGetter }?.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtReturnExpression>()?.forEach { ret ->
+            (ret.returnedExpression as? KtNameReferenceExpression)?.let {
+                it.putUserData(SMART_CAST_DROPS_NULL, true)
+                it.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, target.valueTypeText)
+            }
+        }
     }
 
     /**
