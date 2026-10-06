@@ -965,7 +965,7 @@ class CppExpressionTranspiler(
     }
 
     /**
-     * True when [e] sits inside an init block or secondary constructor of [owner] — including
+     * True when [e] sits inside an init block, a member property's initializer or a secondary constructor of [owner] — including
      * through a lambda declared there (a captured `this` escaping construction is the same
      * bad_weak_ptr, so the walk is deliberately conservative and only a method or accessor
      * boundary clears it).
@@ -981,6 +981,9 @@ class CppExpressionTranspiler(
                 is org.jetbrains.kotlin.psi.KtSecondaryConstructor -> return true
                 is KtNamedFunction -> return false
                 is org.jetbrains.kotlin.psi.KtPropertyAccessor -> return false
+                // A member property's initializer runs in the constructor too (a provided delegate's holder passes
+                // `this` to provideDelegate there).
+                is org.jetbrains.kotlin.psi.KtProperty -> return cur.parent is org.jetbrains.kotlin.psi.KtClassBody
             }
             cur = cur.parent
         }

@@ -10418,11 +10418,18 @@ class KtoxLoweringPass(
                 )
         val holder = "__ktox_delegate_$name"
         val thisRef = if (property.passesThisRef()) "this" else "null"
-        insertHolder(
-            property,
-            "private val $holder: $holderType = (__ktox_e).provideDelegate($thisRef, \"$name\")",
-            property.takeDelegateNode(),
-        )
+        val inserted =
+            insertHolder(
+                property,
+                "private val $holder: $holderType = (__ktox_e).provideDelegate($thisRef, \"$name\")",
+                property.takeDelegateNode(),
+            )
+        // The parentheses the provider sits in are written here, after analysis: they are typed as the provider is, so a
+        // target reading a member call off its receiver's type (C++'s `->` on a reference) reads it.
+        target.delegateTypeFqn?.let { provider ->
+            (inserted as? KtProperty)?.initializer?.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtParenthesizedExpression>()?.firstOrNull()
+                ?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, provider)
+        }
         attachDelegateAccessors(property, target, holder, thisRef)
     }
 
@@ -10936,7 +10943,7 @@ class KtoxLoweringPass(
         property: KtProperty,
         text: String,
         initializer: org.jetbrains.kotlin.com.intellij.lang.ASTNode? = null,
-    ) {
+    ): org.jetbrains.kotlin.com.intellij.psi.PsiElement {
         val holder = factory.createProperty(text)
         if (initializer != null) {
             val declared = holder.initializer
@@ -10950,11 +10957,10 @@ class KtoxLoweringPass(
         }
         val parent = property.parent
         // The holder carries the MOVED initializer, so it is moved in too (see [insertMoved]).
-        registerSynthesized(
-            property.containingClassOrObject?.fqName?.asString(),
-            insertMoved(parent, holder, property),
-        )
+        val inserted = insertMoved(parent, holder, property)
+        registerSynthesized(property.containingClassOrObject?.fqName?.asString(), inserted)
         parent.addBefore(factory.createNewLine(), property)
+        return inserted
     }
 
     /**
