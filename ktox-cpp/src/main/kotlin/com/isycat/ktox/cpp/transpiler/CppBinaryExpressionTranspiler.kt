@@ -255,18 +255,18 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
             }
 
-            // Parenthesized: Kotlin's named infix binds tighter than `==`, C++'s `&` looser - `x and 1 == 1` is
-            // `(x & 1) == 1` in Kotlin and was `x & (1 == 1)` here.
+            // A call, so it binds as Kotlin's named infix does (tighter than `==`; C++'s `&` binds looser - `x and 1 == 1`
+            // is `(x & 1) == 1` in Kotlin), and two Booleans answer a Boolean where C++'s operator answers an int.
             "and" -> {
-                "($left & $right)"
+                "ktox::infixAnd($left, $right)"
             }
 
             "or" -> {
-                "($left | $right)"
+                "ktox::infixOr($left, $right)"
             }
 
             "xor" -> {
-                "($left ^ $right)"
+                "ktox::infixXor($left, $right)"
             }
 
             // Kotlin's Int shifts use the count's low five bits and shift 32 bits: `1 shl 31` is Int.MIN_VALUE,

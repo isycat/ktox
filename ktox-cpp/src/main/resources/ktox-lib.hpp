@@ -518,6 +518,21 @@ inline int64_t rem64(int64_t a, int64_t b) {
 }
 inline int32_t neg32(int32_t a) { return wrap32(-static_cast<int64_t>(a)); }
 // Kotlin's Int shifts: the count's low five bits, 32-bit wide, shifted unsigned so no signed overflow is reached.
+// Kotlin's named infix `and`, `or` and `xor`: a Boolean's answer a Boolean (both sides evaluated), an integer's its bits.
+// C++ promotes two bools to an int, so `true or false` printed 1 where Kotlin prints true.
+template<typename A, typename B>
+auto infixAnd(const A& a, const B& b) {
+    if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>) return static_cast<bool>(a & b); else return a & b;
+}
+template<typename A, typename B>
+auto infixOr(const A& a, const B& b) {
+    if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>) return static_cast<bool>(a | b); else return a | b;
+}
+template<typename A, typename B>
+auto infixXor(const A& a, const B& b) {
+    if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>) return static_cast<bool>(a ^ b); else return a ^ b;
+}
+
 inline int32_t shl32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) << (n & 31)); }
 inline int32_t shr32(int32_t a, int32_t n) { return static_cast<int32_t>(a >> (n & 31)); }
 inline int32_t ushr32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) >> (n & 31)); }

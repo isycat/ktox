@@ -152,8 +152,6 @@ toplevel/AFunctionNamedLikeAClassIsCalled  # does not compile: use of undeclared
 tostring/AnObjectWithoutToStringPrintsItsJvmName  # does not compile: an object passed as Any has no string form (ktox::toString of the object's struct)
 typechecks/APairOrATripleIsToldFromAListAndAMap  # does not compile: invalid operands to binary expression ('const std::nullopt_t' and 'const std::nullopt_t') - a Triple or a Pair built with a null holds std::nullopt_t, which compares to nothing
 unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching function for call to 'keep' (a generic over Unit: C++ types a Unit as void)
-userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorStaysTheO  # answers 1 a|b a>b a|b where Kotlin answers true a|b a>b a|b
-userinfixresolution/AMemberNamedLikeAnOperatorIsTheMemberAndTheOperatorsStayOper  # answers 1 3 a|b a>b a|b where Kotlin answers true 3 a|b a>b a|b
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
 useroperator/AnImplicitInvokeCallsTheMember  # does not compile: no member named 'invoke' in 'conformance::useroperator::animplicitinvokecallsthemember::Doubler'
 uuids/AUuidReadsAndWritesItsText  # does not compile: `Uuid` is undeclared - the C++ runtime has no kotlin.uuid
