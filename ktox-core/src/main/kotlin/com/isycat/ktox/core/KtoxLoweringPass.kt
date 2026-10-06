@@ -154,6 +154,12 @@ class KtoxLoweringPass(
      * reserved one with brackets, JS allows any property name); C++ names its keywords.
      */
     private val reservedMemberNames: Set<String> = emptySet(),
+    /**
+     * Whether the target's functions overload by their parameters, as Kotlin's do (C++): a member overloaded in Kotlin
+     * keeps its own name ([respelledMemberEmission]), where a target with one slot per name (lua, JS) names each overload
+     * with its suffix (`f_Int`).
+     */
+    private val overloadsByParameters: Boolean = false,
 ) {
     companion object {
         /**
@@ -9963,7 +9969,7 @@ class KtoxLoweringPass(
         forwarder: KtNamedFunction,
         member: DelegatedMember,
     ) {
-        val emission = member.emission ?: return
+        val emission = respelledMemberEmission(member.emission ?: return, null)
         if (!emission.routesByFrontend) return
         forwarder.putUserData(DECLARED_MEMBER_EMISSION, emission)
         val call =
@@ -11838,10 +11844,36 @@ class KtoxLoweringPass(
         emission: MemberEmission,
         declaration: PsiElement?,
     ): MemberEmission {
-        if (!isReservedMember(declaration)) return emission
-        if (emission.name != emission.kotlinName + emission.suffix) return emission
-        return emission.copy(name = emission.kotlinName + "_" + emission.suffix)
+        val named = if (overloadsByParameters) unsuffixed(emission, declaration) else emission
+        if (!isReservedMember(declaration)) return named
+        if (named.name != named.kotlinName + named.suffix) return named
+        return named.copy(name = named.kotlinName + "_" + named.suffix)
     }
+
+    /**
+     * [emission] for a target whose functions overload by their parameters: its name without the overload suffix, and
+     * the roots it answers to as well under theirs - each the same name, unless a root's `@NativeName` differs.
+     */
+    private fun unsuffixed(
+        emission: MemberEmission,
+        declaration: PsiElement?,
+    ): MemberEmission {
+        if (emission.suffix.isEmpty()) return emission
+        // An overload named like a member of Any (`equals(other: Word)`) that does not override it keeps its own name:
+        // the runtime reaches a value's equality, hash and text by those names, and Kotlin's `==` never calls the overload.
+        if (emission.kotlinName in ANY_MEMBER_NAMES && (declaration as? KtNamedFunction)?.getUserData(OVERRIDES_ANY_MEMBER) != true) {
+            return emission
+        }
+        val name = emission.name.removeSuffix(emission.suffix)
+        return emission.copy(name = name, suffix = "", aliases = emission.aliases.filter { it != name && !it.startsWith(name + "_") })
+    }
+
+    /** The members of Any, which a target's runtime reaches a value's equality, hash and text by. */
+    private val ANY_MEMBER_NAMES = setOf("equals", "hashCode", "toString")
+
+    /** [emissions], each as [respelledMemberEmission] names it for this target. */
+    private fun respelledMemberEmissions(emissions: Map<KtNamedFunction, MemberEmission>): Map<KtNamedFunction, MemberEmission> =
+        if (!overloadsByParameters) emissions else emissions.mapValues { (function, emission) -> respelledMemberEmission(emission, function) }
 
     /**
      * Rewrites the member name of a bound callable reference `recv::member` to its receiver-scoped
@@ -13837,7 +13869,7 @@ class KtoxLoweringPass(
                 }
             }
             for (cls in file.collectDescendantsOfType<KtClassOrObject>()) {
-                cls.putUserData(INHERITED_MEMBER_EMISSIONS, KtoxAnalysis.inheritedMemberEmissions(cls))
+                cls.putUserData(INHERITED_MEMBER_EMISSIONS, respelledMemberEmissions(KtoxAnalysis.inheritedMemberEmissions(cls)))
                 KtoxAnalysis.memberEmissionCollisionOf(cls)?.let { collision ->
                     throw KtoxUnsupportedException(
                         "ktox: '${cls.name ?: "object"}' (${file.name}) would emit two different members under " +

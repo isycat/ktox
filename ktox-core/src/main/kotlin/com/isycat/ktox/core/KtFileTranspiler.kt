@@ -640,6 +640,14 @@ abstract class KtFileTranspiler(
         get() = emptySet()
 
     /**
+     * Whether THIS target's functions overload by their parameters, as Kotlin's do (C++), so a member overloaded in Kotlin
+     * keeps its Kotlin name in every declaration and call ([KtoxLoweringPass]'s overloadsByParameters). A target whose
+     * functions are one slot per name (lua, JS) names each overload apart.
+     */
+    protected open val overloadsByParameters: Boolean
+        get() = false
+
+    /**
      * [bindsHostDeclarations] for the emission check, answered at construction: the lowering in `init` below rewrites the
      * program's bindings onto the host's names.
      */
@@ -710,7 +718,7 @@ abstract class KtFileTranspiler(
                     // half-rewritten Kotlin).
                     KtoxAnalysis.prime(file)
                     KtoxTiming.count("KtoxLoweringPass.lower") {
-                        KtoxLoweringPass(resolution, ::hasTranspiledSymbol, reservedTopLevelNames, reservedMemberNames).lower(file)
+                        KtoxLoweringPass(resolution, ::hasTranspiledSymbol, reservedTopLevelNames, reservedMemberNames, overloadsByParameters).lower(file)
                     }
                 }
             }

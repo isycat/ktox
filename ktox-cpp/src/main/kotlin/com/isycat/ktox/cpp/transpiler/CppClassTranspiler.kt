@@ -11,6 +11,7 @@ import com.isycat.ktox.core.callsImplicitReceiverMemberFunction
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.lazyDelegateBody
+import com.isycat.ktox.core.memberEmission
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.core.usesBackingField
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -119,6 +120,12 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.dedent()
         writer.line("public:")
         writer.indent()
+        // A member function named like one a base declares HIDES every base overload of that name in C++ (`S::f(string)`
+        // hid `B::f(int)`, and `s.f(1)` did not compile); Kotlin's overload beside an inherited member keeps it. Each base
+        // brings its own back in.
+        for ((base, members) in hiddenBaseMembers(cls, listOfNotNull(mappedSuperClass ?: superClass) + extraBases, fileTranspiler)) {
+            for (member in members) writer.line("using $base::$member;")
+        }
 
         // Only val/var constructor parameters become member fields.
         // Plain constructor parameters (no val/var) are only used in the initializer list.
@@ -627,6 +634,49 @@ object CppClassTranspiler : KtClassTranspiler {
         )
 
     /**
+     * The member functions [cls] declares under a name a base also declares one under, with a signature [cls] does not
+     * declare, by the base as C++ spells it ([bases], the Kotlin supertypes): the base overloads C++ would hide behind
+     * [cls]'s own. Only bases the program declares, whose members it can list; a member's name is the one it emits under.
+     */
+    private fun hiddenBaseMembers(
+        cls: KtClass,
+        bases: List<String>,
+        fileTranspiler: CppFileTranspiler,
+    ): Map<String, List<String>> {
+        fun emitted(fn: KtNamedFunction): String? = fn.memberEmission()?.name ?: fn.name
+        fun signature(fn: KtNamedFunction): String = fn.valueParameters.joinToString(",") { it.typeReference?.text.orEmpty() }
+        // Each name [cls] declares, with the signatures it declares under it.
+        val own = HashMap<String, MutableSet<String>>()
+        for (fn in cls.body?.functions.orEmpty()) emitted(fn)?.let { own.getOrPut(it) { HashSet() }.add(signature(fn)) }
+        if (own.isEmpty()) return emptyMap()
+        // Each name a base declares (or one of its own bases), with its signatures.
+        fun membersOf(
+            declaration: org.jetbrains.kotlin.psi.KtClassOrObject,
+            into: MutableMap<String, MutableSet<String>>,
+            seen: MutableSet<org.jetbrains.kotlin.psi.KtClassOrObject>,
+        ) {
+            if (!seen.add(declaration)) return
+            for (fn in declaration.body?.functions.orEmpty()) emitted(fn)?.let { into.getOrPut(it) { HashSet() }.add(signature(fn)) }
+            for (entry in declaration.superTypeListEntries) {
+                val simple = entry.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim()?.substringAfterLast('.') ?: continue
+                val parent = fileTranspiler.resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull() ?: continue
+                membersOf(parent, into, seen)
+            }
+        }
+        val hidden = LinkedHashMap<String, List<String>>()
+        for (base in bases) {
+            val simple = base.substringBefore('<').trim().substringAfterLast('.').substringAfterLast(':')
+            val declaration = fileTranspiler.resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull() ?: continue
+            val inherited = HashMap<String, MutableSet<String>>()
+            membersOf(declaration, inherited, HashSet())
+            // A name whose base signatures [cls] does not all redeclare: the rest would be hidden.
+            val shared = own.keys.filter { name -> inherited[name]?.any { it !in own.getValue(name) } == true }.sorted()
+            if (shared.isNotEmpty()) hidden[fileTranspiler.mapType(base, wrapPointer = false)] = shared
+        }
+        return hidden
+    }
+
+    /**
      * Emits a member with a body: in the class, or - for an inner class, whose members dereference an outer that is
      * complete only after it (fileTranspiler.outOfLineAfter) - declared in the class and defined after the outer.
      */
@@ -856,7 +906,7 @@ object CppClassTranspiler : KtClassTranspiler {
                 val returnType = ctx.fileTranspiler.resolvedReturnType(decl)
                 val params = ctx.fileTranspiler.buildParamList(decl)
                 if (namesTypeParameter(returnType) || namesTypeParameter(params)) continue
-                writer.line("virtual $returnType ${decl.declaredNativeName() ?: decl.name ?: "unknown"}($params) = 0;")
+                writer.line("virtual $returnType ${decl.memberEmission()?.name ?: decl.declaredNativeName() ?: decl.name ?: "unknown"}($params) = 0;")
             }
             for (prop in properties) {
                 val propType = prop.typeReference?.text?.let { ctx.fileTranspiler.mapType(it) } ?: continue
@@ -883,7 +933,8 @@ object CppClassTranspiler : KtClassTranspiler {
         for (decl in functions) {
             val returnType = ctx.fileTranspiler.resolvedReturnType(decl)
             val params = ctx.fileTranspiler.buildParamList(decl)
-            val funcName = decl.declaredNativeName() ?: decl.name ?: "unknown"
+            // The name its implementors and its calls name it by (core's member emission).
+            val funcName = decl.memberEmission()?.name ?: decl.declaredNativeName() ?: decl.name ?: "unknown"
             val body = decl.bodyExpression
             if (body != null && iface.typeParameters.isEmpty() && decl.typeParameters.isEmpty() &&
                 decl.name !in INTERFACE_ANY_MEMBERS

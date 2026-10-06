@@ -3957,6 +3957,7 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
     }
 
     val members = mutableListOf<InterfaceDefaultMember>()
+    val owedFunctions = mutableSetOf<String>()
     for (iface in interfaces) {
         val declarations = iface.body?.declarations ?: continue
         for (fn in declarations.filterIsInstance<KtNamedFunction>()) {
@@ -3974,7 +3975,10 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
             // its scope; it is keyed by the interface declaration's own emission, the name the
             // override took, so a provided `f_Int` is not materialized again under `f`.
             val emission = inherited[fn] ?: fn.memberEmission()
-            if (!providedFunctions.add(emission?.name ?: sourceName)) continue
+            val emitted = emission?.name ?: sourceName
+            if (emitted in providedFunctions) continue
+            // Owed once per name AND parameters: a target that names overloads alike (C++) owes each of them.
+            if (!owedFunctions.add(emitted + "(" + fn.valueParameters.joinToString(",") { it.typeReference?.text.orEmpty() } + ")")) continue
             members +=
                 InterfaceDefaultMember(
                     declaringInterface = iface,

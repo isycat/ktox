@@ -42,6 +42,10 @@ class CppFileTranspiler(
     override val reservedMemberNames: Set<String>
         get() = KotlinMetadata.CPP_RESERVED_NAMES
 
+    // C++ functions overload by their parameters: an overloaded member keeps its Kotlin name.
+    override val overloadsByParameters: Boolean
+        get() = true
+
     internal val writer = CppWriter()
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }

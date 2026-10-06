@@ -85,14 +85,7 @@ memberoverloadfaces/ABareReferenceInsideAnInstanceLikeObjectForwardsWithTheObjec
 memberoverloadfaces/ABareReferenceToATopLevelFunctionBesideASameNamedMemberTakes  # does not compile: reference to non-static member function must be called
 memberoverloadfaces/ABareReferenceToAnExtensionPropertyThroughTheImplicitThisTak  # does not compile: no member named 'p' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionpropertythroughtheimplicitthist
 memberoverloadfaces/ABareReferenceToAnExtensionThroughTheImplicitThisTakesTheExt  # does not compile: no member named 'f' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionthroughtheimplicitthistakesthee
-memberoverloadfaces/ACompanionOverloadBesideAnInstanceMemberRoutesBareAndDotted  # does not compile: use of undeclared identifier 'f'
-memberoverloadfaces/AnInterfaceDefaultOverloadingAnAnyMemberSNameMaterializesInT  # does not compile: field type '__value_type' (aka 'conformance::memberoverloadfaces::aninterfacedefaultoverloadingananymembersnamematerializesint::C')
-memberoverloadfaces/AnInterfaceStubCarriesTheOverloadSuffixItsImplementorsEmitUn  # does not compile: no member named 'area_Int' in 'conformance::memberoverloadfaces::aninterfacestubcarriestheoverloadsuffixitsimplementorsemitun::Shape
-memberoverloadfaces/AnObjectLiteralOverridingAnOverloadedMemberAnswersThroughThe  # does not compile: use of undeclared identifier 'f_Int'
-memberoverloadfaces/AnOverrideWithRootsOfDifferentEmittedNamesAnswersToEveryRoot  # does not compile: no member named 'f_Int' in 'conformance::memberoverloadfaces::anoverridewithrootsofdifferentemittednamesanswerstoeveryroot::A'
-memberoverloadfaces/DelegatingAnInterfaceForwardsEveryOverload  # does not compile: no member named 'toString_String' (an overloaded member keeps its Kotlin name in C++)
-memberoverloadfaces/InterfaceDefaultOverloadsMaterializeInAnImplementorUnderThei  # does not compile: no member named 'f_Int' in 'conformance::memberoverloadfaces::interfacedefaultoverloadsmaterializeinanimplementorunderthei::I'
-memberoverloadfaces/TheBareFaceInsideTheClassAndTheCompanionFaceRun  # does not compile: use of undeclared identifier 'make'
+memberoverloadfaces/DelegatingAnInterfaceForwardsEveryOverload  # does not compile: no member named 'toString' in '...::I' - Any's toString called on an interface reference, and a reference interface is no root
 nonascii/ATextOutsideAsciiCountsInUtf16Units  # does not compile: character too large for enclosing character literal type - a Char outside ASCII in a char literal, and a String is UTF-8 bytes
 nullelement/AnOrderingSeesTheNullTheListHolds  # does not compile: no matching constructor for initialization of 'ktox::List<std::optional<ktox::Any>>' (a list of Int? held as a list of Any?)
 objectexpression/AMemberBodyWritesItsEnclosingInstance  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
@@ -107,7 +100,6 @@ objectexpressionsupertype/AnObjectExpressionWithNothingToInheritStaysAPlainTable
 objectexpressionsupertype/InterfaceDefaultsAreMaterializedOntoAnObjectExpression  # does not compile: use of undeclared identifier 'who'
 objectexpressionsupertype/IsAnswersForTheExtendedClassAndTheImplementedInterface  # answers false/true/false where Kotlin answers true/true/false
 objectexpressionsupertype/NamedAndPartialSuperConstructorArgumentsBindTheDeclaredSlots  # does not compile: no matching constructor for initialization of 'Effect'
-objectexpressionsupertype/OverloadsOfAnObjectExpressionEmitAndRouteUnderTheirOwnNames  # does not compile: no member named 'f_Int' in '__ktox_obj_0'
 objectsupertype/AnExtensionOnAnObjectReachesItsMembersWithoutShiftingTheirAr  # does not compile: use of undeclared identifier 'at'
 objectsupertype/AnObjectAnswersAnIsCheckForItsBaseAndForTheInterfacesItDecla  # does not compile: taking the address of a temporary object of type 'std::shared_ptr<Reflect>' -Waddress-of-temporary
 objectsupertype/AnObjectCarriesTheConstructorPropertiesItsBaseDeclares  # does not compile: no matching constructor for initialization of 'Effect'
