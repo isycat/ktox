@@ -93,7 +93,14 @@ object CppWhenTranspiler : KtWhenTranspiler {
                     when (cond) {
                         is KtWhenConditionWithExpression -> {
                             val condExpr = cond.expression?.let { expr.asExpression(it, context) } ?: ""
-                            if (subject != null) "$subject == $condExpr" else condExpr
+                            // `when (x) { y -> }` is `x == y`, Kotlin's equality like any other `==`: a REFERENCE subject (a
+                            // data class) matched only the very reference it was, so it asks ktox::eq, as a reference `==`
+                            // does. A value keeps C++'s own `==`, and a `null` branch the optional's own test.
+                            when {
+                                subject == null -> condExpr
+                                subjectIsRef && cond.expression?.text != "null" -> "ktox::eq($subject, $condExpr)"
+                                else -> "$subject == $condExpr"
+                            }
                         }
 
                         is KtWhenConditionInRange -> {

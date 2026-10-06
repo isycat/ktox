@@ -32,7 +32,6 @@ compoundoperators/ABareStepThroughAGetterOfItsOwnReadsItAgain  # does not compil
 compoundoperators/AnEnumEntrysPropertyTakesWhatTheOperatorAnswers  # does not compile: unknown type name 'Rack' - the function an enum's constructor became is declared before the enum, and nothing in C++ keeps what an entry stores
 conditionalvalues/AConditionalOfTwoTypesIntoAnyKeepsEither  # does not compile: incompatible operand types ('bool' and 'const char *') (a conditional of two types into Any)
 controlflowruntime/ATryUsedAsAValueRunsItsFinally  # does not compile: variable has incomplete type 'const void'
-elementequality/SetRemovalsFindTheEqualMember  # answers true/false/true/0 where Kotlin answers true/true/true/0
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordIsThe  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordisthe::Handler') do
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordRides  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordrides::Handler') do
 enumbody/ABoundReferenceToAComputedEntryHoldsTheEntry  # does not compile: the lambda a held receiver's `let` answers is not callable as one (no matching function for call to 'decltype(block(obj))')
@@ -160,4 +159,3 @@ useroperator/AnImplicitInvokeCallsTheMember  # does not compile: no member named
 uuids/AUuidReadsAndWritesItsText  # does not compile: `Uuid` is undeclared - the C++ runtime has no kotlin.uuid
 valueconversions/ListsBecomeArraysAndPairsCompareByValue  # does not compile: member reference base type 'const char *' is not a structure or union - a Pair built from a String literal holds a const char*
 varargconstructors/AConstructorsVarargTakesEveryArgument  # does not compile: member reference base type 'int32_t' (aka 'int') is not a structure or union (a constructor's vararg)
-whensubjectequality/ADataClassSubjectMatchesAnEqualValue  # answers miss where Kotlin answers hit

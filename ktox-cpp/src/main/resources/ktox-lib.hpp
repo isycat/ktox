@@ -329,10 +329,23 @@ auto safe_get(const std::optional<T>& opt, F func) {
     }
 }
 
-// Contains helper for collections
+// Kotlin's == on two values (defined below, with the references it dispatches for): declared here so a helper written
+// before them compares elements as Kotlin does. A member template - a set's removeAll - binds `ktox::contains` where it
+// is written, so this generic one is the one it finds.
+template<typename A, typename B> bool eq(const A& a, const B& b);
+template<typename A, typename B> bool eq(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b);
+template<typename A, typename B> bool eq(const std::optional<A>& a, const std::optional<B>& b);
+template<typename A, typename B> bool eq(const std::optional<A>& a, const B& b);
+template<typename A, typename B> bool eq(const A& a, const std::optional<B>& b);
+
+// Contains helper for collections: an element the value is equal to by Kotlin's == (the value's equals, as the JVM's
+// indexOf asks it), which is a data class's structure where std::find compared the references.
 template<typename C, typename T>
 bool contains(const C& container, const T& value) {
-    return std::find(container.begin(), container.end(), value) != container.end();
+    for (const auto& item : container) {
+        if (eq(value, item)) return true;
+    }
+    return false;
 }
 
 // Declared here for the map overload below; the map itself is defined further down, and a template's body is only
