@@ -1153,6 +1153,19 @@ object KtoxAnalysis {
             fqnOf(target.type)
         }
 
+    /**
+     * The declared type of the variable [ref] names, in type-reference shape with its type arguments
+     * (`MutableList<String>`), as [expressionTypeText] spells a type; null when [ref] names no variable.
+     */
+    fun declaredTypeTextOf(ref: org.jetbrains.kotlin.psi.KtNameReferenceExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.declaredTypeTextOf") {
+            val context = contextOf(ref) ?: return@count null
+            val target =
+                context[BindingContext.REFERENCE_TARGET, ref] as? org.jetbrains.kotlin.descriptors.VariableDescriptor
+                    ?: return@count null
+            renderType(target.type)
+        }
+
     /** The frontend's type of [expr], the smart-cast one where it narrowed the expression. */
     private fun typeOf(expr: KtExpression): KotlinType? {
         val context = contextOf(expr) ?: return null

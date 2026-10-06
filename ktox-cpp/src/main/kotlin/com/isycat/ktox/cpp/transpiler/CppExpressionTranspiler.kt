@@ -167,8 +167,8 @@ class CppExpressionTranspiler(
             receiverStr == "this" -> "->"
             receiverAlias != null && receiverStr == receiverAlias && receiverAliasIsPointer -> "->"
             exprIsPointer(receiverExpr) -> "->"
-            // A local holding an object literal this target builds as a shared object (it has behavior or a supertype):
-            // its anonymous type names no class, and the value is the reference all the same.
+            // A local holding an object literal: every one with members this target builds as a shared object, whose
+            // anonymous type names no class, and the value is the reference all the same.
             holdsSharedObjectLiteral(receiverExpr) -> "->"
             else -> "."
         }
@@ -176,8 +176,7 @@ class CppExpressionTranspiler(
     private fun holdsSharedObjectLiteral(expr: KtExpression?): Boolean {
         val ref = expr as? KtNameReferenceExpression ?: return false
         val literal = ref.resolveLocalPropertyDeclaration(ref.getReferencedName())?.initializer as? KtObjectLiteralExpression ?: return false
-        val declaration = literal.objectDeclaration
-        return declaration.superTypeListEntries.isNotEmpty() || declaration.body?.declarations.orEmpty().any { it is KtNamedFunction }
+        return literal.getUserData(KtoxLoweringPass.PLAIN_OBJECT) != true
     }
 
     override fun getOwnerClass(): KtClassOrObject? = ownerClass
@@ -1046,9 +1045,10 @@ class CppExpressionTranspiler(
         if (fileTranspiler.typeModel.kindOf(superBase) == CppClassKind.POINTER) {
             return transpileBehaviorObjectLiteral(e, superTypeText!!, context)
         }
-        // No supertype at all, but behavior (`object { var total = 0; fun add(x: Int) { .. } }`): a local struct deriving
-        // the root, held as its own type, as a behavior literal over an interface is.
-        if (superEntry == null && hasFunctions) {
+        // No supertype at all (`object { var total = 0; fun add(x: Int) { .. } }`, `object { val a = 1 }`): a local struct
+        // deriving the root, held as its own type, as a behavior literal over an interface is - an object of its own,
+        // where a braced initialiser named no type for `auto` to deduce.
+        if (superEntry == null) {
             return transpileBehaviorObjectLiteral(e, null, context)
         }
 
@@ -1129,13 +1129,20 @@ class CppExpressionTranspiler(
         val innerExpr = CppExpressionTranspiler(innerWriter, decl, fileTranspiler)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         innerWriter.beginBlock("struct $structName : public $superName")
+        // With an init block, the properties and the blocks run in declaration order, as Kotlin runs them: every
+        // property is assigned in the constructor beside the blocks, where a default member initialiser would run all of
+        // them before any block (and the blocks were never run at all).
+        val initBlocks = decl.body?.anonymousInitializers.orEmpty()
+        val inOrder = initBlocks.isNotEmpty()
         for (capture in captures) {
             val type = fileTranspiler.mapType(capture.type)
             innerWriter.line(if (capture.isVar) "std::shared_ptr<$type> ${capture.name};" else "$type ${capture.name};")
         }
         for (prop in decl.body?.properties.orEmpty()) {
             val name = objectLiteralPropertyKey(prop, e)
-            val declaredType = prop.typeReference?.text?.let { fileTranspiler.mapType(it) }
+            // Declared, else the type the frontend inferred (core's INFERRED_PROPERTY_TYPE).
+            val declaredType =
+                (prop.typeReference?.text ?: prop.getUserData(KtoxLoweringPass.INFERRED_PROPERTY_TYPE))?.let { fileTranspiler.mapType(it) }
             val capName = (prop.name ?: "_").replaceFirstChar { it.uppercaseChar() }
             val getterName = prop.declaredNativeName("get") ?: "get$capName"
             val overrideMark = if (prop.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) " override" else ""
@@ -1154,6 +1161,7 @@ class CppExpressionTranspiler(
             if (overrideMark.isNotEmpty() && declaredType != null) innerWriter.line("$declaredType $getterName() const override { return $name; }")
             val init = prop.initializer?.let { innerExpr.asExpression(it, innerCtx) }
             when {
+                inOrder && init != null -> innerWriter.line("${declaredType ?: "std::decay_t<decltype($init)>"} $name;")
                 declaredType != null && init != null -> innerWriter.line("$declaredType $name = $init;")
                 declaredType != null -> innerWriter.line("$declaredType $name;")
                 init != null -> innerWriter.line("std::decay_t<decltype($init)> $name = $init;")
@@ -1174,7 +1182,27 @@ class CppExpressionTranspiler(
         val initializers =
             listOfNotNull(superArgs.takeIf { it.isNotEmpty() }?.let { "$superName($it)" }) +
                 captures.map { "${it.name}(${it.name}_)" }
-        if (initializers.isNotEmpty()) {
+        if (inOrder) {
+            val initList = if (initializers.isNotEmpty()) " : ${initializers.joinToString(", ")}" else ""
+            innerWriter.beginBlock("$structName($captureParams)$initList")
+            for (member in decl.body?.declarations.orEmpty()) {
+                when (member) {
+                    is org.jetbrains.kotlin.psi.KtProperty -> {
+                        if (member.getter?.bodyExpression != null) continue
+                        val initializer = member.initializer ?: continue
+                        innerWriter.line("${objectLiteralPropertyKey(member, e)} = ${innerExpr.asExpression(initializer, innerCtx)};")
+                    }
+                    is org.jetbrains.kotlin.psi.KtAnonymousInitializer ->
+                        when (val body = member.body) {
+                            is org.jetbrains.kotlin.psi.KtBlockExpression -> innerExpr.transpileBlock(body, innerCtx)
+                            null -> Unit
+                            else -> innerExpr.transpile(body, innerCtx)
+                        }
+                    else -> Unit
+                }
+            }
+            innerWriter.endBlock()
+        } else if (initializers.isNotEmpty()) {
             innerWriter.line("$structName($captureParams) : ${initializers.joinToString(", ")} {}")
         }
         // Direct function emission into the INNER writer — context.transpileDefault dispatches

@@ -593,6 +593,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.inferredReturnType")
 
         /**
+         * The type the frontend inferred for an object expression's property declared WITHOUT one (`val n = 1`), in
+         * type-reference shape - on the property. A target declaring the object's members as a type's fields spells it:
+         * C++ cannot deduce a member from its initialiser, and `decltype` of one holding a capturing lambda is no member
+         * type at all.
+         */
+        val INFERRED_PROPERTY_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.inferredPropertyType")
+
+        /**
          * The RECEIVER type (FQN) of a lambda literal typed `T.() -> R` that a PROGRAM function or constructor takes
          * (`html { tag("h1", "x") }` against `fun html(block: Html.() -> Unit)`) - on the lambda. Its body's bare
          * members are the receiver's; a target whose lambda has no receiver of its own (C++) binds it as the first
@@ -3539,7 +3548,7 @@ class KtoxLoweringPass(
                 if (org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(literal, local, false)) continue
                 val name = local.name ?: continue
                 if (name in captures) continue
-                val type = KtoxAnalysis.declaredTypeFqnOf(reference)?.replace(Regex("\\b[a-z][A-Za-z0-9_]*\\."), "") ?: continue
+                val type = KtoxAnalysis.declaredTypeTextOf(reference) ?: KtoxAnalysis.declaredTypeFqnOf(reference)?.replace(Regex("\\b[a-z][A-Za-z0-9_]*\\."), "") ?: continue
                 val isVar = (local as? KtProperty)?.isVar == true
                 captures[name] = CapturedLocal(name, isVar, type)
                 if (isVar) {
@@ -4006,6 +4015,13 @@ class KtoxLoweringPass(
             // A function a lowering WROTE (a secondary constructor's init member) has no descriptor to ask.
             if (function.getUserData(SYNTHESIZED_DECLARATION) == true) continue
             KtoxAnalysis.functionReturnTypeText(function)?.let { function.putUserData(INFERRED_RETURN_TYPE, it) }
+        }
+        for (literal in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtObjectLiteralExpression>()) {
+            for (property in literal.objectDeclaration.body?.properties.orEmpty()) {
+                if (!property.isValid || property.typeReference != null) continue
+                val initializer = property.initializer ?: continue
+                KtoxAnalysis.expressionTypeText(initializer)?.let { property.putUserData(INFERRED_PROPERTY_TYPE, it) }
+            }
         }
     }
 
