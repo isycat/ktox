@@ -743,6 +743,20 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String = "[](auto&&... args){ return $ownerName::$name(std::forward<decltype(args)>(args)...); }"
 
+    // An object's member is its one instance's (`Reg::twice`, `::handle` inside the object): forwarded through the
+    // instance, which a reference object holds by its pointer. `Reg.twice` named nothing C++ has. An instance-like
+    // object (one with supertypes) is reached the same way: the instance is the object, whatever it extends.
+    override fun transpileObjectMemberCallableReference(
+        e: KtCallableReferenceExpression,
+        ownerName: String,
+        name: String,
+        instanceLike: Boolean,
+        context: TranspilerContext,
+    ): String {
+        val sep = if (ownerName in fileTranspiler.pointerObjectNames) "->" else "."
+        return "[](auto&&... args){ return $ownerName::instance()$sep$name(std::forward<decltype(args)>(args)...); }"
+    }
+
     override fun transpileExplicitReceiverCallableReference(
         e: KtCallableReferenceExpression,
         receiver: String,
