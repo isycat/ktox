@@ -304,7 +304,7 @@ class TranspilerMapAndStringTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `put maps to bracket assignment`() {
+    fun `put is the map's put, which answers the value the key held`() {
         val cpp = transpileSource(
             """
             fun insertEntry(m: MutableMap<String, Int>) {
@@ -315,7 +315,7 @@ class TranspilerMapAndStringTest {
         assertContains(
             cpp,
             """
-                (m["key"] = 42);
+                m.put("key", 42);
             """.trimIndent(),
         )
     }

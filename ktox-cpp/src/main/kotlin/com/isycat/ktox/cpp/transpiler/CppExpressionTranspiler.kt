@@ -2854,17 +2854,9 @@ class CppExpressionTranspiler(
                 "ktox::filterValues($receiver, $lambda)"
             }
 
-            "put" -> {
-                val argExprs =
-                    regularArgs.map {
-                        it.getArgumentExpression()?.let { e -> asExpression(e, context) } ?: ""
-                    }
-                if (argExprs.size >= 2) {
-                    "($receiver[${argExprs[0]}] = ${argExprs[1]})"
-                } else {
-                    "$receiver.put($args)"
-                }
-            }
+            // Kotlin's put answers the value the key held before, or null; the assignment it was written as answered the
+            // value it put.
+            "put" -> "$receiver.put($args)"
 
             "putAll" -> {
                 // A member that reads the argument once and REPLACES the value of a key the map already holds, as

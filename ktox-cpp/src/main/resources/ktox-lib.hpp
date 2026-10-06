@@ -1374,6 +1374,20 @@ public:
         for (const auto& entry : incoming) push_back(entry);
     }
 
+    // Kotlin's put: the value the key held before, or null when the key is new - which then takes the last place. The
+    // `m[k] = v` face answered the value it put.
+    template<typename Key, typename Value>
+    OrNull<V> put(const Key& key, const Value& value) const {
+        auto it = find(key);
+        if (it != end()) {
+            OrNull<V> previous = it->second;
+            it->second = value;
+            return previous;
+        }
+        entries_->emplace_back(K(key), V(value));
+        return std::nullopt;
+    }
+
     // Puts the entry, replacing the value of a key already there: how the container helpers add to a map.
     void push_back(const value_type& entry) const {
         auto it = find(entry.first);
