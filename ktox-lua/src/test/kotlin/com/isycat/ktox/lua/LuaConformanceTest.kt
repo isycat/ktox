@@ -63,7 +63,7 @@ abstract class LuaConformanceTest(
 
         /** The runtime modules emitted lua requires, as the build ships them. */
         private val runtimeModules: List<String> =
-            listOf("ktox-lib", "ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime")
+            listOf("ktox-lib", "ktox_math", "ktox_random", "ktox_time", "ktox_datetime")
 
         private fun resource(name: String): String =
             checkNotNull(LuaConformanceTest::class.java.getResource(name)) { "$name is not on the test classpath" }.readText()
@@ -71,7 +71,7 @@ abstract class LuaConformanceTest(
         private val REQUIRE = Regex("""ktox_require\("([A-Za-z0-9_/]+)"\)""")
 
         /** A reference to a companion module's global (`ktox_math.NaN`), by the module's name. */
-        private val COMPANION_REFERENCE = Regex("""\b(ktox_math|ktox_random|ktox_uuid|ktox_time|ktox_datetime)[._:]""")
+        private val COMPANION_REFERENCE = Regex("""\b(ktox_math|ktox_random|ktox_time|ktox_datetime)[._:]""")
 
         private fun listed(name: String): Set<String> =
             (LuaConformanceTest::class.java.getResource(name)?.readText() ?: "")
@@ -160,7 +160,7 @@ abstract class LuaConformanceTest(
             local traceback = debug.traceback
             local before = {}
             for k in pairs(_G) do before[k] = true end
-            for _, m in ipairs({"ktox-lib", "ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime"}) do
+            for _, m in ipairs({"ktox-lib", "ktox_math", "ktox_random", "ktox_time", "ktox_datetime"}) do
                 package.preload[m] = assert(loadstring(_G["__ktox_src_" .. m:gsub("-", "_")], "@" .. m .. ".lua"))
             end
             do
@@ -171,7 +171,7 @@ abstract class LuaConformanceTest(
                 end
             end
             require("ktox-lib")
-            for _, m in ipairs({"ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime"}) do
+            for _, m in ipairs({"ktox_math", "ktox_random", "ktox_time", "ktox_datetime"}) do
                 ktox_require(m)
             end
             for path in string.gmatch(__ktox_library_paths, "[^\n]+") do

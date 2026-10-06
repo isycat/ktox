@@ -75,14 +75,71 @@ class KtoxKotlinRuntime private constructor(
         // A data file's bodies are never analyzed, and its declarations reach nothing of the library.
         if (text.contains("@file:KtoxDataFile")) return text
         val import = "import $LIBRARY_PACKAGE.*"
-        val probe = factory.createFile(text)
+        val probe = factory.createFile(redirectStandardNames(text, factory))
+        val redirected = probe.text
         val directive = probe.packageDirective
         if (directive != null && directive.textLength > 0) {
             val end = directive.textRange.endOffset
-            return text.substring(0, end) + "; " + import + text.substring(end)
+            return redirected.substring(0, end) + "; " + import + redirected.substring(end)
         }
         val at = probe.importList?.textRange?.startOffset ?: 0
-        return text.substring(0, at) + import + "; " + text.substring(at)
+        return redirected.substring(0, at) + import + "; " + redirected.substring(at)
+    }
+
+    /**
+     * [text] with every name of the standard library the runtime library declares in its place ([REDIRECTED]) bound to
+     * the library's: an import of one (`import kotlin.uuid.Uuid`, aliased or not, `kotlin.uuid.Uuid.Companion...`), and a
+     * qualified reference to one in the code (`kotlin.uuid.Uuid.random()`, a `kotlin.uuid.Uuid` type). A star import of
+     * such a package stays, for the names the library does not declare (`ExperimentalUuidApi`), and the library's names
+     * are imported by name beside it, which Kotlin ranks above any star import. Each rewrite stays on its line, so the
+     * program's lines keep their numbers.
+     *
+     * The library's star import alone would not do it: Kotlin ranks a name the program imports by name above it, and a
+     * program writes `import kotlin.uuid.Uuid` - the standard library's, which no target has.
+     */
+    private fun redirectStandardNames(
+        text: String,
+        factory: KtPsiFactory,
+    ): String {
+        if (REDIRECTED.keys.none { text.contains(it) }) return text
+        val file = factory.createFile(text)
+        // (start, end, replacement), applied from the end so earlier offsets hold.
+        val edits = ArrayList<Triple<Int, Int, String>>()
+        val starred = LinkedHashSet<String>()
+        for (directive in file.importDirectives) {
+            val reference = directive.importedReference ?: continue
+            val path = reference.text.filterNot { it.isWhitespace() }
+            val pkg = REDIRECTED.keys.firstOrNull { path.startsWith("$it.") || path == it } ?: continue
+            if (directive.isAllUnder && path == pkg) {
+                starred.addAll(REDIRECTED.getValue(pkg))
+                continue
+            }
+            if (path.removePrefix("$pkg.").substringBefore('.') !in REDIRECTED.getValue(pkg)) continue
+            edits += Triple(reference.textRange.startOffset, reference.textRange.endOffset, LIBRARY_PACKAGE + path.removePrefix(pkg))
+        }
+        for (qualified in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtDotQualifiedExpression>()) {
+            if (org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(qualified, org.jetbrains.kotlin.psi.KtImportDirective::class.java) != null) continue
+            val pkg = REDIRECTED.keys.firstOrNull { qualified.receiverExpression.text.filterNot { c -> c.isWhitespace() } == it } ?: continue
+            val name = (qualified.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() ?: continue
+            if (name !in REDIRECTED.getValue(pkg)) continue
+            edits += Triple(qualified.receiverExpression.textRange.startOffset, qualified.receiverExpression.textRange.endOffset, LIBRARY_PACKAGE)
+        }
+        for (type in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUserType>()) {
+            val qualifier = type.qualifier ?: continue
+            val pkg = REDIRECTED.keys.firstOrNull { qualifier.text.filterNot { c -> c.isWhitespace() } == it } ?: continue
+            if (type.referencedName !in REDIRECTED.getValue(pkg)) continue
+            edits += Triple(qualifier.textRange.startOffset, qualifier.textRange.endOffset, LIBRARY_PACKAGE)
+        }
+        var out = text
+        for ((start, end, replacement) in edits.sortedByDescending { it.first }) {
+            out = out.substring(0, start) + replacement + out.substring(end)
+        }
+        if (starred.isEmpty()) return out
+        // Beside the star import: on its line, so no line moves.
+        val star = file.importDirectives.first { d -> d.isAllUnder && d.importedReference?.text?.filterNot { it.isWhitespace() }?.let { REDIRECTED.containsKey(it) } == true }
+        val shift = edits.filter { it.first < star.textRange.endOffset }.sumOf { it.third.length - (it.second - it.first) }
+        val at = star.textRange.endOffset + shift
+        return out.substring(0, at) + starred.joinToString("") { "; import $LIBRARY_PACKAGE.$it" } + out.substring(at)
     }
 
     /**
@@ -261,6 +318,15 @@ class KtoxKotlinRuntime private constructor(
 
         /** The package of the runtime library ([libraryRoots]). */
         const val LIBRARY_PACKAGE = "com.isycat.ktox.runtime"
+
+        /**
+         * The standard library's names the runtime library declares in their place, by package: what a program imports
+         * or names there is the library's ([redirectStandardNames]). Only a package whose types no other library on a
+         * program's classpath takes or answers: the program's values become the runtime library's, which such a
+         * signature does not take - `kotlin.time`'s Duration is kotlinx-datetime's `Instant.plus` argument, so it is not
+         * redirected this way.
+         */
+        val REDIRECTED: Map<String, Set<String>> = mapOf("kotlin.uuid" to setOf("Uuid"))
 
         /** A class the runtime library compiles to, by which its classes are found. */
         private const val LIBRARY_CLASS = "com/isycat/ktox/runtime/KtoxSequencesKt.class"

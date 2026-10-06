@@ -3871,7 +3871,7 @@ class LuaExpressionTranspiler(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
     ): String {
-        // Remap stdlib receiver names (e.g. Random → ktox_random, Uuid → ktox_uuid).
+        // Remap stdlib receiver names (e.g. Random → ktox_random).
         val rawReceiver = (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
         val receiver =
             if (rawReceiver != null) {
@@ -4078,6 +4078,10 @@ class LuaExpressionTranspiler(
                 // `self` inside an extension on that object included, which is where the colon form
                 // handed the object itself to the member's first parameter.
                 val receiverIsStaticObject = receiverTypeIsStaticObject(e.receiverExpression)
+                // A member the frontend bound to a companion or an object (core's RESOLVED_CALLEE): a library's
+                // (`Uuid.parse(text)`) as much as the program's, which the names above know alone. Not the host's,
+                // whose objects' members are its methods.
+                val calleeIsStatic = selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.staticOwner?.let { !it.instanceLike && !it.hostMade } == true
                 if (selector.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
                     // `value.fn(args)` on a function VALUE typed `T.() -> R`: the qualifier is the
                     // function's first argument — the colon form was a nil METHOD on the value.
@@ -4087,7 +4091,7 @@ class LuaExpressionTranspiler(
                     // receiver is the ARGUMENT — the class table the colon form would dispatch
                     // through may never exist as a global in the running VM.
                     if (args.isEmpty()) "$nativeName($receiver)" else "$nativeName($receiver, $args)"
-                } else if (receiver in staticReceivers || receiverIsStaticObject || isStdlibReceiver) {
+                } else if (receiver in staticReceivers || receiverIsStaticObject || isStdlibReceiver || calleeIsStatic) {
                     "${luaDot(receiver, nativeName)}($args)"
                 } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
                     // A function-typed PROPERTY invocation: the colon form would inject the

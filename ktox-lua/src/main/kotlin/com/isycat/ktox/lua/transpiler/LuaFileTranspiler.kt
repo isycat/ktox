@@ -170,7 +170,7 @@ class LuaFileTranspiler(
         private val REQUIRED_MODULE = Regex("""ktox_require\("([A-Za-z0-9_/]+)"\)""")
 
         /** A reference to a companion module's global (`ktox_math.NaN`, `ktox_random_new(...)`), by the module's name. */
-        private val COMPANION_MODULE_REFERENCE = Regex("""\b(ktox_math|ktox_random|ktox_uuid|ktox_time|ktox_datetime)[._:]""")
+        private val COMPANION_MODULE_REFERENCE = Regex("""\b(ktox_math|ktox_random|ktox_time|ktox_datetime)[._:]""")
 
         /**
          * The FQN segment Kotlin gives an unnamed companion. It can never name a module, so an
@@ -459,7 +459,7 @@ class LuaFileTranspiler(
         // Emit require calls for ktox stdlib libraries detected from imports.
         // These are emitted before project requires so they are available first.
         val stdlibLibs = requiredStdlibLibs()
-        for (lib in listOf("ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime")) {
+        for (lib in listOf("ktox_math", "ktox_random", "ktox_time", "ktox_datetime")) {
             if (lib in stdlibLibs) writer.line("ktox_require(\"$lib\")")
         }
 
@@ -1018,7 +1018,8 @@ class LuaFileTranspiler(
 
     /**
      * Scan import directives for Kotlin stdlib packages that have ktox_ Lua equivalents
-     * (kotlin.math, kotlin.random, kotlin.uuid, kotlin.time, kotlinx.datetime).
+     * (kotlin.math, kotlin.random, kotlin.time, kotlinx.datetime). kotlin.uuid is the runtime library's, written in
+     * Kotlin (ktox-runtime's KtoxUuid.kt), which the parser binds a program's `kotlin.uuid.Uuid` to.
      *
      * Returns a data object containing four maps:
      *  - `callMappings`:     unqualified function/constant name -> Lua expression
@@ -1072,11 +1073,6 @@ class LuaFileTranspiler(
                 // kotlin.random
                 fqn == "kotlin.random.Random" || fqn.startsWith("kotlin.random.") -> {
                     receiverMappings["Random"] = "ktox_random"
-                }
-
-                // kotlin.uuid
-                fqn == "kotlin.uuid.Uuid" || fqn.startsWith("kotlin.uuid.") -> {
-                    receiverMappings["Uuid"] = "ktox_uuid"
                 }
 
                 // kotlin.time
@@ -1152,7 +1148,6 @@ class LuaFileTranspiler(
             when {
                 fqn == "kotlin.math" || fqn.startsWith("kotlin.math.") -> libs.add("ktox_math")
                 fqn == "kotlin.random.Random" || fqn.startsWith("kotlin.random.") -> libs.add("ktox_random")
-                fqn == "kotlin.uuid.Uuid" || fqn.startsWith("kotlin.uuid.") -> libs.add("ktox_uuid")
                 fqn == "kotlin.time" || fqn.startsWith("kotlin.time.") -> libs.add("ktox_time")
                 fqn == "kotlinx.datetime" || fqn.startsWith("kotlinx.datetime.") -> libs.add("ktox_datetime")
             }

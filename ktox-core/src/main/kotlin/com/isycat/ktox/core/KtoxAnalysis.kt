@@ -1997,7 +1997,7 @@ object KtoxAnalysis {
                 org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(descriptor)
                     as? org.jetbrains.kotlin.psi.KtNamedFunction,
             memberEmission = (descriptor as? FunctionDescriptor)?.let { memberEmissionOf(it, project) },
-            staticOwner = staticOwnerOf(descriptor),
+            staticOwner = staticOwnerOf(descriptor, project),
             owner = ownerOf(descriptor),
             topLevelEmission = topLevelEmissionOf(descriptor, project),
             extensionEmission = extensionEmissionOf(descriptor, project),
@@ -2150,6 +2150,23 @@ object KtoxAnalysis {
             if (onSequence || topLevel) descriptor.name.asString() else null
         }
 
+    /**
+     * The FQN of the standard library declaration [reference] is bound to, where it is one the runtime library declares
+     * in its place ([KtoxKotlinRuntime.REDIRECTED]: the class, or a member of it or its companion) and [reference]'s file
+     * takes the library. The parser binds what a program writes to the library's; what it still binds to the standard
+     * library's (reached some other way) is a declaration no target has.
+     */
+    fun unredirectedStandardName(reference: org.jetbrains.kotlin.psi.KtNameReferenceExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.unredirectedStandardName") {
+            if (!reference.containingKtFile.takesRuntimeLibrary()) return@count null
+            val context = contextOf(reference) ?: return@count null
+            val target = context[BindingContext.REFERENCE_TARGET, reference] ?: return@count null
+            val fqn = org.jetbrains.kotlin.resolve.DescriptorUtils.getFqName(target).asString()
+            val redirected =
+                KtoxKotlinRuntime.REDIRECTED.any { (pkg, names) -> names.any { fqn == "$pkg.$it" || fqn.startsWith("$pkg.$it.") } }
+            if (redirected) fqn else null
+        }
+
     /** The builders of `kotlin.sequences`, which core lowers onto each target's own suspension. */
     private val SEQUENCE_BUILDERS = setOf("sequence", "iterator")
 
@@ -2283,11 +2300,24 @@ object KtoxAnalysis {
             ?: descriptor
 
     /**
+     * Whether [owner] is the HOST's: declared extern (`external`, or a class-level `@NativeName` that suppresses its
+     * definition), or a classpath class ktox did not emit (an engine's singleton a library models) - in a library or in
+     * the program. Its members are the host's methods, called on the object.
+     */
+    private fun isHostOwner(
+        owner: ClassDescriptor,
+        project: Project,
+    ): Boolean = owner.isExternal || isDefinitionSuppressedClass(owner) || (sourceOf(owner) == null && !isEmittedByKtox(owner, project))
+
+    /**
      * The table a STATIC member's call is qualified onto: the class whose COMPANION declares
      * [descriptor], or the named OBJECT that declares it — null for an instance member, a
      * top-level function, or an anonymous object's member.
      */
-    private fun staticOwnerOf(descriptor: CallableDescriptor): StaticOwner? {
+    private fun staticOwnerOf(
+        descriptor: CallableDescriptor,
+        project: Project,
+    ): StaticOwner? {
         val owner = descriptor.containingDeclaration as? ClassDescriptor ?: return null
         // An enum's synthesized statics (`values()`, `valueOf(name)`) dispatch on no instance:
         // they are the enum table's, from its own body and from a nested declaration alike.
@@ -2306,6 +2336,7 @@ object KtoxAnalysis {
                 isCompanion = true,
                 instanceLike = false,
                 declaration = sourceOf(outer) as? KtClassOrObject,
+                hostMade = isHostOwner(outer, project),
             )
         }
         if (owner.kind != ClassKind.OBJECT || owner.name.isSpecial) return null
@@ -2316,6 +2347,7 @@ object KtoxAnalysis {
             isCompanion = false,
             instanceLike = instanceLike,
             declaration = sourceOf(owner) as? KtClassOrObject,
+            hostMade = isHostOwner(owner, project),
         )
     }
 
@@ -3502,11 +3534,34 @@ object KtoxAnalysis {
                     classifier.kind == ClassKind.INTERFACE ->
                         !isCollectionInterface(classifier) && !isMapType(type) && !isHostType(classifier, project)
                     classifier.kind == ClassKind.CLASS ->
-                        classifier.modality != org.jetbrains.kotlin.descriptors.Modality.FINAL && !isHostType(classifier, project)
+                        (classifier.modality != org.jetbrains.kotlin.descriptors.Modality.FINAL || declaresLibraryEquality(classifier, project)) &&
+                            !isHostType(classifier, project)
                     else -> false
                 }
             else -> false
         }
+
+    /**
+     * Whether [descriptor] is a class of a library ktox emitted (the runtime library's Uuid, another module's data class)
+     * that declares an equality of its own: a data class, or an `equals` override in its chain. Its comparer is the
+     * class's, which a program's own source does not name, so the value is asked for it. The runtime's own types (a
+     * String, a number) keep the target's equality.
+     */
+    private fun declaresLibraryEquality(
+        descriptor: ClassDescriptor,
+        project: Project,
+    ): Boolean {
+        if (sourceOf(descriptor) != null || isRuntimeOwned(descriptor, project) || !isEmittedByKtox(descriptor, project)) return false
+        if (descriptor.isData) return true
+        val equals =
+            descriptor.unsubstitutedMemberScope
+                .getContributedFunctions(
+                    org.jetbrains.kotlin.name.Name.identifier("equals"),
+                    org.jetbrains.kotlin.incremental.components.NoLookupLocation.FROM_BACKEND,
+                ).firstOrNull { it.valueParameters.size == 1 && KotlinBuiltIns.isNullableAny(it.valueParameters[0].type) } ?: return false
+        val declaredIn = org.jetbrains.kotlin.resolve.DescriptorUtils.unwrapFakeOverride(equals).containingDeclaration as? ClassDescriptor
+        return declaredIn != null && !KotlinBuiltIns.isAny(declaredIn)
+    }
 
     /**
      * Whether [descriptor] is a type the HOST makes the values of - an engine's class (dota's `BaseNPC`, the engine's
@@ -4230,7 +4285,7 @@ object KtoxAnalysis {
                         memberEmission =
                             (unwrapImportedFromObject(descriptor) as? FunctionDescriptor)
                                 ?.let { memberEmissionOf(it, e.project) },
-                        staticOwner = staticOwnerOf(unwrapImportedFromObject(descriptor)),
+                        staticOwner = staticOwnerOf(unwrapImportedFromObject(descriptor), e.project),
                         owner = ownerOf(unwrapImportedFromObject(descriptor)),
                     ),
                 isConstructor = descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor,
@@ -4968,6 +5023,8 @@ data class StaticOwner(
     val isCompanion: Boolean,
     val instanceLike: Boolean,
     val declaration: KtClassOrObject? = null,
+    /** Whether the owner is the HOST's (an engine's object: [KtoxAnalysis.isHostOwner]): its members are its methods. */
+    val hostMade: Boolean = false,
 )
 
 /** What a `TreeMap` / `TreeSet` construction builds ([KtoxAnalysis.sortedConstructionOf]). */

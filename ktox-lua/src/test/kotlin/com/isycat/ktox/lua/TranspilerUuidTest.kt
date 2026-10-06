@@ -1,6 +1,5 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import org.junit.After
 import org.junit.Before
 import java.io.File
@@ -9,8 +8,12 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
 
+/**
+ * A program's `kotlin.uuid.Uuid` is the runtime library's (ktox-runtime's KtoxUuid.kt), however the program names it:
+ * imported, imported with the rest of its package, or written qualified. The lua requires the library's module, and
+ * nothing of the hand-written `ktox_uuid` it replaced. What each answers is the conformance corpus's (uuids/).
+ */
 class TranspilerUuidTest {
-
     private lateinit var transpiler: KotlinToLuaTranspiler
     private lateinit var tempDir: File
 
@@ -31,65 +34,55 @@ class TranspilerUuidTest {
         return transpiler.transpile(file, allSourceFiles = listOf(file))
     }
 
-    // -------------------------------------------------------------------------
-    // Require emission
-    // -------------------------------------------------------------------------
-
     @Test
-    fun `kotlin uuid import emits ktox_uuid require`() {
-        val lua = transpileSource(
-            """
-            import kotlin.uuid.Uuid
-            fun test(): String = Uuid.random().toString()
-            """.trimIndent()
-        )
-        assertContains(lua, """ktox_require("ktox_uuid")""")
+    fun `an imported Uuid is the runtime library's`() {
+        val lua =
+            transpileSource(
+                """
+                import kotlin.uuid.Uuid
+
+                fun test(): String = Uuid.random().toString()
+                """.trimIndent(),
+            )
+        assertContains(lua, """ktox_require("$MODULE")""")
+        assertFalse(lua.contains("ktox_uuid"), lua)
     }
 
     @Test
-    fun `file without uuid import does not emit ktox_uuid require`() {
-        val lua = transpileSource(
-            """
-            fun test(): String = "no uuid"
-            """.trimIndent()
-        )
-        assertFalse(lua.contains("ktox_uuid"), "ktox_uuid should not appear without kotlin.uuid import")
-    }
+    fun `a Uuid the package's star import brings is the runtime library's`() {
+        val lua =
+            transpileSource(
+                """
+                @file:OptIn(ExperimentalUuidApi::class)
 
-    // -------------------------------------------------------------------------
-    // Method routing
-    // -------------------------------------------------------------------------
+                import kotlin.uuid.*
 
-    @Test
-    fun `Uuid random routes to ktox_uuid dot random`() {
-        val lua = transpileSource(
-            """
-            import kotlin.uuid.Uuid
-            fun test(): String = Uuid.random().toString()
-            """.trimIndent()
-        )
-        assertContains(lua, "ktox_uuid.random()")
+                fun test(): String = Uuid.NIL.toString()
+                """.trimIndent(),
+            )
+        assertContains(lua, """ktox_require("$MODULE")""")
+        assertFalse(lua.contains("ktox_uuid"), lua)
     }
 
     @Test
-    fun `Uuid parse routes to ktox_uuid dot parse`() {
-        val lua = transpileSource(
-            """
-            import kotlin.uuid.Uuid
-            fun test(s: String): String = Uuid.parse(s).toString()
-            """.trimIndent()
-        )
-        assertContains(lua, "ktox_uuid.parse(s)")
+    fun `a qualified Uuid is the runtime library's`() {
+        val lua =
+            transpileSource(
+                """
+                fun test(s: String): String = kotlin.uuid.Uuid.parse(s).toString()
+                """.trimIndent(),
+            )
+        assertContains(lua, """ktox_require("$MODULE")""")
+        assertFalse(lua.contains("ktox_uuid"), lua)
     }
 
     @Test
-    fun `Uuid does not emit colon call`() {
-        val lua = transpileSource(
-            """
-            import kotlin.uuid.Uuid
-            fun test(): String = Uuid.random().toString()
-            """.trimIndent()
-        )
-        assertFalse(lua.contains("Uuid:random"), "Uuid should use dot syntax, not colon syntax")
+    fun `a file that names no Uuid requires none`() {
+        val lua = transpileSource("fun test(): String = \"no uuid\"")
+        assertFalse(lua.contains(MODULE), lua)
+    }
+
+    private companion object {
+        const val MODULE = "com/isycat/ktox/runtime/KtoxUuid"
     }
 }

@@ -228,7 +228,7 @@ class KotlinToLuaTranspiler(
         }
 
     /**
-     * Scan all [sourceFiles] for imports of kotlin.math, kotlin.random, kotlin.uuid,
+     * Scan all [sourceFiles] for imports of kotlin.math, kotlin.random,
      * or kotlin.time and return the set of ktox_ Lua library names that are needed
      * (e.g. `"ktox_math"`, `"ktox_random"`).
      *

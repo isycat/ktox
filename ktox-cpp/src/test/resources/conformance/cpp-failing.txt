@@ -155,6 +155,7 @@ typechecks/APairOrATripleIsToldFromAListAndAMap  # does not compile: invalid ope
 unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching function for call to 'keep' (a generic over Unit: C++ types a Unit as void)
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
 useroperator/AnImplicitInvokeCallsTheMember  # does not compile: no member named 'invoke' in 'conformance::useroperator::animplicitinvokecallsthemember::Doubler'
+uuids/AUuidHashesOrdersAndConvertsAsTheStandardLibrary  # does not compile: `Uuid` is undeclared - C++ does not take the runtime library, whose KtoxUuid.kt the dynamic targets take
 uuids/AUuidReadsAndWritesItsText  # does not compile: `Uuid` is undeclared - the C++ runtime has no kotlin.uuid
 valueconversions/ListsBecomeArraysAndPairsCompareByValue  # does not compile: member reference base type 'const char *' is not a structure or union - a Pair built from a String literal holds a const char*
 varargconstructors/AConstructorsVarargTakesEveryArgument  # does not compile: member reference base type 'int32_t' (aka 'int') is not a structure or union (a constructor's vararg)

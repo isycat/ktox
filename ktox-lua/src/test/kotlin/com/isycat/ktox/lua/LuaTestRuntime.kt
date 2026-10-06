@@ -12,7 +12,7 @@ object LuaTestRuntime {
     fun installRequire(globals: Globals) {
         val preload = globals.get("package").get("preload")
         for ((path, text) in KotlinToLuaTranspiler.runtimeLibraryModules) preload.set(path, globals.load(text, "@$path.lua"))
-        for (name in listOf("ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime")) {
+        for (name in listOf("ktox_math", "ktox_random", "ktox_time", "ktox_datetime")) {
             val resource = LuaTestRuntime::class.java.getResource("/$name.lua") ?: continue
             preload.set(name, globals.load(resource.readText(), "@$name.lua"))
         }

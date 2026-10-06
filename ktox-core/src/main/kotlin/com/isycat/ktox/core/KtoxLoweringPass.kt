@@ -2161,6 +2161,8 @@ class KtoxLoweringPass(
         pass("stampPlainObjects") { stampPlainObjects(file) }
         // A host's type is compared as the host's objects: a program class under one declares no equality of its own.
         pass("refuseEqualityOverHostClasses") { refuseEqualityOverHostClasses(file) }
+        // A standard library name the runtime library declares in its place is the library's wherever it is written.
+        pass("refuseUnredirectedStandardNames") { refuseUnredirectedStandardNames(file) }
         pass("stampCollectionInterfaceIfs") { stampCollectionInterfaceIfs(file) }
         // And before anything reads a receiver: a nullable receiver Kotlin knows is there is the value it holds,
         pass("writeNullDroppingReceivers") { writeNullDroppingReceivers(file) }
@@ -5048,6 +5050,21 @@ class KtoxLoweringPass(
      * type compares them as the host's objects, by identity, so the equality would answer only where a comparison names
      * the program's class. Loud, where it would have been a `==` answering false.
      */
+    private fun refuseUnredirectedStandardNames(file: KtFile) {
+        if (!file.takesRuntimeLibrary()) return
+        val names = KtoxKotlinRuntime.REDIRECTED.values.flatten()
+        if (names.none { file.text.contains(it) }) return
+        for (reference in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (reference.getReferencedName() !in names && reference.parent !is org.jetbrains.kotlin.psi.KtQualifiedExpression) continue
+            val fqn = KtoxAnalysis.unredirectedStandardName(reference) ?: continue
+            throw KtoxUnsupportedException(
+                "ktox: `${reference.text}` is bound to the standard library's $fqn (${KtoxUnsupportedException.locationOf(reference)}), " +
+                    "which no target has: ktox's runtime library declares it in its place, and binds what a program " +
+                    "imports or writes qualified - this reference reaches the standard library's some other way.",
+            )
+        }
+    }
+
     private fun refuseEqualityOverHostClasses(file: KtFile) {
         for (cls in file.collectDescendantsOfType<KtClassOrObject>()) {
             val declares = (cls as? org.jetbrains.kotlin.psi.KtClass)?.isData() == true || cls.body?.functions.orEmpty().any { it.isEqualsOverride() }

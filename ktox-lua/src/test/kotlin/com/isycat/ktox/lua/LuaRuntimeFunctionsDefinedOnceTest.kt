@@ -14,7 +14,7 @@ class LuaRuntimeFunctionsDefinedOnceTest {
     @Test
     fun `every lua runtime file defines each global function once`() {
         val library = KotlinToLuaTranspiler.runtimeLibraryModules.keys.map { "/$it.lua" }
-        for (resource in listOf("/ktox-lib.lua", "/ktox_math.lua", "/ktox_datetime.lua", "/ktox_random.lua", "/ktox_time.lua", "/ktox_uuid.lua") + library) {
+        for (resource in listOf("/ktox-lib.lua", "/ktox_math.lua", "/ktox_datetime.lua", "/ktox_random.lua", "/ktox_time.lua") + library) {
             val text = checkNotNull(javaClass.getResource(resource)) { "$resource not on classpath" }.readText()
             val names = text.lines().mapNotNull { line -> definition.find(line)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } }
             val twice = names.groupingBy { it }.eachCount().filterValues { it > 1 }.keys.sorted()
