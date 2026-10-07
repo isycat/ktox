@@ -768,6 +768,8 @@ template<typename T>
 class List;
 template<typename T>
 class LinkedSet;
+template<typename T>
+class Collection;
 template<typename A, typename B>
 std::string toString(const std::pair<A, B>& p);
 template<typename... Ts>
@@ -1933,11 +1935,87 @@ public:
     iterator end() const { return view_.end(); }
     // Seen as a read-only Collection or Iterable: the elements it holds.
     operator List<T>() const { return view_; }
+    /** The set this changes, when it holds one. */
+    const std::optional<LinkedSet<T>>& heldSet() const { return set_; }
 
 private:
     List<T> view_;
     std::optional<LinkedSet<T>> set_;
 };
+
+// Kotlin's read-only Collection<T> / Iterable<T> held as a VALUE - a parameter, a local or a property typed so: a List's
+// face over whatever was given (a list; a set, its elements SHARED, so the face answers what the set holds as the set
+// changes; a range's values; a map's entries) that still knows a set when it holds one. Kotlin compares and hashes the
+// value as what it is: `xs == listOf(3, 1, 2)` is false for a set held as a Collection, its hashCode a set's, and an
+// Any that holds it holds the set - a plain List face answered a list's for all three. Deriving List, every function
+// over a `const List<T>&` takes it as it took the List.
+template<typename T>
+class Collection : public List<T> {
+public:
+    // A List's constructors too: a function answering its argument's own type (`C minus(const C&, ..)`) builds one.
+    using List<T>::List;
+    Collection() = default;
+    Collection(const List<T>& list) : List<T>(list) {}
+    Collection(const LinkedSet<T>& set) : List<T>(set), set_(set) {}
+    Collection(const Range<T>& range) : List<T>(range) {}
+    Collection(std::initializer_list<T> elements) : List<T>(elements) {}
+    template<typename K, typename V>
+        requires(std::is_same_v<T, std::pair<K, V>>)
+    Collection(const LinkedMap<K, V>& map) : List<T>(map) {}
+    Collection(const MutableCollection<T>& c) : List<T>(static_cast<List<T>>(c)), set_(c.heldSet()) {}
+    /** The set this is a face of, when it is one. */
+    const std::optional<LinkedSet<T>>& heldSet() const { return set_; }
+    /** The elements as the list face. */
+    const List<T>& asList() const { return *this; }
+private:
+    std::optional<LinkedSet<T>> set_;
+};
+template <typename T> struct IsKtoxCollection : std::false_type {};
+template <typename E> struct IsKtoxCollection<Collection<E>> : std::true_type {};
+
+// Equality and hashing by what the face holds: a set's as a set (never equal to a list), a list's as a list.
+template<typename T, typename B>
+bool eq(const Collection<T>& a, const B& b) { return a.heldSet() ? eq(*a.heldSet(), b) : eq(a.asList(), b); }
+template<typename A, typename T>
+bool eq(const A& a, const Collection<T>& b) { return b.heldSet() ? eq(a, *b.heldSet()) : eq(a, b.asList()); }
+template<typename T, typename U>
+bool eq(const Collection<T>& a, const Collection<U>& b) { return a.heldSet() ? eq(*a.heldSet(), b) : eq(a.asList(), b); }
+template<typename T>
+int32_t hashCode(const Collection<T>& c) { return c.heldSet() ? hashCode(*c.heldSet()) : hashCode(c.asList()); }
+// Printed as its elements (a set prints as a list does); without this the catch-all streamed the face.
+template<typename T>
+std::string toString(const Collection<T>& c) { return elementsToString(c); }
+// `==` written out (an emission that compares the values directly) answers as eq does: through the List base it
+// compared a set-backed face as a list. And a set is never equal to a list, whichever side it stands on: a List is
+// constructible from a set, so the List's own `==` took the set as a list and answered true.
+template<typename T, typename U>
+bool operator==(const Collection<T>& a, const List<U>& b) { return eq(a, b); }
+template<typename T, typename U>
+bool operator==(const List<T>& a, const Collection<U>& b) { return eq(a, b); }
+template<typename T, typename U>
+bool operator==(const Collection<T>& a, const LinkedSet<U>& b) { return eq(a, b); }
+template<typename T, typename U>
+bool operator==(const LinkedSet<T>& a, const Collection<U>& b) { return eq(a, b); }
+template<typename T, typename U>
+bool operator==(const Collection<T>& a, const Collection<U>& b) { return eq(a, b); }
+template<typename T, typename U>
+bool operator==(const LinkedSet<T>& a, const List<U>& b) { return false; }
+template<typename T, typename U>
+bool operator==(const List<T>& a, const LinkedSet<U>& b) { return false; }
+template<typename T, typename U>
+bool operator!=(const Collection<T>& a, const List<U>& b) { return !eq(a, b); }
+template<typename T, typename U>
+bool operator!=(const List<T>& a, const Collection<U>& b) { return !eq(a, b); }
+template<typename T, typename U>
+bool operator!=(const Collection<T>& a, const LinkedSet<U>& b) { return !eq(a, b); }
+template<typename T, typename U>
+bool operator!=(const LinkedSet<T>& a, const Collection<U>& b) { return !eq(a, b); }
+template<typename T, typename U>
+bool operator!=(const Collection<T>& a, const Collection<U>& b) { return !eq(a, b); }
+template<typename T, typename U>
+bool operator!=(const LinkedSet<T>& a, const List<U>& b) { return true; }
+template<typename T, typename U>
+bool operator!=(const List<T>& a, const LinkedSet<U>& b) { return true; }
 template<typename T, typename U>
 bool removeElement(const MutableCollection<T>& c, const U& value) { return c.remove(value); }
 template<typename T>
@@ -2071,6 +2149,12 @@ struct ListResultOf<Range<T>> {
 
 template<typename T>
 struct ListResultOf<LinkedSet<T>> {
+    using type = List<T>;
+};
+
+// What a Collection or an Iterable value's functions answer is a List (Kotlin's `filter`, `map`, `take` on one).
+template<typename T>
+struct ListResultOf<Collection<T>> {
     using type = List<T>;
 };
 
@@ -6414,9 +6498,12 @@ public:
 
     Any() = default;
     Any(const char* text) : Any(std::string(text)) {}
+    // A Collection face boxes as what it holds: `is Set<*>` and equality through the box see the set it was made from.
+    template <typename T>
+    Any(const Collection<T>& c) : Any(c.heldSet() ? Any(*c.heldSet()) : Any(c.asList())) {}
     template <typename T,
               typename = std::enable_if_t<!std::is_same_v<std::decay_t<T>, Any> && !IsOptional<std::decay_t<T>>::value &&
-                                          !std::is_same_v<std::decay_t<T>, std::nullopt_t>>>
+                                          !std::is_same_v<std::decay_t<T>, std::nullopt_t> && !IsKtoxCollection<std::decay_t<T>>::value>>
     Any(T&& v) {
         using V = std::decay_t<T>;
         if constexpr (IsSharedPtr<V>::value && std::is_convertible_v<V, std::shared_ptr<KtRoot>>) {

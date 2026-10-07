@@ -944,10 +944,11 @@ class CppFileTranspiler(
             mapOf(
                 // A Kotlin list is a reference: ktox::List shares one list between every name that holds it (ktox-lib.hpp).
                 "List" to "ktox::List",
-                // The read-only Iterable and Collection a list, a set or a range is seen through: a ktox::List, which
-                // views a set's own elements (so it answers what the set holds as the set changes) and a range's values.
-                "Iterable" to "ktox::List",
-                "Collection" to "ktox::List",
+                // The read-only Iterable and Collection a list, a set or a range is seen through: the runtime's Collection,
+                // a List face (a set's own elements, shared; a range's values) that still knows a set when it holds one,
+                // so `==`, hashCode and an Any see the set. As a plain List it compared and hashed a set as a list.
+                "Iterable" to "ktox::Collection",
+                "Collection" to "ktox::Collection",
                 // A MutableCollection is changed THROUGH: the runtime's, which adds to a set as a set and to a list as a list.
                 "MutableCollection" to "ktox::MutableCollection",
                 // A MutableIterable is changed through too: its iterator removes from what it walks.

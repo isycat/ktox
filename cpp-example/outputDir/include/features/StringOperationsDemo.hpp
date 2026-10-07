@@ -94,7 +94,7 @@ namespace com {
 
             #ifndef KTOX_RUNTIME_COM_EXAMPLE_FEATURES_KTOXFINDANYOF__STRINGOPERATIONSDEMO_310E_2D60BE72_DECLARED
             #define KTOX_RUNTIME_COM_EXAMPLE_FEATURES_KTOXFINDANYOF__STRINGOPERATIONSDEMO_310E_2D60BE72_DECLARED
-            std::optional<std::pair<int32_t, std::string>> ktoxFindAnyOf__StringOperationsDemo_310e(std::string text, ktox::List<std::string> strings, int32_t startIndex, bool ignoreCase, bool last);
+            std::optional<std::pair<int32_t, std::string>> ktoxFindAnyOf__StringOperationsDemo_310e(std::string text, ktox::Collection<std::string> strings, int32_t startIndex, bool ignoreCase, bool last);
             #endif
 
             #ifndef KTOX_RUNTIME_COM_EXAMPLE_FEATURES_SPLIT_2DD67372
@@ -207,7 +207,7 @@ namespace com {
 
             #ifndef KTOX_RUNTIME_COM_EXAMPLE_FEATURES_KTOXFINDANYOF__STRINGOPERATIONSDEMO_310E_2D60BE72
             #define KTOX_RUNTIME_COM_EXAMPLE_FEATURES_KTOXFINDANYOF__STRINGOPERATIONSDEMO_310E_2D60BE72
-            std::optional<std::pair<int32_t, std::string>> ktoxFindAnyOf__StringOperationsDemo_310e(std::string text, ktox::List<std::string> strings, int32_t startIndex, bool ignoreCase, bool last) {
+            std::optional<std::pair<int32_t, std::string>> ktoxFindAnyOf__StringOperationsDemo_310e(std::string text, ktox::Collection<std::string> strings, int32_t startIndex, bool ignoreCase, bool last) {
                 if (!ignoreCase && static_cast<int32_t>(strings.size()) == 1) {
                     const auto string = ktox::first(strings);
                     const auto found = (last ? lastIndexOf(text, string, startIndex) : indexOf(text, string, startIndex));
