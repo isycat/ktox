@@ -769,7 +769,10 @@ class KtoxLoweringPass(
          * On an `if` the frontend types as a collection INTERFACE (Collection, MutableCollection, Iterable) while its
          * branches are of different classes - a set and a list: that type, in type-reference shape. A target whose
          * conditional takes one type makes each branch that collection first; C++'s converted the set into the list's
-         * type, a copy that appended what the set holds once.
+         * type, a copy that appended what the set holds once. Likewise an `if` typed `Any` or `Number`, nullable or not
+         * ([BOXED_VALUE_TYPES]), whose branches are of different classes (`if (c) false else "x"`, `if (c) 1 else 2.5`):
+         * each branch becomes the box, keeping what it is; C++'s conditional found no type for a Boolean and a String,
+         * and made the Int a Double.
          */
         val BRANCHES_BECOME: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.branchesBecome")
@@ -5148,13 +5151,19 @@ class KtoxLoweringPass(
         }
     }
 
-    /** Stamps each `if` answering a set or a list as the collection interface both are ([BRANCHES_BECOME]). */
+    /**
+     * Stamps each `if` answering a set or a list as the collection interface both are, and each answering values of
+     * different classes as the Any or the Number it is typed ([BRANCHES_BECOME]).
+     */
     private fun stampCollectionInterfaceIfs(file: KtFile) {
         for (e in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIfExpression>()) {
             val then = e.then ?: continue
             val otherwise = e.`else` ?: continue
-            val type = KtoxAnalysis.expressionTypeText(e)?.removeSuffix("?") ?: continue
-            if (type.substringBefore('<').substringAfterLast('.') !in COLLECTION_INTERFACES) continue
+            val typed = KtoxAnalysis.expressionTypeText(e) ?: continue
+            val simple = typed.removeSuffix("?").substringBefore('<')
+            val boxed = BOXED_VALUE_TYPES.any { it.substringAfterLast('.') == simple }
+            val type = if (boxed) typed else typed.removeSuffix("?")
+            if (!boxed && type.substringBefore('<').substringAfterLast('.') !in COLLECTION_INTERFACES) continue
             val thenClass = KtoxAnalysis.typeFqnOf(then)?.removeSuffix("?") ?: continue
             val elseClass = KtoxAnalysis.typeFqnOf(otherwise)?.removeSuffix("?") ?: continue
             if (thenClass != elseClass) e.putUserData(BRANCHES_BECOME, type)
