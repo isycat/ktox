@@ -45,7 +45,6 @@ languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # 
 loadorder/LoadTimeCodeReadsDeclarationsFurtherDownTheFile  # does not compile: use of undeclared identifier 'Stage'
 mapkeysfromone/G012BuildMapPutPutToMutableMapOfApplyThis  # does not compile: use of undeclared identifier 'SortedMap'
 mapnotnullchain/AKeyTheTableDoesNotCarryIsDroppedNotAssertedOn  # does not compile: type 'std::pair<std::string, std::shared_ptr<conformance::mapnotnullchain::akeythetabledoesnotcarryisdroppednotassertedon::Move>>' d
-mapviews/AMapSKeysAreASet  # does not compile: no viable conversion from 'List<int>' to 'const ktox::LinkedSet<int32_t>'
 mathfunctions/TheMathFunctionsAnswerWhatKotlinAnswers  # does not compile: invalid suffix '.IEEErem' on floating constant - a kotlin.math receiver extension on a literal is written as a member
 memberoverloadfaces/ABareReferenceToATopLevelFunctionBesideASameNamedMemberTakes  # does not compile: reference to non-static member function must be called
 memberoverloadfaces/ABareReferenceToAnExtensionPropertyThroughTheImplicitThisTak  # does not compile: no member named 'p' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionpropertythroughtheimplicitthist

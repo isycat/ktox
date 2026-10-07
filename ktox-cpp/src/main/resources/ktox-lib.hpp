@@ -4475,10 +4475,11 @@ LinkedMap<K, V> filterValues(const LinkedMap<K, V>& map, F predicate) {
     return result;
 }
 
+// Kotlin's Map.keys is a Set: a `Set<K>` holds it, `keys == setOf(..)` compares as sets, `keys - other` answers a set.
+// (A List answered: `val ks: Set<Int> = m.keys` did not convert.)
 template<typename K, typename V>
-List<K> keys(const LinkedMap<K, V>& map) {
-    List<K> result;
-    result.reserve(map.size());
+LinkedSet<K> keys(const LinkedMap<K, V>& map) {
+    LinkedSet<K> result;
     for (const auto& p : map) result.push_back(p.first);
     return result;
 }
