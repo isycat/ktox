@@ -3779,10 +3779,17 @@ auto sumOf(const C& container, F selector) {
     }
 }
 
+// The value a fold accumulates from its initial one: a String literal's (`fold("") { }`) is a String. Deduced from the
+// literal it was a `const char*`, which no step answering a String could be assigned to.
+template<typename R>
+using Accumulated = std::conditional_t<std::is_same_v<std::decay_t<R>, const char*>, std::string, R>;
+
 // fold: accumulate with initial value and binary operation
 template<typename C, typename R, typename F>
-R fold(const C& container, R initial, F operation) {
-    return std::accumulate(container.begin(), container.end(), initial, operation);
+Accumulated<R> fold(const C& container, R initial, F operation) {
+    Accumulated<R> acc = initial;
+    for (const auto& item : container) acc = operation(acc, item);
+    return acc;
 }
 
 // reduce: accumulate without initial value (uses first element)
@@ -4987,8 +4994,8 @@ public:
     }
 
     template<typename R, typename Op>
-    R fold(R initial, Op operation) const {
-        R acc = initial;
+    Accumulated<R> fold(R initial, Op operation) const {
+        Accumulated<R> acc = initial;
         auto gen = _factory();
         for (auto v = gen(); v.has_value(); v = gen()) acc = operation(acc, *v);
         return acc;
@@ -5368,7 +5375,7 @@ template<typename T, typename Action>
 void forEach(const KtoxSequence<T>& seq, Action action) { seq.forEach(action); }
 
 template<typename T, typename R, typename Op>
-R fold(const KtoxSequence<T>& seq, R init, Op op) { return seq.fold(init, op); }
+Accumulated<R> fold(const KtoxSequence<T>& seq, R init, Op op) { return seq.fold(init, op); }
 
 template<typename T, typename Op>
 T reduce(const KtoxSequence<T>& seq, Op op) { return seq.reduce(op); }
@@ -5778,8 +5785,8 @@ inline std::string substringAfterLast(const std::string& s, char delimiter) { re
 // runningReduce - each Kotlin's, the empty-receiver reductions throwing as Kotlin's do.
 template<typename C, typename R, typename F>
 auto runningFold(const C& container, R initial, F operation) {
-    List<R> out;
-    R acc = initial;
+    List<Accumulated<R>> out;
+    Accumulated<R> acc = initial;
     out.push_back(acc);
     for (const auto& item : container) {
         acc = operation(acc, item);
@@ -5790,22 +5797,12 @@ auto runningFold(const C& container, R initial, F operation) {
 template<typename C, typename R, typename F>
 auto scan(const C& container, R initial, F operation) { return runningFold(container, initial, operation); }
 template<typename C, typename R, typename F>
-R foldIndexed(const C& container, R initial, F operation) {
+Accumulated<R> foldIndexed(const C& container, R initial, F operation) {
     int32_t index = 0;
-    R acc = initial;
+    Accumulated<R> acc = initial;
     for (const auto& item : container) acc = operation(index++, acc, item);
     return acc;
 }
-// A string LITERAL as the initial value (`fold("") { }`): the accumulator is a std::string, not the literal's
-// pointer, which the first step could not assign a string to.
-template<typename C, typename F>
-auto fold(const C& container, const char* initial, F operation) { return fold(container, std::string(initial), operation); }
-template<typename C, typename F>
-auto foldIndexed(const C& container, const char* initial, F operation) { return foldIndexed(container, std::string(initial), operation); }
-template<typename C, typename F>
-auto runningFold(const C& container, const char* initial, F operation) { return runningFold(container, std::string(initial), operation); }
-template<typename C, typename F>
-auto foldRight(const C& container, const char* initial, F operation);
 
 // Kotlin's flatMapIndexed: the lists each (index, element) answers, concatenated.
 template<typename C, typename F>
@@ -5841,14 +5838,12 @@ int8_t toByte(T value) {
 }
 
 template<typename C, typename R, typename F>
-R foldRight(const C& container, R initial, F operation) {
+Accumulated<R> foldRight(const C& container, R initial, F operation) {
     std::vector<std::decay_t<decltype(*container.begin())>> items(container.begin(), container.end());
-    R acc = initial;
+    Accumulated<R> acc = initial;
     for (auto it = items.rbegin(); it != items.rend(); ++it) acc = operation(*it, acc);
     return acc;
 }
-template<typename C, typename F>
-auto foldRight(const C& container, const char* initial, F operation) { return foldRight(container, std::string(initial), operation); }
 
 template<typename C, typename F>
 auto reduceRight(const C& container, F operation) {

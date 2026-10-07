@@ -53,7 +53,6 @@ exceptiontyping/AFailedParseThrowsAnIllegalArgumentException  # throws std::inva
 exceptiontyping/AnIsCheckTellsAKotlinExceptionByItsType  # does not compile: invalid operands to binary expression ('std::ostringstream' and 'const ktox::Throwable') - a Throwable held as Any has no string form, and is held by value as its base class
 extensionimplicitreceivermember/AnExtensionReadsItsBuiltinReceiverSMembersWithoutNamingIt  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'int32_t' (aka 'int'))
 extensionthisvalue/AWhenOnThisInAClassExtensionSExpressionBody2  # does not compile: no member named 'side' in 'conformance::extensionthisvalue::awhenonthisinaclassextensionsexpressionbody2::Shape'
-fold/AStringFoldsAndReducesOverItsCharacters  # does not compile: assigning to 'const char *' from incompatible type 'basic_string<char, std::char_traits<char>, std::allocator<char>>'
 frontendresolution/AMemberCallNeverRoutesToASameNamedExtension  # does not compile: use of undeclared identifier 'label'
 funinterfaceshapes/AConversionToAFunInterfaceWithDefaultMembersIsRefused  # refused: fun interface conversion: C++ builds a conformance.funinterfaceshapes.aconversiontoafuninterfacewithdefaultmembersisrefused.Greeter object on
 funinterfaceshapes/Probe  # refused: fun interface conversion: C++ builds a conformance.funinterfaceshapes.probe.Greeter object only for a source fun interface with no default me
