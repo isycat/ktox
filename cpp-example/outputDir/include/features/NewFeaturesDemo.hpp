@@ -66,7 +66,7 @@ namespace com {
             }
 
             std::string demoDestructuring() {
-                const auto pair = std::make_pair(10, "hello");
+                const auto pair = std::pair<int32_t, std::string>(10, "hello");
                 const auto [num, str] = pair;
                 return "" + ktox::toString(str) + ":" + ktox::toString(num) + "";
             }
@@ -190,6 +190,12 @@ namespace com {
 
                 Multiplier(int32_t factor) : factor(factor) {}
 
+                template <typename... A> auto invoke(A&&... a) -> decltype((*this)(std::forward<A>(a)...)) {
+                    return (*this)(std::forward<A>(a)...);
+                }
+                template <typename... A> auto invoke(A&&... a) const -> decltype((*this)(std::forward<A>(a)...)) {
+                    return (*this)(std::forward<A>(a)...);
+                }
                 int32_t operator()(int32_t x) {
                     return ktox::mul32(x, factor);
                 }

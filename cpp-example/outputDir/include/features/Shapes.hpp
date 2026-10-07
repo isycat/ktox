@@ -58,22 +58,21 @@ namespace com {
                 }
 
                 std::string colorName(Color c) {
-                    return [&]() -> std::string {
-                        if (c == Color::RED) {
-                            return "red";
-                        }
-                        else if (c == Color::GREEN) {
-                            return "green";
-                        }
-                        else if (c == Color::BLUE) {
-                            return "blue";
-                        }
-                        else {
-                            return "unknown";
-                        }
-                    }();
+                    if (c == Color::RED) {
+                        return "red";
+                    }
+                    else if (c == Color::GREEN) {
+                        return "green";
+                    }
+                    else if (c == Color::BLUE) {
+                        return "blue";
+                    }
+                    else {
+                        return "unknown";
+                    }
                 }
 
+                std::string toString() { return "com.example.features.ShapeRegistry"; }
             };
 
             std::string demoEnum() {
@@ -99,20 +98,18 @@ namespace com {
             }
 
             std::string demoWhenExpression(int32_t n) {
-                return [&]() -> std::string {
-                    if (n < 0) {
-                        return "negative";
-                    }
-                    else if (n == 0) {
-                        return "zero";
-                    }
-                    else if (n < 10) {
-                        return "small";
-                    }
-                    else {
-                        return "large";
-                    }
-                }();
+                if (n < 0) {
+                    return "negative";
+                }
+                else if (n == 0) {
+                    return "zero";
+                }
+                else if (n < 10) {
+                    return "small";
+                }
+                else {
+                    return "large";
+                }
             }
 
         } // namespace features

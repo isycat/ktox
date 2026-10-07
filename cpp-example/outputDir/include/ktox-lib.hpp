@@ -3,6 +3,7 @@
 
 #include <string>
 #include <vector>
+#include <array>
 #include <deque>
 #include <unordered_map>
 #include <unordered_set>
@@ -32,6 +33,7 @@
 #include <utility>
 #include <iterator>
 #include <regex>
+#include <chrono>
 
 namespace ktox {
 
@@ -193,8 +195,10 @@ struct Range {
     // Kotlin's IntProgression.first: where the walk starts.
     T first() const { return start; }
 
-    // Kotlin's IntProgression.step, as Kotlin reports it: negative for a walk down.
-    T stepValue() const { return descending ? static_cast<T>(-step) : step; }
+    // Kotlin's IntProgression.step, as Kotlin reports it: negative for a walk down, and an Int for a CharProgression
+    // (whose elements are chars and whose step is not).
+    using Step = std::conditional_t<std::is_same_v<T, char>, int32_t, T>;
+    Step stepValue() const { return descending ? static_cast<Step>(-static_cast<Step>(step)) : static_cast<Step>(step); }
 
     // The last value the walk reaches - Kotlin's IntProgression.last - of a non-empty range: the bound, or the
     // step-th value before it.
@@ -206,6 +210,14 @@ struct Range {
     }
 
     bool empty() const { return size() == 0; }
+
+    // Kotlin's equality of two ranges or progressions: both empty, or the same first, last and step. Two ranges
+    // were compared by their fields, so `1..0 == 5..4` (both empty, equal in Kotlin) was false.
+    friend bool operator==(const Range& a, const Range& b) {
+        if (a.empty() || b.empty()) return a.empty() && b.empty();
+        return a.first() == b.first() && a.last() == b.last() && a.stepValue() == b.stepValue();
+    }
+    friend bool operator!=(const Range& a, const Range& b) { return !(a == b); }
 
     struct Iterator {
         // An INPUT iterator, spelled out: it answers each value by value, so the standard algorithms and any
@@ -272,6 +284,12 @@ Range<T> range_down_to(T start, T end) { return Range<T>(start, end, true, true)
 // Whether T is a std::optional / a std::shared_ptr: the helpers below ask before wrapping or casting.
 template<typename T> struct IsOptional : std::false_type {};
 template<typename T> struct IsOptional<std::optional<T>> : std::true_type {};
+
+// What an `...OrNull` answers for an element of type T: Kotlin's `T?`, which is T itself where T is already nullable.
+// `listOf<Any?>(..).firstOrNull()` is an Any? - an optional<optional<Any>> converted to nothing the program declared.
+template<typename T> struct OrNullOf { using type = std::optional<T>; };
+template<typename T> struct OrNullOf<std::optional<T>> { using type = std::optional<T>; };
+template<typename T> using OrNull = typename OrNullOf<std::decay_t<T>>::type;
 template<typename T> struct IsSharedPtr : std::false_type {};
 template<typename T> struct IsSharedPtr<std::shared_ptr<T>> : std::true_type {};
 
@@ -311,10 +329,24 @@ auto safe_get(const std::optional<T>& opt, F func) {
     }
 }
 
-// Contains helper for collections
+// Kotlin's == on two values (defined below, with the references it dispatches for): declared here so a helper written
+// before them compares elements as Kotlin does. A member template - a set's removeAll - binds `ktox::contains` where it
+// is written, so this generic one is the one it finds.
+template<typename A, typename B> bool eq(const A& a, const B& b);
+template<typename A, typename B> bool eq(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b);
+template<typename A, typename B> bool eq(const std::optional<A>& a, const std::optional<B>& b);
+template<typename A, typename B> bool eq(const std::optional<A>& a, const B& b);
+template<typename A, typename B> bool eq(const A& a, const std::optional<B>& b);
+template<typename A, typename B, typename C, typename D> bool eq(const std::pair<A, B>& a, const std::pair<C, D>& b);
+
+// Contains helper for collections: an element the value is equal to by Kotlin's == (the value's equals, as the JVM's
+// indexOf asks it), which is a data class's structure where std::find compared the references.
 template<typename C, typename T>
 bool contains(const C& container, const T& value) {
-    return std::find(container.begin(), container.end(), value) != container.end();
+    for (const auto& item : container) {
+        if (eq(value, item)) return true;
+    }
+    return false;
 }
 
 // Declared here for the map overload below; the map itself is defined further down, and a template's body is only
@@ -353,6 +385,10 @@ std::string toString(const T& value) {
     // An enum prints its entry's name: each emitted enum defines ktox_enum_name for itself, found by ADL.
     if constexpr (std::is_enum_v<T>) {
         return ktox_enum_name(value);
+    } else if constexpr (requires(T& t) { { t.toString() } -> std::convertible_to<std::string>; }) {
+        // A value with a string form of its own (an object, held by value): its own. Streamed, it did not compile.
+        // Non-const, as emitted members are (the reference overload's probe).
+        return const_cast<T&>(value).toString();
     } else {
         std::ostringstream oss;
         oss << value;
@@ -487,6 +523,21 @@ inline int64_t rem64(int64_t a, int64_t b) {
 }
 inline int32_t neg32(int32_t a) { return wrap32(-static_cast<int64_t>(a)); }
 // Kotlin's Int shifts: the count's low five bits, 32-bit wide, shifted unsigned so no signed overflow is reached.
+// Kotlin's named infix `and`, `or` and `xor`: a Boolean's answer a Boolean (both sides evaluated), an integer's its bits.
+// C++ promotes two bools to an int, so `true or false` printed 1 where Kotlin prints true.
+template<typename A, typename B>
+auto infixAnd(const A& a, const B& b) {
+    if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>) return static_cast<bool>(a & b); else return a & b;
+}
+template<typename A, typename B>
+auto infixOr(const A& a, const B& b) {
+    if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>) return static_cast<bool>(a | b); else return a | b;
+}
+template<typename A, typename B>
+auto infixXor(const A& a, const B& b) {
+    if constexpr (std::is_same_v<A, bool> && std::is_same_v<B, bool>) return static_cast<bool>(a ^ b); else return a ^ b;
+}
+
 inline int32_t shl32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) << (n & 31)); }
 inline int32_t shr32(int32_t a, int32_t n) { return static_cast<int32_t>(a >> (n & 31)); }
 inline int32_t ushr32(int32_t a, int32_t n) { return static_cast<int32_t>(static_cast<uint32_t>(a) >> (n & 31)); }
@@ -608,6 +659,12 @@ struct Null {
     template<typename T>
     operator T() const { return T(); }
 };
+// Two Nulls are equal (`Pair(null, 1) == Pair(null, 1)`): each converts to anything, so `==` matched every built-in
+// comparison and named none.
+inline bool operator==(const Null&, const Null&) { return true; }
+// And it hashes as Kotlin's null does (a `Triple("a", null, 'c')` held as Any): `hashCode` matched an overload for every
+// type it converts to.
+inline int32_t hashCode(const Null&) { return 0; }
 
 // unwrap: the value of a reference Kotlin SMART-CAST from nullable to non-null - an optional's payload, and anything
 // else (a pointer, a function value, a value already) as it is.
@@ -722,7 +779,8 @@ struct Triple {
     A first;
     B second;
     C third;
-    bool operator==(const Triple& other) const { return first == other.first && second == other.second && third == other.third; }
+    // Kotlin's equality of each value (a data class's own equals, where `==` on its reference compared identities).
+    bool operator==(const Triple& other) const { return eq(first, other.first) && eq(second, other.second) && eq(third, other.third); }
     bool operator!=(const Triple& other) const { return !(*this == other); }
 };
 template<typename A, typename B, typename C>
@@ -805,7 +863,13 @@ void print(const std::shared_ptr<T>& value) {
 
 template<typename A, typename B>
 bool eq(const A& a, const B& b) {
-    return a == b;
+    // Values of types C++ cannot compare are values of unrelated types, which Kotlin's `==` answers false for (a set
+    // beside an Int in a List<Any>).
+    if constexpr (requires { a == b; }) {
+        return a == b;
+    } else {
+        return false;
+    }
 }
 
 template<typename A, typename B>
@@ -836,6 +900,12 @@ bool eq(const std::optional<A>& a, const B& b) {
 template<typename A, typename B>
 bool eq(const A& a, const std::optional<B>& b) {
     return b.has_value() && eq(a, *b);
+}
+
+// A Pair's equality is its values' (a data class's own equals, where std::pair's == compared their references).
+template<typename A, typename B, typename C, typename D>
+bool eq(const std::pair<A, B>& a, const std::pair<C, D>& b) {
+    return eq(a.first, b.first) && eq(a.second, b.second);
 }
 
 template<typename A, typename B>
@@ -892,6 +962,22 @@ public:
 
     List(std::vector<T> items) : items_(adopt(std::move(items))) {}
 
+    // Kotlin's read-only Collection / Iterable, viewing a SET: the set's own elements, SHARED, so the view answers
+    // what the set holds as the set changes (a read-only interface never changes it). A Boolean list keeps its
+    // elements in a deque where a set keeps a vector, and takes a copy.
+    List(const LinkedSet<T>& set)
+        requires(!std::is_same_v<T, bool>)
+        : items_(set.sharedStore()) {}
+    List(const LinkedSet<T>& set)
+        requires(std::is_same_v<T, bool>)
+        : items_(std::make_shared<Store>(set.begin(), set.end())) {}
+    // And viewing a range: its values, which never change.
+    List(const Range<T>& range) : items_(std::make_shared<Store>(range.begin(), range.end())) {}
+    // And a map's entries read as an Iterable (Kotlin's Map.maxBy is `entries.maxBy`): each entry in order, a copy.
+    template<typename K, typename V>
+        requires(std::is_same_v<T, std::pair<K, V>>)
+    List(const LinkedMap<K, V>& map) : items_(std::make_shared<Store>(map.begin(), map.end())) {}
+
     // Kotlin's List is covariant (`List<out E>`): a List of a subtype's references stands where a List of the
     // supertype's is declared, as a copy of the references.
     template<typename U>
@@ -913,6 +999,14 @@ public:
     size_type size() const { return items_->size(); }
     bool empty() const { return items_->empty(); }
     reference operator[](size_type index) const { return (*items_)[index]; }
+    // Kotlin's `get(i)` by name: the bound-checked read, which throws IndexOutOfBoundsException past the end (the
+    // bracket spelling is std::vector's, undefined there; see known-limitations).
+    reference get(int32_t index) const {
+        if (index < 0 || index >= static_cast<int32_t>(items_->size())) {
+            throw IndexOutOfBoundsException("Index " + std::to_string(index) + " out of bounds for length " + std::to_string(items_->size()));
+        }
+        return (*items_)[static_cast<size_type>(index)];
+    }
     // Kotlin's first()/last() throw NoSuchElementException on an empty list; std::vector's front() is undefined there.
     reference front() const {
         if (items_->empty()) throw NoSuchElementException("List is empty.");
@@ -952,6 +1046,16 @@ public:
         std::vector<T> incoming(elements.begin(), elements.end());
         items_->insert(items_->end(), incoming.begin(), incoming.end());
     }
+    // addAll(index, elements): every element inserted at the index, in order; whether any was.
+    template<typename C>
+    bool addAll(int32_t index, const C& elements) const {
+        if (index < 0 || static_cast<size_type>(index) > items_->size()) {
+            throw IndexOutOfBoundsException("Index: " + std::to_string(index) + ", Size: " + std::to_string(items_->size()));
+        }
+        std::vector<T> incoming(elements.begin(), elements.end());
+        items_->insert(items_->begin() + index, incoming.begin(), incoming.end());
+        return !incoming.empty();
+    }
 
     template<typename... Args>
     reference emplace_back(Args&&... args) const { return items_->emplace_back(std::forward<Args>(args)...); }
@@ -981,8 +1085,17 @@ public:
     template<typename Cmp>
     void sortWith(Cmp compare) const { std::stable_sort(items_->begin(), items_->end(), [&](const T& a, const T& b) { return compare(a, b) < 0; }); }
     void reverse() const { std::reverse(items_->begin(), items_->end()); }
-    // Kotlin's MutableList.fill: every element the value.
+    // Kotlin's MutableList.fill: every element the value. An array's takes a range too, `fromIndex` (0-based) up to
+    // `toIndex` (exclusive), which had no overload here.
     void fill(const T& value) const { std::fill(items_->begin(), items_->end(), value); }
+    void fill(const T& value, int32_t fromIndex, int32_t toIndex) const {
+        if (fromIndex < 0 || toIndex > static_cast<int32_t>(items_->size()) || fromIndex > toIndex) {
+            throw IndexOutOfBoundsException("fromIndex: " + std::to_string(fromIndex) + ", toIndex: " +
+                std::to_string(toIndex) + ", size: " + std::to_string(items_->size()));
+        }
+        std::fill(items_->begin() + fromIndex, items_->begin() + toIndex, value);
+    }
+    void fill(const T& value, int32_t fromIndex) const { fill(value, fromIndex, static_cast<int32_t>(items_->size())); }
     // removeAll by a predicate, or by a COLLECTION (Kotlin's removeAll(elements), what `xs -= ys` is).
     template<typename A>
     bool removeAll(const A& drop) const {
@@ -1004,6 +1117,14 @@ public:
             items_->erase(std::remove_if(items_->begin(), items_->end(), [&](const T& v) { return !ktox::contains(keep, v); }), items_->end());
         }
         return items_->size() != before;
+    }
+    // The JVM's own names for these, which a Kotlin program on the JVM calls too: removeIf (a predicate's removeAll) and
+    // replaceAll (each element replaced by what the operator answers for it).
+    template<typename F>
+    bool removeIf(F predicate) const { return removeAll(predicate); }
+    template<typename F>
+    void replaceAll(F op) const {
+        for (auto& v : *items_) v = op(v);
     }
     iterator erase(iterator position) const { return items_->erase(position); }
     iterator erase(iterator first, iterator last) const { return items_->erase(first, last); }
@@ -1102,6 +1223,9 @@ public:
         return false;
     }
 
+    // The JVM's removeIf: a predicate's removeAll.
+    template<typename F>
+    bool removeIf(F predicate) const { return removeAll(predicate); }
     // removeAll / retainAll by a predicate, or by a COLLECTION, as Kotlin's MutableSet has them.
     template<typename A>
     bool removeAll(const A& drop) const {
@@ -1153,6 +1277,9 @@ public:
         }
         return true;
     }
+
+    // The elements themselves, for a read-only Collection's view of the set (List's constructor from a set).
+    const std::shared_ptr<std::vector<T>>& sharedStore() const { return items_; }
 
 private:
     // Every constructor but a copy or a move starts a new, empty set.
@@ -1291,6 +1418,20 @@ public:
     void putAll(const M& entries) const {
         std::vector<value_type> incoming(entries.begin(), entries.end());
         for (const auto& entry : incoming) push_back(entry);
+    }
+
+    // Kotlin's put: the value the key held before, or null when the key is new - which then takes the last place. The
+    // `m[k] = v` face answered the value it put.
+    template<typename Key, typename Value>
+    OrNull<V> put(const Key& key, const Value& value) const {
+        auto it = find(key);
+        if (it != end()) {
+            OrNull<V> previous = it->second;
+            it->second = value;
+            return previous;
+        }
+        entries_->emplace_back(K(key), V(value));
+        return std::nullopt;
     }
 
     // Puts the entry, replacing the value of a key already there: how the container helpers add to a map.
@@ -1567,6 +1708,33 @@ List<std::shared_ptr<T>> minus(
     return result;
 }
 
+// Kotlin's `get(i)` by name on a list, an array or a string: the bound-checked read, which throws
+// IndexOutOfBoundsException past the end (a StringIndexOutOfBoundsException for a string, as Kotlin's).
+template<typename T>
+T getAt(const List<T>& c, int32_t index) { return c.get(index); }
+inline char getAt(const std::string& s, int32_t index) {
+    if (index < 0 || index >= static_cast<int32_t>(s.size())) {
+        throw StringIndexOutOfBoundsException("index: " + std::to_string(index) + ", length: " + std::to_string(s.size()));
+    }
+    return s[static_cast<size_t>(index)];
+}
+
+// Kotlin's `set(i, v)` by name on a list or an array: the element at i replaced, and the one it replaced answered, or
+// IndexOutOfBoundsException past the end. Written `xs[i, v]` it was C++'s comma operator - `xs[v]`, a read past the end
+// that set nothing and answered whatever memory held. On a map, `set(k, v)` puts.
+template<typename T, typename V>
+T setAt(const List<T>& c, int32_t index, const V& value) {
+    if (index < 0 || index >= static_cast<int32_t>(c.size())) {
+        throw IndexOutOfBoundsException("Index " + std::to_string(index) + " out of bounds for length " + std::to_string(c.size()));
+    }
+    auto it = c.begin() + index;
+    T replaced = *it;
+    *it = value;
+    return replaced;
+}
+template<typename K, typename V, typename W>
+void setAt(const LinkedMap<K, V>& map, const K& key, const W& value) { map[key] = value; }
+
 // Kotlin MutableList.removeAt(index): take the element at that index out, and answer IT. erase() answers the
 // iterator that followed it, which is not a value any Kotlin program reads.
 template<typename T>
@@ -1694,6 +1862,74 @@ bool removeElement(const List<T>& c, const U& value) {
     }
     return false;
 }
+
+// Kotlin's MutableCollection<T> held as a VALUE - a parameter or a local typed MutableCollection<T>: a list or a set,
+// changed THROUGH it as the one it is. An add to a set keeps one of each and an add to a list appends; a remove takes
+// the first equal element out of either. It reads as the elements it holds, through a list that SHARES a set's own
+// store, so a change made through either face is seen through both.
+template<typename T>
+class MutableCollection {
+public:
+    using value_type = T;
+    using iterator = typename List<T>::iterator;
+    using const_iterator = iterator;
+
+    MutableCollection(const List<T>& list) : view_(list) {}
+    MutableCollection(const LinkedSet<T>& set) : view_(set), set_(set) {
+        // A Boolean list keeps its own store (a deque), which no set shares.
+        static_assert(!std::is_same_v<T, bool>, "a MutableCollection<Boolean> holding a set is not supported");
+    }
+
+    bool add(const T& element) const {
+        if (set_) return set_->add(element);
+        view_.push_back(element);
+        return true;
+    }
+    bool push_back(const T& element) const { return add(element); }
+    template<typename C>
+    bool addAll(const C& elements) const {
+        bool changed = false;
+        for (const auto& element : elements) changed = add(element) || changed;
+        return changed;
+    }
+    bool remove(const T& element) const { return set_ ? set_->remove(element) : removeElement(view_, element); }
+    template<typename A>
+    bool removeAll(const A& drop) const { return set_ ? set_->removeAll(drop) : view_.removeAll(drop); }
+    template<typename A>
+    bool retainAll(const A& keep) const { return set_ ? set_->retainAll(keep) : view_.retainAll(keep); }
+    template<typename F>
+    bool removeIf(F predicate) const { return removeAll(predicate); }
+    // The element at [index] out of the list or the set itself - its iterator's remove(), which takes the element it
+    // walked to and not an earlier equal one.
+    void eraseAt(size_t index) const {
+        if (set_) {
+            set_->remove(*(set_->begin() + index));
+        } else {
+            view_.erase(view_.begin() + index);
+        }
+    }
+    void clear() const {
+        if (set_) {
+            set_->clear();
+        } else {
+            view_.clear();
+        }
+    }
+    std::size_t size() const { return view_.size(); }
+    bool empty() const { return view_.empty(); }
+    iterator begin() const { return view_.begin(); }
+    iterator end() const { return view_.end(); }
+    // Seen as a read-only Collection or Iterable: the elements it holds.
+    operator List<T>() const { return view_; }
+
+private:
+    List<T> view_;
+    std::optional<LinkedSet<T>> set_;
+};
+template<typename T, typename U>
+bool removeElement(const MutableCollection<T>& c, const U& value) { return c.remove(value); }
+template<typename T>
+std::string toString(const MutableCollection<T>& c) { return elementsToString(c); }
 
 // A new list, sorted; the list it reads stays as it was.
 template<typename T>
@@ -1826,6 +2062,13 @@ struct ListResultOf<LinkedSet<T>> {
     using type = List<T>;
 };
 
+template<typename T>
+class KtoxSequence;
+template<typename T>
+struct ListResultOf<KtoxSequence<T>> {
+    using type = List<T>;
+};
+
 template<typename C>
 using ListResult = typename ListResultOf<C>::type;
 
@@ -1841,6 +2084,11 @@ ListResult<C> filter(const C& container, F predicate) {
 template<typename C, typename F>
 bool any(const C& container, F predicate) {
     return std::any_of(container.begin(), container.end(), predicate);
+}
+// any() without a predicate: whether there is an element at all.
+template<typename C>
+bool any(const C& container) {
+    return container.begin() != container.end();
 }
 
 template<typename C, typename F>
@@ -2137,6 +2385,24 @@ inline std::string replace_all(std::string s, const std::string& from, const std
     return s;
 }
 
+// Kotlin's `replace(oldValue, newValue, ignoreCase)`: the occurrences found without regard to case, each put in
+// its place as written. There was no overload for the third argument.
+inline std::string replace_all(const std::string& s, const std::string& from, const std::string& to, bool ignoreCase) {
+    if (!ignoreCase) return replace_all(s, from, to);
+    if (from.empty()) return replace_all(s, from, to);
+    std::string out;
+    size_t pos = 0;
+    while (pos < s.size()) {
+        if (pos + from.size() <= s.size() && equals(s.substr(pos, from.size()), from, true)) {
+            out += to;
+            pos += from.size();
+        } else {
+            out += s[pos++];
+        }
+    }
+    return out;
+}
+
 inline List<std::string> split(const std::string& s, const std::string& delimiter) {
     List<std::string> result;
     size_t start = 0, pos = 0;
@@ -2359,6 +2625,88 @@ C minus(const C& a, const T& element) {
     return result;
 }
 
+// `+` and `-` as the overload the frontend bound (core's OPERATOR_OPERAND): the ELEMENTS of any collection, or ONE
+// element - even one that is itself a collection. The answer is the receiver's kind: a set stays a set, a list or a
+// range's values a list. `-` with elements drops every element equal to one of them, with one element the first equal
+// one, Kotlin's equality deciding (a data class by its equals).
+template<typename C>
+struct SameKindOf {
+    using type = C;
+};
+template<typename T>
+struct SameKindOf<Range<T>> {
+    using type = List<T>;
+};
+template<typename C, typename D>
+typename SameKindOf<C>::type plusAll(const C& a, const D& elements) {
+    typename SameKindOf<C>::type result(a.begin(), a.end());
+    for (const auto& item : elements) result.push_back(item);
+    return result;
+}
+template<typename C, typename T>
+typename SameKindOf<C>::type plusElement(const C& a, const T& element) {
+    typename SameKindOf<C>::type result(a.begin(), a.end());
+    result.push_back(element);
+    return result;
+}
+template<typename C, typename D>
+typename SameKindOf<C>::type minusAll(const C& a, const D& elements) {
+    typename SameKindOf<C>::type result;
+    for (const auto& item : a) {
+        bool dropped = false;
+        for (const auto& other : elements) {
+            if (eq(item, other)) {
+                dropped = true;
+                break;
+            }
+        }
+        if (!dropped) result.push_back(item);
+    }
+    return result;
+}
+template<typename C, typename T>
+typename SameKindOf<C>::type minusElement(const C& a, const T& element) {
+    typename SameKindOf<C>::type result;
+    bool removed = false;
+    for (const auto& item : a) {
+        if (!removed && eq(item, element)) {
+            removed = true;
+            continue;
+        }
+        result.push_back(item);
+    }
+    return result;
+}
+
+// The same four where Kotlin WIDENED the element type (core's OPERATOR_RESULT_TYPE): the answer is R, each element
+// converted to R's - an Any boxing a set or an Int alike.
+template<typename R, typename C, typename D>
+R plusAllAs(const C& a, const D& elements) {
+    R result;
+    for (const auto& item : a) result.push_back(typename R::value_type(item));
+    for (const auto& item : elements) result.push_back(typename R::value_type(item));
+    return result;
+}
+template<typename R, typename C, typename T>
+R plusElementAs(const C& a, const T& element) {
+    R result;
+    for (const auto& item : a) result.push_back(typename R::value_type(item));
+    result.push_back(typename R::value_type(element));
+    return result;
+}
+template<typename R, typename C, typename D>
+R minusAllAs(const C& a, const D& elements) {
+    R result;
+    for (const auto& item : minusAll(a, elements)) result.push_back(typename R::value_type(item));
+    return result;
+}
+template<typename R, typename C, typename T>
+R minusElementAs(const C& a, const T& element) {
+    R result;
+    for (const auto& item : minusElement(a, element)) result.push_back(typename R::value_type(item));
+    return result;
+}
+
 // ---------------------------------------------------------------------------
 // Kotlin's `+=` and `-=` on a MUTABLE collection: plusAssign and minusAssign, which add to and remove from THAT
 // collection, so every name holding it sees the change. (A read-only receiver binds `plus`/`minus` and an
@@ -2433,8 +2781,15 @@ M mapPlus(const M& a, const std::pair<K, V>& entry) {
     result[entry.first] = entry.second;
     return result;
 }
+// A map's `+` with a list of pairs: each put in order, a later key replacing the value.
+template<typename M, typename K, typename V>
+M mapPlus(const M& a, const List<std::pair<K, V>>& entries) {
+    M result(a.begin(), a.end());
+    for (const auto& entry : entries) result[entry.first] = entry.second;
+    return result;
+}
 
-// mapMinus: Kotlin's `-` on a Map, dropping the given key (or every key in the container).
+// mapMinus: Kotlin's `-` on a Map, dropping the given key, or every key a list or a set of keys holds.
 template<typename M, typename K>
 M mapMinus(const M& a, const K& key) {
     M result(a.begin(), a.end());
@@ -2442,16 +2797,32 @@ M mapMinus(const M& a, const K& key) {
     return result;
 }
 
-// flatMap: apply block to each element, then flatten results
+template<typename M, typename K>
+M mapMinus(const M& a, const List<K>& keys) {
+    M result(a.begin(), a.end());
+    for (const auto& key : keys) result.erase(key);
+    return result;
+}
+
+template<typename M, typename K>
+M mapMinus(const M& a, const LinkedSet<K>& keys) {
+    M result(a.begin(), a.end());
+    for (const auto& key : keys) result.erase(key);
+    return result;
+}
+
+// Kotlin's flatMap: the elements of whatever Iterable each element answers - a list, a SET, a map's keys -
+// concatenated into a List. The result was typed after the answer, so a set answer made a set result, which has
+// no `insert` at an end: it did not compile.
 template<typename C, typename F>
 auto flatMap(const C& container, F block) {
-    using InnerC = std::decay_t<decltype(block(*container.begin()))>;
-    InnerC result;
+    using Inner = std::decay_t<decltype(block(*container.begin()))>;
+    using E = std::decay_t<decltype(*std::declval<Inner>().begin())>;
+    std::vector<E> out;
     for (const auto& item : container) {
-        auto sub = block(item);
-        result.insert(result.end(), sub.begin(), sub.end());
+        for (const auto& e : block(item)) out.push_back(e);
     }
-    return result;
+    return List<E>(std::move(out));
 }
 
 // flatten: a list of lists into one new list
@@ -2463,10 +2834,24 @@ List<T> flatten(const List<List<T>>& container) {
     }
     return result;
 }
+// flatten over any collection of collections - a list of sets, a set of lists: each one's elements, in order.
+template<typename C>
+auto flatten(const C& container) {
+    using Inner = std::decay_t<decltype(*container.begin())>;
+    using T = std::decay_t<decltype(*std::declval<const Inner&>().begin())>;
+    List<T> result;
+    for (const auto& inner : container) {
+        for (const auto& element : inner) result.push_back(element);
+    }
+    return result;
+}
 
 // Kotlin's Iterator: `list.iterator()`, and what a program's `operator fun iterator()` answers with. A value holding
 // its implementation, so `it.hasNext()` / `it.next()` / `it.remove()` read as members whatever built it; a `for` over
 // a program's own iterator is lowered to the first two calls.
+template<typename T>
+class KtoxSequence;
+
 template<typename T>
 class Iterator {
 public:
@@ -2482,6 +2867,8 @@ public:
     bool hasNext() const { return impl->hasNext(); }
     T next() const { return impl->next(); }
     void remove() const { impl->remove(); }
+    // Kotlin's Iterator.asSequence(): the values it has left, walked once (defined beside KtoxSequence).
+    KtoxSequence<T> asSequence() const;
 };
 
 // Kotlin's Result: what runCatching answers - the value, or the exception the block threw, kept as an exception_ptr
@@ -2586,8 +2973,12 @@ public:
 };
 
 // `runCatching { }`: the block's value as a Result, or the exception it threw. A block answering Unit answers a
-// Result over a placeholder.
-struct Unit {};
+// Result over a placeholder. It is Kotlin's Unit object too, where a program reads one as a value: it prints as
+// Kotlin prints it, and is equal to itself.
+struct Unit {
+    bool operator==(const Unit&) const = default;
+};
+inline std::string toString(const Unit&) { return "kotlin.Unit"; }
 template<typename F>
 auto runCatching(F f) {
     using R = std::decay_t<decltype(f())>;
@@ -2628,6 +3019,8 @@ template<typename T>
 inline void eraseAt(const LinkedSet<T>& items, size_t index) { items.remove(*(items.begin() + index)); }
 template<typename K, typename V>
 inline void eraseAt(const LinkedMap<K, V>& items, size_t index) { items.erase((items.begin() + index)->first); }
+template<typename T>
+inline void eraseAt(const MutableCollection<T>& items, size_t index) { items.eraseAt(index); }
 
 template<typename C>
 struct CollectionIteratorImpl : Iterator<std::decay_t<decltype(*std::declval<C>().begin())>>::Impl {
@@ -2662,6 +3055,11 @@ template<typename K, typename V>
 Iterator<std::pair<K, V>> iterator(const LinkedMap<K, V>& map) {
     return Iterator<std::pair<K, V>>{std::make_shared<CollectionIteratorImpl<LinkedMap<K, V>>>(map)};
 }
+// A MutableCollection's iterator removes from the list or the set it holds, as Kotlin's MutableIterator does.
+template<typename T>
+Iterator<T> iterator(const MutableCollection<T>& collection) {
+    return Iterator<T>{std::make_shared<CollectionIteratorImpl<MutableCollection<T>>>(collection)};
+}
 template<typename C>
 auto iterator(const C& container) {
     using T = std::decay_t<decltype(*container.begin())>;
@@ -2695,7 +3093,7 @@ auto zip(const C1& c1, const C2& c2, F transform) -> List<std::decay_t<decltype(
 
 // getOrNull: the element at an index, or nullopt past the ends.
 template<typename C>
-auto getOrNull(const C& container, int32_t index) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto getOrNull(const C& container, int32_t index) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (index < 0 || static_cast<size_t>(index) >= container.size()) return std::nullopt;
     return *(container.begin() + index);
 }
@@ -2711,10 +3109,20 @@ double average(const C& container) {
 
 // toCharArray: a String's chars as a list.
 inline List<char> toCharArray(const std::string& s) { return List<char>(s.begin(), s.end()); }
+// A Collection<Char>'s toCharArray: a NEW CharArray of its characters, in order. It reached the String's only, and a
+// list of chars converts to no String.
+template<typename C, typename = std::enable_if_t<!std::is_convertible_v<const C&, std::string>>>
+List<char> toCharArray(const C& chars) { return List<char>(chars.begin(), chars.end()); }
+
+// Kotlin's take, drop and their ends refuse a negative count, as the standard library requires.
+inline void requireElementCount(std::ptrdiff_t n) {
+    if (n < 0) throw IllegalArgumentException("Requested element count " + std::to_string(n) + " is less than zero.");
+}
 
 // take: first n elements
 template<typename C>
 ListResult<C> take(const C& container, std::ptrdiff_t n) {
+    requireElementCount(n);
     ListResult<C> result;
     auto it = container.begin();
     for (std::ptrdiff_t i = 0; i < n && it != container.end(); ++i, ++it)
@@ -2734,6 +3142,7 @@ std::pair<ListResult<C>, ListResult<C>> partition(const C& container, F predicat
 // takeLast: the last n elements (a String's last n characters), all of them when n is larger.
 template<typename C>
 ListResult<C> takeLast(const C& container, std::ptrdiff_t n) {
+    requireElementCount(n);
     ListResult<C> result;
     auto size = static_cast<std::ptrdiff_t>(container.size());
     auto it = container.begin();
@@ -2766,6 +3175,14 @@ List<ListResult<C>> windowed(const C& container, int32_t size, int32_t step = 1,
 }
 template<typename C>
 List<ListResult<C>> chunked(const C& container, int32_t size) { return windowed(container, size, size, true); }
+// windowed(size, step, partialWindows) { transform }: each window's transform, in order (the transform was dropped).
+template<typename C, typename F>
+auto windowedWith(const C& container, F transform, int32_t size, int32_t step = 1, bool partialWindows = false) {
+    using R = std::decay_t<decltype(transform(std::declval<const ListResult<C>&>()))>;
+    List<R> result;
+    for (const auto& window : windowed(container, size, step, partialWindows)) result.push_back(transform(window));
+    return result;
+}
 // chunked(size) { transform }: each chunk's transform, in order (the transform was dropped).
 template<typename C, typename F>
 auto chunked(const C& container, int32_t size, F transform) {
@@ -2940,6 +3357,7 @@ struct ReadOnlyProperty {
 // drop: skip first n elements
 template<typename C>
 ListResult<C> drop(const C& container, std::ptrdiff_t n) {
+    requireElementCount(n);
     ListResult<C> result;
     auto it = container.begin();
     std::advance(it, std::min(n, static_cast<std::ptrdiff_t>(container.size())));
@@ -3019,7 +3437,7 @@ auto sum(const C& container) {
 // container TWICE, so a receiver with a side effect had it twice and a literal one was rebuilt. A function takes it
 // once, by reference, and says what it answers.
 template<typename C>
-auto firstOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto firstOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
     return *container.begin();
 }
@@ -3039,7 +3457,7 @@ auto elementAt(const C& container, int32_t index) -> std::decay_t<decltype(*cont
 }
 
 template<typename C>
-auto elementAtOrNull(const C& container, int32_t index) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto elementAtOrNull(const C& container, int32_t index) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (index < 0 || index >= static_cast<int32_t>(container.size())) return std::nullopt;
     auto it = container.begin();
     std::advance(it, index);
@@ -3061,6 +3479,30 @@ struct IndexedValue {
     int32_t index;
     T value;
 };
+// Kotlin's IndexedValue is a data class: printed as one - `IndexedValue(index=0, value=a)` - and equal by its two
+// properties. Neither was answered: printing one did not compile.
+template<typename T>
+std::string toString(const IndexedValue<T>& v) {
+    return "IndexedValue(index=" + std::to_string(v.index) + ", value=" + toString(v.value) + ")";
+}
+template<typename T>
+bool operator==(const IndexedValue<T>& a, const IndexedValue<T>& b) { return a.index == b.index && eq(a.value, b.value); }
+template<typename T>
+bool operator!=(const IndexedValue<T>& a, const IndexedValue<T>& b) { return !(a == b); }
+
+// A destructured LIST, as a structured binding takes it: its first N elements by position, as Kotlin's
+// component1..componentN read them, and a list shorter than that throws as they do.
+template<size_t N, typename T>
+std::array<T, N> destructure(const List<T>& list) {
+    std::array<T, N> first{};
+    for (size_t i = 0; i < N; ++i) {
+        if (i >= list.size()) {
+            throw IndexOutOfBoundsException("Index " + std::to_string(i) + " out of bounds for length " + std::to_string(list.size()));
+        }
+        first[i] = list[static_cast<int32_t>(i)];
+    }
+    return first;
+}
 
 template<typename C>
 auto withIndex(const C& container) {
@@ -3094,6 +3536,21 @@ inline int32_t hashCode(const std::string& value) {
     return static_cast<int32_t>(h);
 }
 inline int32_t hashCode(const char* value) { return hashCode(std::string(value)); }
+// The hashes of what a container may hold, declared ahead of every template that hashes an element: a std::pair brings
+// no ktox function with it by argument-dependent lookup, so a list of pairs found no hash at all.
+template<typename T>
+int32_t hashCode(const std::optional<T>& value);
+template<typename T>
+int32_t hashCode(const List<T>& list);
+template<typename T>
+int32_t hashCode(const LinkedSet<T>& set);
+template<typename K, typename V>
+int32_t hashCode(const LinkedMap<K, V>& map);
+template<typename A, typename B>
+int32_t hashCode(const std::pair<A, B>& pair);
+template<typename A, typename B, typename C>
+int32_t hashCode(const Triple<A, B, C>& triple);
+inline int32_t hashCode(const Any& any);
 template<typename E>
     requires std::is_enum_v<E>
 int32_t hashCode(E value) { return static_cast<int32_t>(value); }
@@ -3161,7 +3618,7 @@ auto single(const C& container, F predicate) -> std::decay_t<decltype(*container
 // first / last / firstOrNull / lastOrNull with a predicate: the receiver taken ONCE. An inlined `std::find_if` over a
 // receiver spelled three times built three temporaries of a call receiver and compared the iterators of two of them.
 template<typename C, typename F>
-auto firstOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto firstOrNull(const C& container, F predicate) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     for (const auto& item : container) {
         if (predicate(item)) return item;
     }
@@ -3169,8 +3626,8 @@ auto firstOrNull(const C& container, F predicate) -> std::optional<std::decay_t<
 }
 
 template<typename C, typename F>
-auto lastOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
-    std::optional<std::decay_t<decltype(*container.begin())>> found;
+auto lastOrNull(const C& container, F predicate) -> OrNull<std::decay_t<decltype(*container.begin())>> {
+    OrNull<std::decay_t<decltype(*container.begin())>> found;
     for (const auto& item : container) {
         if (predicate(item)) found = item;
     }
@@ -3179,33 +3636,38 @@ auto lastOrNull(const C& container, F predicate) -> std::optional<std::decay_t<d
 
 template<typename C, typename F>
 auto first(const C& container, F predicate) -> std::decay_t<decltype(*container.begin())> {
-    auto found = firstOrNull(container, predicate);
-    if (!found.has_value()) throw NoSuchElementException("Collection contains no element matching the predicate.");
-    return *found;
+    for (const auto& item : container) {
+        if (predicate(item)) return item;
+    }
+    throw NoSuchElementException("Collection contains no element matching the predicate.");
 }
 
 template<typename C, typename F>
 auto last(const C& container, F predicate) -> std::decay_t<decltype(*container.begin())> {
-    auto found = lastOrNull(container, predicate);
+    std::optional<std::decay_t<decltype(*container.begin())>> found;
+    for (const auto& item : container) {
+        if (predicate(item)) found = item;
+    }
     if (!found.has_value()) throw NoSuchElementException("Collection contains no element matching the predicate.");
     return *found;
 }
 
 template<typename C>
-auto singleOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto singleOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.size() != 1) return std::nullopt;
     return *container.begin();
 }
 
 template<typename C, typename F>
-auto singleOrNull(const C& container, F predicate) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto singleOrNull(const C& container, F predicate) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     std::optional<std::decay_t<decltype(*container.begin())>> found;
     for (const auto& item : container) {
         if (!predicate(item)) continue;
         if (found.has_value()) return std::nullopt;
         found = item;
     }
-    return found;
+    if (!found.has_value()) return std::nullopt;
+    return *found;
 }
 
 // listOfNotNull / setOfNotNull: the arguments that are not null, in order - a value, an optional holding one, a
@@ -3270,7 +3732,7 @@ auto spreadArgs(const Args&... args) {
 }
 
 template<typename C>
-auto lastOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto lastOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
     auto last = container.begin();
     for (auto it = container.begin(); it != container.end(); ++it) last = it;
@@ -3317,10 +3779,17 @@ auto sumOf(const C& container, F selector) {
     }
 }
 
+// The value a fold accumulates from its initial one: a String literal's (`fold("") { }`) is a String. Deduced from the
+// literal it was a `const char*`, which no step answering a String could be assigned to.
+template<typename R>
+using Accumulated = std::conditional_t<std::is_same_v<std::decay_t<R>, const char*>, std::string, R>;
+
 // fold: accumulate with initial value and binary operation
 template<typename C, typename R, typename F>
-R fold(const C& container, R initial, F operation) {
-    return std::accumulate(container.begin(), container.end(), initial, operation);
+Accumulated<R> fold(const C& container, R initial, F operation) {
+    Accumulated<R> acc = initial;
+    for (const auto& item : container) acc = operation(acc, item);
+    return acc;
 }
 
 // reduce: accumulate without initial value (uses first element)
@@ -3372,15 +3841,19 @@ auto filterNotNull(const C& container) {
     return result;
 }
 
-// mapNotNull: maps each element with block and keeps only non-nullopt results
+// mapNotNull: maps each element with block and keeps only non-nullopt results. A block that never answers null
+// (`mapNotNull { it }` over Ints) answers its values, every one kept.
 template<typename C, typename F>
 auto mapNotNull(const C& container, F block) {
-    using OptT = std::decay_t<decltype(block(*container.begin()))>;
-    using T = typename OptT::value_type;
-    List<T> result;
+    using R = std::decay_t<decltype(block(*container.begin()))>;
+    List<typename NotNullElementOf<R>::type> result;
     for (const auto& item : container) {
         auto v = block(item);
-        if (v.has_value()) result.emplace_back(std::move(*v));
+        if constexpr (IsOptional<R>::value) {
+            if (v.has_value()) result.emplace_back(std::move(*v));
+        } else {
+            result.emplace_back(std::move(v));
+        }
     }
     return result;
 }
@@ -3440,6 +3913,56 @@ auto zipWithNext(const C& container, F transform) {
     ++next;
     for (; next != container.end(); ++it, ++next) result.push_back(transform(*it, *next));
     return result;
+}
+
+// A sequence's `+` and `-`: lazily, as Kotlin's - the values and then the others; the values without the first equal
+// to an element, or without every one in a collection.
+template<typename T, typename D>
+KtoxSequence<T> plusAll(const KtoxSequence<T>& seq, const D& elements) {
+    return concat(seq, elements);
+}
+template<typename T, typename U>
+KtoxSequence<T> plusElement(const KtoxSequence<T>& seq, const U& element) {
+    return concat(seq, T(element));
+}
+template<typename T, typename U>
+KtoxSequence<T> minusElement(const KtoxSequence<T>& seq, const U& element) {
+    return seq.minus(T(element));
+}
+template<typename T, typename D>
+KtoxSequence<T> minusAll(const KtoxSequence<T>& seq, const D& elements) {
+    std::vector<T> drop(elements.begin(), elements.end());
+    return seq.filter([drop](const T& value) {
+        for (const auto& d : drop) {
+            if (eq(value, d)) return false;
+        }
+        return true;
+    });
+}
+
+// A sequence's maxWith, minWith, their OrNull forms and maxByOrNull / minByOrNull read its values once, as a list: the
+// list helpers search with std::max_element, which walks twice, and a sequence's walk pulls once.
+template<typename T, typename F>
+auto maxWith(const KtoxSequence<T>& seq, F comparator) { return maxWith(seq.toList(), comparator); }
+template<typename T, typename F>
+auto minWith(const KtoxSequence<T>& seq, F comparator) { return minWith(seq.toList(), comparator); }
+template<typename T, typename F>
+auto maxWithOrNull(const KtoxSequence<T>& seq, F comparator) { return maxWithOrNull(seq.toList(), comparator); }
+template<typename T, typename F>
+auto minWithOrNull(const KtoxSequence<T>& seq, F comparator) { return minWithOrNull(seq.toList(), comparator); }
+template<typename T, typename F>
+auto maxByOrNull(const KtoxSequence<T>& seq, F selector) { return maxByOrNull(seq.toList(), selector); }
+template<typename T, typename F>
+auto minByOrNull(const KtoxSequence<T>& seq, F selector) { return minByOrNull(seq.toList(), selector); }
+
+// A sequence's zipWithNext reads its values once, as a list: a second walk of one pipeline would share the first's pull.
+template<typename T>
+auto zipWithNext(const KtoxSequence<T>& seq) {
+    return zipWithNext(seq.toList());
+}
+template<typename T, typename F>
+auto zipWithNext(const KtoxSequence<T>& seq, F transform) {
+    return zipWithNext(seq.toList(), transform);
 }
 
 // unzip: the Pair of the firsts and the seconds.
@@ -3611,12 +4134,16 @@ inline std::string trimIndent(const std::string& s) {
 // mapIndexedNotNull: the block's non-null answers, given each index and element.
 template<typename C, typename F>
 auto mapIndexedNotNull(const C& container, F block) {
-    using OptT = std::decay_t<decltype(block(0, *container.begin()))>;
-    List<typename OptT::value_type> result;
+    using R = std::decay_t<decltype(block(0, *container.begin()))>;
+    List<typename NotNullElementOf<R>::type> result;
     int32_t index = 0;
     for (const auto& item : container) {
         auto v = block(index++, item);
-        if (v.has_value()) result.emplace_back(std::move(*v));
+        if constexpr (IsOptional<R>::value) {
+            if (v.has_value()) result.emplace_back(std::move(*v));
+        } else {
+            result.emplace_back(std::move(v));
+        }
     }
     return result;
 }
@@ -3657,6 +4184,11 @@ LinkedMap<K, V> toMap(const List<std::pair<K, V>>& pairs) {
     for (const auto& p : pairs) result[p.first] = p.second;
     return result;
 }
+// A map's toMap: a NEW map of the same entries, in order.
+template<typename K, typename V>
+LinkedMap<K, V> toMap(const LinkedMap<K, V>& map) {
+    return LinkedMap<K, V>(map.begin(), map.end());
+}
 
 // with scope function: execute block with obj, return block result.
 // Uses a universal reference (T&&) to avoid copies for lvalues while still accepting rvalues.
@@ -3684,6 +4216,27 @@ template<typename K, typename V, typename KP, typename F>
 V getOrElse(const LinkedMap<K, V>& map, const KP& key, F defaultBlock) {
     auto it = map.find(key);
     return it != map.end() ? it->second : defaultBlock();
+}
+
+// A list's and a String's getOrElse: the element at the index, else the default lambda's answer, given the index (a
+// lambda that names none takes nothing). Only a map's was answered.
+template<typename T, typename F>
+T getOrElse(const List<T>& list, int32_t index, F defaultValue) {
+    if (index >= 0 && static_cast<size_t>(index) < list.size()) return list[static_cast<size_t>(index)];
+    if constexpr (std::is_invocable_v<F, int32_t>) {
+        return T(defaultValue(index));
+    } else {
+        return T(defaultValue());
+    }
+}
+template<typename F>
+char getOrElse(const std::string& s, int32_t index, F defaultValue) {
+    if (index >= 0 && static_cast<size_t>(index) < s.size()) return s[static_cast<size_t>(index)];
+    if constexpr (std::is_invocable_v<F, int32_t>) {
+        return static_cast<char>(defaultValue(index));
+    } else {
+        return static_cast<char>(defaultValue());
+    }
 }
 
 // mapValues / mapKeys: the transform takes the ENTRY (`it.value`, `it.key`), as Kotlin's does. It took the value
@@ -3738,6 +4291,16 @@ List<V> values(const LinkedMap<K, V>& map) {
 inline bool is_blank(const std::string& s) {
     return std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isspace(c); });
 }
+
+// isNullOrBlank / isNullOrEmpty on a value that may be null, and on one that never is (`"x".isNullOrBlank()`, which
+// Kotlin allows): read as an optional, the second did not compile.
+inline bool isNullOrBlank(const std::string& s) { return is_blank(s); }
+inline bool isNullOrBlank(const std::optional<std::string>& s) { return !s.has_value() || is_blank(*s); }
+inline bool isNullOrEmpty(const std::string& s) { return s.empty(); }
+template <typename C, typename = decltype(std::declval<const C&>().empty())>
+bool isNullOrEmpty(const C& c) { return c.empty(); }
+template <typename C>
+bool isNullOrEmpty(const std::optional<C>& c) { return !c.has_value() || isNullOrEmpty(*c); }
 
 inline std::string pad_start(const std::string& s, int32_t length, char pad = ' ') {
     if (static_cast<int32_t>(s.size()) >= length) return s;
@@ -3796,6 +4359,8 @@ struct FormatArg {
     FormatArg(const char (&v)[N]) : kind(Text), s(v) {}
     template <typename T>
     FormatArg(const std::optional<T>& v) : FormatArg(v.has_value() ? FormatArg(*v) : FormatArg(std::nullopt)) {}
+    // A value held as Any: what it holds decides, as Kotlin's formatter asks the value it is handed.
+    FormatArg(const Any& v);
     template <typename T>
     FormatArg(const T& v) : kind(Text), s(ktox::toString(v)) {}
 };
@@ -4146,7 +4711,54 @@ public:
     using Generator  = std::function<GenResult()>;
     using GenFactory = std::function<Generator()>;
 
+    using value_type = T;
+
     explicit KtoxSequence(GenFactory factory) : _factory(std::move(factory)) {}
+
+    // A walk of the sequence, as a `for` over it and the runtime's container helpers make one: each walk runs the
+    // pipeline afresh and pulls one value at a time, as Kotlin's iterator does.
+    class Walk {
+    public:
+        using iterator_category = std::input_iterator_tag;
+        using value_type = T;
+        using difference_type = std::ptrdiff_t;
+        using pointer = const T*;
+        using reference = const T&;
+        Walk() = default;
+        explicit Walk(Generator generator) : generator_(std::make_shared<Generator>(std::move(generator))) { advance(); }
+        const T& operator*() const { return *current_; }
+        const T* operator->() const { return &*current_; }
+        Walk& operator++() {
+            advance();
+            return *this;
+        }
+        Walk operator++(int) {
+            Walk before = *this;
+            advance();
+            return before;
+        }
+        // Only the end is equal to the end: a walk is over when it has no value left.
+        bool operator==(const Walk& other) const { return !current_.has_value() && !other.current_.has_value(); }
+        bool operator!=(const Walk& other) const { return !(*this == other); }
+
+    private:
+        void advance() {
+            auto next = (*generator_)();
+            current_.reset();
+            if (next.has_value()) current_.emplace(std::move(*next));
+        }
+        std::shared_ptr<Generator> generator_;
+        std::optional<T> current_;
+    };
+    using iterator = Walk;
+    using const_iterator = Walk;
+    Walk begin() const { return Walk(_factory()); }
+    Walk end() const { return Walk(); }
+    // One fresh pull of the values, for what walks the sequence by hand (its iterator(), a flatMap's outer walk).
+    Generator generator() const { return _factory(); }
+    // count() and none() as a container answers them: a walk to the end, and a look for a first value.
+    std::size_t size() const { return static_cast<std::size_t>(count()); }
+    bool empty() const { return !_factory()().has_value(); }
 
     // Wrap a list as a lazy sequence. The sequence and each generator hold the list itself, so nothing they read
     // can dangle, and a change made to the list before a terminal operation runs is seen, as Kotlin's asSequence
@@ -4263,6 +4875,7 @@ public:
     }
 
     KtoxSequence<T> take(int32_t n) const {
+        requireElementCount(n);
         auto factory = _factory;
         return KtoxSequence<T>([factory, n]() {
             auto gen = factory();
@@ -4291,6 +4904,7 @@ public:
     }
 
     KtoxSequence<T> drop(int32_t n) const {
+        requireElementCount(n);
         auto factory = _factory;
         return KtoxSequence<T>([factory, n]() {
             auto gen = factory();
@@ -4380,8 +4994,8 @@ public:
     }
 
     template<typename R, typename Op>
-    R fold(R initial, Op operation) const {
-        R acc = initial;
+    Accumulated<R> fold(R initial, Op operation) const {
+        Accumulated<R> acc = initial;
         auto gen = _factory();
         for (auto v = gen(); v.has_value(); v = gen()) acc = operation(acc, *v);
         return acc;
@@ -4475,6 +5089,25 @@ public:
 
     KtoxSequence<T> asSequence() const { return *this; }
 
+    // minus(element): the values without the first one equal to it, lazily, as Kotlin's.
+    KtoxSequence<T> minus(const T& element) const {
+        auto factory = _factory;
+        return KtoxSequence<T>([factory, element]() {
+            auto gen = factory();
+            auto removed = std::make_shared<bool>(false);
+            return Generator([gen, element, removed]() mutable -> GenResult {
+                for (auto v = gen(); v.has_value(); v = gen()) {
+                    if (!*removed && eq(*v, element)) {
+                        *removed = true;
+                        continue;
+                    }
+                    return v;
+                }
+                return std::nullopt;
+            });
+        });
+    }
+
 private:
     GenFactory _factory;
 
@@ -4489,6 +5122,187 @@ private:
 template<typename T>
 KtoxSequence<T> asSequence(const List<T>& v);
 
+// A sequence's iterator(): the values pulled one at a time, the next one looked at only when asked about.
+template<typename T>
+struct SequenceIteratorImpl : Iterator<T>::Impl {
+    typename KtoxSequence<T>::Generator generator;
+    std::optional<T> ahead;
+    bool looked = false;
+    explicit SequenceIteratorImpl(typename KtoxSequence<T>::Generator values) : generator(std::move(values)) {}
+    void look() {
+        if (looked) return;
+        auto next = generator();
+        ahead.reset();
+        if (next.has_value()) ahead.emplace(std::move(*next));
+        looked = true;
+    }
+    bool hasNext() override {
+        look();
+        return ahead.has_value();
+    }
+    T next() override {
+        look();
+        if (!ahead.has_value()) throw NoSuchElementException("the sequence has no next element");
+        looked = false;
+        return *ahead;
+    }
+};
+template<typename T>
+Iterator<T> iterator(const KtoxSequence<T>& seq) {
+    return Iterator<T>{std::make_shared<SequenceIteratorImpl<T>>(seq.generator())};
+}
+
+// Kotlin's Iterator.asSequence(): the values the iterator has left, walked once - a second walk throws, as Kotlin's
+// constrained sequence does.
+template<typename T>
+KtoxSequence<T> asSequence(const Iterator<T>& it);
+template<typename T>
+KtoxSequence<T> Iterator<T>::asSequence() const {
+    return ktox::asSequence(*this);
+}
+template<typename T>
+KtoxSequence<T> asSequence(const Iterator<T>& it) {
+    auto used = std::make_shared<bool>(false);
+    return KtoxSequence<T>([it, used]() {
+        if (*used) throw IllegalStateException("This sequence can be consumed only once.");
+        *used = true;
+        return typename KtoxSequence<T>::Generator([it]() -> std::optional<T> {
+            if (!it.hasNext()) return std::nullopt;
+            return it.next();
+        });
+    });
+}
+
+// emptySequence(): a sequence of nothing.
+template<typename T>
+KtoxSequence<T> emptySequence() {
+    return KtoxSequence<T>::of(List<T>{});
+}
+
+// A sequence and an element, or a sequence and more elements (`sq + 4`, `sq.plus(listOf(5))`): lazily, the sequence's
+// values and then the others.
+template<typename T, typename Tail>
+KtoxSequence<T> concatSequence(const KtoxSequence<T>& seq, Tail tail) {
+    return KtoxSequence<T>([seq, tail]() {
+        auto head = std::make_shared<typename KtoxSequence<T>::Generator>(seq.generator());
+        auto rest = std::make_shared<std::optional<std::vector<T>>>();
+        auto at = std::make_shared<std::size_t>(0);
+        return typename KtoxSequence<T>::Generator([head, rest, at, tail]() -> std::optional<T> {
+            if (!rest->has_value()) {
+                auto next = (*head)();
+                if (next.has_value()) return next;
+                rest->emplace(tail());
+            }
+            if (*at >= (**rest).size()) return std::nullopt;
+            return (**rest)[(*at)++];
+        });
+    });
+}
+template<typename T, typename U, typename = std::enable_if_t<std::is_convertible_v<U, T>>>
+KtoxSequence<T> concat(const KtoxSequence<T>& seq, const U& element) {
+    return concatSequence(seq, [element]() { return std::vector<T>{T(element)}; });
+}
+template<typename T, typename C, typename = decltype(std::declval<const C&>().begin()), typename = void>
+KtoxSequence<T> concat(const KtoxSequence<T>& seq, const C& elements) {
+    return concatSequence(seq, [elements]() { return std::vector<T>(elements.begin(), elements.end()); });
+}
+template<typename T>
+KtoxSequence<T> concat(const KtoxSequence<T>& seq, const KtoxSequence<T>& more) {
+    return concatSequence(seq, [more]() { return more.toVector(); });
+}
+
+// asIterable(): the elements as the Iterable a C++ List is - a list itself, a map its entries.
+template<typename T>
+List<T> asIterable(const List<T>& list) {
+    return list;
+}
+template<typename K, typename V>
+List<std::pair<K, V>> asIterable(const LinkedMap<K, V>& map) {
+    return List<std::pair<K, V>>(map.begin(), map.end());
+}
+template<typename C>
+auto asIterable(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    return List<T>(container.begin(), container.end());
+}
+
+// A String's asSequence(): its characters. A sequence's: itself.
+inline KtoxSequence<char> asSequence(const std::string& text) {
+    return KtoxSequence<char>::of(List<char>(text.begin(), text.end()));
+}
+template<typename T>
+KtoxSequence<T> asSequence(const KtoxSequence<T>& seq) {
+    return seq;
+}
+
+// A map's asSequence() and asIterable(): its entries, read as each walk begins (a copy of the map shares its store).
+template<typename K, typename V>
+KtoxSequence<std::pair<K, V>> asSequence(const LinkedMap<K, V>& map) {
+    using Entry = std::pair<K, V>;
+    return KtoxSequence<Entry>([map]() {
+        auto entries = std::make_shared<std::vector<Entry>>(map.begin(), map.end());
+        auto next = std::make_shared<std::size_t>(0);
+        return typename KtoxSequence<Entry>::Generator([entries, next]() -> std::optional<Entry> {
+            if (*next >= entries->size()) return std::nullopt;
+            return (*entries)[(*next)++];
+        });
+    });
+}
+
+// A set's: its elements, read as each walk begins.
+template<typename T>
+KtoxSequence<T> asSequence(const LinkedSet<T>& set) {
+    return KtoxSequence<T>([set]() {
+        auto values = std::make_shared<std::vector<T>>(set.begin(), set.end());
+        auto next = std::make_shared<std::size_t>(0);
+        return typename KtoxSequence<T>::Generator([values, next]() -> std::optional<T> {
+            if (*next >= values->size()) return std::nullopt;
+            return (*values)[(*next)++];
+        });
+    });
+}
+
+// A sequence's flatMap and flatten: lazily, the values of each inner sequence or iterable in turn.
+template<typename E, typename T, typename F>
+KtoxSequence<E> flatMapSequence(const KtoxSequence<T>& seq, F block) {
+    return KtoxSequence<E>([seq, block]() {
+        using Inner = std::decay_t<decltype(block(std::declval<const T&>()))>;
+        using At = std::decay_t<decltype(std::declval<const Inner&>().begin())>;
+        auto outer = std::make_shared<typename KtoxSequence<T>::Generator>(seq.generator());
+        auto inner = std::make_shared<std::optional<Inner>>();
+        auto at = std::make_shared<std::optional<At>>();
+        return typename KtoxSequence<E>::Generator([outer, inner, at, block]() -> std::optional<E> {
+            while (true) {
+                if (inner->has_value()) {
+                    At& walk = **at;
+                    if (walk != (**inner).end()) {
+                        E value = *walk;
+                        ++walk;
+                        return value;
+                    }
+                }
+                auto next = (*outer)();
+                if (!next.has_value()) return std::nullopt;
+                inner->reset();
+                inner->emplace(block(*next));
+                at->reset();
+                at->emplace((**inner).begin());
+            }
+        });
+    });
+}
+template<typename T, typename F>
+auto flatMap(const KtoxSequence<T>& seq, F block) {
+    using Inner = std::decay_t<decltype(block(std::declval<const T&>()))>;
+    using E = std::decay_t<decltype(*std::declval<const Inner&>().begin())>;
+    return flatMapSequence<E>(seq, block);
+}
+template<typename Inner>
+auto flatten(const KtoxSequence<Inner>& seq) {
+    using E = std::decay_t<decltype(*std::declval<const Inner&>().begin())>;
+    return flatMapSequence<E>(seq, [](const Inner& inner) { return inner; });
+}
+
 // A range's sequence: its values, lazily as the list's are.
 template<typename T>
 KtoxSequence<T> asSequence(const Range<T>& r) {
@@ -4497,10 +5311,24 @@ KtoxSequence<T> asSequence(const Range<T>& r) {
     return asSequence(values);
 }
 
-// sequenceOf(a, b, c): the values, as a sequence.
+// sequenceOf(a, b, c): the values, as a sequence. A string literal's element is the String it writes: the type deduced
+// from `"a"` is a char array, which no sequence can hold.
+template<typename T>
+struct SequenceElementOf {
+    using type = std::decay_t<T>;
+};
+template<std::size_t N>
+struct SequenceElementOf<char[N]> {
+    using type = std::string;
+};
+template<>
+struct SequenceElementOf<const char*> {
+    using type = std::string;
+};
 template<typename T, typename... Rest>
-KtoxSequence<T> sequenceOf(const T& first, const Rest&... rest) {
-    return asSequence(List<T>{first, static_cast<T>(rest)...});
+KtoxSequence<typename SequenceElementOf<T>::type> sequenceOf(const T& first, const Rest&... rest) {
+    using E = typename SequenceElementOf<T>::type;
+    return asSequence(List<E>{E(first), static_cast<E>(rest)...});
 }
 
 template<typename T>
@@ -4547,21 +5375,66 @@ template<typename T, typename Action>
 void forEach(const KtoxSequence<T>& seq, Action action) { seq.forEach(action); }
 
 template<typename T, typename R, typename Op>
-R fold(const KtoxSequence<T>& seq, R init, Op op) { return seq.fold(init, op); }
+Accumulated<R> fold(const KtoxSequence<T>& seq, R init, Op op) { return seq.fold(init, op); }
 
 template<typename T, typename Op>
 T reduce(const KtoxSequence<T>& seq, Op op) { return seq.reduce(op); }
 
 template<typename T, typename Pred>
 bool any(const KtoxSequence<T>& seq, Pred pred) { return seq.any(pred); }
+// A sequence's any(): whether it yields a first value, which is all it computes.
+template<typename T>
+bool any(const KtoxSequence<T>& seq) { return seq.any([](const T&) { return true; }); }
 
 template<typename T, typename Pred>
 bool all(const KtoxSequence<T>& seq, Pred pred) { return seq.all(pred); }
 
 // `generateSequence(seed) { next }`: the runtime's lazy sequence over the generator.
-template<typename T, typename F>
+template<typename T, typename F, typename = std::enable_if_t<!std::is_invocable_v<T>>>
 KtoxSequence<std::decay_t<T>> generateSequence(T seed, F next) {
     return KtoxSequence<std::decay_t<T>>::generate(seed, next);
+}
+
+// What a seed function answers, a value or the optional of one: the element type of the sequence it starts.
+template<typename T>
+struct SeedValueOf {
+    using type = T;
+};
+template<typename T>
+struct SeedValueOf<std::optional<T>> {
+    using type = T;
+};
+
+// `generateSequence(seedFunction) { next }`: each walk asks the seed function at its first pull, then next(previous) at
+// each pull after it, until one answers null, as Kotlin's generator does.
+template<typename S, typename F, typename = std::enable_if_t<std::is_invocable_v<S>>, typename = void>
+auto generateSequence(S seedFunction, F next) {
+    using T = typename SeedValueOf<std::decay_t<decltype(seedFunction())>>::type;
+    return KtoxSequence<T>([seedFunction, next]() {
+        auto current = std::make_shared<std::optional<T>>();
+        auto started = std::make_shared<bool>(false);
+        return typename KtoxSequence<T>::Generator([seedFunction, next, current, started]() mutable -> std::optional<T> {
+            if (!*started) {
+                *started = true;
+                *current = std::optional<T>(seedFunction());
+                return *current;
+            }
+            if (!current->has_value()) return std::nullopt;
+            *current = std::optional<T>(next(**current));
+            return *current;
+        });
+    });
+}
+// `generateSequence { next }`: what the function answers until it answers null, walked once, as Kotlin's.
+template<typename F>
+auto generateSequence(F next) {
+    using T = typename std::decay_t<decltype(next())>::value_type;
+    auto used = std::make_shared<bool>(false);
+    return KtoxSequence<T>([next, used]() {
+        if (*used) throw IllegalStateException("This sequence can be consumed only once.");
+        *used = true;
+        return typename KtoxSequence<T>::Generator([next]() mutable -> std::optional<T> { return next(); });
+    });
 }
 
 // A sequence's own lazy takeWhile / dropWhile; the list helpers materialized nothing they could read.
@@ -4618,6 +5491,202 @@ auto toList(const C& elements) {
 // StringBuilder: Kotlin's, with its members under their Kotlin names. The text is shared like a List's store, so a
 // `val` holding one (a const here) still appends; `length` is kept in step with the text for the property read.
 // `buildString { }` lowers to one (core).
+// kotlin.random's Random. A seeded one is XorWowRandom(seed.toInt(), (seed shr 32).toInt()), bit for bit, and each
+// member is kotlin.random.Random's own algorithm over it, so a seeded program answers the JVM's values; C++'s int64_t
+// holds every Long, so nextLong is exact too. The default Random is one such generator seeded from the clock, shared by
+// every use. A copy shares its state, as a Kotlin reference does.
+class Random {
+public:
+    explicit Random(int64_t seed) : state_(std::make_shared<State>()) {
+        const int32_t seed1 = static_cast<int32_t>(seed);
+        const int32_t seed2 = static_cast<int32_t>(seed >> 32);
+        State& s = *state_;
+        s.x = seed1;
+        s.y = seed2;
+        s.z = 0;
+        s.w = 0;
+        s.v = ~seed1;
+        s.addend = static_cast<int32_t>((static_cast<uint32_t>(seed1) << 10) ^ (static_cast<uint32_t>(seed2) >> 4));
+        if ((s.x | s.y | s.z | s.w | s.v) == 0) throw IllegalArgumentException("Initial state must have at least one non-zero element.");
+        for (int i = 0; i < 64; ++i) nextInt();
+    }
+
+    int32_t nextInt() const {
+        State& s = *state_;
+        uint32_t t = static_cast<uint32_t>(s.x);
+        t = t ^ (t >> 2);
+        s.x = s.y;
+        s.y = s.z;
+        s.z = s.w;
+        const uint32_t v0 = static_cast<uint32_t>(s.v);
+        s.w = static_cast<int32_t>(v0);
+        t = (t ^ (t << 1)) ^ v0 ^ (v0 << 4);
+        s.v = static_cast<int32_t>(t);
+        s.addend = static_cast<int32_t>(static_cast<uint32_t>(s.addend) + 362437u);
+        return static_cast<int32_t>(t + static_cast<uint32_t>(s.addend));
+    }
+    int32_t nextBits(int32_t bitCount) const {
+        const int32_t r = nextInt();
+        if (bitCount == 0) return 0;
+        if (bitCount >= 32) return r;
+        return static_cast<int32_t>(static_cast<uint32_t>(r) >> (32 - bitCount));
+    }
+    int32_t nextInt(int32_t until) const { return nextInt(0, until); }
+    int32_t nextInt(int32_t from, int32_t until) const {
+        if (!(until > from)) throw IllegalArgumentException(rangeEmpty(std::to_string(from), std::to_string(until)));
+        const int32_t n = static_cast<int32_t>(static_cast<uint32_t>(until) - static_cast<uint32_t>(from));
+        if (n > 0 || n == INT32_MIN) {
+            int32_t rnd;
+            const uint32_t un = static_cast<uint32_t>(n);
+            if ((un & (0u - un)) == un) {
+                rnd = nextBits(fastLog2(n));
+            } else {
+                int32_t v;
+                int32_t bits;
+                do {
+                    bits = static_cast<int32_t>(static_cast<uint32_t>(nextInt()) >> 1);
+                    v = bits % n;
+                } while (static_cast<int32_t>(static_cast<uint32_t>(bits) - static_cast<uint32_t>(v) + static_cast<uint32_t>(n - 1)) < 0);
+                rnd = v;
+            }
+            return static_cast<int32_t>(static_cast<uint32_t>(from) + static_cast<uint32_t>(rnd));
+        }
+        for (;;) {
+            const int32_t rnd = nextInt();
+            if (rnd >= from && rnd < until) return rnd;
+        }
+    }
+    int64_t nextLong() const {
+        const int64_t hi = nextInt();
+        const int64_t lo = nextInt();
+        return static_cast<int64_t>((static_cast<uint64_t>(hi) << 32) + static_cast<uint64_t>(lo));
+    }
+    int64_t nextLong(int64_t until) const { return nextLong(0, until); }
+    int64_t nextLong(int64_t from, int64_t until) const {
+        if (!(until > from)) throw IllegalArgumentException(rangeEmpty(std::to_string(from), std::to_string(until)));
+        const int64_t n = static_cast<int64_t>(static_cast<uint64_t>(until) - static_cast<uint64_t>(from));
+        if (n > 0) {
+            int64_t rnd;
+            const uint64_t un = static_cast<uint64_t>(n);
+            if ((un & (0u - un)) == un) {
+                const int32_t nLow = static_cast<int32_t>(n);
+                const int32_t nHigh = static_cast<int32_t>(static_cast<uint64_t>(n) >> 32);
+                if (nLow != 0) {
+                    rnd = static_cast<int64_t>(static_cast<uint32_t>(nextBits(fastLog2(nLow))));
+                } else if (nHigh == 1) {
+                    rnd = static_cast<int64_t>(static_cast<uint32_t>(nextInt()));
+                } else {
+                    rnd = (static_cast<int64_t>(nextBits(fastLog2(nHigh))) << 32) + static_cast<int64_t>(static_cast<uint32_t>(nextInt()));
+                }
+            } else {
+                int64_t v;
+                int64_t bits;
+                do {
+                    bits = static_cast<int64_t>(static_cast<uint64_t>(nextLong()) >> 1);
+                    v = bits % n;
+                } while (static_cast<int64_t>(static_cast<uint64_t>(bits) - static_cast<uint64_t>(v) + static_cast<uint64_t>(n - 1)) < 0);
+                rnd = v;
+            }
+            return static_cast<int64_t>(static_cast<uint64_t>(from) + static_cast<uint64_t>(rnd));
+        }
+        for (;;) {
+            const int64_t rnd = nextLong();
+            if (rnd >= from && rnd < until) return rnd;
+        }
+    }
+    bool nextBoolean() const { return nextBits(1) != 0; }
+    float nextFloat() const { return static_cast<float>(nextBits(24)) / static_cast<float>(1 << 24); }
+    double nextDouble() const {
+        const int64_t high = nextBits(26);
+        const int64_t low = nextBits(27);
+        return static_cast<double>((high << 27) + low) / static_cast<double>(int64_t(1) << 53);
+    }
+    double nextDouble(double until) const { return nextDouble(0.0, until); }
+    double nextDouble(double from, double until) const {
+        if (!(until > from)) throw IllegalArgumentException(rangeEmpty(ktox::toString(from), ktox::toString(until)));
+        const double size = until - from;
+        double r;
+        if (std::isinf(size) && std::isfinite(from) && std::isfinite(until)) {
+            const double r1 = nextDouble() * (until / 2 - from / 2);
+            r = from + r1 + r1;
+        } else {
+            r = from + nextDouble() * size;
+        }
+        return r >= until ? std::nextafter(until, -std::numeric_limits<double>::infinity()) : r;
+    }
+    List<int8_t> nextBytes(int32_t size) const {
+        List<int8_t> bytes;
+        int32_t position = 0;
+        for (int32_t step = 0; step < size / 4; ++step) {
+            const uint32_t value = static_cast<uint32_t>(nextInt());
+            for (int k = 0; k < 4; ++k) bytes.push_back(static_cast<int8_t>(value >> (8 * k)));
+            position += 4;
+        }
+        const int32_t remainder = size - position;
+        const uint32_t last = static_cast<uint32_t>(nextBits(remainder * 8));
+        for (int32_t i = 0; i < remainder; ++i) bytes.push_back(static_cast<int8_t>(last >> (i * 8)));
+        return bytes;
+    }
+
+private:
+    struct State {
+        int32_t x, y, z, w, v, addend;
+    };
+    std::shared_ptr<State> state_;
+
+    static int32_t fastLog2(int32_t value) {
+        if (value < 0) return 31;
+        int32_t r = -1;
+        while (value > 0) {
+            value >>= 1;
+            ++r;
+        }
+        return r;
+    }
+    static std::string rangeEmpty(const std::string& from, const std::string& until) {
+        return "Random range is empty: [" + from + ", " + until + ").";
+    }
+};
+
+// The default Random: one generator seeded from the clock, shared by every use.
+inline const Random& defaultRandom() {
+    static const Random instance(static_cast<int64_t>(std::chrono::high_resolution_clock::now().time_since_epoch().count()));
+    return instance;
+}
+
+// The no-argument random, randomOrNull, shuffled and shuffle: drawn from the default Random. The forms taking a Random
+// are the Kotlin-written runtime's, which draw as the JVM draws.
+template<typename C>
+auto random(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    std::vector<T> values(container.begin(), container.end());
+    if (values.empty()) throw NoSuchElementException("Collection is empty.");
+    return values[static_cast<std::size_t>(defaultRandom().nextInt(static_cast<int32_t>(values.size())))];
+}
+template<typename C>
+auto randomOrNull(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    std::vector<T> values(container.begin(), container.end());
+    if (values.empty()) return std::optional<T>();
+    return std::optional<T>(values[static_cast<std::size_t>(defaultRandom().nextInt(static_cast<int32_t>(values.size())))]);
+}
+template<typename T>
+void shuffle(const List<T>& list) {
+    for (int32_t i = static_cast<int32_t>(list.size()) - 1; i >= 1; --i) {
+        const int32_t j = defaultRandom().nextInt(i + 1);
+        T held = list[static_cast<std::size_t>(j)];
+        list[static_cast<std::size_t>(j)] = list[static_cast<std::size_t>(i)];
+        list[static_cast<std::size_t>(i)] = held;
+    }
+}
+template<typename C>
+auto shuffled(const C& container) {
+    using T = std::decay_t<decltype(*container.begin())>;
+    List<T> out(container.begin(), container.end());
+    shuffle(out);
+    return out;
+}
+
 class StringBuilder {
 public:
     StringBuilder() : text_(std::make_shared<std::string>()) {}
@@ -4631,6 +5700,8 @@ public:
     template<typename T>
     const StringBuilder& appendLine(const T& value) const { append(value); return appendLine(); }
     std::string toString() const { return *text_; }
+    // Handed where a CharSequence is taken (a std::string here): the characters it holds as it is handed over.
+    operator std::string() const { return *text_; }
     int32_t size() const { return size32(); }
     bool empty() const { return text_->empty(); }
     bool isEmpty() const { return text_->empty(); }
@@ -4666,6 +5737,8 @@ public:
     }
     std::string substring(int32_t startIndex) const { return ktox::substring(*text_, startIndex); }
     std::string substring(int32_t startIndex, int32_t endIndex) const { return ktox::substring(*text_, startIndex, endIndex); }
+    // subSequence: the characters from startIndex up to (not including) endIndex, as the string a CharSequence is here.
+    std::string subSequence(int32_t startIndex, int32_t endIndex) const { return substring(startIndex, endIndex); }
     void set(int32_t index, char c) const { (*text_)[static_cast<size_t>(index)] = c; }
     void setCharAt(int32_t index, char c) const { set(index, c); }
     const StringBuilder& deleteRange(int32_t startIndex, int32_t endIndex) const {
@@ -4712,8 +5785,8 @@ inline std::string substringAfterLast(const std::string& s, char delimiter) { re
 // runningReduce - each Kotlin's, the empty-receiver reductions throwing as Kotlin's do.
 template<typename C, typename R, typename F>
 auto runningFold(const C& container, R initial, F operation) {
-    List<R> out;
-    R acc = initial;
+    List<Accumulated<R>> out;
+    Accumulated<R> acc = initial;
     out.push_back(acc);
     for (const auto& item : container) {
         acc = operation(acc, item);
@@ -4724,22 +5797,12 @@ auto runningFold(const C& container, R initial, F operation) {
 template<typename C, typename R, typename F>
 auto scan(const C& container, R initial, F operation) { return runningFold(container, initial, operation); }
 template<typename C, typename R, typename F>
-R foldIndexed(const C& container, R initial, F operation) {
+Accumulated<R> foldIndexed(const C& container, R initial, F operation) {
     int32_t index = 0;
-    R acc = initial;
+    Accumulated<R> acc = initial;
     for (const auto& item : container) acc = operation(index++, acc, item);
     return acc;
 }
-// A string LITERAL as the initial value (`fold("") { }`): the accumulator is a std::string, not the literal's
-// pointer, which the first step could not assign a string to.
-template<typename C, typename F>
-auto fold(const C& container, const char* initial, F operation) { return fold(container, std::string(initial), operation); }
-template<typename C, typename F>
-auto foldIndexed(const C& container, const char* initial, F operation) { return foldIndexed(container, std::string(initial), operation); }
-template<typename C, typename F>
-auto runningFold(const C& container, const char* initial, F operation) { return runningFold(container, std::string(initial), operation); }
-template<typename C, typename F>
-auto foldRight(const C& container, const char* initial, F operation);
 
 // Kotlin's flatMapIndexed: the lists each (index, element) answers, concatenated.
 template<typename C, typename F>
@@ -4762,16 +5825,25 @@ template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
 double toDouble(T value) { return static_cast<double>(value); }
 template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
 float toFloat(T value) { return static_cast<float>(value); }
+// toShort / toByte on a `T : Number`: an integral number keeps its low bits, a floating one is its toInt's.
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+int16_t toShort(T value) {
+    if constexpr (std::is_floating_point_v<T>) return static_cast<int16_t>(toInt32(value));
+    else return static_cast<int16_t>(value);
+}
+template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
+int8_t toByte(T value) {
+    if constexpr (std::is_floating_point_v<T>) return static_cast<int8_t>(toInt32(value));
+    else return static_cast<int8_t>(value);
+}
 
 template<typename C, typename R, typename F>
-R foldRight(const C& container, R initial, F operation) {
+Accumulated<R> foldRight(const C& container, R initial, F operation) {
     std::vector<std::decay_t<decltype(*container.begin())>> items(container.begin(), container.end());
-    R acc = initial;
+    Accumulated<R> acc = initial;
     for (auto it = items.rbegin(); it != items.rend(); ++it) acc = operation(*it, acc);
     return acc;
 }
-template<typename C, typename F>
-auto foldRight(const C& container, const char* initial, F operation) { return foldRight(container, std::string(initial), operation); }
 
 template<typename C, typename F>
 auto reduceRight(const C& container, F operation) {
@@ -4825,11 +5897,20 @@ struct Comparator;
 template<typename F>
 Comparator<F> makeComparator(F f) { return Comparator<F>{f}; }
 
+// A Comparator<T> a program builds from a lambda (`Comparator<String> { a, b -> .. }`): it takes T's, so a String
+// literal handed to its compare is a String inside, as in Kotlin. Deduced from the call, the lambda took the literal as
+// a const char*, which has no length.
+template<typename T, typename F>
+auto makeComparatorOf(F f) { return makeComparator([f](const T& a, const T& b) -> int32_t { return f(a, b); }); }
+
 template<typename F>
 struct Comparator {
     F cmp;
     template<typename A, typename B>
     int32_t operator()(const A& a, const B& b) const { return cmp(a, b); }
+    // Kotlin's own name for the call.
+    template<typename A, typename B>
+    int32_t compare(const A& a, const B& b) const { return cmp(a, b); }
     template<typename S>
     auto thenBy(S selector) const {
         auto first = *this;
@@ -4858,6 +5939,66 @@ struct Comparator {
         auto first = *this;
         return makeComparator([=](const auto& a, const auto& b) -> int32_t { return -first(a, b); });
     }
+};
+
+// A parameter whose Kotlin default reads its function's own scope - another parameter, the receiver - which only the
+// function can evaluate: given by the call, or not (`{}`), in which case the function evaluates the default where Kotlin
+// does. A nullable parameter given null is given: the optional inside holds the null.
+template<typename T>
+struct Defaulted {
+    std::optional<T> given;
+    Defaulted() = default;
+    template<typename V, typename = std::enable_if_t<!std::is_same_v<std::decay_t<V>, Defaulted<T>> && std::is_constructible_v<T, V&&>>>
+    Defaulted(V&& value) : given(std::in_place, std::forward<V>(value)) {}
+    template<typename F>
+    T orElse(F fallback) const { return given.has_value() ? *given : T(fallback()); }
+};
+
+// A Kotlin Comparator<T> held as a VALUE: a parameter, a property or a local typed `Comparator<T>`. Any three-way
+// function over two T's is one - a lambda, the runtime's compareBy / naturalOrder / reverseOrder and what thenBy makes
+// of them - and it answers Kotlin's members: `compare`, and the combinators, each a Comparator<T> again. A function the
+// program wrote over `Comparator<in R>` took the runtime's functor type by its parameter's name, and nothing converted.
+template<typename T>
+class ComparatorOf {
+public:
+    template<typename F, typename = std::enable_if_t<!std::is_same_v<std::decay_t<F>, ComparatorOf<T>> &&
+                                                    std::is_invocable_r_v<int32_t, const F&, const T&, const T&>>>
+    ComparatorOf(F f) : cmp_(std::move(f)) {}
+
+    int32_t operator()(const T& a, const T& b) const { return cmp_(a, b); }
+    int32_t compare(const T& a, const T& b) const { return cmp_(a, b); }
+
+    ComparatorOf<T> reversed() const {
+        auto first = cmp_;
+        return ComparatorOf<T>([first](const T& a, const T& b) -> int32_t { return -first(a, b); });
+    }
+    template<typename S>
+    ComparatorOf<T> thenBy(S selector) const {
+        auto first = cmp_;
+        return ComparatorOf<T>([first, selector](const T& a, const T& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : compareValues(selector(a), selector(b));
+        });
+    }
+    template<typename S>
+    ComparatorOf<T> thenByDescending(S selector) const {
+        auto first = cmp_;
+        return ComparatorOf<T>([first, selector](const T& a, const T& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : compareValues(selector(b), selector(a));
+        });
+    }
+    template<typename O>
+    ComparatorOf<T> thenComparator(O other) const {
+        auto first = cmp_;
+        return ComparatorOf<T>([first, other](const T& a, const T& b) -> int32_t {
+            int32_t r = first(a, b);
+            return r != 0 ? r : other(a, b);
+        });
+    }
+
+private:
+    std::function<int32_t(const T&, const T&)> cmp_;
 };
 
 template<typename... Fs>
@@ -5128,6 +6269,11 @@ template <typename T>
 struct IsStdPair : std::false_type {};
 template <typename A, typename B>
 struct IsStdPair<std::pair<A, B>> : std::true_type {};
+/** Whether [T] is the runtime's Triple. */
+template <typename T>
+struct IsKtoxTriple : std::false_type {};
+template <typename A, typename B, typename C>
+struct IsKtoxTriple<Triple<A, B, C>> : std::true_type {};
 
 class Any {
 public:
@@ -5142,6 +6288,7 @@ public:
     LinkedSet<std::optional<Any>> (*asSet)(const std::any&) = nullptr;
     LinkedMap<std::optional<Any>, std::optional<Any>> (*asMap)(const std::any&) = nullptr;
     std::pair<std::optional<Any>, std::optional<Any>> (*asPair)(const std::any&) = nullptr;
+    Triple<std::optional<Any>, std::optional<Any>, std::optional<Any>> (*asTriple)(const std::any&) = nullptr;
 
     Any() = default;
     Any(const char* text) : Any(std::string(text)) {}
@@ -5196,6 +6343,12 @@ public:
                     return std::make_pair(toAnyOrNull(p.first), toAnyOrNull(p.second));
                 };
             }
+            if constexpr (IsKtoxTriple<V>::value) {
+                asTriple = [](const std::any& a) -> Triple<std::optional<Any>, std::optional<Any>, std::optional<Any>> {
+                    const auto& t = std::any_cast<const V&>(a);
+                    return {toAnyOrNull(t.first), toAnyOrNull(t.second), toAnyOrNull(t.third)};
+                };
+            }
             if constexpr (IsKtoxMap<V>::value) {
                 asMap = [](const std::any& a) -> LinkedMap<std::optional<Any>, std::optional<Any>> {
                     LinkedMap<std::optional<Any>, std::optional<Any>> boxed;
@@ -5208,6 +6361,35 @@ public:
 };
 
 /** Whether [T] is a star-projected container's C++ face: the elements boxed. */
+// A star-projected Collection or Iterable as a check or a cast names it (`is Collection<*>`, `as Iterable<*>`): a list or
+// a set, read as the list of its elements boxed - the read-only List a `Collection<*>` is here. Spelled as List<*> the
+// check refused every set, which is a Collection as much as a list is.
+struct StarCollection {};
+
+// `is Number` / `as Number`: whether the box holds a number of any kind. A Number value is the box itself, which keeps
+// the kind of number it holds (an Int prints "7", a Long converts as a Long).
+struct NumberCheck {};
+
+inline bool isNumber(const Any& any) {
+    if (any.object) return false;
+    const std::type_info& held = any.value.type();
+    return held == typeid(int32_t) || held == typeid(int64_t) || held == typeid(double) || held == typeid(float) ||
+           held == typeid(int16_t) || held == typeid(int8_t);
+}
+
+/** The number [any] holds, handed to [f] as the type it is; Kotlin's ClassCastException when it holds none. */
+template <typename F>
+auto withNumber(const Any& any, F f) {
+    const std::type_info& held = any.value.type();
+    if (held == typeid(int32_t)) return f(std::any_cast<int32_t>(any.value));
+    if (held == typeid(int64_t)) return f(std::any_cast<int64_t>(any.value));
+    if (held == typeid(double)) return f(std::any_cast<double>(any.value));
+    if (held == typeid(float)) return f(std::any_cast<float>(any.value));
+    if (held == typeid(int16_t)) return f(std::any_cast<int16_t>(any.value));
+    if (held == typeid(int8_t)) return f(std::any_cast<int8_t>(any.value));
+    throw ClassCastException("the value is not a Number");
+}
+
 template <typename T>
 inline constexpr bool IsStarProjectedList = std::is_same_v<T, List<std::optional<Any>>>;
 template <typename T>
@@ -5216,12 +6398,30 @@ template <typename T>
 inline constexpr bool IsStarProjectedMap = std::is_same_v<T, LinkedMap<std::optional<Any>, std::optional<Any>>>;
 template <typename T>
 inline constexpr bool IsStarProjectedPair = std::is_same_v<T, std::pair<std::optional<Any>, std::optional<Any>>>;
+template <typename T>
+inline constexpr bool IsStarProjectedTriple = std::is_same_v<T, Triple<std::optional<Any>, std::optional<Any>, std::optional<Any>>>;
+
+// `x is Any` (core's NON_NULL_CHECK): whether the value is there - a nullable one holds a value, a reference points at an
+// object, and anything else always is.
+template <typename T>
+bool isPresent(const std::optional<T>& value) { return value.has_value(); }
+template <typename T>
+bool isPresent(const std::shared_ptr<T>& value) { return value != nullptr; }
+template <typename T>
+bool isPresent(const T&) { return true; }
 
 // `x is T` on an Any: a class by dynamic cast of the reference, a value by its exact type.
 template <typename T>
 bool isA(const Any& any) {
+    // Any itself: a value is one whatever it holds.
+    if constexpr (std::is_same_v<T, Any>) {
+        return true;
+    } else if constexpr (std::is_same_v<T, StarCollection>) {
+        return any.asList != nullptr || any.asSet != nullptr;
+    } else if constexpr (std::is_same_v<T, NumberCheck>) {
+        return isNumber(any);
     // A T already held by reference (a reified or generic T instantiated with a class, `shared_ptr<Named>`): the class.
-    if constexpr (IsSharedPtr<T>::value) {
+    } else if constexpr (IsSharedPtr<T>::value) {
         return isA<typename T::element_type>(any);
     // A star-projected container (`is List<*>`): whether the box holds one, whatever its element type.
     } else if constexpr (IsStarProjectedList<T>) {
@@ -5232,6 +6432,8 @@ bool isA(const Any& any) {
         return any.asMap != nullptr;
     } else if constexpr (IsStarProjectedPair<T>) {
         return any.asPair != nullptr;
+    } else if constexpr (IsStarProjectedTriple<T>) {
+        return any.asTriple != nullptr;
     } else if constexpr (std::is_base_of_v<KtObject, T>) {
         return any.object != nullptr && std::dynamic_pointer_cast<T>(any.object) != nullptr;
     } else {
@@ -5253,6 +6455,15 @@ auto anyAs(const Any& any) {
     // A T already held by reference: the class, whose value is that reference.
     if constexpr (IsSharedPtr<T>::value) {
         return anyAs<typename T::element_type>(any);
+    // A star-projected Collection or Iterable: a list's elements, or a set's, boxed.
+    } else if constexpr (std::is_same_v<T, StarCollection>) {
+        if (any.asList) return any.asList(any.value);
+        if (any.asSet) return List<std::optional<Any>>(any.asSet(any.value));
+        throw ClassCastException("the value is not a Collection");
+    // A Number: the box, which a Number is.
+    } else if constexpr (std::is_same_v<T, NumberCheck>) {
+        if (!isNumber(any)) throw ClassCastException("the value is not a Number");
+        return any;
     // A star-projected container (`as List<*>`, a smart cast from `is List<*>`): the elements, boxed.
     } else if constexpr (IsStarProjectedList<T>) {
         if (!any.asList) throw ClassCastException("the value is not a List");
@@ -5266,6 +6477,9 @@ auto anyAs(const Any& any) {
     } else if constexpr (IsStarProjectedPair<T>) {
         if (!any.asPair) throw ClassCastException("the value is not a Pair");
         return any.asPair(any.value);
+    } else if constexpr (IsStarProjectedTriple<T>) {
+        if (!any.asTriple) throw ClassCastException("the value is not a Triple");
+        return any.asTriple(any.value);
     } else if constexpr (std::is_base_of_v<KtObject, T>) {
         auto cast = any.object ? std::dynamic_pointer_cast<T>(any.object) : nullptr;
         if (!cast) throw ClassCastException("the value is not of the requested type");
@@ -5359,7 +6573,14 @@ inline std::string toString(const Any& any) {
 inline bool eq(const Any& a, const Any& b) {
     if (a.object || b.object) return a.object && b.object && eq(a.object, b.object);
     if (!a.same) return !b.same;
-    return a.same(a.value, b.value);
+    if (a.same(a.value, b.value)) return true;
+    // Two collections of one kind whose element types differ (a Set<Int> and the Set<Any?> `toSet()` of it read as a
+    // Collection<*> answers): Kotlin compares their elements, which their boxed faces hold alike.
+    if (a.asList && b.asList) return eq(a.asList(a.value), b.asList(b.value));
+    if (a.asSet && b.asSet) return eq(a.asSet(a.value), b.asSet(b.value));
+    if (a.asMap && b.asMap) return eq(a.asMap(a.value), b.asMap(b.value));
+    if (a.asPair && b.asPair) return eq(a.asPair(a.value), b.asPair(b.value));
+    return false;
 }
 inline bool operator==(const Any& a, const Any& b) { return eq(a, b); }
 inline bool operator!=(const Any& a, const Any& b) { return !eq(a, b); }
@@ -5368,6 +6589,20 @@ inline int32_t hashCode(const Any& any) {
     if (any.object) return hashCode(any.object);
     if (any.hash) return any.hash(any.value);
     return 0;
+}
+
+inline FormatArg::FormatArg(const Any& v) : FormatArg(std::nullopt) {
+    const std::type_info& held = v.value.type();
+    if (v.object) *this = FormatArg(toString(v));
+    else if (held == typeid(int32_t)) *this = FormatArg(std::any_cast<int32_t>(v.value));
+    else if (held == typeid(int64_t)) *this = FormatArg(std::any_cast<int64_t>(v.value));
+    else if (held == typeid(int16_t)) *this = FormatArg(std::any_cast<int16_t>(v.value));
+    else if (held == typeid(int8_t)) *this = FormatArg(std::any_cast<int8_t>(v.value));
+    else if (held == typeid(double)) *this = FormatArg(std::any_cast<double>(v.value));
+    else if (held == typeid(float)) *this = FormatArg(std::any_cast<float>(v.value));
+    else if (held == typeid(bool)) *this = FormatArg(std::any_cast<bool>(v.value));
+    else if (held == typeid(char)) *this = FormatArg(std::any_cast<char>(v.value));
+    else *this = FormatArg(toString(v));
 }
 
 inline bool KtObject::equals(std::optional<Any> other) {
@@ -5382,6 +6617,39 @@ bool containsAny(const R& range, const Any& any) {
 }
 template <typename R>
 bool containsAny(const R& range, const std::optional<Any>& any) { return any.has_value() && containsAny(range, *any); }
+
+// A Number's conversions, as the kind of number it holds converts: a Long's toInt keeps its low bits, a Double's
+// saturates. Templates that take the box alone: a String literal converts to a box as readily as to a String.
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+int32_t toInt(const A& number) {
+    return withNumber(number, [](auto v) -> int32_t {
+        if constexpr (std::is_floating_point_v<decltype(v)>) return toInt32(v);
+        else return static_cast<int32_t>(v);
+    });
+}
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+int64_t toLong(const A& number) {
+    return withNumber(number, [](auto v) -> int64_t {
+        if constexpr (std::is_floating_point_v<decltype(v)>) return toInt64(v);
+        else return static_cast<int64_t>(v);
+    });
+}
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+int16_t toShort(const A& number) {
+    return withNumber(number, [](auto v) -> int16_t { return toShort(v); });
+}
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+int8_t toByte(const A& number) {
+    return withNumber(number, [](auto v) -> int8_t { return toByte(v); });
+}
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+double toDouble(const A& number) {
+    return withNumber(number, [](auto v) -> double { return static_cast<double>(v); });
+}
+template <typename A, typename = std::enable_if_t<std::is_same_v<A, Any>>>
+float toFloat(const A& number) {
+    return withNumber(number, [](auto v) -> float { return static_cast<float>(v); });
+}
 
 // `a ?: b` where b is itself nullable: the whole is nullable.
 template <typename T, typename U>

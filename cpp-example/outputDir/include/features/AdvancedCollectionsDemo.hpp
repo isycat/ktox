@@ -152,7 +152,7 @@ namespace com {
             int32_t demoConcat() {
                 const auto a = ktox::List<int32_t>{1, 2, 3};
                 const auto b = ktox::List<int32_t>{4, 5, 6};
-                const auto combined = ktox::concat(a, b);
+                const auto combined = (ktox::plusAll(a, b));
                 return static_cast<int32_t>(combined.size());
             }
 

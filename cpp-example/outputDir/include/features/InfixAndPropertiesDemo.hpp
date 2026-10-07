@@ -84,20 +84,18 @@ namespace com {
             }
 
             std::string demoWhenBlock(int32_t n) {
-                return [&]() -> std::string {
-                    if (n == 1) {
-                        const std::string msg = "one";
-                        return msg;
-                    }
-                    else if (n == 2) {
-                        const std::string msg = "two";
-                        return msg;
-                    }
-                    else {
-                        const std::string msg = "other";
-                        return msg;
-                    }
-                }();
+                if (n == 1) {
+                    const std::string msg = "one";
+                    return msg;
+                }
+                else if (n == 2) {
+                    const std::string msg = "two";
+                    return msg;
+                }
+                else {
+                    const std::string msg = "other";
+                    return msg;
+                }
             }
 
             std::string demoWhenBlockStatement(int32_t n) {
