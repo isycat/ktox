@@ -5884,6 +5884,12 @@ struct Comparator;
 template<typename F>
 Comparator<F> makeComparator(F f) { return Comparator<F>{f}; }
 
+// A Comparator<T> a program builds from a lambda (`Comparator<String> { a, b -> .. }`): it takes T's, so a String
+// literal handed to its compare is a String inside, as in Kotlin. Deduced from the call, the lambda took the literal as
+// a const char*, which has no length.
+template<typename T, typename F>
+auto makeComparatorOf(F f) { return makeComparator([f](const T& a, const T& b) -> int32_t { return f(a, b); }); }
+
 template<typename F>
 struct Comparator {
     F cmp;

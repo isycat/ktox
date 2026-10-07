@@ -1558,7 +1558,11 @@ class CppExpressionTranspiler(
     ): String {
         // Kotlin's Comparator (core's COMPARATOR_CONVERSION): the runtime's comparator value, which carries thenBy and
         // reversed and which sortedWith and friends call.
-        if (conversion.interfaceFqn == "kotlin.Comparator") return "ktox::makeComparator($function)"
+        // Of the type it compares, where Kotlin names one: its arguments are that type's.
+        if (conversion.interfaceFqn == "kotlin.Comparator") {
+            return conversion.typeArguments.singleOrNull()?.takeUnless { it == "Any?" }?.let { "ktox::makeComparatorOf<${fileTranspiler.mapType(it)}>($function)" }
+                ?: "ktox::makeComparator($function)"
+        }
         val declaration = conversion.declaration
         val generic = declaration != null && declaration.typeParameters.isNotEmpty()
         if (declaration == null || conversion.defaultMembers || (generic && conversion.typeArguments.size != declaration!!.typeParameters.size)) {

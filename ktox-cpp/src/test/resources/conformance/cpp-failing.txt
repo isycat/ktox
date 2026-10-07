@@ -9,7 +9,7 @@ classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: kt
 collectionabstract/Cs015ZipToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionabstract/Is045WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectiondestinations/TheToFunctionsFillTheDestinationTheyAreGiven  # does not compile: use of undeclared identifier 'MutableList' (a destination's type written as the call's type argument)
-collectionextras/TheLesserListMapAndComparatorFunctionsAnswerKotlins  # does not compile: member reference base type 'const char *' is not a structure or union
+collectionextras/TheLesserListMapAndComparatorFunctionsAnswerKotlins  # answers false where Kotlin answers true: two Triples holding equal data classes compare the classes' references
 collectioninterfaces/AnArrayIsSearchedAndReducedFromTheRight  # does not compile: no member named 'reduceRightIndexed' in 'ktox::List<std::string>'
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
 collectionkind/G001SetOfToSetOfNotNullNull  # refused: `sortedSetOf` has no C++ rendering - a sorted set keeps its elements sorted on every insert
@@ -124,5 +124,4 @@ unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching funct
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
 uuids/AUuidHashesOrdersAndConvertsAsTheStandardLibrary  # does not compile: `Uuid` is undeclared - C++ does not take the runtime library, whose KtoxUuid.kt the dynamic targets take
 uuids/AUuidReadsAndWritesItsText  # does not compile: `Uuid` is undeclared - the C++ runtime has no kotlin.uuid
-valueconversions/ListsBecomeArraysAndPairsCompareByValue  # does not compile: member reference base type 'const char *' is not a structure or union - a Pair built from a String literal holds a const char*
 varargconstructors/AConstructorsVarargTakesEveryArgument  # does not compile: member reference base type 'int32_t' (aka 'int') is not a structure or union (a constructor's vararg)

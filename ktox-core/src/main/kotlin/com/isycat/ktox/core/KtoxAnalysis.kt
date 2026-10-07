@@ -1848,7 +1848,10 @@ object KtoxAnalysis {
                 descriptor.returnType?.let { fqnOf(it) }?.removeSuffix("?") in COMPARATOR_FQNS
             ) {
                 val argument = (call as? KtCallExpression)?.valueArguments?.singleOrNull()?.getArgumentExpression()
-                if (argument != null) conversions[argument] = COMPARATOR_CONVERSION
+                // With the type it compares (`Comparator<String>`'s String, or the one Kotlin inferred): a target whose
+                // function deduces its parameters from each call (C++) takes them as that type.
+                val compared = descriptor.returnType?.arguments.orEmpty().map { if (it.isStarProjection) "Any?" else renderType(it.type) }
+                if (argument != null) conversions[argument] = COMPARATOR_CONVERSION.copy(typeArguments = compared)
                 return@count SamArguments(conversions, handoffs, constructorCall = conversions.isNotEmpty())
             }
             // A GENERIC fun interface's constructor (`Check<Int> { .. }`) resolves to a SUBSTITUTED copy, which is no
