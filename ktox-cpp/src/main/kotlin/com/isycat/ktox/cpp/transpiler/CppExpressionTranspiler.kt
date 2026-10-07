@@ -1870,6 +1870,9 @@ class CppExpressionTranspiler(
                 (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER)
                     ?.let { enumName -> return "${enumName}_$funcName(${buildArgList(selector, context)})" }
+                // Any other call on an enum's own name - a computed companion property's getter core called
+                // (`Step.first` read as `Step.getFirst()`): the enum's companion is free faces beside it, `Step_getFirst()`.
+                if (receiver in fileTranspiler.enumClassNames) return "${receiver}_$funcName(${buildArgList(selector, context)})"
                 // Companion class static method: Config.foo() → Config::foo(); a GENERIC class's companion is its own
                 // struct (`Box_Companion::of(21)`).
                 if (receiver in fileTranspiler.companionClasses) {
