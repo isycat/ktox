@@ -73,7 +73,9 @@ object CppObjectTranspiler : KtObjectTranspiler {
                 writer.line("$type get$capName() const override { return $field; }")
                 if (prop.isVar) writer.line("void set$capName($type value) override { $field = value; }")
             }
-            printed?.let { writer.line("std::string toString() override { return \"$it\"; }") }
+            // A data object prints its name; any other object no toString overrides, its JVM name (core's DEFAULT_TO_STRING).
+            (printed ?: element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_TO_STRING))
+                ?.let { writer.line("std::string toString() override { return \"$it\"; }") }
             writer.endBlock(";")
             writer.line()
             return
@@ -98,7 +100,8 @@ object CppObjectTranspiler : KtObjectTranspiler {
             writer.line()
         }
         element.body?.declarations?.filter { it !is org.jetbrains.kotlin.psi.KtAnonymousInitializer }?.forEach { context.transpileDefault(it) }
-        printed?.let { writer.line("std::string toString() { return \"$it\"; }") }
+        (printed ?: element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_TO_STRING))
+            ?.let { writer.line("std::string toString() { return \"$it\"; }") }
         writer.endBlock(";")
         writer.line()
     }

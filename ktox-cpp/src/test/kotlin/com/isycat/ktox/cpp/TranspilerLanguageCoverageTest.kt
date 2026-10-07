@@ -54,7 +54,8 @@ class TranspilerLanguageCoverageTest {
             }
             """.trimIndent(),
         )
-        // Object members are emitted as static inline fields and static methods
+        // Object members are emitted as static inline fields and static methods, and an object no toString overrides
+        // prints its JVM name, as a class does
         assertContains(
             cpp,
             """
@@ -71,6 +72,7 @@ class TranspilerLanguageCoverageTest {
                     ktox::postInc32(count);
                 }
 
+                std::string toString() { return "Registry"; }
             };
             """.trimIndent(),
         )
