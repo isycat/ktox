@@ -933,6 +933,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.elvis.leftNeverNull")
 
         /**
+         * An `x == null` or `x != null` whose `x` is never null ([KtoxAnalysis.neverNull]; Kotlin warns the comparison
+         * is senseless, and allows it), on the binary: its answer is known, `false` or `true`. A target holding a
+         * nullable apart from its value (C++'s optional) has no null to compare `x` with. A dynamic target, whose engine
+         * may answer nil where a declaration says it cannot, keeps its test.
+         */
+        val NULL_CHECK_OF_NEVER_NULL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.nullCheckOfNeverNull")
+
+        /**
          * An elvis Kotlin types as `Any` though its left side's value is not one (`missing ?: run { "ran" }` - an Int? and a
          * String): the whole is an Any, and a statically typed target boxes both sides.
          */
@@ -4083,6 +4092,11 @@ class KtoxLoweringPass(
                     if (e.operationReference.text == "?:") {
                         stampElvisEvaluation(e)
                         if (e.right?.let { KtoxAnalysis.typeFqnOf(it) }?.endsWith("?") == true) e.putUserData(ELVIS_NULLABLE_FALLBACK, true)
+                    } else if (e.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQEQ ||
+                        e.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EXCLEQ
+                    ) {
+                        val checked = if (e.right?.text == "null") e.left else if (e.left?.text == "null") e.right else null
+                        if (checked != null && checked.text != "null" && KtoxAnalysis.neverNull(checked)) e.putUserData(NULL_CHECK_OF_NEVER_NULL, true)
                     }
                 else -> {}
             }

@@ -112,6 +112,12 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         }
         return when (op) {
             "==", "!=" -> {
+                // A null check of a value that is never null (core's NULL_CHECK_OF_NEVER_NULL) answers what Kotlin knows,
+                // the value still evaluated: a String or a LinkedMap has no null to compare with.
+                if (e.getUserData(KtoxLoweringPass.NULL_CHECK_OF_NEVER_NULL) == true) {
+                    val checked = if (e.right?.text == "null") left else right
+                    return "(static_cast<void>($checked), ${op == "!="})"
+                }
                 // A reference operand routes through ktox::eq/neq — null-safe, structural when
                 // the class declares an equality, identity otherwise (Kotlin's == exactly).
                 // Comparisons AGAINST the null literal keep the optional shape's native ==.
