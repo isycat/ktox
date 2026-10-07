@@ -118,7 +118,6 @@ stringvarargspread/ASpreadReachesAStringFunctionsVararg  # does not compile: no 
 timemarks/ATimeMarkMeasuresForward  # does not compile: `TimeSource` is undeclared - the C++ runtime has no kotlin.time
 toplevel/AFunctionNamedLikeAClassIsCalled  # does not compile: use of undeclared identifier 'Sequencektox' (Sequence { } and Iterable { })
 tostring/AnObjectWithoutToStringPrintsItsJvmName  # does not compile: an object passed as Any has no string form (ktox::toString of the object's struct)
-typechecks/APairOrATripleIsToldFromAListAndAMap  # answers other where Kotlin answers triple: a Triple held as Any answers no `is Triple<*, *, *>`
 unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching function for call to 'keep' (a generic over Unit: C++ types a Unit as void)
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
 uuids/AUuidHashesOrdersAndConvertsAsTheStandardLibrary  # does not compile: `Uuid` is undeclared - C++ does not take the runtime library, whose KtoxUuid.kt the dynamic targets take

@@ -6270,6 +6270,11 @@ template <typename T>
 struct IsStdPair : std::false_type {};
 template <typename A, typename B>
 struct IsStdPair<std::pair<A, B>> : std::true_type {};
+/** Whether [T] is the runtime's Triple. */
+template <typename T>
+struct IsKtoxTriple : std::false_type {};
+template <typename A, typename B, typename C>
+struct IsKtoxTriple<Triple<A, B, C>> : std::true_type {};
 
 class Any {
 public:
@@ -6284,6 +6289,7 @@ public:
     LinkedSet<std::optional<Any>> (*asSet)(const std::any&) = nullptr;
     LinkedMap<std::optional<Any>, std::optional<Any>> (*asMap)(const std::any&) = nullptr;
     std::pair<std::optional<Any>, std::optional<Any>> (*asPair)(const std::any&) = nullptr;
+    Triple<std::optional<Any>, std::optional<Any>, std::optional<Any>> (*asTriple)(const std::any&) = nullptr;
 
     Any() = default;
     Any(const char* text) : Any(std::string(text)) {}
@@ -6338,6 +6344,12 @@ public:
                     return std::make_pair(toAnyOrNull(p.first), toAnyOrNull(p.second));
                 };
             }
+            if constexpr (IsKtoxTriple<V>::value) {
+                asTriple = [](const std::any& a) -> Triple<std::optional<Any>, std::optional<Any>, std::optional<Any>> {
+                    const auto& t = std::any_cast<const V&>(a);
+                    return {toAnyOrNull(t.first), toAnyOrNull(t.second), toAnyOrNull(t.third)};
+                };
+            }
             if constexpr (IsKtoxMap<V>::value) {
                 asMap = [](const std::any& a) -> LinkedMap<std::optional<Any>, std::optional<Any>> {
                     LinkedMap<std::optional<Any>, std::optional<Any>> boxed;
@@ -6387,6 +6399,8 @@ template <typename T>
 inline constexpr bool IsStarProjectedMap = std::is_same_v<T, LinkedMap<std::optional<Any>, std::optional<Any>>>;
 template <typename T>
 inline constexpr bool IsStarProjectedPair = std::is_same_v<T, std::pair<std::optional<Any>, std::optional<Any>>>;
+template <typename T>
+inline constexpr bool IsStarProjectedTriple = std::is_same_v<T, Triple<std::optional<Any>, std::optional<Any>, std::optional<Any>>>;
 
 // `x is Any` (core's NON_NULL_CHECK): whether the value is there - a nullable one holds a value, a reference points at an
 // object, and anything else always is.
@@ -6419,6 +6433,8 @@ bool isA(const Any& any) {
         return any.asMap != nullptr;
     } else if constexpr (IsStarProjectedPair<T>) {
         return any.asPair != nullptr;
+    } else if constexpr (IsStarProjectedTriple<T>) {
+        return any.asTriple != nullptr;
     } else if constexpr (std::is_base_of_v<KtObject, T>) {
         return any.object != nullptr && std::dynamic_pointer_cast<T>(any.object) != nullptr;
     } else {
@@ -6462,6 +6478,9 @@ auto anyAs(const Any& any) {
     } else if constexpr (IsStarProjectedPair<T>) {
         if (!any.asPair) throw ClassCastException("the value is not a Pair");
         return any.asPair(any.value);
+    } else if constexpr (IsStarProjectedTriple<T>) {
+        if (!any.asTriple) throw ClassCastException("the value is not a Triple");
+        return any.asTriple(any.value);
     } else if constexpr (std::is_base_of_v<KtObject, T>) {
         auto cast = any.object ? std::dynamic_pointer_cast<T>(any.object) : nullptr;
         if (!cast) throw ClassCastException("the value is not of the requested type");
