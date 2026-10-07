@@ -24,6 +24,23 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val writer = context.writer as? CppWriter ?: return
         // A prototype needs a spelled return type: a deduced one cannot be called before its definition is seen.
         if (fileTranspiler.prototypeMode && fileTranspiler.resolvedReturnType(element) == "auto") return
+        // A function of the Kotlin-written runtime core declared into this file (KtoxKotlinRuntime.DECLARED) is declared
+        // into EVERY file of the package that calls it, and a package's files are one namespace in C++, included into one
+        // translation unit: two files declaring it were two definitions of one function, and two prototypes giving its
+        // defaults twice. Each is guarded by its package, name and parameters, and a definition is written after its
+        // prototype, never with the defaults the prototype gives.
+        val runtimeGuard = runtimeDeclarationGuard(element, name)
+        if (runtimeGuard != null && !fileTranspiler.prototypeMode && !fileTranspiler.isPrototyped(element) &&
+            fileTranspiler.resolvedReturnType(element) != "auto"
+        ) {
+            fileTranspiler.prototypeMode = true
+            try {
+                transpileNamedFunction(element, name, context)
+            } finally {
+                fileTranspiler.prototypeMode = false
+            }
+        }
+        val guardMacro = runtimeGuard?.let { if (fileTranspiler.prototypeMode) "${it}_DECLARED" else it }
         val expr = context.expressionTranspiler
 
         // The function name is resolved by core (passed via the name parameter). An extension's receiver prefix is the
@@ -68,6 +85,10 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             }
         val templateLine = fileTranspiler.buildTemplateParams(element.typeParameters)
 
+        guardMacro?.let {
+            writer.line("#ifndef $it")
+            writer.line("#define $it")
+        }
         if (templateLine != null) {
             writer.line(templateLine)
         }
@@ -131,6 +152,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val funcSig = if (modifiers.isNotEmpty()) "$noReturnAttr$modifiers $returnType $resolvedName($params)" else "$noReturnAttr$returnType $resolvedName($params)"
         if (fileTranspiler.prototypeMode) {
             writer.line("$funcSig;")
+            guardMacro?.let { writer.line("#endif") }
             writer.line()
             fileTranspiler.markPrototyped(element)
             return
@@ -218,7 +240,26 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             }
         }
         if (guard) writer.line("#endif")
+        guardMacro?.let { writer.line("#endif") }
         writer.line()
+    }
+
+    /**
+     * The macro guarding a function of the Kotlin-written runtime declared into a file (KtoxKotlinRuntime.DECLARED), by
+     * its package, emitted name and parameter types - null for any other function.
+     */
+    private fun runtimeDeclarationGuard(
+        element: KtNamedFunction,
+        name: String,
+    ): String? {
+        if (element.getUserData(com.isycat.ktox.core.KtoxKotlinRuntime.DECLARED) != true || element.parent !is org.jetbrains.kotlin.psi.KtFile) return null
+        val parameters =
+            (listOfNotNull(element.receiverTypeReference?.text) + element.valueParameters.map { it.typeReference?.text.orEmpty() })
+                .joinToString(",")
+        val signature = Integer.toHexString((name + "(" + parameters + ")").hashCode())
+        return ("KTOX_RUNTIME_" + element.containingKtFile.packageFqName.asString() + "_" + name + "_" + signature)
+            .uppercase()
+            .replace(Regex("[^A-Z0-9_]"), "_")
     }
 }
 

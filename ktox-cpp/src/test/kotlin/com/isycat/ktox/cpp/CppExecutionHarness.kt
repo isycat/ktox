@@ -44,6 +44,59 @@ object CppExecutionHarness {
         checkNotNull(System.getProperty(name)) { "ktox: the test JVM has no `$name`; gradle/ktox-zig.gradle.kts supplies it" }
 
     /**
+     * Transpiles each of [files] (a file name to its Kotlin) against all of them, includes every emitted header into one
+     * translation unit, as a program's build includes them, compiles it against ktox-lib.hpp, runs it, and asserts that
+     * [printed] (a C++ expression over the files' functions, `demo::first() + demo::second()`) printed [expected]. A
+     * program's files of one package share their namespace there, which a one-file probe never shows.
+     */
+    fun assertProgram(
+        files: Map<String, String>,
+        printed: String,
+        expected: String,
+    ) {
+        val tc = toolchain
+        val dir = Files.createTempDirectory("ktox-cpp-exec").toFile()
+        try {
+            val sources = files.map { (name, text) -> File(dir, name).apply { writeText(text.trimIndent()) } }
+            val transpiler = KotlinToCppTranspiler()
+            val headers =
+                try {
+                    sources.map { kt -> kt.nameWithoutExtension + ".hpp" to transpiler.transpile(kt, allSourceFiles = sources) }
+                } finally {
+                    transpiler.close()
+                }
+            val main =
+                headers.joinToString("") { (name, _) -> "#include \"$name\"\n" } +
+                    "#include <iostream>\nint main() {\n    std::cout << $printed;\n    return 0;\n}\n"
+            val emitted = headers.joinToString("\n") { (name, cpp) -> "--- $name ---\n$cpp" }
+            val (compileCode, compileLog, runCode, runOut) =
+                CppRunCache.answer("program", listOf(main) + headers.map { it.second }) {
+                    headers.forEach { (name, cpp) -> File(dir, name).writeText(cpp) }
+                    val mainCpp = File(dir, "main.cpp").apply { writeText(main) }
+                    val exe = ZigToolchain.programFile(dir, "program")
+                    val pch = precompiledRuntime
+                    val command =
+                        listOf(
+                            tc.driver.absolutePath, "c++", "-std=c++20", "-include-pch", pch.absolutePath,
+                            "-I", pch.parentFile.absolutePath, "-I", dir.absolutePath, mainCpp.absolutePath, "-o", exe.absolutePath,
+                        )
+                    val (code, log) = tc.run(command, dir, timeoutSeconds = 900)
+                    if (code != 0) {
+                        listOf(code.toString(), CppRunCache.capped(log), "", "")
+                    } else {
+                        val (exit, printed) = tc.run(listOf(exe.absolutePath), dir, timeoutSeconds = 60)
+                        listOf("0", "", exit.toString(), printed)
+                    }
+                }
+            assertEquals("0", compileCode, "C++ compile failed (${tc.label}):\n$compileLog\n$emitted")
+            assertEquals(expected, runOut.trim(), "$printed under ${tc.label} (exit $runCode):\n$emitted")
+            assertEquals("0", runCode, "$printed exited non-zero under ${tc.label}:\n$runOut")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    /**
      * Transpiles [source], compiles it against ktox-lib.hpp, runs it, and asserts that
      * `probe()` printed [expected]. The compile log and the emitted header ride along in every
      * failure message — a wrong value with no emission in sight is undiagnosable.

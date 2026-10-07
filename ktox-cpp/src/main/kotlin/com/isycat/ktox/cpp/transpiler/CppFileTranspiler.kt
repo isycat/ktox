@@ -729,8 +729,14 @@ class CppFileTranspiler(
                 .mapTo(HashSet()) { it.getReferencedName() }
         for ((_, function) in later) {
             // A call to an extension on a standard type is written with the free name core stamped on it
-            // (`Iterable_collectIndexed`), not the Kotlin one.
-            val names = listOfNotNull(function.name, function.getUserData(com.isycat.ktox.core.KtoxLoweringPass.EXTENSION_FREE_NAME))
+            // (`Iterable_collectIndexed`), not the Kotlin one; a file-private function another file's declaration of the
+            // same name made core rename (`ktoxFindAnyOf__File_1a2b`), with that name.
+            val names =
+                listOfNotNull(
+                    function.name,
+                    function.declaredNativeName(),
+                    function.getUserData(com.isycat.ktox.core.KtoxLoweringPass.EXTENSION_FREE_NAME),
+                )
             if (names.none { it in referenced }) continue
             prototypeMode = true
             try {
