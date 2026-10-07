@@ -6025,8 +6025,19 @@ auto flatMapIndexed(const C& container, F block) {
 
 // Kotlin's toDouble / toFloat on any receiver: a String parses, a number widens - `it.toDouble()` on a `T : Number`
 // is one spelling for both.
-inline double toDouble(const std::string& s) { return std::stod(s); }
-inline float toFloat(const std::string& s) { return std::stof(s); }
+// A text that is no double is Kotlin's NumberFormatException (an IllegalArgumentException), with Kotlin's message;
+// std::stod threw std::invalid_argument, which no Kotlin clause names.
+inline double toDouble(const std::string& s) {
+    const auto value = ktox::toDoubleOrNull(s);
+    if (!value.has_value()) throw ktox::NumberFormatException(s.empty() ? std::string("empty String") : "For input string: \"" + s + "\"");
+    return *value;
+}
+inline std::optional<float> toFloatOrNull(const std::string& s) {
+    const auto value = ktox::toDoubleOrNull(s);
+    if (!value.has_value()) return std::nullopt;
+    return static_cast<float>(*value);
+}
+inline float toFloat(const std::string& s) { return static_cast<float>(toDouble(s)); }
 template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
 double toDouble(T value) { return static_cast<double>(value); }
 template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
