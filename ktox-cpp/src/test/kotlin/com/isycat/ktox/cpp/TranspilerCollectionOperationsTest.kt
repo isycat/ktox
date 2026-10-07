@@ -17,8 +17,8 @@ import kotlin.test.assertContains
  *   `any { }`     → `ktox::any(c, [&](auto&& it) { return ...; })`
  *   `all { }`     → `ktox::all(c, [&](auto&& it) { return ...; })`
  *   `none { }`    → `ktox::none(c, [&](auto&& it) { return ...; })`
- *   `.first()`    → `.front()`
- *   `.last()`     → `.back()`
+ *   `.first()`    → `ktox::first(c)` (throws NoSuchElementException on an empty receiver, as Kotlin does)
+ *   `.last()`     → `ktox::last(c)`
  *   `.isEmpty()`  → `.empty()`
  *   `.isNotEmpty()` → `!c.empty()`
  *   `.sorted()`   → `ktox::sorted(c)`
@@ -232,7 +232,7 @@ class TranspilerCollectionOperationsTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `first() maps to front()`() {
+    fun `first() goes through the runtime`() {
         val cpp = transpileSource(
             """
             fun getFirst(items: List<Int>): Int {
@@ -244,14 +244,14 @@ class TranspilerCollectionOperationsTest {
             cpp,
             """
             int32_t getFirst(ktox::List<int32_t> items) {
-                return items.front();
+                return ktox::first(items);
             }
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `last() maps to back()`() {
+    fun `last() goes through the runtime`() {
         val cpp = transpileSource(
             """
             fun getLast(items: List<Int>): Int {
@@ -263,7 +263,7 @@ class TranspilerCollectionOperationsTest {
             cpp,
             """
             int32_t getLast(ktox::List<int32_t> items) {
-                return items.back();
+                return ktox::last(items);
             }
             """.trimIndent(),
         )

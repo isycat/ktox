@@ -2532,7 +2532,8 @@ class CppExpressionTranspiler(
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
                     "ktox::first($receiver, $lambda)"
                 } else {
-                    "$receiver.front()"
+                    // The runtime's: Kotlin's NoSuchElementException for an empty receiver, and a range's and a sequence's.
+                    "ktox::first($receiver)"
                 }
             }
 
@@ -2541,7 +2542,7 @@ class CppExpressionTranspiler(
                     val lambda = lambdaStr("auto&& it", implicitReturn = true)
                     "ktox::last($receiver, $lambda)"
                 } else {
-                    "$receiver.back()"
+                    "ktox::last($receiver)"
                 }
             }
 

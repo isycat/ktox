@@ -3660,6 +3660,34 @@ auto last(const C& container, F predicate) -> std::decay_t<decltype(*container.b
     return *found;
 }
 
+// first() / last() without a predicate: the first and the last element, and Kotlin's NoSuchElementException for an empty
+// receiver - `.front()` / `.back()` on an empty list was undefined behaviour, and a range and a sequence had neither.
+template <typename T> struct IsKtoxList;
+template<typename C>
+std::string emptyReceiverMessage() {
+    if constexpr (std::is_same_v<std::decay_t<C>, std::string>) return "Char sequence is empty.";
+    else if constexpr (IsKtoxList<std::decay_t<C>>::value) return "List is empty.";
+    else return "Collection is empty.";
+}
+template<typename C>
+auto first(const C& container) -> std::decay_t<decltype(*container.begin())> {
+    if (container.begin() == container.end()) throw NoSuchElementException(emptyReceiverMessage<C>());
+    return *container.begin();
+}
+template<typename C>
+auto last(const C& container) -> std::decay_t<decltype(*container.begin())> {
+    if (container.begin() == container.end()) throw NoSuchElementException(emptyReceiverMessage<C>());
+    auto it = container.begin();
+    for (auto next = it; ++next != container.end();) it = next;
+    return *it;
+}
+// A range's last is its own (step-aware, without walking it).
+template<typename T>
+T last(const Range<T>& range) {
+    if (range.empty()) throw NoSuchElementException("Collection is empty.");
+    return range.last();
+}
+
 template<typename C>
 auto singleOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.size() != 1) return std::nullopt;
@@ -5464,6 +5492,8 @@ template<typename T>
 List<T> toList(const KtoxSequence<T>& seq) { return seq.toList(); }
 template<typename T>
 T first(const KtoxSequence<T>& seq) { return seq.first(); }
+template<typename T>
+T last(const KtoxSequence<T>& seq) { return seq.last(); }
 template<typename T, typename Pred>
 T first(const KtoxSequence<T>& seq, Pred pred) { return seq.first(pred); }
 template<typename T>

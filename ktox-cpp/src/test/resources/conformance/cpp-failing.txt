@@ -17,8 +17,6 @@ collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not comp
 collectionsurface/G016EmptyListIntReduceOrNullToSingle  # does not compile: no matching conversion for static_cast from 'ktox::List<std::optional<int>>' to 'ktox::List<int>'
 collectionsurface/G021ApplyAddToApplyRemoveAllListOf  # does not compile: no matching function for call to 'toString'
 collectionsurface/G036ArrContentToStringToIntsApplySort  # does not compile: no member named 'size' in 'std::optional<ktox::List<int>>'
-collectionsurface/G042DoubleArrayToListToSqLast  # does not compile: no member named 'back' in 'ktox::KtoxSequence<int>'
-collectionsurface/G049StepJoinToStringToToList  # does not compile: no member named 'front' in 'ktox::Range<int>'
 collectionsurface/G050CoerceInToTripleTrueToList  # does not compile: no member named 'begin' in 'std::pair<std::string, int>'
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
 comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no matching function for call to 'compareValues' - a value held as Comparable has no ordering in C++
