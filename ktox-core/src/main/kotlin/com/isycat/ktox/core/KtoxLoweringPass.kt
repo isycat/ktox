@@ -4363,30 +4363,34 @@ class KtoxLoweringPass(
      */
     private fun stampEnumIdentityReads(file: KtFile) {
         for (qualified in file.collectDescendantsOfType<KtQualifiedExpression>()) {
-            if (!qualified.isValid) continue
-            val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: continue
-            val member = selector.getReferencedName()
-            val receiver = qualified.receiverExpression
-            // The frontend's type, or the type a lowering gave a receiver it wrote (the enum member lowering's `this`, the
-            // parameter of the lambda a member reference is).
-            // Stamped already, by what knew more than the receiver's type says ([lowerErasedEnumReads]).
-            if (qualified.getUserData(ENUM_IDENTITY_READ) != null) continue
-            val enumName =
-                KtoxAnalysis.enumTypeName(receiver)
-                    ?: (receiver.getUserData(KtoxAnalysis.SYNTHESIZED_TYPE) ?: receiver.getUserData(RETURN_TYPE_FQN))
-                        ?.removeSuffix("?")
-                        ?.substringAfterLast('.')
-                        ?.takeIf { simple -> resolution.resolveSymbols(simple).any { (it as? KtClass)?.isEnum() == true } }
-                    ?: continue
-            if (member == "name" || member == "ordinal") {
-                qualified.putUserData(ENUM_IDENTITY_READ, enumName)
-                continue
-            }
-            // A CONSTRUCTOR property of the enum, or one its body stores ([ENUM_PROPERTY_READ]).
-            val enum = resolution.resolveSymbols(enumName).filterIsInstance<KtClass>().firstOrNull { it.isEnum() } ?: continue
-            if (enum.primaryConstructorParameters.any { it.hasValOrVar() && it.name == member } || member in storedEnumProperties(enum)) {
-                qualified.putUserData(ENUM_PROPERTY_READ, enumName)
-            }
+            if (qualified.isValid) stampEnumRead(qualified)
+        }
+    }
+
+    /** Stamps [qualified], when it reads an enum value's `name`, `ordinal` or a property the enum keeps (see above). */
+    private fun stampEnumRead(qualified: KtQualifiedExpression) {
+        val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return
+        val member = selector.getReferencedName()
+        val receiver = qualified.receiverExpression
+        // The frontend's type, or the type a lowering gave a receiver it wrote (the enum member lowering's `this`, the
+        // parameter of the lambda a member reference is).
+        // Stamped already, by what knew more than the receiver's type says ([lowerErasedEnumReads]).
+        if (qualified.getUserData(ENUM_IDENTITY_READ) != null) return
+        val enumName =
+            KtoxAnalysis.enumTypeName(receiver)
+                ?: (receiver.getUserData(KtoxAnalysis.SYNTHESIZED_TYPE) ?: receiver.getUserData(RETURN_TYPE_FQN))
+                    ?.removeSuffix("?")
+                    ?.substringAfterLast('.')
+                    ?.takeIf { simple -> resolution.resolveSymbols(simple).any { (it as? KtClass)?.isEnum() == true } }
+                ?: return
+        if (member == "name" || member == "ordinal") {
+            qualified.putUserData(ENUM_IDENTITY_READ, enumName)
+            return
+        }
+        // A CONSTRUCTOR property of the enum, or one its body stores ([ENUM_PROPERTY_READ]).
+        val enum = resolution.resolveSymbols(enumName).filterIsInstance<KtClass>().firstOrNull { it.isEnum() } ?: return
+        if (enum.primaryConstructorParameters.any { it.hasValOrVar() && it.name == member } || member in storedEnumProperties(enum)) {
+            qualified.putUserData(ENUM_PROPERTY_READ, enumName)
         }
     }
 
@@ -14470,6 +14474,10 @@ class KtoxLoweringPass(
         (replaced as? KtQualifiedExpression)?.let { qualified ->
             if (bound != null) qualified.selectorExpression?.putUserData(RESOLVED_PROPERTY, bound)
             receiverType?.let { qualified.receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            // A bare `name`, `ordinal` or kept property in an extension on an enum (`fun Mode.label() = name`), spelled
+            // after the enum reads were stamped: stamped here, as a written-out read is. C++ read `self.name` off an
+            // enumerator.
+            stampEnumRead(qualified)
         }
         return replaced
     }
