@@ -335,6 +335,18 @@ object KtoxAnalysis {
      * after one). A dynamic target reads the same value either way; a statically typed one holds a nullable in a
      * different shape and has to take the value out of it ([KtoxLoweringPass.SMART_CAST_DROPS_NULL]).
      */
+    /**
+     * Whether [expression] is never null: Kotlin types it as nothing nullable - no `?`, no type parameter that may stand
+     * for a nullable type, no platform type - or smart-casts the reference it is to such a type. False without analysis.
+     */
+    fun neverNull(expression: KtExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.neverNull") {
+            if (expression is org.jetbrains.kotlin.psi.KtNameReferenceExpression && smartCastDropsNull(expression)) return@count true
+            val context = contextOf(expression) ?: return@count false
+            val type = context.getType(expression) ?: return@count false
+            type.unwrap() !is org.jetbrains.kotlin.types.FlexibleType && !org.jetbrains.kotlin.types.TypeUtils.isNullableType(type)
+        }
+
     fun smartCastDropsNull(reference: org.jetbrains.kotlin.psi.KtNameReferenceExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.smartCastDropsNull") {
             val context = contextOf(reference) ?: return@count false

@@ -921,6 +921,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.elvis.lazyFallback")
 
         /**
+         * An elvis whose LEFT side is never null ([KtoxAnalysis.neverNull]: `other() ?: mutableMapOf()`, which Kotlin
+         * allows, or a reference smart-cast to non-null), on the binary: the whole is the left, and the right never runs.
+         * A target holding a nullable apart from its value (C++'s optional) has no null to ask the left for. A dynamic
+         * target, whose engine may answer nil where a declaration says it cannot, keeps its test.
+         */
+        val ELVIS_LEFT_NEVER_NULL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.elvis.leftNeverNull")
+
+        /**
          * An elvis Kotlin types as `Any` though its left side's value is not one (`missing ?: run { "ran" }` - an Int? and a
          * String): the whole is an Any, and a statically typed target boxes both sides.
          */
@@ -4078,6 +4087,7 @@ class KtoxLoweringPass(
 
     /** Stamps what evaluating an elvis takes ([ELVIS_LAZY_FALLBACK], [ELVIS_TO_ANY]). */
     private fun stampElvisEvaluation(e: KtBinaryExpression) {
+        e.left?.let { if (KtoxAnalysis.neverNull(it)) e.putUserData(ELVIS_LEFT_NEVER_NULL, true) }
         val right = e.right ?: return
         if (right is KtCallExpression || right.collectDescendantsOfType<KtCallExpression>().isNotEmpty()) {
             e.putUserData(ELVIS_LAZY_FALLBACK, true)

@@ -66,7 +66,6 @@ languageshapes7/AnEnumOverridingAnInterfaceSMemberAnswersThroughTheInterface  # 
 languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # does not compile: no viable conversion from 'shared_ptr<conformance::languageshapes7::declarationsitevarianceaproducerreadasawidertypeaconsumergiv::Co
 languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v
 loadorder/LoadTimeCodeReadsDeclarationsFurtherDownTheFile  # does not compile: use of undeclared identifier 'Stage'
-localtyping/ALocalIsWhatItsInitializerAnswers  # does not compile: no member named 'has_value' in 'ktox::LinkedMap<int, std::string>'
 mapkeysfromone/G006MMapOfToMmPutIfAbsent  # answers {1=10, 2=20} where Kotlin answers {}: `mm -= listOf(1, 2)` (the overload taking keys) removes nothing - the list is read as one key
 mapkeysfromone/G012BuildMapPutPutToMutableMapOfApplyThis  # does not compile: use of undeclared identifier 'SortedMap'
 mapnotnullchain/AKeyTheTableDoesNotCarryIsDroppedNotAssertedOn  # does not compile: type 'std::pair<std::string, std::shared_ptr<conformance::mapnotnullchain::akeythetabledoesnotcarryisdroppednotassertedon::Move>>' d

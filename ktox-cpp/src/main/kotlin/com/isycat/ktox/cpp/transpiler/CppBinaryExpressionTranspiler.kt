@@ -286,6 +286,9 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
 
             "?:" -> {
+                // A left that is never null (core's ELVIS_LEFT_NEVER_NULL) is the whole: it holds no optional to ask, and
+                // the right never runs. `other() ?: mutableMapOf()` asked a LinkedMap for has_value().
+                if (e.getUserData(KtoxLoweringPass.ELVIS_LEFT_NEVER_NULL) == true) return left
                 // A JUMP on the right (`?: return`/`continue`/`break`) is a statement, and has no place inside
                 // `value_or(…)`. Core lifts one into a statement wherever that keeps its meaning; one still here sits
                 // where it runs only sometimes (a safe call's argument, the right of `&&`), and `value_or(return …)`
