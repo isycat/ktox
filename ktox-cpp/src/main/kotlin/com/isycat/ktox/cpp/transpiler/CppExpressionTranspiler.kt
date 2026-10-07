@@ -40,6 +40,7 @@ import com.isycat.ktox.core.usesBackingField
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
@@ -1629,7 +1630,10 @@ class CppExpressionTranspiler(
         // type from both the jump and its own last expression: spelled, since the two deduce apart (`return@run "found"`
         // a std::string, `"none"` a const char*).
         val arrow = labelledReturnType(body)?.let { " -> $it" } ?: ""
-        return if (escapesItsFrame(e)) "[=]($params) mutable$arrow {\n$innerWriter}" else "[&]($params)$arrow {\n$innerWriter}"
+        // `mutable` only where the body assigns a name it captured: a `mutable` lambda's call is no const member, and one
+        // held in a `val` (`const auto`) could not be called at all.
+        val mutable = if (writesACapturedName(e)) " mutable" else ""
+        return if (escapesItsFrame(e)) "[=]($params)$mutable$arrow {\n$innerWriter}" else "[&]($params)$arrow {\n$innerWriter}"
     }
 
     /** The C++ type a labelled `return@label value` out of [body] carries, or null when none leaves it with a value. */
@@ -1642,6 +1646,25 @@ class CppExpressionTranspiler(
         }
 
     /** Whether [lambda] is what a function returns: the value of a `return`, or an expression body. */
+    /**
+     * Whether [lambda] assigns a name it captures: not one of its own parameters or locals, nor a local core shares in a
+     * box ([KtoxLoweringPass.BOXED_LOCAL_REF]), whose box is written through.
+     */
+    private fun writesACapturedName(lambda: KtLambdaExpression): Boolean {
+        val own = HashSet<String>()
+        lambda.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtParameter>().mapNotNullTo(own) { it.name }
+        lambda.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtProperty>().mapNotNullTo(own) { it.name }
+        fun captured(target: KtExpression?): Boolean {
+            val ref = target as? KtNameReferenceExpression ?: return false
+            return ref.getReferencedName() !in own && ref.getUserData(KtoxLoweringPass.BOXED_LOCAL_REF) != true
+        }
+        val assignments = setOf(KtTokens.EQ, KtTokens.PLUSEQ, KtTokens.MINUSEQ, KtTokens.MULTEQ, KtTokens.DIVEQ, KtTokens.PERCEQ)
+        return lambda.collectDescendantsOfType<KtBinaryExpression>().any { it.operationToken in assignments && captured(it.left) } ||
+            lambda.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtUnaryExpression>().any {
+                (it.operationToken == KtTokens.PLUSPLUS || it.operationToken == KtTokens.MINUSMINUS) && captured(it.baseExpression)
+            }
+    }
+
     private fun escapesItsFrame(lambda: KtLambdaExpression): Boolean {
         var parent: PsiElement? = lambda.parent
         while (parent is KtParenthesizedExpression || parent is KtAnnotatedExpression || parent is KtLabeledExpression) {
