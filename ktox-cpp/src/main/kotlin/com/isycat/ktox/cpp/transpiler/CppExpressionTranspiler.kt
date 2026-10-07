@@ -1098,13 +1098,14 @@ class CppExpressionTranspiler(
                 val initializer = prop.initializer ?: return@mapNotNull null
                 ".${objectLiteralPropertyKey(prop, e)} = ${asExpression(initializer, context)}"
             }
-        if (members.isEmpty()) return "{}"
         val joined = members.joinToString(", ")
         // An AGGREGATE's value is a reference like every object: heap-construct over the braced
-        // init so mutation through an Opts-typed parameter reaches the caller's object.
+        // init so mutation through an Opts-typed parameter reaches the caller's object. With no members too (a marker
+        // interface): `{}` made an EMPTY Any of `val m: Any = object : Marker {}`, which answered no `is Marker`.
         if (fileTranspiler.typeModel.kindOf(superBase) == CppClassKind.AGGREGATE) {
             return "std::make_shared<$superBase>($superBase{ $joined })"
         }
+        if (members.isEmpty()) return "{}"
         return if (superBase != null) "$superBase{ $joined }" else "{ $joined }"
     }
 

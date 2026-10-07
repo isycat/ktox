@@ -61,7 +61,6 @@ objectexpression/AnObjectExpressionInAnInnerClassReachesBothInstances  # refused
 objectexpression/AnObjectWithMembersIsEqualOnlyToItself  # refused: ktox-cpp: cannot emit an object literal with a FUNCTION member ('equals')
 objectexpression/MembersReachTheEnclosingInstanceEveryWay  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpressionsupertype/InterfaceDefaultsAreMaterializedOntoAnObjectExpression  # does not compile: use of undeclared identifier 'who'
-objectexpressionsupertype/IsAnswersForTheExtendedClassAndTheImplementedInterface  # answers false/true/false where Kotlin answers true/true/false
 objectexpressionsupertype/NamedAndPartialSuperConstructorArgumentsBindTheDeclaredSlots  # does not compile: no matching constructor for initialization of 'Effect'
 objectsupertype/AnExtensionOnAnObjectReachesItsMembersWithoutShiftingTheirAr  # does not compile: use of undeclared identifier 'at'
 objectsupertype/AnObjectAnswersAnIsCheckForItsBaseAndForTheInterfacesItDecla  # does not compile: taking the address of a temporary object of type 'std::shared_ptr<Reflect>' -Waddress-of-temporary
