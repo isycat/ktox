@@ -4007,7 +4007,7 @@ class CppExpressionTranspiler(
         return "ktox::spreadArgs$typeArg($parts)"
     }
 
-    private fun literalCppType(e: KtCallExpression): String? =
+    internal fun literalCppType(e: KtExpression): String? =
         KtoxAnalysis.expressionTypeText(e)
             ?.takeIf { it.contains('<') || it in KotlinMetadata.PRIMITIVE_ARRAY_ELEMENT_TYPES }
             ?.let { fileTranspiler.mapType(it) }
@@ -4086,10 +4086,11 @@ class CppExpressionTranspiler(
         // every omitted defaulted slot — trailing included — must be materialized at the call site.
         val args by lazy { buildArgList(e, context, materializeAllDefaults = true) }
 
-        // `Pair(a, b)` → `std::make_pair(a, b)`
-        if (callee == "Pair") return "std::make_pair($args)"
-        // `Triple(a, b, c)` → `ktox::makeTriple(a, b, c)`: a struct with first, second and third.
-        if (callee == "Triple") return "ktox::makeTriple($args)"
+        // `Pair(a, b)` is the pair of the types Kotlin gave it: deduced from the arguments, a String literal was a
+        // `const char*` (its `.length` named nothing) and a null a `nullopt_t` (two such pairs could not be compared).
+        // `Triple(a, b, c)` likewise: a struct with first, second and third.
+        if (callee == "Pair") return literalCppType(e)?.takeIf { it.startsWith("std::pair<") }?.let { "$it($args)" } ?: "std::make_pair($args)"
+        if (callee == "Triple") return literalCppType(e)?.takeIf { it.startsWith("ktox::Triple<") }?.let { "$it{$args}" } ?: "ktox::makeTriple($args)"
         // The runtime's StringBuilder (core classified the call as the stdlib class's), with its initial text when
         // one is given - a capacity is not text.
         if (callee == KotlinMetadata.STRING_BUILDER_CLASS && e.getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) == true) {

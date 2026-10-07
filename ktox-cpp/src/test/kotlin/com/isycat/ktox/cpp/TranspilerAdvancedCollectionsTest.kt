@@ -586,7 +586,7 @@ class TranspilerAdvancedCollectionsTest {
     // ------------------------------------------------------------------
 
     @Test
-    fun `Pair constructor maps to std-make_pair`() {
+    fun `Pair constructor maps to the std-pair of its types`() {
         val cpp = transpileSource(
             """
             fun makePair(a: Int, b: String) {
@@ -597,14 +597,14 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-                const auto p = std::make_pair(a, b);
+                const auto p = std::pair<int32_t, std::string>(a, b);
             """.trimIndent(),
         )
-        assertFalse(cpp.contains("Pair(a, b)"), "Pair constructor must be replaced with std::make_pair")
+        assertFalse(cpp.contains(" Pair(a, b)"), "Pair constructor must be replaced with the std::pair of its types")
     }
 
     @Test
-    fun `Triple constructor maps to ktox-makeTriple`() {
+    fun `Triple constructor maps to the ktox-Triple of its types`() {
         val cpp = transpileSource(
             """
             fun makeTriple(a: Int, b: String, c: Boolean) {
@@ -615,7 +615,7 @@ class TranspilerAdvancedCollectionsTest {
         assertContains(
             cpp,
             """
-                const auto t = ktox::makeTriple(a, b, c);
+                const auto t = ktox::Triple<int32_t, std::string, bool>{a, b, c};
             """.trimIndent(),
         )
         assertFalse(cpp.contains("= Triple(a, b, c)"), "the Kotlin constructor must not survive as a bare call")

@@ -654,6 +654,12 @@ struct Null {
     template<typename T>
     operator T() const { return T(); }
 };
+// Two Nulls are equal (`Pair(null, 1) == Pair(null, 1)`): each converts to anything, so `==` matched every built-in
+// comparison and named none.
+inline bool operator==(const Null&, const Null&) { return true; }
+// And it hashes as Kotlin's null does (a `Triple("a", null, 'c')` held as Any): `hashCode` matched an overload for every
+// type it converts to.
+inline int32_t hashCode(const Null&) { return 0; }
 
 // unwrap: the value of a reference Kotlin SMART-CAST from nullable to non-null - an optional's payload, and anything
 // else (a pointer, a function value, a value already) as it is.

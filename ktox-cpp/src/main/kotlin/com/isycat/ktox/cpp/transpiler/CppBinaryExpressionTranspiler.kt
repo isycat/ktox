@@ -227,8 +227,9 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 "ktox::range_step($left, $right)"
             }
 
+            // The pair of the types Kotlin gave it, as `Pair(a, b)` is (CppExpressionTranspiler).
             "to" -> {
-                "std::make_pair($left, $right)"
+                expr.literalCppType(e)?.takeIf { it.startsWith("std::pair<") }?.let { "$it($left, $right)" } ?: "std::make_pair($left, $right)"
             }
 
             // A `contains` the PROGRAM declares (core's USER_CONTAINS) is that method on the object.
