@@ -185,28 +185,31 @@ class KotlinToJsTranspiler(
          * What JS takes of the runtime's functions without its library: what the library's own build
          * ([JsRuntimeLibraryBuild]) transpiles with, as the library's output does not exist before it.
          */
-        val KOTLIN_RUNTIME_FUNCTIONS: com.isycat.ktox.core.KtoxKotlinRuntime =
+        // Lazily: the transpiler class loads without the compiler (a task that only asks it which runtime libs an output
+        // deploys must not need one), and KtoxKotlinRuntime's keys are the compiler's.
+        val KOTLIN_RUNTIME_FUNCTIONS: com.isycat.ktox.core.KtoxKotlinRuntime by lazy {
             com.isycat.ktox.core.KtoxKotlinRuntime.allBut(
-                setOf(
-                    "M.onEach", "M.onEachIndexed", "Map.ifEmpty", "Map.orEmpty", "MutableMap.putAll",
-                    "contentToString", "contentDeepToString",
-                    "List.foldRight", "List.foldRightIndexed", "List.reduceRight", "List.reduceRightIndexed",
-                    "List.reduceRightOrNull", "List.reduceRightIndexedOrNull",
-                    "List.binarySearch",
-                    // Answered by ktox_lib.js as Kotlin does, and so kept: the runtime writes them for a target that has none.
-                    "filterNot", "maxBy", "minBy", "reduceOrNull", "reduceIndexedOrNull", "runningFoldIndexed", "scanIndexed",
-                    "runningReduceIndexed", "dropLast", "dropLastWhile", "takeLastWhile", "slice", "concatToString", "toMutableMap",
-                    "C.onEach", "C.onEachIndexed", "find", "findLast", "CharSequence.foldRightIndexed", "Array.reduceRightOrNull",
-                    "Array.reduceRightIndexed", "Array.reduceRightIndexedOrNull", "Array.foldRightIndexed",
-                    // A String's own functions, which ktox_lib.js answers: the runtime writes them for a target that does not.
-                    "startsWith", "endsWith", "indexOf", "lastIndexOf", "contains", "indexOfAny", "lastIndexOfAny", "compareTo",
-                    "replace", "split", "substringBeforeLast", "substringAfterLast", "trim", "trimStart", "trimEnd", "toBoolean",
-                    "toBooleanStrict", "toBooleanStrictOrNull", "toByteOrNull", "toShortOrNull", "digitToChar", "zip",
-                    "replaceRange", "removeRange", "prependIndent", "replaceIndent", "replaceIndentByMargin", "findAnyOf",
-                    "findLastAnyOf", "regionMatches", "equals", "replaceFirst", "replaceAfter", "replaceAfterLast", "replaceBefore",
-                    "replaceBeforeLast", "commonSuffixWith", "removeSurrounding", "lines", "lineSequence", "mod",
-                ),
-            )
+                    setOf(
+                        "M.onEach", "M.onEachIndexed", "Map.ifEmpty", "Map.orEmpty", "MutableMap.putAll",
+                        "contentToString", "contentDeepToString",
+                        "List.foldRight", "List.foldRightIndexed", "List.reduceRight", "List.reduceRightIndexed",
+                        "List.reduceRightOrNull", "List.reduceRightIndexedOrNull",
+                        "List.binarySearch",
+                        // Answered by ktox_lib.js as Kotlin does, and so kept: the runtime writes them for a target that has none.
+                        "filterNot", "maxBy", "minBy", "reduceOrNull", "reduceIndexedOrNull", "runningFoldIndexed", "scanIndexed",
+                        "runningReduceIndexed", "dropLast", "dropLastWhile", "takeLastWhile", "slice", "concatToString", "toMutableMap",
+                        "C.onEach", "C.onEachIndexed", "find", "findLast", "CharSequence.foldRightIndexed", "Array.reduceRightOrNull",
+                        "Array.reduceRightIndexed", "Array.reduceRightIndexedOrNull", "Array.foldRightIndexed",
+                        // A String's own functions, which ktox_lib.js answers: the runtime writes them for a target that does not.
+                        "startsWith", "endsWith", "indexOf", "lastIndexOf", "contains", "indexOfAny", "lastIndexOfAny", "compareTo",
+                        "replace", "split", "substringBeforeLast", "substringAfterLast", "trim", "trimStart", "trimEnd", "toBoolean",
+                        "toBooleanStrict", "toBooleanStrictOrNull", "toByteOrNull", "toShortOrNull", "digitToChar", "zip",
+                        "replaceRange", "removeRange", "prependIndent", "replaceIndent", "replaceIndentByMargin", "findAnyOf",
+                        "findLastAnyOf", "regionMatches", "equals", "replaceFirst", "replaceAfter", "replaceAfterLast", "replaceBefore",
+                        "replaceBeforeLast", "commonSuffixWith", "removeSurrounding", "lines", "lineSequence", "mod",
+                    ),
+                )
+        }
 
         /** The ktox-js runtime, shipped beside the emitted output for every target. */
         const val RUNTIME_LIB = "ktox_lib"

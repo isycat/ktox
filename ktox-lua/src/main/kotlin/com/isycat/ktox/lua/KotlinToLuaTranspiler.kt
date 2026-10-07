@@ -277,35 +277,33 @@ class KotlinToLuaTranspiler(
          * What lua takes of the runtime's functions without its library: what the library's own build
          * ([LuaRuntimeLibraryBuild]) transpiles with, as the library's output does not exist before it.
          */
-        val KOTLIN_RUNTIME_FUNCTIONS: com.isycat.ktox.core.KtoxKotlinRuntime =
+        // Lazily: the transpiler class loads without the compiler (a task that only asks it which runtime libs an output
+        // deploys must not need one), and KtoxKotlinRuntime's keys are the compiler's.
+        val KOTLIN_RUNTIME_FUNCTIONS: com.isycat.ktox.core.KtoxKotlinRuntime by lazy {
             com.isycat.ktox.core.KtoxKotlinRuntime.allBut(
-                setOf(
-                    "Iterable.toHashSet", "Array.toHashSet",
-                    "Iterable.requireNoNulls", "List.requireNoNulls",
-                    "Iterable.firstNotNullOf", "Iterable.firstNotNullOfOrNull",
-                    "Iterable.maxOfWith", "Iterable.maxOfWithOrNull", "Iterable.minOfWith", "Iterable.minOfWithOrNull",
-                    "contentToString", "contentDeepToString",
-                    "List.foldRight", "List.foldRightIndexed", "List.reduceRight", "List.reduceRightIndexed",
-                    "List.reduceRightOrNull", "List.reduceRightIndexedOrNull",
-                    // Answered by ktox-lib as Kotlin does, and so kept: the runtime writes them for a target that has none.
-                    "filterNot", "maxBy", "minBy", "reduceOrNull", "reduceIndexedOrNull", "runningFoldIndexed", "scanIndexed",
-                    "runningReduceIndexed", "dropLast", "dropLastWhile", "takeLastWhile", "slice", "concatToString", "toMutableMap",
-                    "C.onEach", "C.onEachIndexed", "find", "findLast", "CharSequence.foldRightIndexed", "Array.reduceRightOrNull",
-                    "Array.reduceRightIndexed", "Array.reduceRightIndexedOrNull", "Array.foldRightIndexed",
-                    // A String's own functions, which ktox-lib answers: the runtime writes them for a target that does not.
-                    "startsWith", "endsWith", "indexOf", "lastIndexOf", "contains", "indexOfAny", "lastIndexOfAny", "compareTo",
-                    "replace", "split", "substringBeforeLast", "substringAfterLast", "trim", "trimStart", "trimEnd", "toBoolean",
-                    "toBooleanStrict", "toBooleanStrictOrNull", "toByteOrNull", "toShortOrNull", "digitToChar", "zip",
-                    "replaceRange", "removeRange", "prependIndent", "replaceIndent", "replaceIndentByMargin", "findAnyOf",
-                    "findLastAnyOf", "regionMatches", "equals", "replaceFirst", "replaceAfter", "replaceAfterLast", "replaceBefore",
-                    "replaceBeforeLast", "commonSuffixWith", "removeSurrounding", "lines", "lineSequence", "mod",
-                ),
-            )
-
-        private val ORIGINAL_FILE_KEY =
-            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create<File>(
-                "ORIGINAL_FILE",
-            )
+                    setOf(
+                        "Iterable.toHashSet", "Array.toHashSet",
+                        "Iterable.requireNoNulls", "List.requireNoNulls",
+                        "Iterable.firstNotNullOf", "Iterable.firstNotNullOfOrNull",
+                        "Iterable.maxOfWith", "Iterable.maxOfWithOrNull", "Iterable.minOfWith", "Iterable.minOfWithOrNull",
+                        "contentToString", "contentDeepToString",
+                        "List.foldRight", "List.foldRightIndexed", "List.reduceRight", "List.reduceRightIndexed",
+                        "List.reduceRightOrNull", "List.reduceRightIndexedOrNull",
+                        // Answered by ktox-lib as Kotlin does, and so kept: the runtime writes them for a target that has none.
+                        "filterNot", "maxBy", "minBy", "reduceOrNull", "reduceIndexedOrNull", "runningFoldIndexed", "scanIndexed",
+                        "runningReduceIndexed", "dropLast", "dropLastWhile", "takeLastWhile", "slice", "concatToString", "toMutableMap",
+                        "C.onEach", "C.onEachIndexed", "find", "findLast", "CharSequence.foldRightIndexed", "Array.reduceRightOrNull",
+                        "Array.reduceRightIndexed", "Array.reduceRightIndexedOrNull", "Array.foldRightIndexed",
+                        // A String's own functions, which ktox-lib answers: the runtime writes them for a target that does not.
+                        "startsWith", "endsWith", "indexOf", "lastIndexOf", "contains", "indexOfAny", "lastIndexOfAny", "compareTo",
+                        "replace", "split", "substringBeforeLast", "substringAfterLast", "trim", "trimStart", "trimEnd", "toBoolean",
+                        "toBooleanStrict", "toBooleanStrictOrNull", "toByteOrNull", "toShortOrNull", "digitToChar", "zip",
+                        "replaceRange", "removeRange", "prependIndent", "replaceIndent", "replaceIndentByMargin", "findAnyOf",
+                        "findLastAnyOf", "regionMatches", "equals", "replaceFirst", "replaceAfter", "replaceAfterLast", "replaceBefore",
+                        "replaceBeforeLast", "commonSuffixWith", "removeSurrounding", "lines", "lineSequence", "mod",
+                    ),
+                )
+        }
 
         /** See [com.isycat.ktox.core.KtoxBatch.SMALL_BATCH_SERIAL_LIMIT]. */
         const val SMALL_BATCH_SERIAL_LIMIT: Int = com.isycat.ktox.core.KtoxBatch.SMALL_BATCH_SERIAL_LIMIT
