@@ -25,6 +25,7 @@ namespace com {
                 return "";
             }
             inline std::string ktox_enum_name(Color value) { return Color_name(value); }
+            inline std::string ktox_enum_string(Color value);
 
             inline int32_t Color_ordinal(Color value) {
                 switch (value) {
@@ -34,6 +35,7 @@ namespace com {
                 }
                 return -1;
             }
+            inline int32_t ktox_enum_ordinal(Color value) { return Color_ordinal(value); }
 
             inline ktox::List<Color> Color_values() {
                 return {Color::RED, Color::GREEN, Color::BLUE};
@@ -45,6 +47,9 @@ namespace com {
                 }
                 throw ktox::IllegalArgumentException("No enum constant Color." + name);
             }
+
+            inline ktox::List<Color> ktox_enum_values(Color) { return Color_values(); }
+            inline Color ktox_enum_valueOf(Color, const std::string& name) { return Color_valueOf(name); }
 
             struct ShapeRegistry {
                 static ShapeRegistry& instance()
@@ -111,6 +116,8 @@ namespace com {
                     return "large";
                 }
             }
+
+            inline std::string ktox_enum_string(Color value) { return Color_name(value); }
 
         } // namespace features
     } // namespace example

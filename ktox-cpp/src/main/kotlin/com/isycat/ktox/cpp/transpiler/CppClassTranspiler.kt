@@ -358,12 +358,14 @@ object CppClassTranspiler : KtClassTranspiler {
                     ?.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedFunction>()
                     ?.any { it.name == "toString" } == true
             if (!declaresToString) writer.line("std::string toString() const { return $toStringParts; }")
-            // Deriving the root, the data class overrides its virtual toString as well: through a base reference the
-            // root's own (a mangled name and an address) answered.
+            // Deriving the root - a reference class it extends, or a reference interface it implements (ktox::KtRoot) -
+            // the data class overrides its virtual toString as well: through a base reference the root's own (a mangled
+            // name and an address) answered.
             val derivesRoot =
                 fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER ||
                     cls.superTypeListEntries.any {
-                        it is KtSuperTypeCallEntry && fileTranspiler.typeModel.isPointer(it.typeReference?.text?.substringBefore('<')?.trim())
+                        (it is KtSuperTypeCallEntry || it is KtSuperTypeEntry) &&
+                            fileTranspiler.typeModel.isPointer(it.typeReference?.text?.substringBefore('<')?.trim())
                     }
             if (!declaresToString && derivesRoot) {
                 writer.line("std::string toString() override { return static_cast<const $name*>(this)->toString(); }")
@@ -396,13 +398,10 @@ object CppClassTranspiler : KtClassTranspiler {
             // without the root: its operator== is what ktox::eq and an Any's equality read, and its hashCode a plain member
             // both find.
             // A data class that EXTENDS a reference class (a sealed class's subclass) derives the root through it, and
-            // ktox::eq reaches the root's identity equals first: it overrides the virtuals too.
-            // A reference INTERFACE is no root: a data class implementing one derives it without the root's virtuals.
-            val reference =
-                fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER ||
-                    cls.superTypeListEntries.any {
-                        it is KtSuperTypeCallEntry && fileTranspiler.typeModel.isPointer(it.typeReference?.text?.substringBefore('<')?.trim())
-                    }
+            // ktox::eq reaches the root's identity equals first: it overrides the virtuals too. So does one IMPLEMENTING
+            // a reference interface, which derives ktox::KtRoot: an interface-typed `==`, a hash and a string of it reach
+            // the virtuals, where they compared and hashed identities.
+            val reference = derivesRoot
             if (!declaresHashCode) {
                 writer.beginBlock(if (reference) "int32_t hashCode() override" else "int32_t hashCode() const")
                 // `__h`, not `h`: a field of that name (a Rect's height) shadowed the local, and the hash read the local.
@@ -935,7 +934,11 @@ object CppClassTranspiler : KtClassTranspiler {
                 .map { ctx.fileTranspiler.mapType(it, wrapPointer = false) }
         val interfaceBases = listOfNotNull(starBase) + superInterfaces
         template?.let { writer.line(it) }
-        writer.beginBlock(if (interfaceBases.isEmpty()) "class $name" else "class $name : ${interfaceBases.joinToString(", ") { "public virtual $it" }}")
+        // Every reference interface derives the runtime's root (ktox::KtRoot: the virtual toString, equals and hashCode a
+        // reference answers, no data), so an interface-typed reference reaches the value's own, and an Any holding one
+        // answers `is` - a VIRTUAL base, held once however many paths a class reaches it through.
+        val rootedBases = interfaceBases + "ktox::KtRoot"
+        writer.beginBlock("class $name : ${rootedBases.joinToString(", ") { "public virtual $it" }}")
         writer.dedent()
         writer.line("public:")
         writer.indent()

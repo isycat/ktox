@@ -373,7 +373,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            class Drawable {
+            class Drawable : public virtual ktox::KtRoot {
             public:
                 virtual void draw() = 0;
                 virtual void resize(double factor) = 0;

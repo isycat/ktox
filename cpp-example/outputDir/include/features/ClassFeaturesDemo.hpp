@@ -31,7 +31,7 @@ namespace com {
 
             };
 
-            class Describable {
+            class Describable : public virtual ktox::KtRoot {
             public:
                 virtual std::string describe() = 0;
                 virtual ~Describable() = default;

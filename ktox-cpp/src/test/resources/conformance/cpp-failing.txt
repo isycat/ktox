@@ -5,8 +5,8 @@ bitfunctions/ALongsBitCountsSingleBitsAndRotationsAnswerKotlins  # does not comp
 charsequencevalues/ACharSequenceSeesItsBuildersLaterAppends  # answers 3|c|[2, 3]|abc where Kotlin answers 4|b|[2, 4]|abcb: a CharSequence is a std::string here, so one handed a StringBuilder holds a copy of its characters and misses the appends after
 classsimplename/APlainClassAndItsSubclassEachAnswerTheirOwnName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
-collectionabstract/Cs015ZipToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
-collectionabstract/Is045WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
+collectionabstract/Cs015ZipToToString  # answers true for `xs == listOf(3, 1, 2)` and for equal hashCodes where Kotlin answers false: a set held as a Collection<Int> (or an Iterable<Int>) is converted to a List at the declaration (`const ktox::List<int32_t> xs = ktox::LinkedSet<int32_t>{3, 1, 2}`), so it compares and hashes as a list; passes alone, fails in its shard
+collectionabstract/Is045WithIndexToListToToString  # answers true for `xs == listOf(3, 1, 2)` and for equal hashCodes where Kotlin answers false: a set held as a Collection<Int> (or an Iterable<Int>) is converted to a List at the declaration (`const ktox::List<int32_t> xs = ktox::LinkedSet<int32_t>{3, 1, 2}`), so it compares and hashes as a list; passes alone, fails in its shard
 collectiondestinations/TheToFunctionsFillTheDestinationTheyAreGiven  # does not compile: use of undeclared identifier 'MutableList' (a destination's type written as the call's type argument)
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
 collectionkind/G001SetOfToSetOfNotNullNull  # refused: `sortedSetOf` has no C++ rendering - a sorted set keeps its elements sorted on every insert
@@ -53,12 +53,10 @@ mathfunctions/TheMathFunctionsAnswerWhatKotlinAnswers  # does not compile: inval
 memberoverloadfaces/ABareReferenceToATopLevelFunctionBesideASameNamedMemberTakes  # does not compile: reference to non-static member function must be called
 memberoverloadfaces/ABareReferenceToAnExtensionPropertyThroughTheImplicitThisTak  # does not compile: no member named 'p' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionpropertythroughtheimplicitthist
 memberoverloadfaces/ABareReferenceToAnExtensionThroughTheImplicitThisTakesTheExt  # does not compile: no member named 'f' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionthroughtheimplicitthistakesthee
-memberoverloadfaces/DelegatingAnInterfaceForwardsEveryOverload  # does not compile: no member named 'toString' in '...::I' - Any's toString called on an interface reference, and a reference interface is no root
 nonascii/ATextOutsideAsciiCountsInUtf16Units  # does not compile: character too large for enclosing character literal type - a Char outside ASCII in a char literal, and a String is UTF-8 bytes
 nullelement/AnOrderingSeesTheNullTheListHolds  # does not compile: no matching constructor for initialization of 'ktox::List<std::optional<ktox::Any>>' (a list of Int? held as a list of Any?)
 objectexpression/AMemberBodyWritesItsEnclosingInstance  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/ASiblingReadBuildsEachPropertyInOrder  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
-objectexpression/AnInterfaceComparesWithTheValuesOwnEquals  # answers false for two equal data classes held as a sealed interface: a reference interface is no root, so ktox::eq compares two of its references by identity
 objectexpression/AnObjectExpressionInAnInnerClassReachesBothInstances  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/AnObjectWithMembersIsEqualOnlyToItself  # refused: ktox-cpp: cannot emit an object literal with a FUNCTION member ('equals')
 objectexpression/MembersReachTheEnclosingInstanceEveryWay  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver

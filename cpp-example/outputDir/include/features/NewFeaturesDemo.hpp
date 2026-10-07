@@ -111,16 +111,16 @@ namespace com {
                 const auto desc = ktox::sortedWith(nums, [&](auto a, auto b) {
                 return ktox::sub32(b, a);
 });
-                return "first=" + ktox::toString(desc.front()) + "";
+                return "first=" + ktox::toString(ktox::first(desc)) + "";
             }
 
-            class Printable {
+            class Printable : public virtual ktox::KtRoot {
             public:
                 virtual std::string print() = 0;
                 virtual ~Printable() = default;
             };
 
-            class Serializable {
+            class Serializable : public virtual ktox::KtRoot {
             public:
                 virtual std::string serialize() = 0;
                 virtual ~Serializable() = default;

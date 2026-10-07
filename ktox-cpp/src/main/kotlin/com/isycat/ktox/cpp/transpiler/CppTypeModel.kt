@@ -30,7 +30,9 @@ enum class CppClassKind {
      * value-level faces: member `operator==` (which `ktox::eq` dereferences into), `toString`,
      * `copy()` (returning a fresh reference), `componentN`. Unlike [POINTER] roots it does NOT
      * derive `ktox::KtObject` — an inherited data member (enable_shared_from_this's weak_ptr)
-     * would break the structured bindings Kotlin destructuring lowers to.
+     * would break the structured bindings Kotlin destructuring lowers to. One implementing a
+     * reference interface derives the data-free `ktox::KtRoot` through it, and overrides its
+     * virtuals (equals, hashCode, toString) as a root class does.
      */
     DATA,
 

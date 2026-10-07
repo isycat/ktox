@@ -40,27 +40,31 @@ namespace ktox {
 // Kotlin's Any: defined at the end of this header, once every kind it may hold has its toString/equality/hash.
 class Any;
 
-// The root base every ROOT user class (pointer model) derives: user classes emit as
-// std::shared_ptr references, and this base carries the two things a reference root needs —
-// enable_shared_from_this (so `this` used as a VALUE can rejoin the shared_ptr family) and a
-// VIRTUAL toString whose default is Kotlin's Any.toString shape (type@address), so a
-// subclass's `override fun toString()` dispatches through a base-typed reference exactly as
-// Kotlin's does. Non-const: emitted member functions are non-const, and an override must
-// match. Derived classes are polymorphic from the root down, so dynamic_pointer_cast
-// (Kotlin is/as) works on every user class.
-struct KtObject : std::enable_shared_from_this<KtObject> {
+// The root every REFERENCE shares: a root class (KtObject, below), a reference interface, and so a data class
+// implementing one. It holds no data - a data class stays destructurable - and the three virtuals Kotlin's Any gives
+// a reference: toString (type@address), equals (identity) and hashCode (the address), each overridden by a class
+// that declares its own (a data class, with its structure), so a comparison, a hash or a string reached through an
+// interface-typed reference or an Any dispatches to the value's own, as Kotlin's does. Without it an interface-typed
+// `==` of two equal data classes was false (identity), and an Any holding one could answer no `is`. Non-const:
+// emitted member functions are non-const, and an override must match. A VIRTUAL base everywhere it is derived, so a
+// class reaching it through its root and through an interface holds one; derived classes are polymorphic from the
+// root down, so dynamic_pointer_cast (Kotlin is/as) works on every reference.
+struct KtRoot {
     virtual std::string toString() {
         std::ostringstream oss;
         oss << typeid(*this).name() << "@" << this;
         return oss.str();
     }
-    // Any.equals and Any.hashCode: identity, until a class overrides them (a data class does, with its structure).
-    // Through the root's virtuals, a comparison or a hash reached through an Any or a base-typed reference dispatches
-    // as Kotlin's does. Defined after Any, whose value the parameter is.
+    // Defined after Any, whose value the parameter is.
     virtual bool equals(std::optional<Any> other);
     virtual int32_t hashCode() { return static_cast<int32_t>(std::hash<const void*>{}(this) & 0x7fffffffu); }
-    virtual ~KtObject() = default;
+    virtual ~KtRoot() = default;
 };
+
+// The root base every ROOT user class (pointer model) derives: user classes emit as std::shared_ptr references, and
+// this base adds what a reference root needs beyond KtRoot's virtuals - enable_shared_from_this, so `this` used as a
+// VALUE can rejoin the shared_ptr family.
+struct KtObject : public virtual KtRoot, std::enable_shared_from_this<KtObject> {};
 
 // RAII scope guard for Kotlin finally blocks.
 // Runs the cleanup function when the guard goes out of scope (normal exit or exception).
@@ -379,12 +383,20 @@ void print(const T& value) {
     std::cout << value;
 }
 
+// enumValues<T>() / enumValueOf<T>(name), through a reified T as for a named enum: what the enum's own emission answers
+// (ktox_enum_values / ktox_enum_valueOf, found by ADL from a value of T).
+template<typename T>
+auto enumValues() { return ktox_enum_values(T{}); }
+template<typename T>
+T enumValueOf(const std::string& name) { return ktox_enum_valueOf(T{}, name); }
+
 // toString helpers
 template<typename T>
 std::string toString(const T& value) {
-    // An enum prints its entry's name: each emitted enum defines ktox_enum_name for itself, found by ADL.
+    // An enum prints as its entry's toString (its name, unless the enum declares one): each emitted enum defines
+    // ktox_enum_string for itself, found by ADL.
     if constexpr (std::is_enum_v<T>) {
-        return ktox_enum_name(value);
+        return ktox_enum_string(value);
     } else if constexpr (requires(T& t) { { t.toString() } -> std::convertible_to<std::string>; }) {
         // A value with a string form of its own (an object, held by value): its own. Streamed, it did not compile.
         // Non-const, as emitted members are (the reference overload's probe).
@@ -727,7 +739,7 @@ inline std::string toString(std::nullopt_t) {
 template<typename T>
 std::string toString(const std::shared_ptr<T>& p) {
     if (!p) return "null";
-    // Non-const probe: emitted member functions (KtObject::toString included) are non-const.
+    // Non-const probe: emitted member functions (KtRoot::toString included) are non-const.
     if constexpr (requires(T& t) { { t.toString() } -> std::convertible_to<std::string>; }) {
         return p->toString();
     } else {
@@ -2764,6 +2776,86 @@ void minusAssign(const LinkedMap<K, V>& target, const Key& key) {
     target.erase(key);
 }
 
+// A COLLECTION on the right - a list, a set, an array (a List here) or a sequence - is its elements, each added or
+// removed (a map's: its entries added, its keys removed), as Kotlin's overloads taking an Iterable, an Array and a
+// Sequence do. Without these a key list matched the one-key form and `m -= listOf(1, 2)` removed nothing. The right
+// side is copied first where it could be the target itself (`s -= s`).
+template<typename T, typename U>
+void plusAssign(const List<T>& target, const LinkedSet<U>& elements) {
+    target.addAll(elements);
+}
+
+template<typename T, typename U>
+void plusAssign(const List<T>& target, const KtoxSequence<U>& elements) {
+    for (const auto& element : elements.toVector()) target.push_back(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const List<T>& target, const LinkedSet<U>& elements) {
+    std::vector<U> outgoing(elements.begin(), elements.end());
+    for (const auto& element : outgoing) removeElement(target, element);
+}
+
+template<typename T, typename U>
+void minusAssign(const List<T>& target, const KtoxSequence<U>& elements) {
+    for (const auto& element : elements.toVector()) removeElement(target, element);
+}
+
+template<typename T, typename U>
+void plusAssign(const LinkedSet<T>& target, const List<U>& elements) {
+    target.addAll(elements);
+}
+
+template<typename T, typename U>
+void plusAssign(const LinkedSet<T>& target, const KtoxSequence<U>& elements) {
+    for (const auto& element : elements.toVector()) target.add(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const LinkedSet<T>& target, const List<U>& elements) {
+    std::vector<U> outgoing(elements.begin(), elements.end());
+    for (const auto& element : outgoing) target.remove(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const LinkedSet<T>& target, const LinkedSet<U>& elements) {
+    std::vector<U> outgoing(elements.begin(), elements.end());
+    for (const auto& element : outgoing) target.remove(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const LinkedSet<T>& target, const KtoxSequence<U>& elements) {
+    for (const auto& element : elements.toVector()) target.remove(element);
+}
+
+template<typename K, typename V, typename K2, typename V2>
+void plusAssign(const LinkedMap<K, V>& target, const List<std::pair<K2, V2>>& entries) {
+    std::vector<std::pair<K2, V2>> incoming(entries.begin(), entries.end());
+    for (const auto& entry : incoming) target[entry.first] = entry.second;
+}
+
+template<typename K, typename V, typename K2, typename V2>
+void plusAssign(const LinkedMap<K, V>& target, const KtoxSequence<std::pair<K2, V2>>& entries) {
+    for (const auto& entry : entries.toVector()) target[entry.first] = entry.second;
+}
+
+template<typename K, typename V, typename Key>
+void minusAssign(const LinkedMap<K, V>& target, const List<Key>& keys) {
+    std::vector<Key> outgoing(keys.begin(), keys.end());
+    for (const auto& key : outgoing) target.erase(key);
+}
+
+template<typename K, typename V, typename Key>
+void minusAssign(const LinkedMap<K, V>& target, const LinkedSet<Key>& keys) {
+    std::vector<Key> outgoing(keys.begin(), keys.end());
+    for (const auto& key : outgoing) target.erase(key);
+}
+
+template<typename K, typename V, typename Key>
+void minusAssign(const LinkedMap<K, V>& target, const KtoxSequence<Key>& keys) {
+    for (const auto& key : keys.toVector()) target.erase(key);
+}
+
 // mapPlus: Kotlin's `+` on a Map. A duplicate key from the right-hand side WINS, matching
 // Kotlin — hence the assignment rather than `insert` (which keeps the existing entry).
 // Each builds a NEW map: a ktox::LinkedMap argument shares the caller's map, so putting into it would change the
@@ -3650,6 +3742,34 @@ auto last(const C& container, F predicate) -> std::decay_t<decltype(*container.b
     }
     if (!found.has_value()) throw NoSuchElementException("Collection contains no element matching the predicate.");
     return *found;
+}
+
+// first() / last() without a predicate: the first and the last element, and Kotlin's NoSuchElementException for an empty
+// receiver - `.front()` / `.back()` on an empty list was undefined behaviour, and a range and a sequence had neither.
+template <typename T> struct IsKtoxList;
+template<typename C>
+std::string emptyReceiverMessage() {
+    if constexpr (std::is_same_v<std::decay_t<C>, std::string>) return "Char sequence is empty.";
+    else if constexpr (IsKtoxList<std::decay_t<C>>::value) return "List is empty.";
+    else return "Collection is empty.";
+}
+template<typename C>
+auto first(const C& container) -> std::decay_t<decltype(*container.begin())> {
+    if (container.begin() == container.end()) throw NoSuchElementException(emptyReceiverMessage<C>());
+    return *container.begin();
+}
+template<typename C>
+auto last(const C& container) -> std::decay_t<decltype(*container.begin())> {
+    if (container.begin() == container.end()) throw NoSuchElementException(emptyReceiverMessage<C>());
+    auto it = container.begin();
+    for (auto next = it; ++next != container.end();) it = next;
+    return *it;
+}
+// A range's last is its own (step-aware, without walking it).
+template<typename T>
+T last(const Range<T>& range) {
+    if (range.empty()) throw NoSuchElementException("Collection is empty.");
+    return range.last();
 }
 
 template<typename C>
@@ -5456,6 +5576,8 @@ template<typename T>
 List<T> toList(const KtoxSequence<T>& seq) { return seq.toList(); }
 template<typename T>
 T first(const KtoxSequence<T>& seq) { return seq.first(); }
+template<typename T>
+T last(const KtoxSequence<T>& seq) { return seq.last(); }
 template<typename T, typename Pred>
 T first(const KtoxSequence<T>& seq, Pred pred) { return seq.first(pred); }
 template<typename T>
@@ -6278,7 +6400,7 @@ struct IsKtoxTriple<Triple<A, B, C>> : std::true_type {};
 class Any {
 public:
     std::any value;
-    std::shared_ptr<KtObject> object;
+    std::shared_ptr<KtRoot> object;
     std::string (*str)(const std::any&) = nullptr;
     bool (*same)(const std::any&, const std::any&) = nullptr;
     int32_t (*hash)(const std::any&) = nullptr;
@@ -6297,7 +6419,7 @@ public:
                                           !std::is_same_v<std::decay_t<T>, std::nullopt_t>>>
     Any(T&& v) {
         using V = std::decay_t<T>;
-        if constexpr (IsSharedPtr<V>::value && std::is_convertible_v<V, std::shared_ptr<KtObject>>) {
+        if constexpr (IsSharedPtr<V>::value && std::is_convertible_v<V, std::shared_ptr<KtRoot>>) {
             object = std::forward<T>(v);
         } else {
             value = V(std::forward<T>(v));
@@ -6359,6 +6481,26 @@ public:
         }
     }
 };
+
+// Kotlin's Pair<T, T>.toList() and Triple<T, T, T>.toList(): a list of the values, of their common type - Any where
+// the values differ in type, as Kotlin infers it.
+template<typename A, typename B>
+auto toList(const std::pair<A, B>& pair) {
+    if constexpr (std::is_same_v<A, B>) {
+        return List<A>{pair.first, pair.second};
+    } else {
+        return List<Any>{Any(pair.first), Any(pair.second)};
+    }
+}
+
+template<typename A, typename B, typename C>
+auto toList(const Triple<A, B, C>& triple) {
+    if constexpr (std::is_same_v<A, B> && std::is_same_v<B, C>) {
+        return List<A>{triple.first, triple.second, triple.third};
+    } else {
+        return List<Any>{Any(triple.first), Any(triple.second), Any(triple.third)};
+    }
+}
 
 /** Whether [T] is a star-projected container's C++ face: the elements boxed. */
 // A star-projected Collection or Iterable as a check or a cast names it (`is Collection<*>`, `as Iterable<*>`): a list or
@@ -6434,7 +6576,7 @@ bool isA(const Any& any) {
         return any.asPair != nullptr;
     } else if constexpr (IsStarProjectedTriple<T>) {
         return any.asTriple != nullptr;
-    } else if constexpr (std::is_base_of_v<KtObject, T>) {
+    } else if constexpr (std::is_base_of_v<KtRoot, T>) {
         return any.object != nullptr && std::dynamic_pointer_cast<T>(any.object) != nullptr;
     } else {
         // An INTERFACE derives no root, but every implementor does: a reference answers by a cross-cast.
@@ -6480,7 +6622,7 @@ auto anyAs(const Any& any) {
     } else if constexpr (IsStarProjectedTriple<T>) {
         if (!any.asTriple) throw ClassCastException("the value is not a Triple");
         return any.asTriple(any.value);
-    } else if constexpr (std::is_base_of_v<KtObject, T>) {
+    } else if constexpr (std::is_base_of_v<KtRoot, T>) {
         auto cast = any.object ? std::dynamic_pointer_cast<T>(any.object) : nullptr;
         if (!cast) throw ClassCastException("the value is not of the requested type");
         return cast;
@@ -6605,7 +6747,7 @@ inline FormatArg::FormatArg(const Any& v) : FormatArg(std::nullopt) {
     else *this = FormatArg(toString(v));
 }
 
-inline bool KtObject::equals(std::optional<Any> other) {
+inline bool KtRoot::equals(std::optional<Any> other) {
     return other.has_value() && other->object.get() == this;
 }
 

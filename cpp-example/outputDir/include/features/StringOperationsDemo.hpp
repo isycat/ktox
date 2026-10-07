@@ -88,7 +88,7 @@ namespace com {
                     }
                 }
                 result.append(ktox::substring(self, copied));
-                return result.toString();
+                return ktox::toString(result);
             }
             #endif
 
@@ -209,7 +209,7 @@ namespace com {
             #define KTOX_RUNTIME_COM_EXAMPLE_FEATURES_KTOXFINDANYOF__STRINGOPERATIONSDEMO_310E_2D60BE72
             std::optional<std::pair<int32_t, std::string>> ktoxFindAnyOf__StringOperationsDemo_310e(std::string text, ktox::List<std::string> strings, int32_t startIndex, bool ignoreCase, bool last) {
                 if (!ignoreCase && static_cast<int32_t>(strings.size()) == 1) {
-                    const auto string = strings.front();
+                    const auto string = ktox::first(strings);
                     const auto found = (last ? lastIndexOf(text, string, startIndex) : indexOf(text, string, startIndex));
                     if (found < 0) {
                         return std::nullopt;

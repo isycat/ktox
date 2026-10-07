@@ -48,8 +48,8 @@ namespace com {
 
             int32_t demoFirstLast() {
                 const auto numbers = ktox::List<int32_t>{10, 20, 30, 40, 50};
-                const auto first = numbers.front();
-                const auto last = numbers.back();
+                const auto first = ktox::first(numbers);
+                const auto last = ktox::last(numbers);
                 return ktox::add32(first, last);
             }
 
@@ -63,7 +63,7 @@ namespace com {
                 const auto numbers = ktox::List<int32_t>{3, 1, 4, 1, 5, 9, 2, 6};
                 const auto sorted = ktox::sorted(numbers);
                 const auto reversed = ktox::reversed(numbers);
-                return ktox::add32(sorted.front(), reversed.front());
+                return ktox::add32(ktox::first(sorted), ktox::first(reversed));
             }
 
             std::string demoJoinToString() {
