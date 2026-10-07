@@ -1657,6 +1657,40 @@ inline fun <S, T : S> Array<out T>.reduceRightOrNull(operation: (T, acc: S) -> S
     return accumulator
 }
 
+inline fun <S, T : S> Array<out T>.reduceRightIndexed(operation: (index: Int, T, acc: S) -> S): S {
+    if (isEmpty()) throw UnsupportedOperationException("Empty array can't be reduced.")
+    var index = size - 1
+    var accumulator: S = this[index]
+    index -= 1
+    while (index >= 0) {
+        accumulator = operation(index, this[index], accumulator)
+        index -= 1
+    }
+    return accumulator
+}
+
+inline fun <S, T : S> Array<out T>.reduceRightIndexedOrNull(operation: (index: Int, T, acc: S) -> S): S? {
+    if (isEmpty()) return null
+    var index = size - 1
+    var accumulator: S = this[index]
+    index -= 1
+    while (index >= 0) {
+        accumulator = operation(index, this[index], accumulator)
+        index -= 1
+    }
+    return accumulator
+}
+
+inline fun <T, R> Array<out T>.foldRightIndexed(initial: R, operation: (index: Int, T, acc: R) -> R): R {
+    var index = size - 1
+    var accumulator = initial
+    while (index >= 0) {
+        accumulator = operation(index, this[index], accumulator)
+        index -= 1
+    }
+    return accumulator
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Strings: the overloads a target's own string helpers may not have - a Char where a String was, a start index,
 // ignoreCase - and the parsing, indenting and range edits, each as the standard library's source answers it.

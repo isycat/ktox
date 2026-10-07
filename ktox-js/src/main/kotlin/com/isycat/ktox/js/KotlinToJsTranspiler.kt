@@ -197,6 +197,7 @@ class KotlinToJsTranspiler(
                     "filterNot", "maxBy", "minBy", "reduceOrNull", "reduceIndexedOrNull", "runningFoldIndexed", "scanIndexed",
                     "runningReduceIndexed", "dropLast", "dropLastWhile", "takeLastWhile", "slice", "concatToString", "toMutableMap",
                     "C.onEach", "C.onEachIndexed", "find", "findLast", "CharSequence.foldRightIndexed", "Array.reduceRightOrNull",
+                    "Array.reduceRightIndexed", "Array.reduceRightIndexedOrNull", "Array.foldRightIndexed",
                     // A String's own functions, which ktox_lib.js answers: the runtime writes them for a target that does not.
                     "startsWith", "endsWith", "indexOf", "lastIndexOf", "contains", "indexOfAny", "lastIndexOfAny", "compareTo",
                     "replace", "split", "substringBeforeLast", "substringAfterLast", "trim", "trimStart", "trimEnd", "toBoolean",
