@@ -1228,6 +1228,14 @@ class KtoxLoweringPass(
          * the final dotted callee is stamped here and language emitters render `A.b(args)` directly
          * (pocket2 KTOX-ISSUES #35: the call site silently kept the Kotlin name — a nil global).
          */
+        /**
+         * On an `enumValues<T>()`, `enumEntries<T>()` or `enumValueOf<T>(name)` over the enclosing function's REIFIED
+         * `T` ([lowerReifiedEnumFunctions]): that parameter's name. A target that hands the reified parameter over as a
+         * value calls its statics ([DOTTED_NATIVE_CALLEE]); one whose `T` is a type asks the enum of the type.
+         */
+        val REIFIED_ENUM_STATIC: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.reifiedEnumStatic")
+
         val DOTTED_NATIVE_CALLEE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.dotted.nativeCallee")
 
@@ -7249,6 +7257,7 @@ class KtoxLoweringPass(
                 if (name == "enumValueOf" && call.valueArguments.size != 1) continue
                 call.putUserData(SOURCE_CALLEE_NAME, name)
                 call.putUserData(DOTTED_NATIVE_CALLEE, "$parameter.${if (name == "enumValueOf") "valueOf" else "values"}")
+                call.putUserData(REIFIED_ENUM_STATIC, parameter)
                 call.putUserData(DECLARED_MEMBER_CALL, true)
                 call.typeArgumentList?.let { call.node.removeChild(it.node) }
                 continue

@@ -1067,6 +1067,9 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.endBlock()
             writer.line("return -1;")
             writer.endBlock()
+            // Defined once, after what it answers with: an enum nested in an object is emitted inside the object's struct,
+            // where a member function is never declared twice.
+            writer.line("inline int32_t ktox_enum_ordinal($name value) { return ${name}_ordinal(value); }")
             writer.line()
             // The synthetic statics, `values()` and `valueOf(name)`, as free functions beside the enum - an enum class
             // has no statics of its own, and a call site reaches these by name (`Color.values()` did not compile).
@@ -1080,6 +1083,10 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.endBlock()
             writer.line("throw ktox::IllegalArgumentException(\"No enum constant $name.\" + name);")
             writer.endBlock()
+            writer.line()
+            // What ktox::enumValues<T>() and enumValueOf<T>(name) answer for this enum (found by ADL), through a reified T.
+            writer.line("inline ktox::List<$name> ktox_enum_values($name) { return ${name}_values(); }")
+            writer.line("inline $name ktox_enum_valueOf($name, const std::string& name) { return ${name}_valueOf(name); }")
             writer.line()
             // A CONSTRUCTOR property of the enum is a value-keyed sidecar, `Op_symbol(entry)`, answering the argument
             // the entry was declared with (core's ENUM_PROPERTY_READ routes the reads here) - an enumerator carries no

@@ -1918,7 +1918,7 @@ class CppExpressionTranspiler(
                         // enumerator knows neither its name nor its position, and the enum's own emission carries
                         // both.
                         e.getUserData(KtoxLoweringPass.ENUM_IDENTITY_READ)?.let { enumName ->
-                            return "${enumName}_$propName($receiver)"
+                            return enumIdentityRead(e, enumName, propName, receiver)
                         }
                         // An enum's CONSTRUCTOR property (core's ENUM_PROPERTY_READ): the value-keyed sidecar beside the
                         // enum - an enumerator carries no fields.
@@ -1988,6 +1988,24 @@ class CppExpressionTranspiler(
         if (parent is org.jetbrains.kotlin.psi.KtQualifiedExpression && parent.selectorExpression === e) return null
         if (parent is KtCallExpression && parent.calleeExpression === e) return null
         return "${enumName}_${e.getReferencedName()}"
+    }
+
+    /**
+     * An enum value's `name` or `ordinal` (core's ENUM_IDENTITY_READ naming its enum): the function beside the enum, or,
+     * where the enum core names is a type parameter in scope (a reified `T : Enum<T>`), the one the value's own enum
+     * declares, found by ADL.
+     */
+    private fun enumIdentityRead(
+        read: KtExpression,
+        enumName: String,
+        member: String,
+        receiver: String,
+    ): String {
+        val typeParameter =
+            generateSequence(read.parent) { it.parent }.any { owner ->
+                (owner as? org.jetbrains.kotlin.psi.KtTypeParameterListOwner)?.typeParameters?.any { it.name == enumName } == true
+            }
+        return if (typeParameter) "ktox_enum_$member($receiver)" else "${enumName}_$member($receiver)"
     }
 
     private fun narrowedToSmartCast(
@@ -3347,7 +3365,10 @@ class CppExpressionTranspiler(
                 // An enum's identity (core's ENUM_IDENTITY_READ) or constructor property (ENUM_PROPERTY_READ) on a
                 // nullable enum (`color?.name`): the sidecar beside the enum, over the unwrapped value - an enumerator
                 // has no members.
-                (e.getUserData(KtoxLoweringPass.ENUM_IDENTITY_READ) ?: e.getUserData(KtoxLoweringPass.ENUM_PROPERTY_READ))?.let { enumName ->
+                e.getUserData(KtoxLoweringPass.ENUM_IDENTITY_READ)?.let { enumName ->
+                    return "ktox::safe_get($receiver, [&](auto&& __it) { return ${enumIdentityRead(e, enumName, propName, "__it")}; })"
+                }
+                e.getUserData(KtoxLoweringPass.ENUM_PROPERTY_READ)?.let { enumName ->
                     return "ktox::safe_get($receiver, [&](auto&& __it) { return ${enumName}_$propName(__it); })"
                 }
                 // A map entry's key / value (core's MAP_ENTRY_MEMBER) on a pair: first and second.
@@ -3432,6 +3453,12 @@ class CppExpressionTranspiler(
             e.valueArguments.single().getArgumentExpression()?.let { return "std::nearbyint(${asExpression(it, context)})" }
         }
         // kotlin.math's max / min (core's MATH_FUNCTION): the standard library's, which no header declares bare.
+        // `enumValues<T>()` / `enumEntries<T>()` / `enumValueOf<T>(name)` over a reified `T` (core's REIFIED_ENUM_STATIC):
+        // a template parameter is a type here, whose enum answers through the runtime.
+        e.getUserData(KtoxLoweringPass.REIFIED_ENUM_STATIC)?.let { parameter ->
+            val function = if (e.getUserData(KtoxLoweringPass.SOURCE_CALLEE_NAME) == "enumValueOf") "enumValueOf" else "enumValues"
+            return "ktox::$function<$parameter>(${buildArgList(e, context)})"
+        }
         e.getUserData(KtoxLoweringPass.MATH_FUNCTION)?.takeIf { it == "max" || it == "min" }?.let { name ->
             return "std::$name(${buildArgList(e, context)})"
         }

@@ -379,6 +379,13 @@ void print(const T& value) {
     std::cout << value;
 }
 
+// enumValues<T>() / enumValueOf<T>(name), through a reified T as for a named enum: what the enum's own emission answers
+// (ktox_enum_values / ktox_enum_valueOf, found by ADL from a value of T).
+template<typename T>
+auto enumValues() { return ktox_enum_values(T{}); }
+template<typename T>
+T enumValueOf(const std::string& name) { return ktox_enum_valueOf(T{}, name); }
+
 // toString helpers
 template<typename T>
 std::string toString(const T& value) {
