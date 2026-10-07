@@ -297,7 +297,8 @@ class KotlinToLuaTranspiler(
                         // A String's own functions, which ktox-lib answers: the runtime writes them for a target that does not.
                         "startsWith", "endsWith", "indexOf", "lastIndexOf", "contains", "indexOfAny", "lastIndexOfAny", "compareTo",
                         "replace", "split", "substringBeforeLast", "substringAfterLast", "trim", "trimStart", "trimEnd", "toBoolean",
-                        "toBooleanStrict", "toBooleanStrictOrNull", "toByteOrNull", "toShortOrNull", "digitToChar", "zip",
+                        "toBooleanStrict", "toBooleanStrictOrNull", "toByteOrNull", "toShortOrNull",
+                        "toDouble", "toDoubleOrNull", "toFloat", "toFloatOrNull", "digitToChar", "zip",
                         "replaceRange", "removeRange", "prependIndent", "replaceIndent", "replaceIndentByMargin", "findAnyOf",
                         "findLastAnyOf", "regionMatches", "equals", "replaceFirst", "replaceAfter", "replaceAfterLast", "replaceBefore",
                         "replaceBeforeLast", "commonSuffixWith", "removeSurrounding", "lines", "lineSequence", "mod",

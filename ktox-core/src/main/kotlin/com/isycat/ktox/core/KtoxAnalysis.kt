@@ -661,6 +661,20 @@ object KtoxAnalysis {
         }
 
     /**
+     * The qualified name of a STATIC callee [call] is bound to - a class's function that dispatches on no instance
+     * (`java.lang.Double.parseDouble`): `<the class's FQN>.<the name>`; null for a member, an extension or a top-level
+     * function. A ResolvedCallee's receiverFqn is the instance's, which a static has none of.
+     */
+    fun staticCalleeFqn(call: KtCallExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.staticCalleeFqn") {
+            val context = contextOf(call) ?: return@count null
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            if (descriptor.dispatchReceiverParameter != null || descriptor.extensionReceiverParameter != null) return@count null
+            val owner = descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor ?: return@count null
+            org.jetbrains.kotlin.resolve.DescriptorUtils.getFqNameSafe(owner).asString() + "." + descriptor.name.asString()
+        }
+
+    /**
      * The SOURCE declaration of the class whose implicit `this` [resolved] dispatches on — see
      * [ResolvedCallee.implicitReceiverClass]. A receiver the call spells, an extension's receiver
      * parameter and a call through a function value are not one.

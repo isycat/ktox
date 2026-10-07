@@ -2044,6 +2044,134 @@ fun String.toBooleanStrictOrNull(): Boolean? =
         else -> null
     }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// A text read as the JVM reads a double (Double.parseDouble's grammar), once: whitespace (every char <= ' ') around the
+// number, a sign, NaN and Infinity, a hexadecimal number with its binary exponent, a decimal number with an optional
+// exponent, and a trailing f/F/d/D; anything else is no number. The validated decimal is converted by the runtime's one
+// primitive, java.lang.Double.parseDouble (core's RUNTIME_PRIMITIVE: a target renders it as its own correctly rounded
+// conversion), the hexadecimal one by arithmetic. A target whose own parser reads this grammar keeps it (lua, JS).
+// ---------------------------------------------------------------------------------------------------------------------
+
+private fun ktoxHexDigit(c: Char): Int =
+    when (c) {
+        in '0'..'9' -> c - '0'
+        in 'a'..'f' -> 10 + (c - 'a')
+        in 'A'..'F' -> 10 + (c - 'A')
+        else -> -1
+    }
+
+/** `digits[.digits][(e|E)[+-]digits]` with at least one digit before the exponent, as the JVM reads it. */
+private fun ktoxIsJvmDecimal(s: String): Boolean {
+    var i = 0
+    var digits = 0
+    while (i < s.length && s[i] in '0'..'9') {
+        i += 1
+        digits += 1
+    }
+    if (i < s.length && s[i] == '.') {
+        i += 1
+        while (i < s.length && s[i] in '0'..'9') {
+            i += 1
+            digits += 1
+        }
+    }
+    if (digits == 0) return false
+    if (i < s.length && (s[i] == 'e' || s[i] == 'E')) {
+        i += 1
+        if (i < s.length && (s[i] == '+' || s[i] == '-')) i += 1
+        var exponentDigits = 0
+        while (i < s.length && s[i] in '0'..'9') {
+            i += 1
+            exponentDigits += 1
+        }
+        if (exponentDigits == 0) return false
+    }
+    return i == s.length
+}
+
+/** The value of `hexdigits[.hexdigits](p|P)[+-]digits` (what follows `0x`), or null where it is not one. */
+private fun ktoxHexDouble(s: String): Double? {
+    var i = 0
+    var value = 0.0
+    var digits = 0
+    var fractionDigits = 0
+    while (i < s.length && ktoxHexDigit(s[i]) >= 0) {
+        value = value * 16 + ktoxHexDigit(s[i])
+        i += 1
+        digits += 1
+    }
+    if (i < s.length && s[i] == '.') {
+        i += 1
+        while (i < s.length && ktoxHexDigit(s[i]) >= 0) {
+            value = value * 16 + ktoxHexDigit(s[i])
+            i += 1
+            digits += 1
+            fractionDigits += 1
+        }
+    }
+    if (digits == 0 || i >= s.length || (s[i] != 'p' && s[i] != 'P')) return null
+    i += 1
+    var exponentNegative = false
+    if (i < s.length && (s[i] == '+' || s[i] == '-')) {
+        exponentNegative = s[i] == '-'
+        i += 1
+    }
+    var exponent = 0
+    var exponentDigits = 0
+    while (i < s.length && s[i] in '0'..'9') {
+        exponent = exponent * 10 + (s[i] - '0')
+        i += 1
+        exponentDigits += 1
+    }
+    if (exponentDigits == 0 || i != s.length) return null
+    var scale = (if (exponentNegative) -exponent else exponent) - 4 * fractionDigits
+    while (scale > 0) {
+        value *= 2.0
+        scale -= 1
+    }
+    while (scale < 0) {
+        value /= 2.0
+        scale += 1
+    }
+    return value
+}
+
+private fun ktoxJvmDoubleOrNull(text: String): Double? {
+    val trimmed = text.trim { it <= ' ' }
+    if (trimmed.isEmpty()) return null
+    val negative = trimmed[0] == '-'
+    val body = if (trimmed[0] == '-' || trimmed[0] == '+') trimmed.substring(1) else trimmed
+    if (body.isEmpty()) return null
+    if (body == "NaN") return Double.NaN
+    val magnitude: Double =
+        if (body == "Infinity") {
+            Double.POSITIVE_INFINITY
+        } else {
+            val last = body[body.length - 1]
+            val unsuffixed = if (last == 'f' || last == 'F' || last == 'd' || last == 'D') body.substring(0, body.length - 1) else body
+            if (unsuffixed.length >= 2 && unsuffixed[0] == '0' && (unsuffixed[1] == 'x' || unsuffixed[1] == 'X')) {
+                ktoxHexDouble(unsuffixed.substring(2)) ?: return null
+            } else {
+                if (!ktoxIsJvmDecimal(unsuffixed)) return null
+                java.lang.Double.parseDouble(unsuffixed)
+            }
+        }
+    return if (negative) -magnitude else magnitude
+}
+
+fun String.toDoubleOrNull(): Double? = ktoxJvmDoubleOrNull(this)
+
+fun String.toDouble(): Double {
+    val value = ktoxJvmDoubleOrNull(this)
+    if (value != null) return value
+    val trimmed = this.trim { it <= ' ' }
+    throw NumberFormatException(if (trimmed.isEmpty()) "empty String" else "For input string: \"" + trimmed + "\"")
+}
+
+fun String.toFloatOrNull(): Float? = ktoxJvmDoubleOrNull(this)?.toFloat()
+
+fun String.toFloat(): Float = this.toDouble().toFloat()
+
 fun String.toByteOrNull(): Byte? {
     val value = toIntOrNull() ?: return null
     if (value < -128 || value > 127) return null

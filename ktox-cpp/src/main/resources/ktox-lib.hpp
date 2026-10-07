@@ -6026,8 +6026,12 @@ auto flatMapIndexed(const C& container, F block) {
 
 // Kotlin's toDouble / toFloat on any receiver: a String parses, a number widens - `it.toDouble()` on a `T : Number`
 // is one spelling for both.
+// The runtime's one primitive (core's RUNTIME_PRIMITIVE, java.lang.Double.parseDouble in the Kotlin-written grammar):
+// a decimal the grammar validated, correctly rounded.
+inline double parseDecimalDouble(const std::string& s) { return std::strtod(s.c_str(), nullptr); }
 // A text that is no double is Kotlin's NumberFormatException (an IllegalArgumentException), with Kotlin's message;
-// std::stod threw std::invalid_argument, which no Kotlin clause names.
+// std::stod threw std::invalid_argument, which no Kotlin clause names. (A program's own toDouble is the Kotlin-written
+// grammar's, declared into its file; these answer the runtime's internal reads.)
 inline double toDouble(const std::string& s) {
     const auto value = ktox::toDoubleOrNull(s);
     if (!value.has_value()) throw ktox::NumberFormatException(s.empty() ? std::string("empty String") : "For input string: \"" + s + "\"");

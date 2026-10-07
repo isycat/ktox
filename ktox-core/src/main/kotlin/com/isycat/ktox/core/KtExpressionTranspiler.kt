@@ -1706,9 +1706,27 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String {
         superMemberOf(e)?.let { return transpileSuperMember(e, it, context) }
         e.getUserData(KtoxLoweringPass.NUMERIC_CONSTANT)?.let { return numericTypeConstant(it, e) }
+        // The runtime's primitive (core's RUNTIME_PRIMITIVE on the call): the target's own, never the JVM class named.
+        (e.selectorExpression as? KtCallExpression)?.let { call ->
+            call.getUserData(KtoxLoweringPass.RUNTIME_PRIMITIVE)?.let { return transpileRuntimePrimitive(it, call, context) }
+        }
         transpileResolvedMemberRead(e, context)?.let { return it }
         return transpileDotFallback(e, context)
     }
+
+    /**
+     * Hook for a call the Kotlin-written runtime makes to a conversion no Kotlin writes ([KtoxLoweringPass.RUNTIME_PRIMITIVE],
+     * `parseDecimalDouble`): the target's own. A target that keeps its own parser never reaches one; a target that
+     * takes the runtime's grammar renders it, and one that has not decided how says so instead of naming a JVM class.
+     */
+    open fun transpileRuntimePrimitive(
+        name: String,
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String =
+        throw KtoxUnsupportedException(
+            "ktox: the runtime primitive `$name` (${KtoxUnsupportedException.locationOf(call)}) has no rendering in this target.",
+        )
 
     /**
      * Hook for kotlin.random's default Random named as a VALUE ([KtoxLoweringPass.DEFAULT_RANDOM]): the target's default

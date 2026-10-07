@@ -108,6 +108,13 @@ class CppExpressionTranspiler(
     // helpers. Only a POSITIVE classification changes emission: an unresolved type keeps
     // today's value shapes, and any mismatch fails the C++ compile loudly, never silently.
 
+    /** The runtime's primitive (core's RUNTIME_PRIMITIVE): the runtime's function of that name over the arguments. */
+    override fun transpileRuntimePrimitive(
+        name: String,
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String = "ktox::$name(${buildArgList(call, context)})"
+
     /** The declared/proven Kotlin type of [expr] (`?`-marked when nullable), or null. */
     private fun typeNameOf(expr: KtExpression): String? {
         // An object literal's type IS its supertype for every emission decision — the anonymous

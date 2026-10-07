@@ -242,7 +242,8 @@ class TranspilerStringMethodsTest {
     }
 
     @Test
-    fun `toDouble goes through the runtime, which parses a String and widens a number`() {
+    // A String's toDouble is the Kotlin-written runtime's grammar, declared into the file; a number's widens.
+    fun `toDouble goes through the Kotlin-written grammar, which parses a String`() {
         val cpp = transpileSource(
             """
             fun parseDouble(s: String): Double {
@@ -254,14 +255,14 @@ class TranspilerStringMethodsTest {
             cpp,
             """
             double parseDouble(std::string s) {
-                return ktox::toDouble(s);
+                return toDouble(s);
             }
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `toFloat goes through the runtime, which parses a String and widens a number`() {
+    fun `toFloat goes through the Kotlin-written grammar, which parses a String`() {
         val cpp = transpileSource(
             """
             fun parseAsFloat(s: String): Float {
@@ -273,7 +274,7 @@ class TranspilerStringMethodsTest {
             cpp,
             """
             float parseAsFloat(std::string s) {
-                return ktox::toFloat(s);
+                return toFloat(s);
             }
             """.trimIndent(),
         )

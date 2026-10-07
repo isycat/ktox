@@ -1009,6 +1009,16 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.mathExtension")
 
         /**
+         * A call the Kotlin-written runtime makes to the one conversion no Kotlin can write - the JVM's decimal-to-double
+         * (java.lang.Double.parseDouble on a text the runtime's grammar validated): the runtime function's name a target
+         * renders it as (`parseDecimalDouble`). Only the runtime calls it; a target that keeps its own parser never sees it.
+         */
+        val RUNTIME_PRIMITIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.runtimePrimitive")
+
+        private val RUNTIME_PRIMITIVES: Map<String, String> = mapOf("java.lang.Double.parseDouble" to "parseDecimalDouble")
+
+        /**
          * A BARE call the frontend bound to one of `kotlin.math`'s top-level functions - `round(x)`, `abs(x)`,
          * `sqrt(x)` - on the call, naming the function. A target whose own `round` rounds differently (C's is half
          * away from zero, Kotlin's half to even) renders the one Kotlin means; a program's own `round(x)` is not
@@ -9207,6 +9217,7 @@ class KtoxLoweringPass(
                 KtoxAnalysis.resolvedCallee(call)?.let { callee ->
                     val emission = callee.memberEmission?.let { respelledMemberEmission(it, callee.declaration) }
                     call.putUserData(RESOLVED_CALLEE, if (emission === callee.memberEmission) callee else callee.copy(memberEmission = emission))
+                    KtoxAnalysis.staticCalleeFqn(call)?.let { fqn -> RUNTIME_PRIMITIVES[fqn]?.let { call.putUserData(RUNTIME_PRIMITIVE, it) } }
                 }
                 // An inner class's construction took the outer instance it is bound through as its first argument
                 // ([lowerInnerClasses]): it has no implicit receiver left.
