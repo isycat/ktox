@@ -2174,6 +2174,9 @@ class CppExpressionTranspiler(
         if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) return "$receiver(${buildArgList(call, context)})"
 
         fun plainDotCall(): String {
+            // `x.toString()` on a VALUE (an enum's entry, an object's struct): its string form, which ktox::toString answers
+            // for every value - its own toString where it has one. An entry is an enumerator, with no members to call.
+            if (funcName == "toString" && call.valueArguments.isEmpty() && resolvedSep == ".") return "ktox::toString($receiver)"
             // The FINAL callee name, already resolved by CORE against the receiver's type and passed
             // in (null only when this emitter is reached without core resolution — then funcName IS
             // the final name).

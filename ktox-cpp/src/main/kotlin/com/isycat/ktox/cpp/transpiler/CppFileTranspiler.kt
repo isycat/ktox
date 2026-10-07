@@ -15,6 +15,7 @@ import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
+import com.isycat.ktox.core.declaredExtensionFreeName
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveImportedClassNativeName
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -350,6 +351,20 @@ class CppFileTranspiler(
             }
             transpileElement(declaration)
             (declaration as? KtClassOrObject)?.name?.let { name -> deferredDefinitions.remove(name)?.forEach { writer.raw(it) } }
+        }
+
+        // Each enum's string form (declared beside the enum): the toString it declares, which core moved out of it and
+        // which stands after it, else its entry's name. An entry printed by its name where the enum says otherwise.
+        for (enum in emittedDeclarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>().filter { it.isEnum() }) {
+            val enumName = enum.name ?: continue
+            val own =
+                file.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedFunction>().firstOrNull {
+                    it.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_MEMBER_OWNER) === enum && it.valueParameters.isEmpty() &&
+                        (it.name == "toString" || it.name == "${enumName}_toString")
+                }
+            val answer = own?.let { "${it.declaredExtensionFreeName() ?: "${enumName}_toString"}(value)" } ?: "${enumName}_name(value)"
+            writer.line("inline std::string ktox_enum_string($enumName value) { return $answer; }")
+            writer.line()
         }
 
         if (pkg.isNotEmpty()) {

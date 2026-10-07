@@ -1060,6 +1060,9 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.endBlock()
             // What ktox::toString prints an enum value by (found by ADL): its entry's name, as Kotlin prints it.
             writer.line("inline std::string ktox_enum_name($name value) { return ${name}_name(value); }")
+            // What ktox::toString prints an entry as (found by ADL): its toString, defined at the end of the file's
+            // namespace, after a toString the enum declares (CppFileTranspiler).
+            writer.line("inline std::string ktox_enum_string($name value);")
             writer.line()
             writer.beginBlock("inline int32_t ${name}_ordinal($name value)")
             writer.beginBlock("switch (value)")

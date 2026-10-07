@@ -389,9 +389,10 @@ T enumValueOf(const std::string& name) { return ktox_enum_valueOf(T{}, name); }
 // toString helpers
 template<typename T>
 std::string toString(const T& value) {
-    // An enum prints its entry's name: each emitted enum defines ktox_enum_name for itself, found by ADL.
+    // An enum prints as its entry's toString (its name, unless the enum declares one): each emitted enum defines
+    // ktox_enum_string for itself, found by ADL.
     if constexpr (std::is_enum_v<T>) {
-        return ktox_enum_name(value);
+        return ktox_enum_string(value);
     } else if constexpr (requires(T& t) { { t.toString() } -> std::convertible_to<std::string>; }) {
         // A value with a string form of its own (an object, held by value): its own. Streamed, it did not compile.
         // Non-const, as emitted members are (the reference overload's probe).
