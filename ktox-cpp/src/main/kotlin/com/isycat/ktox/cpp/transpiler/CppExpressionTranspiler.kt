@@ -769,8 +769,10 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val sep = memberSep(e.receiverExpression, receiver)
-        // Any arity, forwarded: `p::dist` takes none, and a one-argument lambda could not be called without one.
-        return "[&](auto&&... args){ return $receiver${sep}$name(std::forward<decltype(args)>(args)...); }"
+        // Any arity, forwarded: `p::dist` takes none, and a one-argument lambda could not be called without one. The
+        // receiver by VALUE: a bound reference holds the receiver it was made with, and core holds a computed one in a
+        // `let` parameter, which a reference capture outlived (`mk()::plus` answered garbage once the `let` returned).
+        return "[=](auto&&... args){ return $receiver${sep}$name(std::forward<decltype(args)>(args)...); }"
     }
 
     /**

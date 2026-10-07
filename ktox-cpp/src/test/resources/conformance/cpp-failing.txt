@@ -79,7 +79,6 @@ programiterators/AForLoopWalksAProgramsIteratorAndIterable  # does not compile: 
 programiterators/AProgramsSequenceAndAnIteratorWrittenAsAnObjectAreWalked  # refused: ktox-cpp cannot emit an object literal with a FUNCTION member ('hasNext')
 propertydelegation/AProvideDelegateProviderStoresWhatItProvidesOnce  # refused: ktox-cpp: `this` used as a VALUE inside the construction of 'Tagged' - the provided delegate's holder passes it to provideDelegate as the constructor runs, before a shared_ptr owns the object
 propertydelegation/AProvidedDelegatedVarWritesThroughTheProvidedSetValue  # refused: ktox-cpp: `this` used as a VALUE inside the construction of 'Box' - the provided delegate's holder passes it to provideDelegate as the constructor runs, before a shared_ptr owns the object
-propertyreferences/ABoundReferenceHoldsTheReceiverItWasMadeWith  # answers garbage for a bound reference to a computed receiver's function: the reference captures core's let-held receiver by reference, which the let outlives
 qualifiedstandardlibrary/StandardLibraryCallsSpelledWithTheirPackageReachTheStandardL  # does not compile: use of undeclared identifier 'Random'
 resultcatching/RunCatchingHoldsWhatWasThrownAndLetsAReturnThrough  # does not compile: dynamic_cast from 'const std::optional<Throwable> *' to 'DomainError *' casts away qualifiers (an `is` on the Throwable? it holds)
 runtimeownedmember/AStdlibTypedMemberReadKeepsTheCollectionLoweringBesideAUserM  # does not compile: use of undeclared identifier 'kotlin'
