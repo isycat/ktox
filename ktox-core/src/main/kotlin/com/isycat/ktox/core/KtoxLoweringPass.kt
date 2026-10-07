@@ -3862,11 +3862,12 @@ class KtoxLoweringPass(
     }
 
     /**
-     * The types whose values are of several kinds a check tells apart: `Any`, and `Number`, which is an Int, a Long, a
-     * Double, a Float, a Short or a Byte - and is still that number, printing, converting and comparing as it
-     * ([ANY_VALUE], [SMART_CAST_FROM_ANY]).
+     * The types whose values are of several kinds a check tells apart: `Any`; `Number`, which is an Int, a Long, a
+     * Double, a Float, a Short or a Byte - and is still that number, printing, converting and comparing as it; and the
+     * interfaces Kotlin infers as the common supertype of unrelated values, `Comparable` (numbers and Strings together)
+     * and, on the JVM, `Serializable` (Pairs and Strings together) ([ANY_VALUE], [SMART_CAST_FROM_ANY]).
      */
-    private val BOXED_VALUE_TYPES: Set<String> = setOf("kotlin.Any", "kotlin.Number")
+    private val BOXED_VALUE_TYPES: Set<String> = setOf("kotlin.Any", "kotlin.Number", "kotlin.Comparable", "java.io.Serializable")
 
     /** A progression's `first`, `last` and `step`, and the ClosedRange faces of the two bounds, `start` and `endInclusive`. */
     private val RANGE_BOUND_NAMES: Set<String> = setOf("first", "last", "step", "start", "endInclusive")

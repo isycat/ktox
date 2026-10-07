@@ -865,6 +865,10 @@ class CppFileTranspiler(
                         "Result" to "ktox::Result",
                         "Unit" to "void",
                         "Any" to "ktox::Any",
+                        // java.io.Serializable, the common supertype Kotlin infers on the JVM for Strings, numbers and
+                        // exceptions together (`listOf(e, "text", null)` is a List<Serializable?>): the runtime's Any,
+                        // which holds each as itself. It named no C++ type.
+                        "Serializable" to "ktox::Any",
                         "Nothing" to "void",
                         // A Number is still the number it was - an Int prints "7", a Long converts as a Long - so it is
                         // held in the runtime's box, which keeps its kind. As a double, `listOf(7, 2.5)` printed "7.0".

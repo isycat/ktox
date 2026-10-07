@@ -50,7 +50,7 @@ enumextensionread/ABareOrdinalInAnExtension  # does not compile: member referenc
 enumgeneric/AReifiedEnumIsListedAndNamed  # does not compile: no member named 'enumValues' in namespace 'ktox'
 enumgeneric/AnEnumIsReadThroughItsSupertype  # does not compile: unknown type name '__ktox_E0' - the type parameter of the function an `Enum<E>` read became
 exceptiontyping/AFailedParseThrowsAnIllegalArgumentException  # throws std::invalid_argument (stod: no conversion): a failed toDouble is no Kotlin NumberFormatException in C++ yet
-exceptiontyping/AnIsCheckTellsAKotlinExceptionByItsType  # does not compile: use of undeclared identifier 'Serializable' (the common supertype Kotlin infers for a list of exceptions and a String)
+exceptiontyping/AnIsCheckTellsAKotlinExceptionByItsType  # does not compile: invalid operands to binary expression ('std::ostringstream' and 'const ktox::Throwable') - a Throwable held as Any has no string form, and is held by value as its base class
 extensionimplicitreceivermember/AnExtensionReadsItsBuiltinReceiverSMembersWithoutNamingIt  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'int32_t' (aka 'int'))
 extensionthisvalue/AWhenOnThisInAClassExtensionSExpressionBody2  # does not compile: no member named 'side' in 'conformance::extensionthisvalue::awhenonthisinaclassextensionsexpressionbody2::Shape'
 fold/AStringFoldsAndReducesOverItsCharacters  # does not compile: assigning to 'const char *' from incompatible type 'basic_string<char, std::char_traits<char>, std::allocator<char>>'
