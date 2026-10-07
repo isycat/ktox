@@ -115,7 +115,9 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 // A reference operand routes through ktox::eq/neq — null-safe, structural when
                 // the class declares an equality, identity otherwise (Kotlin's == exactly).
                 // Comparisons AGAINST the null literal keep the optional shape's native ==.
-                if (referenceComparison(e, expr)) {
+                // So does a comparison core gave a structural comparer (STRUCTURAL_EQUALITY_CLASS: a Pair's, a Triple's,
+                // a data class's): a std::pair's own == compared the references it holds.
+                if (referenceComparison(e, expr) || e.getUserData(KtoxLoweringPass.STRUCTURAL_EQUALITY_CLASS) != null) {
                     "ktox::${if (op == "==") "eq" else "neq"}($left, $right)"
                 } else {
                     "$left $op $right"

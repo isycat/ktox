@@ -337,6 +337,7 @@ template<typename A, typename B> bool eq(const std::shared_ptr<A>& a, const std:
 template<typename A, typename B> bool eq(const std::optional<A>& a, const std::optional<B>& b);
 template<typename A, typename B> bool eq(const std::optional<A>& a, const B& b);
 template<typename A, typename B> bool eq(const A& a, const std::optional<B>& b);
+template<typename A, typename B, typename C, typename D> bool eq(const std::pair<A, B>& a, const std::pair<C, D>& b);
 
 // Contains helper for collections: an element the value is equal to by Kotlin's == (the value's equals, as the JVM's
 // indexOf asks it), which is a data class's structure where std::find compared the references.
@@ -774,7 +775,8 @@ struct Triple {
     A first;
     B second;
     C third;
-    bool operator==(const Triple& other) const { return first == other.first && second == other.second && third == other.third; }
+    // Kotlin's equality of each value (a data class's own equals, where `==` on its reference compared identities).
+    bool operator==(const Triple& other) const { return eq(first, other.first) && eq(second, other.second) && eq(third, other.third); }
     bool operator!=(const Triple& other) const { return !(*this == other); }
 };
 template<typename A, typename B, typename C>
@@ -894,6 +896,12 @@ bool eq(const std::optional<A>& a, const B& b) {
 template<typename A, typename B>
 bool eq(const A& a, const std::optional<B>& b) {
     return b.has_value() && eq(a, *b);
+}
+
+// A Pair's equality is its values' (a data class's own equals, where std::pair's == compared their references).
+template<typename A, typename B, typename C, typename D>
+bool eq(const std::pair<A, B>& a, const std::pair<C, D>& b) {
+    return eq(a.first, b.first) && eq(a.second, b.second);
 }
 
 template<typename A, typename B>

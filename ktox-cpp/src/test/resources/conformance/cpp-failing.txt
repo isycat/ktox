@@ -9,7 +9,6 @@ classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: kt
 collectionabstract/Cs015ZipToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectionabstract/Is045WithIndexToListToToString  # does not compile: no member named 'shuffled' in 'ktox::List<int>'
 collectiondestinations/TheToFunctionsFillTheDestinationTheyAreGiven  # does not compile: use of undeclared identifier 'MutableList' (a destination's type written as the call's type argument)
-collectionextras/TheLesserListMapAndComparatorFunctionsAnswerKotlins  # answers false where Kotlin answers true: two Triples holding equal data classes compare the classes' references
 collectioninterfaces/AnArrayIsSearchedAndReducedFromTheRight  # does not compile: no member named 'reduceRightIndexed' in 'ktox::List<std::string>'
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
 collectionkind/G001SetOfToSetOfNotNullNull  # refused: `sortedSetOf` has no C++ rendering - a sorted set keeps its elements sorted on every insert
