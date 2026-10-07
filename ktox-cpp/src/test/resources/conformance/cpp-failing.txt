@@ -16,7 +16,6 @@ collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not comp
 collectionsurface/G016EmptyListIntReduceOrNullToSingle  # does not compile: no matching conversion for static_cast from 'ktox::List<std::optional<int>>' to 'ktox::List<int>'
 collectionsurface/G021ApplyAddToApplyRemoveAllListOf  # does not compile: no matching function for call to 'toString'
 collectionsurface/G036ArrContentToStringToIntsApplySort  # does not compile: no member named 'size' in 'std::optional<ktox::List<int>>'
-collectionsurface/G050CoerceInToTripleTrueToList  # does not compile: no member named 'begin' in 'std::pair<std::string, int>'
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
 comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no matching function for call to 'compareValues' - a value held as Comparable has no ordering in C++
 comparatorminmax/AMinOrMaxOfTwoValuesByAComparer  # does not compile: no matching conversion from 'const ktox::Comparator<...>' to 'std::string' (maxOf with a comparer)
@@ -47,7 +46,6 @@ languageshapes7/AnEnumOverridingAnInterfaceSMemberAnswersThroughTheInterface  # 
 languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # does not compile: no viable conversion from 'shared_ptr<conformance::languageshapes7::declarationsitevarianceaproducerreadasawidertypeaconsumergiv::Co
 languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v
 loadorder/LoadTimeCodeReadsDeclarationsFurtherDownTheFile  # does not compile: use of undeclared identifier 'Stage'
-mapkeysfromone/G006MMapOfToMmPutIfAbsent  # answers {1=10, 2=20} where Kotlin answers {}: `mm -= listOf(1, 2)` (the overload taking keys) removes nothing - the list is read as one key
 mapkeysfromone/G012BuildMapPutPutToMutableMapOfApplyThis  # does not compile: use of undeclared identifier 'SortedMap'
 mapnotnullchain/AKeyTheTableDoesNotCarryIsDroppedNotAssertedOn  # does not compile: type 'std::pair<std::string, std::shared_ptr<conformance::mapnotnullchain::akeythetabledoesnotcarryisdroppednotassertedon::Move>>' d
 mapviews/AMapSKeysAreASet  # does not compile: no viable conversion from 'List<int>' to 'const ktox::LinkedSet<int32_t>'

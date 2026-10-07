@@ -2772,6 +2772,86 @@ void minusAssign(const LinkedMap<K, V>& target, const Key& key) {
     target.erase(key);
 }
 
+// A COLLECTION on the right - a list, a set, an array (a List here) or a sequence - is its elements, each added or
+// removed (a map's: its entries added, its keys removed), as Kotlin's overloads taking an Iterable, an Array and a
+// Sequence do. Without these a key list matched the one-key form and `m -= listOf(1, 2)` removed nothing. The right
+// side is copied first where it could be the target itself (`s -= s`).
+template<typename T, typename U>
+void plusAssign(const List<T>& target, const LinkedSet<U>& elements) {
+    target.addAll(elements);
+}
+
+template<typename T, typename U>
+void plusAssign(const List<T>& target, const KtoxSequence<U>& elements) {
+    for (const auto& element : elements.toVector()) target.push_back(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const List<T>& target, const LinkedSet<U>& elements) {
+    std::vector<U> outgoing(elements.begin(), elements.end());
+    for (const auto& element : outgoing) removeElement(target, element);
+}
+
+template<typename T, typename U>
+void minusAssign(const List<T>& target, const KtoxSequence<U>& elements) {
+    for (const auto& element : elements.toVector()) removeElement(target, element);
+}
+
+template<typename T, typename U>
+void plusAssign(const LinkedSet<T>& target, const List<U>& elements) {
+    target.addAll(elements);
+}
+
+template<typename T, typename U>
+void plusAssign(const LinkedSet<T>& target, const KtoxSequence<U>& elements) {
+    for (const auto& element : elements.toVector()) target.add(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const LinkedSet<T>& target, const List<U>& elements) {
+    std::vector<U> outgoing(elements.begin(), elements.end());
+    for (const auto& element : outgoing) target.remove(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const LinkedSet<T>& target, const LinkedSet<U>& elements) {
+    std::vector<U> outgoing(elements.begin(), elements.end());
+    for (const auto& element : outgoing) target.remove(element);
+}
+
+template<typename T, typename U>
+void minusAssign(const LinkedSet<T>& target, const KtoxSequence<U>& elements) {
+    for (const auto& element : elements.toVector()) target.remove(element);
+}
+
+template<typename K, typename V, typename K2, typename V2>
+void plusAssign(const LinkedMap<K, V>& target, const List<std::pair<K2, V2>>& entries) {
+    std::vector<std::pair<K2, V2>> incoming(entries.begin(), entries.end());
+    for (const auto& entry : incoming) target[entry.first] = entry.second;
+}
+
+template<typename K, typename V, typename K2, typename V2>
+void plusAssign(const LinkedMap<K, V>& target, const KtoxSequence<std::pair<K2, V2>>& entries) {
+    for (const auto& entry : entries.toVector()) target[entry.first] = entry.second;
+}
+
+template<typename K, typename V, typename Key>
+void minusAssign(const LinkedMap<K, V>& target, const List<Key>& keys) {
+    std::vector<Key> outgoing(keys.begin(), keys.end());
+    for (const auto& key : outgoing) target.erase(key);
+}
+
+template<typename K, typename V, typename Key>
+void minusAssign(const LinkedMap<K, V>& target, const LinkedSet<Key>& keys) {
+    std::vector<Key> outgoing(keys.begin(), keys.end());
+    for (const auto& key : outgoing) target.erase(key);
+}
+
+template<typename K, typename V, typename Key>
+void minusAssign(const LinkedMap<K, V>& target, const KtoxSequence<Key>& keys) {
+    for (const auto& key : keys.toVector()) target.erase(key);
+}
+
 // mapPlus: Kotlin's `+` on a Map. A duplicate key from the right-hand side WINS, matching
 // Kotlin — hence the assignment rather than `insert` (which keeps the existing entry).
 // Each builds a NEW map: a ktox::LinkedMap argument shares the caller's map, so putting into it would change the
@@ -6397,6 +6477,26 @@ public:
         }
     }
 };
+
+// Kotlin's Pair<T, T>.toList() and Triple<T, T, T>.toList(): a list of the values, of their common type - Any where
+// the values differ in type, as Kotlin infers it.
+template<typename A, typename B>
+auto toList(const std::pair<A, B>& pair) {
+    if constexpr (std::is_same_v<A, B>) {
+        return List<A>{pair.first, pair.second};
+    } else {
+        return List<Any>{Any(pair.first), Any(pair.second)};
+    }
+}
+
+template<typename A, typename B, typename C>
+auto toList(const Triple<A, B, C>& triple) {
+    if constexpr (std::is_same_v<A, B> && std::is_same_v<B, C>) {
+        return List<A>{triple.first, triple.second, triple.third};
+    } else {
+        return List<Any>{Any(triple.first), Any(triple.second), Any(triple.third)};
+    }
+}
 
 /** Whether [T] is a star-projected container's C++ face: the elements boxed. */
 // A star-projected Collection or Iterable as a check or a cast names it (`is Collection<*>`, `as Iterable<*>`): a list or

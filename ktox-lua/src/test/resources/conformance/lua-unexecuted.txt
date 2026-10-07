@@ -54,7 +54,6 @@ ktox_math.takeLowestOneBit
 ktox_minus
 ktox_mod
 ktox_plusElement
-ktox_putAllPairs
 ktox_random.shuffle
 ktox_sam_fn
 ktox_settle_faces
