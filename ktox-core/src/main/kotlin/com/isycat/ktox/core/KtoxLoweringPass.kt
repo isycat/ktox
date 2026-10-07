@@ -64,6 +64,11 @@ import kotlin.reflect.jvm.javaField
 class EnumConstruction(
     val stored: List<String>,
     val entries: List<EnumEntryConstruction>,
+    /**
+     * Each of [stored]'s type, declared or the frontend's, in type-reference shape: a target that keeps an entry's
+     * values in typed storage declares it (the lowering takes the body's properties out of the enum).
+     */
+    val storedTypes: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -8144,6 +8149,10 @@ class KtoxLoweringPass(
                             )
                     }
                 }
+            // What each stored property holds, asked before the lowering takes the body's properties out of the enum.
+            val storedTypes =
+                enum.primaryConstructorParameters.filter { it.hasValOrVar() }.mapNotNull { p -> p.name?.let { n -> p.typeReference?.text?.let { n to it } } } +
+                    stored.mapNotNull { p -> p.name?.let { n -> (p.typeReference?.text ?: KtoxAnalysis.propertyTypeText(p))?.let { n to it } } }
             for (scope in stored + inits + secondaries) qualifyImplicitEntryReceiver(scope, enum, enumFqn)
             var topLevel: PsiElement = enum
             while (topLevel.parent !is KtFile) topLevel = topLevel.parent
@@ -8233,6 +8242,7 @@ class KtoxLoweringPass(
                                 arguments = arguments.arguments,
                             )
                         },
+                    storedTypes = storedTypes.toMap(),
                 ),
             )
             for (gone in stored + inits + secondaries) gone.node.treeParent.removeChild(gone.node)

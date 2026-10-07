@@ -1178,6 +1178,14 @@ object KtoxAnalysis {
             renderType(target.type)
         }
 
+    /** The type the frontend gave [property], declared or inferred, in type-reference shape; null without analysis. */
+    fun propertyTypeText(property: org.jetbrains.kotlin.psi.KtProperty): String? =
+        KtoxTiming.count("KtoxAnalysis.propertyTypeText") {
+            val context = contextOf(property) ?: return@count null
+            val descriptor = context[BindingContext.VARIABLE, property] ?: return@count null
+            renderType(descriptor.type)
+        }
+
     /** The frontend's type of [expr], the smart-cast one where it narrowed the expression. */
     private fun typeOf(expr: KtExpression): KotlinType? {
         val context = contextOf(expr) ?: return null

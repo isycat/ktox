@@ -8,6 +8,7 @@ import com.isycat.ktox.cpp.transpiler.CppTypeModel.Companion.isReference
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.callsImplicitReceiverMemberFunction
+import com.isycat.ktox.core.declaredExtensionFreeName
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.lazyDelegateBody
@@ -1032,15 +1033,18 @@ object CppClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer as? CppWriter ?: return
-        writer.beginBlock("enum class $name")
         val entries = enum.body?.enumEntries ?: emptyList()
-        entries.forEachIndexed { i, entry ->
-            val entryName = entry.declaredNativeName() ?: entry.name
-            val comma = if (i < entries.lastIndex) "," else ""
-            writer.line("$entryName$comma")
+        // Unless the file defined it ahead (an enum whose entries are constructed: CppFileTranspiler).
+        if (name !in (context as? CppFileTranspiler.CppTranspilerContext)?.fileTranspiler?.enumsDefinedAhead.orEmpty()) {
+            writer.beginBlock("enum class $name")
+            entries.forEachIndexed { i, entry ->
+                val entryName = entry.declaredNativeName() ?: entry.name
+                val comma = if (i < entries.lastIndex) "," else ""
+                writer.line("$entryName$comma")
+            }
+            writer.endBlock(";")
+            writer.line()
         }
-        writer.endBlock(";")
-        writer.line()
 
         // What Kotlin knows about an entry and a C++ enumerator does not: its NAME and its position. `name`,
         // `ordinal` and every string form of an enum read these, and without them the emitted code did not compile
@@ -1083,7 +1087,35 @@ object CppClassTranspiler : KtClassTranspiler {
             val expr = context.expressionTranspiler as? CppExpressionTranspiler
             val fileTranspiler = (context as? CppFileTranspiler.CppTranspilerContext)?.fileTranspiler
             val parameters = enum.primaryConstructorParameters.filter { it.hasValOrVar() }
-            if (expr != null && fileTranspiler != null) {
+            // An enum whose entries are CONSTRUCTED (core's ENUM_CONSTRUCTION) keeps every property it stores in a slot
+            // per entry, which the function each entry's constructor became fills: the enum's construction runs them
+            // once, in the order the entries are declared, before any value is read, as Kotlin builds the entries when
+            // the enum is first used. An enumerator carries no fields; without the slots and the run, the function the
+            // constructor became wrote into nothing C++ declared.
+            val construction = enum.getUserData(KtoxLoweringPass.ENUM_CONSTRUCTION)
+            if (construction != null && expr != null && fileTranspiler != null) {
+                for (stored in construction.stored) {
+                    val type = construction.storedTypes[stored]?.let { fileTranspiler.mapType(it) } ?: continue
+                    writer.beginBlock("inline $type& ${name}_$stored($name value)")
+                    writer.line("static $type slots[${declared.size}] {};")
+                    writer.line("${name}___ktox_construct();")
+                    writer.line("return slots[${name}_ordinal(value)];")
+                    writer.endBlock()
+                    writer.line()
+                }
+                writer.beginBlock("inline void ${name}___ktox_construct()")
+                writer.line("static bool started = false;")
+                writer.line("if (started) return;")
+                writer.line("started = true;")
+                for (entry in construction.entries) {
+                    val enumerator = entries.firstOrNull { it.name == entry.entry }?.let { it.declaredNativeName() ?: it.name } ?: entry.entry
+                    val arguments = entry.arguments.map { argument -> argument?.let { expr.asExpression(it, context) } ?: "{}" }.dropLastWhile { it == "{}" }
+                    val function = entry.initializer.declaredExtensionFreeName() ?: "${name}_${entry.initializer.name}"
+                    writer.line("$function(${(listOf("$name::$enumerator") + arguments).joinToString(", ")});")
+                }
+                writer.endBlock()
+                writer.line()
+            } else if (expr != null && fileTranspiler != null) {
                 for ((index, parameter) in parameters.withIndex()) {
                     val propName = parameter.name ?: continue
                     val type = parameter.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"

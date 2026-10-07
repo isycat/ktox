@@ -306,6 +306,26 @@ class CppFileTranspiler(
             if (usings.isNotEmpty()) writer.line()
         }
 
+        // An enum whose entries are CONSTRUCTED (core's ENUM_CONSTRUCTION) is filled by the functions its constructors
+        // became, which core declares ahead of the enum and which write its slots and read its entries: the enum is
+        // defined before anything (its enumerators depend on nothing), and its name, ordinal, slots and construction
+        // declared, defined where the enum stands.
+        for (enum in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtClass> { it.isEnum() }) {
+            val construction = enum.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_CONSTRUCTION) ?: continue
+            val enumName = enum.name ?: continue
+            val enumerators = enum.body?.enumEntries.orEmpty().mapNotNull { it.declaredNativeName() ?: it.name }
+            writer.line("enum class $enumName { ${enumerators.joinToString(", ")} };")
+            enumsDefinedAhead += enumName
+            writer.line("inline std::string ${enumName}_name($enumName value);")
+            writer.line("inline int32_t ${enumName}_ordinal($enumName value);")
+            writer.line("inline void ${enumName}___ktox_construct();")
+            for (stored in construction.stored) {
+                val type = construction.storedTypes[stored]?.let { mapType(it) } ?: continue
+                writer.line("inline $type& ${enumName}_$stored($enumName value);")
+            }
+            writer.line()
+        }
+
         val forwardDeclared = mutableSetOf<String>()
         for ((index, declaration) in emittedDeclarations.withIndex()) {
             emitPrototypesFor(declaration, index)
@@ -690,6 +710,9 @@ class CppFileTranspiler(
 
     /** While true, a top-level function is written as its PROTOTYPE only ([emitPrototypesFor]). */
     var prototypeMode: Boolean = false
+
+    /** The enums already defined at the top of the file's namespace (an enum whose entries are constructed). */
+    internal val enumsDefinedAhead: MutableSet<String> = mutableSetOf()
 
     private val prototypedFunctions: MutableSet<KtNamedFunction> =
         java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
