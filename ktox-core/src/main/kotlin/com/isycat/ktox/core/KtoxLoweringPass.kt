@@ -14499,10 +14499,15 @@ class KtoxLoweringPass(
     ): PsiElement {
         val bound = KtoxAnalysis.boundPropertyOf(ref)
         val receiverType = KtoxAnalysis.implicitReceiverTypeFqnOf(ref)
+        // A read of a lateinit property was stamped on the bare reference ([stampLateinitChecks], which runs first);
+        // the written-out read carries it, on the qualified expression as a written `this.x` read does, or the targets
+        // answered the slot unchecked (pocket2's `val portrait = portrait` lost its ktox_lateinit).
+        val lateinitRead = ref.getUserData(LATEINIT_READ)
         val replaced = ref.replace(factory.createExpression("this.$name"))
         (replaced as? KtQualifiedExpression)?.let { qualified ->
             if (bound != null) qualified.selectorExpression?.putUserData(RESOLVED_PROPERTY, bound)
             receiverType?.let { qualified.receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            lateinitRead?.let { qualified.putUserData(LATEINIT_READ, it) }
             // A bare `name`, `ordinal` or kept property in an extension on an enum (`fun Mode.label() = name`), spelled
             // after the enum reads were stamped: stamped here, as a written-out read is. C++ read `self.name` off an
             // enumerator.
