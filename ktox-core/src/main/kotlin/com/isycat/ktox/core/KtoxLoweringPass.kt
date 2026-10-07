@@ -14380,6 +14380,10 @@ class KtoxLoweringPass(
             return null
         }
         val name = ref.getReferencedName()
+        // A local initialised from the member it is named like (`val tag = tag + "!"`): the initializer's `tag` is the
+        // member, since the local is not in scope in its own initializer. Read by name it is the local, and a target that
+        // writes a member bare (C++) named the local being declared.
+        if (initializesLocalNamed(ref, name) && KtoxAnalysis.bareReadBindsInnermostThis(ref) == true) return spellBareOnThis(ref, name)
         if (ref.isLocalVariableName(name)) return null
         // A bare CLASS/OBJECT/ENUM reference (`Type.values()`'s receiver, an object call
         // target) is never a member read — qualifying it fabricates `this.Type` (#134: the
@@ -14473,6 +14477,22 @@ class KtoxLoweringPass(
      * `fun Mode.k() = ordinal + 1` reads a table keyed by the entry, and without the type JS read it
      * as a field of the entry value, undefined, and answered NaN.
      */
+    /** Whether [ref] stands in the initializer of the local property named [name] that it would be read as by name. */
+    private fun initializesLocalNamed(
+        ref: KtNameReferenceExpression,
+        name: String,
+    ): Boolean {
+        var child: PsiElement = ref
+        var parent = ref.parent
+        while (parent != null && parent !is KtFile) {
+            if (parent is KtProperty) return parent.isLocal && parent.name == name && parent.initializer?.let { child === it } == true
+            if (parent is org.jetbrains.kotlin.psi.KtDeclaration && parent !is org.jetbrains.kotlin.psi.KtFunctionLiteral) return false
+            child = parent
+            parent = parent.parent
+        }
+        return false
+    }
+
     private fun spellBareOnThis(
         ref: KtNameReferenceExpression,
         name: String,
