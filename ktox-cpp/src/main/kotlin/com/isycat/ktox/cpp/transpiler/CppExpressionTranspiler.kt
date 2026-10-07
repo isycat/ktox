@@ -341,7 +341,11 @@ class CppExpressionTranspiler(
             is KtThrowExpression -> transpileThrow(e, context)
             is KtIsExpression -> transpileIs(e, context)
             is KtBinaryExpressionWithTypeRHS -> transpileBinaryWithTypeRHS(e, context)
-            is KtAnnotatedExpression -> transpileAnnotated(e, context)
+            // The annotation does not survive emission, and its base keeps this position, as core's dispatch keeps it: a
+            // STATEMENT `@Suppress(...) if (...) { error(...) }` went out as a conditional expression whose throwing
+            // branch C++ could not type.
+            is KtAnnotatedExpression ->
+                if (inline.value) e.baseExpression?.let { cppDispatch(it, context, inline) } ?: "" else transpileAnnotated(e, context)
             is KtLabeledExpression -> transpileLabeled(e, context)
             is KtCollectionLiteralExpression -> transpileCollectionLiteral(e, context)
             else -> transpileOther(e, context)

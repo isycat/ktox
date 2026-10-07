@@ -110,7 +110,6 @@ sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no templat
 sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp
 sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not compile: use of undeclared identifier 'TreeMap'
 standardinterfaces/AnIsCheckAgainstAStandardInterfaceAnswersKotlins  # does not compile: invalid operands to binary expression ('std::ostringstream' and 'const ktox::KtoxSequence<int>') (a sequence held as Any)
-statementiifejuxtaposition/AnAnnotatedGuardKeepsItsStatementPosition  # does not compile: invalid operands to binary expression ('std::string' (aka 'basic_string<char>') and 'const nullopt_t')
 stringmembers/AStringAndABuilderAnswerTheirLesserMembers  # does not compile: no member named 'toFloatOrNull' in 'std::string' (a String's toFloatOrNull)
 stringtonumber/ATextIsReadAsADoubleAsTheJvmReadsIt  # does not compile: no member named 'toFloatOrNull' in 'std::string'
 stringvarargspread/ASpreadReachesAStringFunctionsVararg  # does not compile: no viable constructor or deduction guide for deduction of template arguments of 'ktox::List' (a spread array in a text function's vararg)
