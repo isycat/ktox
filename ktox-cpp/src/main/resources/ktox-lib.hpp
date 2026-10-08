@@ -321,6 +321,28 @@ void safe_call(const std::optional<T>& opt, F func) {
     if (opt.has_value()) func(*opt);
 }
 
+// `x?.f()` on a value no optional holds: a type parameter instantiated with a type that holds no null (`element?.hashCode()`
+// in a runtime function over `Array<out T>`, with T an Int). The value is there, so the call is made, in the nullable
+// result shape Kotlin gives the expression.
+template<typename T, typename F>
+    requires (!IsOptional<T>::value && !IsSharedPtr<T>::value && !std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>)
+auto safe_call(const T& value, F func) {
+    using R = std::decay_t<decltype(func(value))>;
+    if constexpr (IsOptional<R>::value) return func(value); else return std::optional<R>{func(value)};
+}
+template<typename T, typename F>
+    requires (!IsOptional<T>::value && !IsSharedPtr<T>::value && std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>)
+void safe_call(const T& value, F func) { func(value); }
+
+// `x == null` on a value typed by a type parameter (core's NULL_CHECK_OF_TYPE_PARAMETER): whether the value's own shape
+// holds a null - an optional's absence, a reference's nullptr; a value of any other type is never null.
+template<typename T> bool isNull(const std::optional<T>& value) { return !value.has_value(); }
+template<typename T> bool isNull(const std::shared_ptr<T>& value) { return value == nullptr; }
+inline bool isNull(std::nullopt_t) { return true; }
+template<typename T>
+    requires (!IsOptional<T>::value && !IsSharedPtr<T>::value)
+bool isNull(const T&) { return false; }
+
 template<typename T, typename F>
 auto safe_get(const std::optional<T>& opt, F func) {
     using R = std::decay_t<decltype(func(*opt))>;

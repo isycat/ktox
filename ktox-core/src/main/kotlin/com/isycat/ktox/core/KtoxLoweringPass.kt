@@ -943,6 +943,14 @@ class KtoxLoweringPass(
          * nullable apart from its value (C++'s optional) has no null to compare `x` with. A dynamic target, whose engine
          * may answer nil where a declaration says it cannot, keeps its test.
          */
+        /**
+         * A `== null` / `!= null` whose checked operand is typed by a TYPE PARAMETER (`val mine: T = get(i); if (mine ==
+         * null)`): whether the value may be null is the instantiation's, which a target holding a nullable in its own
+         * shape asks at the value (C++: ktox::isNull, false for a value whose type holds no null).
+         */
+        val NULL_CHECK_OF_TYPE_PARAMETER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nullCheckOfTypeParameter")
+
         val NULL_CHECK_OF_NEVER_NULL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.nullCheckOfNeverNull")
 
@@ -3914,11 +3922,13 @@ class KtoxLoweringPass(
     private fun stampSmartCasts(file: KtFile) {
         for (reference in file.collectDescendantsOfType<KtNameReferenceExpression>()) {
             if (!reference.isValid) continue
+            // The null-dropping fact first, on its own: it needs no type text, and the text below declines a narrowed
+            // type with a projection (`Array<out Int>` from `Array<out Int>?`), whose reads then went unwrapped.
+            if (KtoxAnalysis.smartCastDropsNull(reference)) reference.putUserData(SMART_CAST_DROPS_NULL, true)
             // In type-reference shape, arguments included: `is List<*>` narrows to `List<*>`, and a target that maps
             // the type has to see the star (C++ maps it to its nullable Any).
             val narrowed = KtoxAnalysis.smartCastTypeTextOf(reference) ?: continue
             reference.putUserData(SMART_CAST_TYPE, narrowed.removeSuffix("?"))
-            if (KtoxAnalysis.smartCastDropsNull(reference)) reference.putUserData(SMART_CAST_DROPS_NULL, true)
             val declared = KtoxAnalysis.declaredTypeFqnOf(reference)?.removeSuffix("?")
             if (declared in BOXED_VALUE_TYPES) {
                 reference.putUserData(SMART_CAST_FROM_ANY, true)
@@ -4120,6 +4130,7 @@ class KtoxLoweringPass(
                     ) {
                         val checked = if (e.right?.text == "null") e.left else if (e.left?.text == "null") e.right else null
                         if (checked != null && checked.text != "null" && KtoxAnalysis.neverNull(checked)) e.putUserData(NULL_CHECK_OF_NEVER_NULL, true)
+                        if (checked != null && checked.text != "null" && KtoxAnalysis.isTypeParameterTyped(checked)) e.putUserData(NULL_CHECK_OF_TYPE_PARAMETER, true)
                     }
                 else -> {}
             }

@@ -118,6 +118,12 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     val checked = if (e.right?.text == "null") left else right
                     return "(static_cast<void>($checked), ${op == "!="})"
                 }
+                // A null check of a value typed by a type parameter (core's NULL_CHECK_OF_TYPE_PARAMETER): the runtime asks
+                // the value, whatever the instantiation holds it in - `x == std::nullopt` on a List did not compile.
+                if (e.getUserData(KtoxLoweringPass.NULL_CHECK_OF_TYPE_PARAMETER) == true) {
+                    val checked = if (e.right?.text == "null") left else right
+                    return if (op == "==") "ktox::isNull($checked)" else "!ktox::isNull($checked)"
+                }
                 // A reference operand routes through ktox::eq/neq — null-safe, structural when
                 // the class declares an equality, identity otherwise (Kotlin's == exactly).
                 // Comparisons AGAINST the null literal keep the optional shape's native ==.

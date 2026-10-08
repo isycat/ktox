@@ -350,11 +350,55 @@ object KtoxAnalysis {
     fun smartCastDropsNull(reference: org.jetbrains.kotlin.psi.KtNameReferenceExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.smartCastDropsNull") {
             val context = contextOf(reference) ?: return@count false
-            val narrowed = smartCastTypeOf(context, reference) ?: return@count false
-            if (narrowed.isMarkedNullable) return@count false
             val target = context[BindingContext.REFERENCE_TARGET, reference] as? CallableDescriptor ?: return@count false
-            target.returnType?.isMarkedNullable == true
+            if (target.returnType?.isMarkedNullable != true) return@count false
+            smartCastsToNonNull(context, reference) || unrecordedReceiverSmartCast(context, reference)
         }
+
+    /**
+     * A null-dropping smart cast the frontend applied but did not record: a nullable value as the receiver of a MEMBER
+     * whose dispatch receiver is not nullable (`other.size` after `if (other == null) return`), which Kotlin accepts
+     * only with the cast. The SMARTCAST slice stays empty for an `Array<out Int>?` (its projection) where a List's is
+     * written; the accepted call, without an unsafe-call diagnostic, says the same.
+     */
+    private fun unrecordedReceiverSmartCast(
+        context: BindingContext,
+        expr: KtExpression,
+    ): Boolean {
+        // A `for` loop's range: its iterator() is the member the loop calls on the value, accepted the same way.
+        val loop = (expr.parent as? org.jetbrains.kotlin.psi.KtContainerNode)?.parent as? org.jetbrains.kotlin.psi.KtForExpression
+        if (loop != null && loop.loopRange === expr) {
+            val iterator = context[BindingContext.LOOP_RANGE_ITERATOR_RESOLVED_CALL, expr] ?: return false
+            if (iterator.resultingDescriptor.dispatchReceiverParameter?.type?.isMarkedNullable != false) return false
+            return context.diagnostics.forElement(expr).none { it.factory.name == "UNSAFE_CALL" || it.factory.name == "ITERATOR_ON_NULLABLE" }
+        }
+        val qualified = expr.parent as? org.jetbrains.kotlin.psi.KtDotQualifiedExpression ?: return false
+        if (qualified.receiverExpression !== expr) return false
+        val selector = qualified.selectorExpression ?: return false
+        val callee = (selector as? KtCallExpression)?.calleeExpression ?: selector
+        val reference = callee as? org.jetbrains.kotlin.psi.KtReferenceExpression ?: return false
+        val target = context[BindingContext.REFERENCE_TARGET, reference] as? CallableDescriptor ?: return false
+        val dispatch = target.dispatchReceiverParameter ?: return false
+        if (dispatch.type.isMarkedNullable) return false
+        return listOf(expr, reference, qualified).none { element ->
+            context.diagnostics.forElement(element).any { it.factory.name == "UNSAFE_CALL" || it.factory.name == "UNSAFE_IMPLICIT_INVOKE_CALL" }
+        }
+    }
+
+    /**
+     * Whether a smart cast recorded at [expr] narrows it to a non-null type. EVERY recorded type is asked: the frontend
+     * records several for an `Array<out Int>?` (its projection and not), which the one-type lookup declines, and the
+     * read after the null check went unwrapped.
+     */
+    private fun smartCastsToNonNull(
+        context: BindingContext,
+        expr: KtExpression,
+    ): Boolean {
+        val casts = context[BindingContext.SMARTCAST, expr] ?: return false
+        casts.defaultType?.let { return !it.isMarkedNullable }
+        val multiple = casts as? org.jetbrains.kotlin.resolve.calls.smartcasts.MultipleSmartCasts ?: return false
+        return multiple.map.values.any { !it.isMarkedNullable }
+    }
 
     /**
      * Whether Kotlin's smart cast of a `this` here DROPS ITS NULL: the receiver is declared nullable and read where it
@@ -363,11 +407,10 @@ object KtoxAnalysis {
     fun thisSmartCastDropsNull(expression: org.jetbrains.kotlin.psi.KtThisExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.thisSmartCastDropsNull") {
             val context = contextOf(expression) ?: return@count false
-            val narrowed = smartCastTypeOf(context, expression) ?: return@count false
-            if (narrowed.isMarkedNullable) return@count false
             // The receiver as declared: the type a receiver read takes is the narrowed one.
             val owner = context[BindingContext.REFERENCE_TARGET, expression.instanceReference] as? CallableDescriptor
-            owner?.extensionReceiverParameter?.type?.isMarkedNullable == true
+            if (owner?.extensionReceiverParameter?.type?.isMarkedNullable != true) return@count false
+            smartCastsToNonNull(context, expression) || unrecordedReceiverSmartCast(context, expression)
         }
 
     /**
@@ -380,11 +423,24 @@ object KtoxAnalysis {
     ): Triple<org.jetbrains.kotlin.com.intellij.psi.PsiElement, Boolean, String>? =
         KtoxTiming.count("KtoxAnalysis.nullDroppingImplicitReceiverOf") {
             val context = contextOf(callee) ?: return@count null
-            val casts = context[BindingContext.IMPLICIT_RECEIVER_SMARTCAST, callee] ?: return@count null
-            val (receiver, narrowed) = casts.receiverTypes.entries.singleOrNull() ?: return@count null
-            if (!receiver.type.isMarkedNullable || narrowed.isMarkedNullable) return@count null
-            val owner = thisOwnerDeclarationOf(receiver) ?: return@count null
-            Triple(owner, owner === innermostThisOwnerOf(callee, context), renderType(narrowed))
+            val casts = context[BindingContext.IMPLICIT_RECEIVER_SMARTCAST, callee]
+            if (casts != null) {
+                val (receiver, narrowed) = casts.receiverTypes.entries.singleOrNull() ?: return@count null
+                if (!receiver.type.isMarkedNullable || narrowed.isMarkedNullable) return@count null
+                val owner = thisOwnerDeclarationOf(receiver) ?: return@count null
+                return@count Triple(owner, owner === innermostThisOwnerOf(callee, context), renderType(narrowed))
+            }
+            // Applied but not recorded (an `Array<out Int>?` receiver, as [unrecordedReceiverSmartCast] says of a name):
+            // the member's dispatch receiver is the nullable `this` the call takes implicitly, accepted without a
+            // diagnostic.
+            val call = (callee.parent as? KtCallExpression)?.takeIf { it.calleeExpression === callee } ?: callee
+            val resolved = (call as? KtElement)?.getResolvedCall(context) ?: return@count null
+            val dispatch = resolved.dispatchReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ExtensionReceiver ?: return@count null
+            if (!dispatch.type.isMarkedNullable) return@count null
+            if (resolved.resultingDescriptor.dispatchReceiverParameter?.type?.isMarkedNullable != false) return@count null
+            if (context.diagnostics.forElement(callee).any { it.factory.name == "UNSAFE_CALL" }) return@count null
+            val owner = thisOwnerDeclarationOf(dispatch) ?: return@count null
+            Triple(owner, owner === innermostThisOwnerOf(callee, context), renderType(org.jetbrains.kotlin.types.TypeUtils.makeNotNullable(dispatch.type)))
         }
 
     /**
