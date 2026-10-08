@@ -64,6 +64,7 @@ import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtIfExpression
+import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import org.jetbrains.kotlin.psi.KtIsExpression
 import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLambdaArgument
@@ -4133,7 +4134,24 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (arguments.any { isSpreadArgument(it) }) return spreadArgsCall(arguments, null, context)
-        val listType = parameter?.typeReference?.text?.let { "ktox::List<${fileTranspiler.mapType(it)}>" } ?: ""
+        // A type the callee's own type parameters spell (`vararg items: T`) names nothing at the call: the braces stay
+        // bare, and the call's written type arguments deduce the list.
+        val typeText = parameter?.typeReference?.text?.trim()
+        val typeParameters = mutableListOf<String>()
+        val owners =
+            listOfNotNull<org.jetbrains.kotlin.psi.KtTypeParameterListOwner>(
+                parameter?.ownerFunction as? org.jetbrains.kotlin.psi.KtTypeParameterListOwner,
+                parameter?.getStrictParentOfType<org.jetbrains.kotlin.psi.KtClassOrObject>(),
+            )
+        for (owner in owners) {
+            for (typeParameter in owner.typeParameters) {
+                val name: String? = typeParameter.name
+                if (name != null) typeParameters.add(name)
+            }
+        }
+        val spellable =
+            typeText != null && typeParameters.none { Regex("\\b" + Regex.escape(it) + "\\b").containsMatchIn(typeText) }
+        val listType = if (spellable) "ktox::List<${fileTranspiler.mapType(typeText!!)}>" else ""
         return "$listType{${arguments.joinToString(", ") { asExpression(it, context) }}}"
     }
 
