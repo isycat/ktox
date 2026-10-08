@@ -358,13 +358,29 @@ object KtoxAnalysis {
     /**
      * A null-dropping smart cast the frontend applied but did not record: a nullable value as the receiver of a MEMBER
      * whose dispatch receiver is not nullable (`other.size` after `if (other == null) return`), which Kotlin accepts
-     * only with the cast. The SMARTCAST slice stays empty for an `Array<out Int>?` (its projection) where a List's is
-     * written; the accepted call, without an unsafe-call diagnostic, says the same.
+     * only with the cast - the SMARTCAST slice stays empty for an `Array<out Int>?` (its projection) where a List's is
+     * written, and the accepted call, without an unsafe-call diagnostic, says the same. And a nullable value as an
+     * ARGUMENT to a PLATFORM-typed parameter (`comparator.compare(a, b)` with `a: T?` after `if (a == null)`: the
+     * JDK's Comparator takes a `T!`), which Kotlin accepts with no cast at all, where its data flow knows the value is
+     * there: the targets' own Comparator takes a T, and the value is the one Kotlin would hand it.
      */
     private fun unrecordedReceiverSmartCast(
         context: BindingContext,
         expr: KtExpression,
     ): Boolean {
+        val argument = expr.parent as? org.jetbrains.kotlin.psi.KtValueArgument
+        if (argument != null && argument.getArgumentExpression() === expr) {
+            val call = argument.parent?.parent as? KtCallExpression ?: return false
+            val resolved = call.getResolvedCall(context) ?: return false
+            val match = resolved.getArgumentMapping(argument) as? org.jetbrains.kotlin.resolve.calls.model.ArgumentMatch ?: return false
+            val parameterType = (match.valueParameter.varargElementType ?: match.valueParameter.type).unwrap()
+            // A platform type (`T!`, `(T..T?)`): one whose lower bound is not nullable takes the value Kotlin knows is
+            // there. A Kotlin-declared parameter has its own nullability, and a nullable argument to a non-null one is a
+            // recorded cast or an error, never this.
+            if (parameterType !is org.jetbrains.kotlin.types.FlexibleType) return false
+            if (org.jetbrains.kotlin.types.TypeUtils.isNullableType(parameterType.lowerBound)) return false
+            return dataFlowKnowsNotNull(context, expr)
+        }
         // A `for` loop's range: its iterator() is the member the loop calls on the value, accepted the same way.
         val loop = (expr.parent as? org.jetbrains.kotlin.psi.KtContainerNode)?.parent as? org.jetbrains.kotlin.psi.KtForExpression
         if (loop != null && loop.loopRange === expr) {
@@ -383,6 +399,26 @@ object KtoxAnalysis {
         return listOf(expr, reference, qualified).none { element ->
             context.diagnostics.forElement(element).any { it.factory.name == "UNSAFE_CALL" || it.factory.name == "UNSAFE_IMPLICIT_INVOKE_CALL" }
         }
+    }
+
+    /**
+     * Whether the frontend's DATA FLOW at [expr] (a name) knows its value is not null - what a smart cast records where
+     * a cast is needed, and what stays unrecorded where none is (a platform-typed parameter takes the nullable as it
+     * is). The value is asked as the frontend asks it (a stable variable's), with the data flow in effect at [expr].
+     */
+    private fun dataFlowKnowsNotNull(
+        context: BindingContext,
+        expr: KtExpression,
+    ): Boolean {
+        val reference = expr as? org.jetbrains.kotlin.psi.KtNameReferenceExpression ?: return false
+        val target = context[BindingContext.REFERENCE_TARGET, reference] ?: return false
+        val module = org.jetbrains.kotlin.resolve.DescriptorUtils.getContainingModule(target)
+        val type = context.getType(expr) ?: return false
+        val info = context[BindingContext.EXPRESSION_TYPE_INFO, expr]?.dataFlowInfo ?: return false
+        val value =
+            org.jetbrains.kotlin.resolve.calls.smartcasts.DataFlowValueFactoryImpl(org.jetbrains.kotlin.config.LanguageVersionSettingsImpl.DEFAULT)
+                .createDataFlowValue(expr, type, context, module)
+        return value.isStable && !info.getStableNullability(value).canBeNull()
     }
 
     /**

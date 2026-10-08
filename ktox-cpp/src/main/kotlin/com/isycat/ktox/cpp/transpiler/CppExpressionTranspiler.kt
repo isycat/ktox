@@ -3693,8 +3693,14 @@ class CppExpressionTranspiler(
             return if (typeArgs.isNotEmpty()) "ktox::setOfNotNull<$typeArgs>($args)" else "ktox::setOfNotNull($args)"
         }
         // A comparator factory is the runtime's: `compareBy({ it.a }, { it.b })` rendered NOTHING inside a
-        // sortedWith and an unqualified name everywhere else.
-        if (callee in KotlinMetadata.COMPARATOR_FACTORIES && stdlibFactory) return "ktox::$callee($args)"
+        // sortedWith and an unqualified name everywhere else. Kotlin's explicit type argument (`compareBy<String> { }`)
+        // goes with it where the runtime's function takes it first: the comparator is then a Comparator<T>, whose
+        // compare takes T's (a text literal handed to the generic functor reached the selector as a char array).
+        if (callee in KotlinMetadata.COMPARATOR_FACTORIES && stdlibFactory) {
+            val explicit = e.typeArguments.takeIf { it.isNotEmpty() && callee in TYPED_COMPARATOR_FACTORIES }
+            val typeArgs = explicit?.joinToString(", ") { ta -> ta.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto" }
+            return if (typeArgs != null) "ktox::$callee<$typeArgs>($args)" else "ktox::$callee($args)"
+        }
         if (callee in KotlinMetadata.SET_CONSTRUCTORS && stdlibFactory) {
             if (callee in KotlinMetadata.SORTED_SET_CONSTRUCTORS) {
                 throw KtoxUnsupportedException(
@@ -4134,6 +4140,9 @@ class CppExpressionTranspiler(
      * until something converts it, and the conversion is what needs T. Core hands over what Kotlin inferred
      * ([KtoxLoweringPass.RESOLVED_TYPE_ARGUMENTS]) and the call is written with it.
      */
+    /** The comparator factories whose runtime function takes Kotlin's type argument first (`compareBy<T>`). */
+    private val TYPED_COMPARATOR_FACTORIES: Set<String> = setOf("compareBy", "compareByDescending", "naturalOrder", "reverseOrder")
+
     private fun buildTypeArgString(e: KtCallExpression): String {
         if (e.typeArguments.isEmpty()) {
             return e.getUserData(KtoxLoweringPass.RESOLVED_TYPE_ARGUMENTS)

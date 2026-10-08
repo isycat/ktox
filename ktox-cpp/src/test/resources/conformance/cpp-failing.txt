@@ -10,10 +10,6 @@ collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template
 collectionkind/G001SetOfToSetOfNotNullNull  # refused: `sortedSetOf` has no C++ rendering - a sorted set keeps its elements sorted on every insert
 collectionkind/G009ListOfAsReversedToListOfNotNullNull  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (a reversed view)
 collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (xs.asReversed(), ms.asReversed().also { ms.add(9) }: a reversed VIEW of the list, not a copy)
-collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
-comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no matching function for call to 'compareValues' - a value held as Comparable has no ordering in C++
-comparatorminmax/AMinOrMaxOfTwoValuesByAComparer  # does not compile: no matching conversion from 'const ktox::Comparator<...>' to 'std::string' (maxOf with a comparer)
-comparatornulls/NullsFirstAndNullsLastOrderAListHoldingNulls  # does not compile: no matching function for call to object of type (lambda) (nullsFirst/nullsLast given a comparator over a list of Int?)
 compoundoperators/ABareStepThroughAGetterOfItsOwnReadsItAgain  # does not compile: binding reference of type 'int32_t' to value of type 'const int32_t' drops 'const' qualifier - a getter is emitted const, and its body writes a member
 controlflowruntime/ATryUsedAsAValueRunsItsFinally  # does not compile: variable has incomplete type 'const void'
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordIsThe  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordisthe::Handler') do

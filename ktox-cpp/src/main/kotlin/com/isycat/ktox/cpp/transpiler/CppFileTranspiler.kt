@@ -541,6 +541,12 @@ class CppFileTranspiler(
             if (rawArgs.all { it.trim() == "*" } && isGenericClassInterface(baseName)) {
                 return if (wrapPointer) "std::shared_ptr<${baseName}_Star>" else "${baseName}_Star"
             }
+            // `Comparable<X>` names the values that compare as an X - an X itself (a number, a String, a program's class
+            // with a compareTo), which is what every such value is; a function taking one takes the X. A star keeps
+            // the erased box (ERASED_RUNTIME_TYPES), which holds values of several kinds.
+            if (baseName == "Comparable" && rawArgs.size == 1 && rawArgs[0].trim() != "*" && typeModel.kindOf(baseName) == null) {
+                return mapType(rawArgs[0], wrapPointer)
+            }
             ERASED_RUNTIME_TYPES[baseName]?.takeIf { typeModel.kindOf(baseName) == null }?.let { return it }
             val typeArgs = rawArgs.joinToString(", ") { mapType(it) }
             KOTLIN_COLLECTION_TO_CPP[baseName]?.let { return "$it<$typeArgs>" }
@@ -982,9 +988,9 @@ class CppFileTranspiler(
             )
 
         /** Kotlin's generic types the runtime answers with ONE type, whatever the arguments (a class literal's KClass). */
-        // A Comparable named as a type - what Kotlin infers for a list of numbers, Strings and a program's Comparable class
+        // A star-projected Comparable - what Kotlin infers for a list of numbers, Strings and a program's Comparable class
         // together - is the runtime's Any, which holds each and compares and prints it as itself: C++ has no interface
-        // every comparable value implements, and `Comparable<...>` named no C++ type.
+        // every comparable value implements. `Comparable<X>` with an X named is the X ([mapType]).
         val ERASED_RUNTIME_TYPES: Map<String, String> = mapOf("KClass" to "ktox::KClass", "Comparable" to "ktox::Any")
 
         /**

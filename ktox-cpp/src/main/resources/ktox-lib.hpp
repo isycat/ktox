@@ -6166,6 +6166,12 @@ int32_t compareValues(const T& a, const T& b) {
         return a < b ? -1 : (b < a ? 1 : 0);
     }
 }
+// A null beside a value (`compareValues(null, 1)`): Kotlin orders a null before every value, two nulls alike.
+template<typename T>
+int32_t compareValues(std::nullopt_t, const T&) { return -1; }
+template<typename T>
+int32_t compareValues(const T&, std::nullopt_t) { return 1; }
+inline int32_t compareValues(std::nullopt_t, std::nullopt_t) { return 0; }
 // A Kotlin Comparator is a VALUE that carries thenBy / thenByDescending / thenComparator / reversed: a functor over
 // the three-way function, which sortedWith and friends call as they call any comparator. A bare lambda had no
 // members, so `compareBy { }.thenBy { }` did not compile.
@@ -6279,22 +6285,43 @@ private:
     std::function<int32_t(const T&, const T&)> cmp_;
 };
 
-template<typename... Fs>
+// With Kotlin's explicit type argument (`compareBy<String> { it.length }`), the comparator is a Comparator<T>
+// (ComparatorOf), whose compare takes T's: a text literal handed to it is a String inside, as in Kotlin, where the
+// generic functor's selector read it as a char array.
+template<typename T = void, typename... Fs>
 auto compareBy(Fs... selectors) {
-    return makeComparator([=](const auto& a, const auto& b) -> int32_t {
+    auto comparator = makeComparator([=](const auto& a, const auto& b) -> int32_t {
         int32_t result = 0;
         ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
         return result;
     });
+    if constexpr (std::is_void_v<T>) {
+        return comparator;
+    } else {
+        return ComparatorOf<T>(comparator);
+    }
 }
-template<typename... Fs>
+template<typename T = void, typename... Fs>
 auto compareByDescending(Fs... selectors) {
     auto ascending = compareBy(selectors...);
-    return makeComparator([=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); });
+    auto comparator = makeComparator([=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); });
+    if constexpr (std::is_void_v<T>) {
+        return comparator;
+    } else {
+        return ComparatorOf<T>(comparator);
+    }
 }
-// compareValuesBy(a, b, selectors...): the first selector whose values differ decides, Kotlin's way.
+// compareValuesBy(a, b, selectors...): the first selector whose values differ decides, Kotlin's way. Text literals are
+// the Strings they are in Kotlin (two of different lengths are two array types, which the selector cannot read).
 template<typename A, typename B, typename... S>
+    requires(!std::is_array_v<A> && !std::is_array_v<B>)
 int32_t compareValuesBy(const A& a, const B& b, S... selectors) {
+    int32_t result = 0;
+    ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
+    return result;
+}
+template<typename... S>
+int32_t compareValuesBy(const std::string& a, const std::string& b, S... selectors) {
     int32_t result = 0;
     ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
     return result;
@@ -6303,20 +6330,67 @@ int32_t compareValuesBy(const A& a, const B& b, S... selectors) {
 // maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by compareValues, two or more.
 template<typename T>
 T maxOf(const T& a, const T& b) { return compareValues(a, b) >= 0 ? a : b; }
+// Three or more VALUES: a trailing comparator is no value, and takes the overloads below (a literal bound exactly here
+// beat the comparator overload's conversion of it to a std::string, and the comparator was cast to one).
 template<typename T, typename... R>
+    requires((std::is_convertible_v<const R&, T> && ...))
 T maxOf(const T& a, const T& b, const R&... rest) { return maxOf(maxOf(a, b), rest...); }
 template<typename T>
 T minOf(const T& a, const T& b) { return compareValues(a, b) <= 0 ? a : b; }
 template<typename T, typename... R>
+    requires((std::is_convertible_v<const R&, T> && ...))
 T minOf(const T& a, const T& b, const R&... rest) { return minOf(minOf(a, b), rest...); }
 // Strings: literals of different lengths are different array types no one T is deduced from (`maxOf("kiwi", "apple")`).
+// maxOf / minOf BY A COMPARATOR (Kotlin's `maxOf(a, b, comparator)`, two or three values): the comparator's order, the
+// first value on a tie. The comparator took the slot of a third value, which it is not.
+template<typename T, typename F>
+T maxOf(const T& a, const T& b, const Comparator<F>& comparator) { return comparator(a, b) >= 0 ? a : b; }
+template<typename T, typename F>
+T maxOf(const T& a, const T& b, const T& c, const Comparator<F>& comparator) { return maxOf(maxOf(a, b, comparator), c, comparator); }
+template<typename T, typename F>
+T minOf(const T& a, const T& b, const Comparator<F>& comparator) { return comparator(a, b) <= 0 ? a : b; }
+template<typename T, typename F>
+T minOf(const T& a, const T& b, const T& c, const Comparator<F>& comparator) { return minOf(minOf(a, b, comparator), c, comparator); }
+// A Comparator<T> (ComparatorOf) names the values' type itself: T is the comparator's, and the values convert to it
+// (two text literals of different lengths deduce no one T).
+template<typename T>
+T maxOf(const std::type_identity_t<T>& a, const std::type_identity_t<T>& b, const ComparatorOf<T>& comparator) {
+    return comparator(a, b) >= 0 ? a : b;
+}
+template<typename T>
+T maxOf(const std::type_identity_t<T>& a, const std::type_identity_t<T>& b, const std::type_identity_t<T>& c, const ComparatorOf<T>& comparator) {
+    return maxOf(maxOf(a, b, comparator), c, comparator);
+}
+template<typename T>
+T minOf(const std::type_identity_t<T>& a, const std::type_identity_t<T>& b, const ComparatorOf<T>& comparator) {
+    return comparator(a, b) <= 0 ? a : b;
+}
+template<typename T>
+T minOf(const std::type_identity_t<T>& a, const std::type_identity_t<T>& b, const std::type_identity_t<T>& c, const ComparatorOf<T>& comparator) {
+    return minOf(minOf(a, b, comparator), c, comparator);
+}
+// Text literals: two of different lengths deduce no one T.
+template<typename F>
+std::string maxOf(const std::string& a, const std::string& b, const Comparator<F>& comparator) { return comparator(a, b) >= 0 ? a : b; }
+template<typename F>
+std::string maxOf(const std::string& a, const std::string& b, const std::string& c, const Comparator<F>& comparator) {
+    return maxOf(maxOf(a, b, comparator), c, comparator);
+}
+template<typename F>
+std::string minOf(const std::string& a, const std::string& b, const Comparator<F>& comparator) { return comparator(a, b) <= 0 ? a : b; }
+template<typename F>
+std::string minOf(const std::string& a, const std::string& b, const std::string& c, const Comparator<F>& comparator) {
+    return minOf(minOf(a, b, comparator), c, comparator);
+}
 inline std::string maxOf(const std::string& a, const std::string& b) { return compareValues(a, b) >= 0 ? a : b; }
 template<typename... R>
+    requires((std::is_convertible_v<const R&, std::string> && ...))
 std::string maxOf(const std::string& a, const std::string& b, const R&... rest) {
     return maxOf(maxOf(a, b), std::string(rest)...);
 }
 inline std::string minOf(const std::string& a, const std::string& b) { return compareValues(a, b) <= 0 ? a : b; }
 template<typename... R>
+    requires((std::is_convertible_v<const R&, std::string> && ...))
 std::string minOf(const std::string& a, const std::string& b, const R&... rest) {
     return minOf(minOf(a, b), std::string(rest)...);
 }
