@@ -42,7 +42,6 @@ memberoverloadfaces/ABareReferenceToATopLevelFunctionBesideASameNamedMemberTakes
 memberoverloadfaces/ABareReferenceToAnExtensionPropertyThroughTheImplicitThisTak  # does not compile: no member named 'p' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionpropertythroughtheimplicitthist
 memberoverloadfaces/ABareReferenceToAnExtensionThroughTheImplicitThisTakesTheExt  # does not compile: no member named 'f' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionthroughtheimplicitthistakesthee
 nonascii/ATextOutsideAsciiCountsInUtf16Units  # does not compile: character too large for enclosing character literal type - a Char outside ASCII in a char literal, and a String is UTF-8 bytes
-nullelement/AnOrderingSeesTheNullTheListHolds  # does not compile: no matching constructor for initialization of 'ktox::List<std::optional<ktox::Any>>' (a list of Int? held as a list of Any?)
 objectexpression/AMemberBodyWritesItsEnclosingInstance  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/ASiblingReadBuildsEachPropertyInOrder  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/AnObjectExpressionInAnInnerClassReachesBothInstances  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver

@@ -3733,7 +3733,6 @@ class CppExpressionTranspiler(
                         ?: literalCppType(e)?.takeIf { it.startsWith("ktox::List<") }?.removePrefix("ktox::List<")?.removeSuffix(">")
                 return spreadArgsCall(spreadable, element, context)
             }
-            if (typeArgs.isNotEmpty()) return "ktox::List<$typeArgs>{$args}"
             // The ELEMENTS: everything but a TRAILING lambda, which is a factory's builder block rather than an
             // element. A lambda written inside the parentheses is an element like any other value — filtering by
             // "is a lambda expression" instead made `listOf({ … }, { … })` an EMPTY list, silently.
@@ -3741,6 +3740,7 @@ class CppExpressionTranspiler(
                 e.valueArguments
                     .filter { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }
                     .mapNotNull { it.getArgumentExpression() }
+            if (typeArgs.isNotEmpty()) return "ktox::List<$typeArgs>{${boxedIfAny("ktox::List<$typeArgs>", nonLambdaArgExprs, args, context)}}"
             // No element and no type argument: the declared type this initializes names the element type, and an
             // empty `ktox::List{}` deduces none. The Set and Map factories answer `{}` the same way. A primitive array
             // factory is the exception, since it names its own type: `val xs = intArrayOf()` has no declared type to
@@ -3751,7 +3751,8 @@ class CppExpressionTranspiler(
                     ?.takeIf { it in KotlinMetadata.PRIMITIVE_ARRAY_ELEMENT_TYPES }
                     ?.let { "${fileTranspiler.mapType(it)}{}" } ?: "{}"
             }
-            return "${literalCppType(e) ?: literalCppTypeByShape("ktox::List", nonLambdaArgExprs)}{$args}"
+            val listType = literalCppType(e) ?: literalCppTypeByShape("ktox::List", nonLambdaArgExprs)
+            return "$listType{${boxedIfAny(listType, nonLambdaArgExprs, args, context)}}"
         }
         if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && stdlibFactory) {
             val typeArgs = buildTypeArgString(e)
@@ -4125,6 +4126,24 @@ class CppExpressionTranspiler(
         }
         return args.joinToString(", ") { asExpression(it, context) }
     }
+
+    /**
+     * The elements of a literal whose type is a List of `Any` or `Any?` ([listType]), each boxed (ktox::toAny /
+     * ktox::toAnyOrNull): a braced list converts its elements implicitly, and a value no conversion boxes - the `Int?`
+     * an ordering of a `List<Int?>` answers, held as an optional of an optional - left the literal with no constructor
+     * to call. Any other element type keeps [args] as built.
+     */
+    private fun boxedIfAny(
+        listType: String,
+        elements: List<KtExpression>,
+        args: String,
+        context: TranspilerContext,
+    ): String =
+        when (listType) {
+            "ktox::List<std::optional<ktox::Any>>" -> elements.joinToString(", ") { "ktox::toAnyOrNull(${asExpression(it, context)})" }
+            "ktox::List<ktox::Any>" -> elements.joinToString(", ") { "ktox::toAny(${asExpression(it, context)})" }
+            else -> args
+        }
 
     /**
      * `ktox::spreadArgs(a, ktox::Spread{arr}, b)`: a ktox::List of the plain arguments and the spreads' elements, in

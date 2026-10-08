@@ -2277,18 +2277,20 @@ auto minWith(const C& container, F comparator) {
     return *std::min_element(container.begin(), container.end(), asLess(comparator));
 }
 
+// Kotlin's `T?` of a nullable T is that T: the extremes over nullable elements answer the element's own type (OrNull),
+// where an optional of the optional element read a null element as a value, and `maxWithOrNull(c) == null` as false.
 template<typename C, typename F>
 auto maxWithOrNull(const C& container, F comparator) {
     using T = std::remove_cvref_t<decltype(*container.begin())>;
-    if (container.begin() == container.end()) return std::optional<T>{};
-    return std::optional<T>{*std::max_element(container.begin(), container.end(), asLess(comparator))};
+    if (container.begin() == container.end()) return OrNull<T>{};
+    return OrNull<T>{*std::max_element(container.begin(), container.end(), asLess(comparator))};
 }
 
 template<typename C, typename F>
 auto minWithOrNull(const C& container, F comparator) {
     using T = std::remove_cvref_t<decltype(*container.begin())>;
-    if (container.begin() == container.end()) return std::optional<T>{};
-    return std::optional<T>{*std::min_element(container.begin(), container.end(), asLess(comparator))};
+    if (container.begin() == container.end()) return OrNull<T>{};
+    return OrNull<T>{*std::min_element(container.begin(), container.end(), asLess(comparator))};
 }
 
 template<typename C>
@@ -3984,7 +3986,7 @@ int32_t compareValues(const T& a, const T& b);
 
 // By compareValues (a declared compareTo through the reference): std::min_element on shared_ptrs ordered by address.
 template<typename C>
-auto minOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto minOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
     auto best = *container.begin();
     for (const auto& item : container) {
@@ -3994,7 +3996,7 @@ auto minOrNull(const C& container) -> std::optional<std::decay_t<decltype(*conta
 }
 
 template<typename C>
-auto maxOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto maxOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
     auto best = *container.begin();
     for (const auto& item : container) {
@@ -4277,7 +4279,7 @@ ListResult<C> sortedByDescending(const C& container, F selector) {
 // minByOrNull / maxByOrNull: find min/max element by key selector
 template<typename C, typename F>
 auto minByOrNull(const C& container, F selector)
-    -> std::optional<typename C::value_type> {
+    -> OrNull<typename C::value_type> {
     if (container.empty()) return std::nullopt;
     return *std::min_element(container.begin(), container.end(),
         [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
@@ -4285,7 +4287,7 @@ auto minByOrNull(const C& container, F selector)
 
 template<typename C, typename F>
 auto maxByOrNull(const C& container, F selector)
-    -> std::optional<typename C::value_type> {
+    -> OrNull<typename C::value_type> {
     if (container.empty()) return std::nullopt;
     return *std::max_element(container.begin(), container.end(),
         [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
