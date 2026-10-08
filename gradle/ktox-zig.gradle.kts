@@ -73,7 +73,10 @@ val ktoxZigReleases: Configuration =
 
 dependencies.add(ktoxZigReleases.name, "org.ziglang:zig:$ktoxZigVersion:$ktoxZigPlatform@$ktoxZigArchiveExtension")
 
-val ktoxZigDir: Provider<Directory> = layout.buildDirectory.dir("ktox/zig/$ktoxZigVersion-$ktoxZigPlatform")
+// The release, unpacked ONCE per Gradle user home: every checkout and scratch worktree shares it (an unpack into each
+// build directory took 18 s and 300 MB per worktree, every edge).
+val ktoxZigDir: Provider<Directory> =
+    objects.directoryProperty().apply { set(gradle.gradleUserHomeDir.resolve("caches/ktox/zig-toolchain/$ktoxZigVersion-$ktoxZigPlatform")) }
 
 // What the compiler builds once per target (libc++, compiler_rt), shared by every build under this Gradle user home.
 val ktoxZigCache: File = gradle.gradleUserHomeDir.resolve("caches/ktox/zig/$ktoxZigVersion-$ktoxZigPlatform")
@@ -103,6 +106,14 @@ abstract class UnpackKtoxZig : DefaultTask() {
     @TaskAction
     fun unpack() {
         val file = archive.singleFile
+        // Already there, from another checkout (the shared directory's marker holds the SHA-256 it was unpacked from).
+        val target = toolchainDirectory.get().asFile
+        val markerFile = marker.get().asFile
+        if (markerFile.isFile && markerFile.readText().trim() == sha256.get() &&
+            listOf("zig.exe", "zig").any { File(target, it).isFile }
+        ) {
+            return
+        }
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().buffered().use { input ->
             val buffer = ByteArray(1 shl 16)
@@ -116,7 +127,6 @@ abstract class UnpackKtoxZig : DefaultTask() {
         if (actual != sha256.get()) {
             throw GradleException("the Zig archive ${file.name} has SHA-256 $actual, not the published ${sha256.get()}, so it is not unpacked")
         }
-        val target = toolchainDirectory.get().asFile
         val tarball =
             if (file.name.endsWith(".zip")) {
                 null
@@ -198,14 +208,26 @@ val checkKtoxZigCache =
                 )
             }
             fun sizeOf(file: File): Long = file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-            val answers = sizeOf(ktoxCppResults)
+            // The size walks (tens of thousands of files, 30 s a build) run at most once an hour per directory: a stamp
+            // in each holds the last walk's time. `-Pktox.zig.checkNow` walks regardless.
+            val checkNow = findProperty("ktox.zig.checkNow") != null
+            fun walkDue(dir: File): Boolean {
+                val stamp = dir.resolve(".ktox-size-checked")
+                val due = checkNow || !stamp.isFile || stamp.lastModified() < ktoxZigBuildStart - 60L * 60L * 1000L
+                if (due) {
+                    dir.mkdirs()
+                    stamp.writeText("${ktoxZigBuildStart}\n")
+                }
+                return due
+            }
+            val answers = if (walkDue(ktoxCppResults)) sizeOf(ktoxCppResults) else 0L
             if (answers > (ktoxCppResultsCapMb shl 20)) {
                 throw GradleException(
                     "the C++ test answers $ktoxCppResults hold ${answers shr 20} MB, past their cap of $ktoxCppResultsCapMb MB: " +
                         "the tests prune to it when they start, so something kept writing past it",
                 )
             }
-            val size = sizeOf(ktoxZigCache)
+            val size = if (walkDue(ktoxZigCache)) sizeOf(ktoxZigCache) else 0L
             if (size > ktoxZigCacheCapBytes) {
                 val parts = (ktoxZigCache.listFiles() ?: emptyArray()).joinToString { "${it.name} ${sizeOf(it) shr 20} MB" }
                 throw GradleException(
