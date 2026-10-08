@@ -55,6 +55,9 @@ tasks.named<Test>("test") {
     systemProperty("ktox.conformance.dir", project(":ktox-conformance").file("src/main/kotlin/conformance").absolutePath)
     inputs.dir(project(":ktox-conformance").file("src/main/kotlin/conformance")).withPropertyName("conformanceCorpus")
     maxParallelForks = (findProperty("ktox.testForks") as String?)?.toInt() ?: 4
+    // How many C++ compiles the conformance shards run at once (CppConformanceTest): two by default, so a shared
+    // machine keeps its cores; a dedicated run raises it with -Pktox.cpp.compilers.
+    systemProperty("ktox.cpp.compilers", (findProperty("ktox.cpp.compilers") as String?) ?: "2")
 }
 
 tasks.register<Exec>("docs") {

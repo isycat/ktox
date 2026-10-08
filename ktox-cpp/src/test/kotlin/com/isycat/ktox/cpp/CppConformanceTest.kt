@@ -23,7 +23,7 @@ import kotlin.test.assertTrue
  *
  * Each program's header lives in its package's namespace, so programs compile [BATCH] to an executable on a pool of
  * compilers; a batch that does not compile, or dies, is compiled and run one program at a time, so one program's failure
- * is only its own.
+ * is only its own. A listed program compiles alone from the start, since most of them do not compile at all.
  */
 abstract class CppConformanceTest(
     private val program: ConformanceProgram,
@@ -66,18 +66,34 @@ abstract class CppConformanceTest(
         private fun outcomesOf(shard: Int): Map<String, Outcome> =
             shardOutcomes.computeIfAbsent(shard) { outcomesFor(ConformanceCorpus.shard(it, BATCH)) }
 
-        /** The outcomes of [programs]: transpiled one by one, compiled and run a block of the corpus a batch, in parallel. */
+        /**
+         * The outcomes of [programs]: transpiled one by one, compiled and run a block of the corpus a batch, on the
+         * compiler pool WHILE the shard is still transpiling (a block is handed over as soon as its programs are), the
+         * one transpiler never shared. A LISTED program (cpp-failing.txt) compiles alone from the start: one that does
+         * not compile failed its whole batch, which then compiled each of its sixteen programs alone - seventeen
+         * compiles for the one expected failure, and most of the C++ stage.
+         */
         private fun outcomesFor(programs: List<ConformanceProgram>): Map<String, Outcome> {
             val root = Files.createTempDirectory("ktox-cpp-conformance").toFile()
             Runtime.getRuntime().addShutdownHook(Thread { root.deleteRecursively() })
-            val transpiled = mutableListOf<Pair<ConformanceProgram, String>>()
             val results = mutableMapOf<String, Outcome>()
             // One transpiler for the shard, every file of it parsed before the first is transpiled
             // ([ConformanceCorpus.writeShard]); each program is transpiled against its own file alone.
             val files = ConformanceCorpus.writeShard(ConformanceCorpus.shardOf(programs.first(), BATCH), BATCH, File(root, "sources"))
+            // The compilers at once: the build's ktox.cpp.compilers (a shared machine runs two), else a quarter of the cores.
+            val compilers = System.getProperty("ktox.cpp.compilers")?.toIntOrNull() ?: maxOf(2, Runtime.getRuntime().availableProcessors() / 4)
+            val pool = Executors.newFixedThreadPool(maxOf(1, compilers))
+            val futures = mutableListOf<java.util.concurrent.Future<Map<String, Outcome>>>()
+            var batches = 0
+            fun submit(batch: List<Pair<ConformanceProgram, String>>) {
+                val dir = File(root, "batch${batches++}").apply { mkdirs() }
+                futures += pool.submit(Callable { runBatch(dir, batch) })
+            }
             val transpiler = KotlinToCppTranspiler(classpath = ConformanceCorpus.transpilerClasspath)
             try {
                 for (file in files.values) transpiler.parseFile(file)
+                var pending = mutableListOf<Pair<ConformanceProgram, String>>()
+                var pendingBlock = -1
                 for (program in programs) {
                     val cpp =
                         try {
@@ -87,17 +103,23 @@ abstract class CppConformanceTest(
                             results[program.id] = Outcome("!! transpile: ${e.message?.lineSequence()?.firstOrNull()}", "")
                             continue
                         }
-                    transpiled += program to cpp
+                    if (program.id in failing) {
+                        submit(listOf(program to cpp))
+                        continue
+                    }
+                    val block = ConformanceCorpus.blockOf(program, BATCH)
+                    if (block != pendingBlock && pending.isNotEmpty()) {
+                        submit(pending)
+                        pending = mutableListOf()
+                    }
+                    pendingBlock = block
+                    pending += program to cpp
                 }
+                if (pending.isNotEmpty()) submit(pending)
             } finally {
                 transpiler.close()
             }
-            val pool = Executors.newFixedThreadPool(maxOf(2, Runtime.getRuntime().availableProcessors() / 4))
             try {
-                val futures =
-                    transpiled.groupBy { ConformanceCorpus.blockOf(it.first, BATCH) }.values.mapIndexed { i, batch ->
-                        pool.submit(Callable { runBatch(File(root, "batch$i").apply { mkdirs() }, batch) })
-                    }
                 for (future in futures) results.putAll(future.get())
             } finally {
                 pool.shutdownNow()
