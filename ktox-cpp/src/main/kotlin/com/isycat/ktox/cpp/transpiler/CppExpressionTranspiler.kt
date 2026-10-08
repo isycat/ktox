@@ -3942,13 +3942,10 @@ class CppExpressionTranspiler(
                 }
             val varargArgs = reordered.drop(varargIndex).filterNotNull()
             // A `*spread` cannot be braced: the runtime builds the parameter's List from the plain arguments and the
-            // spreads' elements, in order. This used to be refused outright.
-            val elements =
-                if (varargArgs.any { isSpreadArgument(it) }) {
-                    spreadArgsCall(varargArgs, null, context)
-                } else {
-                    "{${varargArgs.joinToString(", ") { asExpression(it, context) }}}"
-                }
+            // spreads' elements, in order. This used to be refused outright. The list is SPELLED with its element type
+            // where the parameter names one: a bare braced list deduces nothing through std::make_shared (a
+            // constructor's vararg).
+            val elements = packedVararg(varargArgs, psiParams?.getOrNull(varargIndex)?.takeIf { it.isVarArg }, context)
             return (head + elements).joinToString(", ")
         }
         // A call that passes NOTHING gets no placeholders from the reorderer, so a constructor whose every parameter
@@ -4115,16 +4112,29 @@ class CppExpressionTranspiler(
         val varargIndex = params.indexOfFirst { it.isVararg }
         if (varargIndex >= 0 && varargIndex == params.lastIndex) {
             val head = args.take(varargIndex).map { asExpression(it, context) }
-            val tail = args.drop(varargIndex)
-            val packed =
-                if (tail.any { isSpreadArgument(it) }) {
-                    spreadArgsCall(tail, null, context)
-                } else {
-                    "{${tail.joinToString(", ") { asExpression(it, context) }}}"
-                }
-            return (head + packed).joinToString(", ")
+            // The base's primary constructor, for the vararg's element type.
+            val base = (call as? org.jetbrains.kotlin.psi.KtSuperTypeCallEntry)?.calleeExpression?.typeReference?.text?.substringBefore('<')?.trim()
+            val declared =
+                base?.let { name -> fileTranspiler.resolveSymbols(name).filterIsInstance<org.jetbrains.kotlin.psi.KtClass>().firstOrNull() }
+                    ?.primaryConstructorParameters?.getOrNull(varargIndex)?.takeIf { it.isVarArg }
+            return (head + packedVararg(args.drop(varargIndex), declared, context)).joinToString(", ")
         }
         return args.joinToString(", ") { asExpression(it, context) }
+    }
+
+    /**
+     * A trailing vararg's arguments as the ktox::List the parameter is: built by the runtime where a `*spread` is among
+     * them, else a braced list - spelled `ktox::List<T>{...}` where [parameter] names the element type, since a bare
+     * braced list deduces nothing through std::make_shared (a constructor's vararg), and converts where it can.
+     */
+    private fun packedVararg(
+        arguments: List<KtExpression>,
+        parameter: org.jetbrains.kotlin.psi.KtParameter?,
+        context: TranspilerContext,
+    ): String {
+        if (arguments.any { isSpreadArgument(it) }) return spreadArgsCall(arguments, null, context)
+        val listType = parameter?.typeReference?.text?.let { "ktox::List<${fileTranspiler.mapType(it)}>" } ?: ""
+        return "$listType{${arguments.joinToString(", ") { asExpression(it, context) }}}"
     }
 
     /**

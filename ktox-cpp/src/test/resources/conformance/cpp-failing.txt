@@ -80,3 +80,4 @@ unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching funct
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
 uuids/AUuidHashesOrdersAndConvertsAsTheStandardLibrary  # does not compile: `Uuid` is undeclared - C++ does not take the runtime library, whose KtoxUuid.kt the dynamic targets take
 uuids/AUuidReadsAndWritesItsText  # does not compile: `Uuid` is undeclared - the C++ runtime has no kotlin.uuid
+programiterables/TheStandardLibraryWalksAProgramsOwnIterable  # does not compile: no viable conversion from 'shared_ptr<Bag>' to 'const ktox::Collection<int32_t>' - a program's own class implementing Iterable<Int> handed to the standard library, which takes the runtime's Collection (the program-iterables plan)

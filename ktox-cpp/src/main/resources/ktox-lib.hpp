@@ -6942,6 +6942,8 @@ std::optional<Any> toAnyOrNull(const std::optional<T>& value) {
     return toAnyOrNull(*value);
 }
 inline std::optional<Any> toAnyOrNull(const std::optional<Any>& value) { return value; }
+// A written `null` (`listOf<Any?>(null, 1)`): no value to box.
+inline std::optional<Any> toAnyOrNull(std::nullopt_t) { return std::nullopt; }
 
 inline std::string toString(const Any& any) {
     if (any.object) return toString(any.object);
