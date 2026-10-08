@@ -1329,6 +1329,16 @@ class CppExpressionTranspiler(
                 else -> left
             }
         }
+        // A value typed by a TYPE PARAMETER (core's TYPE_PARAMETER_VALUE): boxed, and the value taken out of the box as
+        // the cast's type, or nullopt (`as?`).
+        if (typeText != null && e.left.getUserData(KtoxLoweringPass.TYPE_PARAMETER_VALUE) == true) {
+            val target = fileTranspiler.checkTargetType(typeText.trimEnd('?'))
+            return when (op) {
+                "as" -> "ktox::anyAs<$target>(ktox::toAnyOrNull($left))"
+                "as?" -> "ktox::anyAsOrNull<$target>(ktox::toAnyOrNull($left))"
+                else -> left
+            }
+        }
         if (typeText != null &&
             exprIsPointerish(e.left) &&
             fileTranspiler.typeModel.isPointer(typeText)
@@ -1371,6 +1381,12 @@ class CppExpressionTranspiler(
         if (e.leftHandSide.getUserData(KtoxLoweringPass.ANY_VALUE) == true && typeText != null) {
             val target = fileTranspiler.checkTargetType(typeText)
             return "${neg}ktox::isA<$target>(${asExpression(e.leftHandSide, context)})"
+        }
+        // A value typed by a TYPE PARAMETER (core's TYPE_PARAMETER_VALUE) is whatever T was instantiated with: boxed, and
+        // the box asked. A dynamic_cast of the value itself did not compile (`mine is Array<*>` on a List element).
+        if (e.leftHandSide.getUserData(KtoxLoweringPass.TYPE_PARAMETER_VALUE) == true && typeText != null) {
+            val target = fileTranspiler.checkTargetType(typeText)
+            return "${neg}ktox::isA<$target>(ktox::toAnyOrNull(${asExpression(e.leftHandSide, context)}))"
         }
         // Reference operand: the shared_ptr itself carries the object — is-check through
         // dynamic_pointer_cast (null is never an instance, matching Kotlin).
@@ -2055,6 +2071,11 @@ class CppExpressionTranspiler(
         // a reference, an Int, a String. A pointer cast of the box did not compile.
         if (narrowed != null && e.getUserData(KtoxLoweringPass.SMART_CAST_FROM_ANY) == true) {
             return "ktox::anyAs<${fileTranspiler.checkTargetType(narrowed)}>($rendered)"
+        }
+        // Narrowed from a TYPE PARAMETER (core's SMART_CAST_FROM_TYPE_PARAMETER): the value, whatever T was instantiated
+        // with, boxed and taken out of the box as what Kotlin found it to be.
+        if (narrowed != null && e.getUserData(KtoxLoweringPass.SMART_CAST_FROM_TYPE_PARAMETER) == true) {
+            return "ktox::anyAs<${fileTranspiler.checkTargetType(narrowed)}>(ktox::toAnyOrNull($rendered))"
         }
         val unwrapped = if (e.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) "ktox::unwrap($rendered)" else rendered
         if (narrowed == null) return unwrapped

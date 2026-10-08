@@ -662,6 +662,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.anyValue")
 
         /**
+         * The operand of an `is`, the value of an `as`/`as?`, or the subject of a `when` is typed by a TYPE PARAMETER
+         * (`x: T`, `x: T?`), which says nothing of the value's own kind: a statically typed target holds such a value as
+         * whatever T was instantiated with, and asks the value through its box (C++: ktox::isA over the boxed value), where
+         * a cast of the value itself did not compile (`mine is Array<*>` on an element typed T, a pointer cast of a List).
+         */
+        val TYPE_PARAMETER_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.typeParameterValue")
+
+        /**
          * A range's or progression's `first` / `last` / `step` read (`indices.last`), and a ClosedRange's `start` /
          * `endInclusive`, on the qualified expression: the only receivers with these as PROPERTIES (a Pair's `first`
          * is a field, a list's `last` a call).
@@ -916,6 +925,15 @@ class KtoxLoweringPass(
          */
         val SMART_CAST_FROM_ANY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.smartCast.fromAny")
+
+        /**
+         * A smart-cast reference ([SMART_CAST_TYPE]) whose DECLARED type is a type parameter (`x: T` read after `x is
+         * String`): the narrowing takes the value out of its box (C++'s anyAs over the boxed value), as a narrowing from
+         * Any does ([SMART_CAST_FROM_ANY]). A narrowing to the type parameter itself (`T & Any`, its null dropped) reads
+         * the value as it is, and is not stamped.
+         */
+        val SMART_CAST_FROM_TYPE_PARAMETER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.smartCast.fromTypeParameter")
 
         /**
          * An elvis whose RIGHT side is itself nullable (`a ?: b` where b is a `T?`): the whole is a `T?`, and a target
@@ -3933,6 +3951,9 @@ class KtoxLoweringPass(
             if (declared in BOXED_VALUE_TYPES) {
                 reference.putUserData(SMART_CAST_FROM_ANY, true)
             }
+            if (KtoxAnalysis.declaredTypeIsTypeParameter(reference) && !KtoxAnalysis.isTypeParameterTyped(reference)) {
+                reference.putUserData(SMART_CAST_FROM_TYPE_PARAMETER, true)
+            }
             if (declared != null && resolution.resolveSymbols(declared.substringAfterLast('.')).any { it is KtClass && it.isInterface() }) {
                 reference.putUserData(SMART_CAST_VIA_INTERFACE, true)
             }
@@ -4105,13 +4126,23 @@ class KtoxLoweringPass(
     private fun stampAnyValues(file: KtFile) {
         fun isAny(e: KtExpression?): Boolean =
             e != null && KtoxAnalysis.typeFqnOf(e)?.removeSuffix("?") in BOXED_VALUE_TYPES
+        // The value whose kind an `is`, an `as` or a `when` asks: of several kinds where it is an Any, and of whatever its
+        // type parameter was instantiated with where it is typed by one.
+        fun stampAsked(value: KtExpression?) {
+            if (value == null) return
+            if (isAny(value)) {
+                value.putUserData(ANY_VALUE, true)
+            } else if (KtoxAnalysis.isTypeParameterTyped(value)) {
+                value.putUserData(TYPE_PARAMETER_VALUE, true)
+            }
+        }
         for (e in file.collectDescendantsOfType<KtExpression>()) {
             if (!e.isValid) continue
             when (e) {
-                is org.jetbrains.kotlin.psi.KtIsExpression -> if (isAny(e.leftHandSide)) e.leftHandSide.putUserData(ANY_VALUE, true)
-                is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS -> if (isAny(e.left)) e.left.putUserData(ANY_VALUE, true)
+                is org.jetbrains.kotlin.psi.KtIsExpression -> stampAsked(e.leftHandSide)
+                is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS -> stampAsked(e.left)
                 is org.jetbrains.kotlin.psi.KtWhenExpression -> {
-                    e.subjectExpression?.let { if (isAny(it)) it.putUserData(ANY_VALUE, true) }
+                    stampAsked(e.subjectExpression)
                     // Which `in a..b` branches range over an integral type.
                     for (entry in e.entries) {
                         for (condition in entry.conditions) {

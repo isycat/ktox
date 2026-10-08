@@ -76,6 +76,9 @@ object CppWhenTranspiler : KtWhenTranspiler {
         // An `Any` subject (core's ANY_VALUE) is the runtime's box: an is-branch asks what it holds, an in-range branch
         // whether it holds a value of the range's kind that the range contains.
         val subjectIsAny = element.subjectExpression?.getUserData(KtoxLoweringPass.ANY_VALUE) == true
+        // A subject typed by a TYPE PARAMETER (core's TYPE_PARAMETER_VALUE) is whatever T was instantiated with: an
+        // is-branch boxes it and asks the box.
+        val subjectIsTypeParameter = element.subjectExpression?.getUserData(KtoxLoweringPass.TYPE_PARAMETER_VALUE) == true
 
         var first = true
         for (entry in entries) {
@@ -124,6 +127,10 @@ object CppWhenTranspiler : KtWhenTranspiler {
 
                                 subjectIsAny && fileTranspiler != null -> {
                                     "${neg}ktox::isA<${fileTranspiler.checkTargetType(type)}>($subject)"
+                                }
+
+                                subjectIsTypeParameter && fileTranspiler != null -> {
+                                    "${neg}ktox::isA<${fileTranspiler.checkTargetType(type)}>(ktox::toAnyOrNull($subject))"
                                 }
 
                                 subjectIsRef && fileTranspiler?.typeModel?.isPointer(type) == true -> {

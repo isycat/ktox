@@ -9,8 +9,7 @@ collectiondestinations/TheToFunctionsFillTheDestinationTheyAreGiven  # does not 
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
 collectionkind/G001SetOfToSetOfNotNullNull  # refused: `sortedSetOf` has no C++ rendering - a sorted set keeps its elements sorted on every insert
 collectionkind/G009ListOfAsReversedToListOfNotNullNull  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (a reversed view)
-collectionsurface/G003ArrayOfArrayOfArrayOfToAny  # does not compile: dynamic_cast from 'ktox::List<int> const *' to 'ktox::List<std::optional<ktox::Any>> *' - `mine is Array<*>` on an element typed by the type parameter T (contentDeepEquals over an Array<Array<Int>>): an is-check of a type-parameter value is a pointer cast of a value; it needs the value boxed (ktox::isA over an Any) and the narrowing read out of the box
-collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not compile: expected expression
+collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (xs.asReversed(), ms.asReversed().also { ms.add(9) }: a reversed VIEW of the list, not a copy)
 collectionsurface/G016EmptyListIntReduceOrNullToSingle  # does not compile: no matching conversion for static_cast from 'ktox::List<std::optional<int>>' to 'ktox::List<int>'
 collectionsurface/G021ApplyAddToApplyRemoveAllListOf  # does not compile: no matching function for call to 'toString'
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'

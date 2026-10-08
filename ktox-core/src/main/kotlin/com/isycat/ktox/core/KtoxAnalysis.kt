@@ -1235,6 +1235,16 @@ object KtoxAnalysis {
             fqnOf(target.type)
         }
 
+    /** Whether the variable [ref] names is DECLARED by a type parameter (`x: T`, `x: T?`), whatever it is narrowed to here. */
+    fun declaredTypeIsTypeParameter(ref: org.jetbrains.kotlin.psi.KtNameReferenceExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.declaredTypeIsTypeParameter") {
+            val context = contextOf(ref) ?: return@count false
+            val target =
+                context[BindingContext.REFERENCE_TARGET, ref] as? org.jetbrains.kotlin.descriptors.VariableDescriptor
+                    ?: return@count false
+            target.type.constructor.declarationDescriptor is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor
+        }
+
     /**
      * The declared type of the variable [ref] names, in type-reference shape with its type arguments
      * (`MutableList<String>`), as [expressionTypeText] spells a type; null when [ref] names no variable.

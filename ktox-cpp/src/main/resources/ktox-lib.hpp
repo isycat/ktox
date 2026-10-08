@@ -6809,13 +6809,15 @@ auto anyAsOrNull(const std::optional<Any>& any) -> std::optional<decltype(anyAs<
     return anyAs<T>(*any);
 }
 
-// `x as Any` / `x as Any?`: into the box; a null into the non-null type is Kotlin's NullPointerException.
+// `x as Any` / `x as Any?`: into the box; a null into the non-null type is Kotlin's NullPointerException. A value held
+// in an optional of an optional (a `T?` whose T was instantiated with a nullable type) is boxed through the same
+// functions: its inner null is a null, its value the value.
 template <typename T>
 Any toAny(const T& value) { return Any(value); }
 template <typename T>
 Any toAny(const std::optional<T>& value) {
     if (!value.has_value()) throw NullPointerException("null cannot be cast to non-null type Any");
-    return Any(*value);
+    return toAny(*value);
 }
 inline Any toAny(const Any& value) { return value; }
 inline Any toAny(const std::optional<Any>& value) {
@@ -6827,7 +6829,7 @@ std::optional<Any> toAnyOrNull(const T& value) { return Any(value); }
 template <typename T>
 std::optional<Any> toAnyOrNull(const std::optional<T>& value) {
     if (!value.has_value()) return std::nullopt;
-    return Any(*value);
+    return toAnyOrNull(*value);
 }
 inline std::optional<Any> toAnyOrNull(const std::optional<Any>& value) { return value; }
 
