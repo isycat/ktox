@@ -411,10 +411,16 @@ class CppExpressionTranspiler(
         // A `var` or `val` initialized with a bare string literal deduces as `const char*` under
         // `auto`, which prevents later std::string assignments.  Use the explicit `std::string`
         // type whenever the initializer is a string template (including plain string literals).
+        // The frontend's type (core's INFERRED_PROPERTY_TYPE) where C++'s own deduction answers another: a String from
+        // any shape (a conditional of two literals is a `const char*`, which `taken + " "` cannot add), and a
+        // conditional's or a try's value, whose branches deduce no common type where Kotlin names one.
+        val inferred = property.getUserData(KtoxLoweringPass.INFERRED_PROPERTY_TYPE)
         val cppType =
             when {
                 typeRef != null -> fileTranspiler.mapType(typeRef)
                 init is KtStringTemplateExpression -> "std::string"
+                inferred != null && (inferred == "String" || init is KtIfExpression || init is KtWhenExpression || init is KtTryExpression) ->
+                    fileTranspiler.mapType(inferred)
                 else -> "auto"
             }
         val keyword = if (property.isVar) "" else "const "
@@ -1349,6 +1355,12 @@ class CppExpressionTranspiler(
                 "as?" -> "ktox::safeCast<$target>($left)"
                 else -> left
             }
+        }
+        // A cast that only drops the elements' nulls (core's CAST_DROPS_ELEMENT_NULLS: `this as List<T>` on a
+        // `List<T?>`, every element checked above it): the elements out of their optionals. A static_cast between the
+        // two containers did not compile.
+        if (op == "as" && e.getUserData(KtoxLoweringPass.CAST_DROPS_ELEMENT_NULLS) == true) {
+            return "ktox::unwrapElements($left)"
         }
         val type = typeText?.let { fileTranspiler.mapType(it) } ?: "auto"
         return when (op) {
@@ -2654,10 +2666,11 @@ class CppExpressionTranspiler(
                 "static_cast<int32_t>($receiver.size())"
             }
 
-            // Only map `add(element)` (1 arg) → push_back. Multi-arg add (user method or insert-at-index) is left as-is.
+            // `add(element)` is the container's own add, which answers Kotlin's Boolean (a list always changed, a set
+            // only for a new element); push_back answered nothing, and `list.add(x).toString()` did not compile.
             "add" -> {
                 if (regularArgs.size == 1) {
-                    "$receiver.push_back($args)"
+                    "$receiver.add($args)"
                 } else {
                     val combinedArgs =
                         if (args.isEmpty()) {

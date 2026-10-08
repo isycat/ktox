@@ -1054,6 +1054,11 @@ public:
     }
 
     void push_back(const T& element) const { items_->push_back(element); }
+    // Kotlin's add: a list takes every element, and answers that it changed.
+    bool add(const T& element) const {
+        items_->push_back(element);
+        return true;
+    }
 
     // A MutableList's (and ArrayDeque's) ends, Kotlin's: removeFirst / removeLast throw on an empty list, their OrNull
     // forms answer null.
@@ -1074,13 +1079,14 @@ public:
     std::optional<T> removeFirstOrNull() const { return items_->empty() ? std::nullopt : std::optional<T>(removeFirst()); }
     std::optional<T> removeLastOrNull() const { return items_->empty() ? std::nullopt : std::optional<T>(removeLast()); }
 
-    // Kotlin's addAll: appends every element. The range is read ONCE, and copied out first so that appending a list
-    // to itself is defined; the emitted call used to spell its argument twice, which for a temporary built one list
-    // per spelling and ran the range from one list's begin to another's end.
+    // Kotlin's addAll: appends every element, and answers whether any was. The range is read ONCE, and copied out first
+    // so that appending a list to itself is defined; the emitted call used to spell its argument twice, which for a
+    // temporary built one list per spelling and ran the range from one list's begin to another's end.
     template<typename C>
-    void addAll(const C& elements) const {
+    bool addAll(const C& elements) const {
         std::vector<T> incoming(elements.begin(), elements.end());
         items_->insert(items_->end(), incoming.begin(), incoming.end());
+        return !incoming.empty();
     }
     // addAll(index, elements): every element inserted at the index, in order; whether any was.
     template<typename C>
@@ -1226,6 +1232,13 @@ public:
 
     LinkedSet(const LinkedSet&) = default;
     LinkedSet(LinkedSet&& other) noexcept : items_(other.items_) {}
+    // Kotlin's Set is covariant (`Set<out E>`): a Set of a subtype's references, or of the non-null elements, stands
+    // where a Set of the supertype's or of the nullable ones is declared, as a copy (as a List does).
+    template<typename U>
+        requires(!std::is_same_v<U, T> && std::is_convertible_v<const U&, T>)
+    LinkedSet(const LinkedSet<U>& other) {
+        for (const auto& element : other) add(element);
+    }
     LinkedSet& operator=(const LinkedSet&) = default;
     LinkedSet& operator=(LinkedSet&& other) noexcept {
         items_ = other.items_;
@@ -4054,6 +4067,27 @@ ListResult<C> filterIndexed(const C& container, F predicate) {
         if (predicate(index++, item)) result.push_back(item);
     }
     return result;
+}
+
+// An unchecked cast between a container of nullable elements and the container of the elements themselves (core's
+// CAST_DROPS_ELEMENT_NULLS: `this as List<T>` in requireNoNulls, after every element was checked): the elements out of
+// their optionals. Kotlin's cast changes nothing; here the element type is the container's.
+template<typename T>
+List<T> unwrapElements(const List<std::optional<T>>& list) {
+    List<T> result;
+    for (const auto& item : list) result.push_back(*item);
+    return result;
+}
+template<typename T>
+LinkedSet<T> unwrapElements(const LinkedSet<std::optional<T>>& set) {
+    LinkedSet<T> result;
+    for (const auto& item : set) result.add(*item);
+    return result;
+}
+template<typename T>
+Collection<T> unwrapElements(const Collection<std::optional<T>>& c) {
+    if (c.heldSet()) return Collection<T>(unwrapElements(*c.heldSet()));
+    return Collection<T>(unwrapElements(c.asList()));
 }
 
 // filterNotNull: removes nullopt values from a container of optional<T>

@@ -283,7 +283,6 @@ class KotlinToLuaTranspiler(
             com.isycat.ktox.core.KtoxKotlinRuntime.allBut(
                     setOf(
                         "Iterable.toHashSet", "Array.toHashSet",
-                        "Iterable.requireNoNulls", "List.requireNoNulls",
                         "Iterable.firstNotNullOf", "Iterable.firstNotNullOfOrNull",
                         "Iterable.maxOfWith", "Iterable.maxOfWithOrNull", "Iterable.minOfWith", "Iterable.minOfWithOrNull",
                         "contentToString", "contentDeepToString",

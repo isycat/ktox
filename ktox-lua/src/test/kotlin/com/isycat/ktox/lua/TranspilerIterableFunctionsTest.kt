@@ -1465,7 +1465,7 @@ class TranspilerIterableFunctionsTest {
     }
 
     @Test
-    fun `requireNoNulls no-arg emits ktox_requireNoNulls`() {
+    fun `requireNoNulls is the Kotlin-written runtime function, which throws Kotlin's message`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.requireNoNulls()
@@ -1474,7 +1474,7 @@ class TranspilerIterableFunctionsTest {
         assertContains(
             lua, """
             function test(t)
-                return ktox_requireNoNulls(t)
+                return list_requireNoNulls(t)
             end
             """.trimIndent().trim()
         )

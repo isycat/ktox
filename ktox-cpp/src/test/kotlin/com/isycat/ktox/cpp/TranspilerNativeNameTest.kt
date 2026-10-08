@@ -89,7 +89,7 @@ class TranspilerNativeNameTest {
             auto test(std::shared_ptr<Base> b, PoTayToeHaver p) {
                 const auto h = b->GetHealth();
                 b->SetHealth(200);
-                const auto x = p.poTayToe;
+                const std::string x = p.poTayToe;
                 p.poTayToe = "poTayToe";
             }
             """.trimIndent()
@@ -248,10 +248,10 @@ class TranspilerNativeNameTest {
 
             auto useHeroList(CScriptHeroList heroList) {
                 const auto hero = heroList.GetHero(0);
-                const auto p1 = hero.GetPotato();
-                const auto p2 = hero.GetPotato2();
+                const std::string p1 = hero.GetPotato();
+                const std::string p2 = hero.GetPotato2();
                 hero.SetPotato2("potato2");
-                const auto p3 = hero.potato3;
+                const std::string p3 = hero.potato3;
             }
             """.trimIndent(),
         )

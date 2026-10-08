@@ -500,7 +500,7 @@ class TranspilerAdvancedFeaturesTest {
                     if (item < 0) {
                         continue;
                     }
-                    result.push_back(item);
+                    result.add(item);
                 }
                 return result;
             }

@@ -10,8 +10,6 @@ collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template
 collectionkind/G001SetOfToSetOfNotNullNull  # refused: `sortedSetOf` has no C++ rendering - a sorted set keeps its elements sorted on every insert
 collectionkind/G009ListOfAsReversedToListOfNotNullNull  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (a reversed view)
 collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (xs.asReversed(), ms.asReversed().also { ms.add(9) }: a reversed VIEW of the list, not a copy)
-collectionsurface/G016EmptyListIntReduceOrNullToSingle  # does not compile: no matching conversion for static_cast from 'ktox::List<std::optional<int>>' to 'ktox::List<int>'
-collectionsurface/G021ApplyAddToApplyRemoveAllListOf  # does not compile: no matching function for call to 'toString'
 collectionsurface/G054MutableListOfIntIsEmptyToNullsLastIntCompare  # does not compile: no member named 'compare' in 'ktox::Comparator<(lambda at ktox-lib.hpp:4836:31)>'
 comparablecompare/AValueIsComparedThroughComparableItself  # does not compile: no matching function for call to 'compareValues' - a value held as Comparable has no ordering in C++
 comparatorminmax/AMinOrMaxOfTwoValuesByAComparer  # does not compile: no matching conversion from 'const ktox::Comparator<...>' to 'std::string' (maxOf with a comparer)

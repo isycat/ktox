@@ -598,10 +598,11 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.inferredReturnType")
 
         /**
-         * The type the frontend inferred for an object expression's property declared WITHOUT one (`val n = 1`), in
-         * type-reference shape - on the property. A target declaring the object's members as a type's fields spells it:
-         * C++ cannot deduce a member from its initialiser, and `decltype` of one holding a capturing lambda is no member
-         * type at all.
+         * The type the frontend inferred for an object expression's property, or a LOCAL, declared WITHOUT one
+         * (`val n = 1`), in type-reference shape - on the property. A target declaring the object's members as a type's
+         * fields spells it: C++ cannot deduce a member from its initialiser, and `decltype` of one holding a capturing
+         * lambda is no member type at all. A local's, where the target's own deduction answers another type than
+         * Kotlin's (C++ deduces a conditional of two text literals as a pointer, where Kotlin's is a String).
          */
         val INFERRED_PROPERTY_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.inferredPropertyType")
@@ -669,6 +670,15 @@ class KtoxLoweringPass(
          */
         val TYPE_PARAMETER_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.typeParameterValue")
+
+        /**
+         * An `as` between one container type and the same with its type arguments' nulls dropped (`this as List<T>` on a
+         * `List<T?>`, the runtime's requireNoNulls after it checked every element; `result as Array<T>` on the
+         * `Array<T?>` a copy made), on the cast. Kotlin's unchecked cast changes nothing; a target whose element type is
+         * part of the container's (C++'s optional elements) converts the elements.
+         */
+        val CAST_DROPS_ELEMENT_NULLS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.castDropsElementNulls")
 
         /**
          * A range's or progression's `first` / `last` / `step` read (`indices.last`), and a ClosedRange's `start` /
@@ -4108,6 +4118,11 @@ class KtoxLoweringPass(
                 KtoxAnalysis.expressionTypeText(initializer)?.let { property.putUserData(INFERRED_PROPERTY_TYPE, it) }
             }
         }
+        for (property in file.collectDescendantsOfType<KtProperty>()) {
+            if (!property.isValid || !property.isLocal || property.typeReference != null) continue
+            val initializer = property.initializer ?: continue
+            KtoxAnalysis.expressionTypeText(initializer)?.let { property.putUserData(INFERRED_PROPERTY_TYPE, it) }
+        }
     }
 
     /** Stamps every receiver-typed lambda a program declaration takes with its receiver ([LAMBDA_RECEIVER_TYPE]). */
@@ -4140,7 +4155,10 @@ class KtoxLoweringPass(
             if (!e.isValid) continue
             when (e) {
                 is org.jetbrains.kotlin.psi.KtIsExpression -> stampAsked(e.leftHandSide)
-                is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS -> stampAsked(e.left)
+                is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS -> {
+                    stampAsked(e.left)
+                    if (castDropsElementNulls(e)) e.putUserData(CAST_DROPS_ELEMENT_NULLS, true)
+                }
                 is org.jetbrains.kotlin.psi.KtWhenExpression -> {
                     stampAsked(e.subjectExpression)
                     // Which `in a..b` branches range over an integral type.
@@ -4166,6 +4184,24 @@ class KtoxLoweringPass(
                 else -> {}
             }
         }
+    }
+
+    /**
+     * Whether [cast] goes from a container type to the same one with some type arguments' nulls dropped and nothing
+     * else changed ([CAST_DROPS_ELEMENT_NULLS]): `List<T?>` to `List<T>`, `Array<T?>` to `Array<T>`.
+     */
+    private fun castDropsElementNulls(cast: org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS): Boolean {
+        if (cast.operationReference.text != "as") return false
+        val source = KtoxAnalysis.typeShapeOf(cast.left) ?: return false
+        val target = cast.right?.let { KtoxAnalysis.typeShapeOfTypeReference(it) } ?: return false
+        if (source.fqn != target.fqn || source.arguments.isEmpty() || source.arguments.size != target.arguments.size) return false
+        var dropped = false
+        for ((from, to) in source.arguments.zip(target.arguments)) {
+            if (from == null || to == null) return false
+            if (from == to) continue
+            if (from.nullable && from.copy(nullable = false) == to) dropped = true else return false
+        }
+        return dropped
     }
 
     /** Stamps what evaluating an elvis takes ([ELVIS_LAZY_FALLBACK], [ELVIS_TO_ANY]). */

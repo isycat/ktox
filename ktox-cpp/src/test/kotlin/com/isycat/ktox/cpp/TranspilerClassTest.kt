@@ -477,7 +477,7 @@ class TranspilerClassTest {
                 std::string plainProp = "hello";
 
                 auto test() {
-                    const auto p = plainProp;
+                    const std::string p = plainProp;
                     plainProp = "world";
                 }
 

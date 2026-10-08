@@ -65,7 +65,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             cpp,
             """
             std::string test() {
-                const auto s = surroundWith("hello", "**");
+                const std::string s = surroundWith("hello", "**");
                 return s;
             }
             """.trimIndent(),

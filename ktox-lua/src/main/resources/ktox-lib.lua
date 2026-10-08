@@ -4123,16 +4123,6 @@ end
 
 ktox_sortedSetOf = ktox_toSortedSetWith
 
--- requireNoNulls: asserts that no element is nil and returns the collection unchanged.
-function ktox_requireNoNulls(t)
-    for i = 1, #t do
-        if t[i] == nil or t[i] == ktox_null then
-            ktox_throw("IllegalArgumentException", "null element found at index " .. tostring(i) .. ".")
-        end
-    end
-    return t
-end
-
 -- ifEmpty: returns the collection if non-empty; otherwise calls and returns defaultFn().
 function ktox_ifEmpty(t, defaultFn)
     if #t == 0 then return defaultFn() end
