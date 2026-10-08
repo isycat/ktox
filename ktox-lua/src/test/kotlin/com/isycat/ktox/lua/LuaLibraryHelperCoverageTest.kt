@@ -45,6 +45,9 @@ class LuaLibraryHelperCoverageTest {
             // The runtime library's (written in Kotlin): the frontend binds every asSequence there, and nothing routes it
             // to ktox-lib on lua.
             "asSequence" to "the runtime library's",
+            // Written in Kotlin (ktox-core's Collections.kt) and bound there by the frontend; lua's hand-written copy
+            // threw "null element found at index i." where Kotlin names the collection, and is gone.
+            "requireNoNulls" to "the Kotlin-written runtime's",
         )
 
     @Test
