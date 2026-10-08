@@ -652,16 +652,7 @@ class CppFileTranspiler(
         val firstTrailingDefault = firstSignatureDefault(params)
         return params.withIndex().joinToString(", ") { (index, param) ->
             val name = param.name ?: "_"
-            val rawType = param.typeReference?.text ?: "auto"
-            val type =
-                if (param.isVarArg) {
-                    // A ktox::List, not a std::initializer_list: a braced list of elements initializes either, but
-                    // only a List can be built from a `*spread` at run time (ktox::spreadArgs).
-                    val inner = mapType(rawType)
-                    "ktox::List<$inner>"
-                } else {
-                    mapType(rawType)
-                }
+            val type = parameterType(param)
             // A default the callee evaluates ([KtoxLoweringPass.DEFAULT_IN_CALLEE]): the parameter is a ktox::Defaulted, given
             // or not, and the function's first statement names the value (CppFunctionTranspiler).
             if (param.getUserData(com.isycat.ktox.core.KtoxLoweringPass.DEFAULT_IN_CALLEE) == true) {
@@ -697,6 +688,16 @@ class CppFileTranspiler(
             val default = expr.asExpression(param.defaultValue ?: continue, context)
             writer.line("$type $name = ${calleeDefaultParameterName(name)}.orElse([&]() -> $type { return $default; });")
         }
+    }
+
+    /**
+     * The C++ type a parameter is declared with: its type, or for a `vararg` a ktox::List of it - not a
+     * std::initializer_list: a braced list of elements initializes either, but only a List can be built from a
+     * `*spread` at run time (ktox::spreadArgs). A constructor's vararg property is held the same way.
+     */
+    fun parameterType(param: org.jetbrains.kotlin.psi.KtParameter): String {
+        val rawType = param.typeReference?.text ?: "auto"
+        return if (param.isVarArg) "ktox::List<${mapType(rawType)}>" else mapType(rawType)
     }
 
     /**

@@ -53,7 +53,6 @@ objectexpressionsupertype/NamedAndPartialSuperConstructorArgumentsBindTheDeclare
 objectsupertype/AnExtensionOnAnObjectReachesItsMembersWithoutShiftingTheirAr  # does not compile: use of undeclared identifier 'at'
 objectsupertype/AnObjectAnswersAnIsCheckForItsBaseAndForTheInterfacesItDecla  # does not compile: taking the address of a temporary object of type 'std::shared_ptr<Reflect>' -Waddress-of-temporary
 objectsupertype/AnObjectCarriesTheConstructorPropertiesItsBaseDeclares  # does not compile: no matching constructor for initialization of 'Effect'
-programiterables/TheStandardLibraryWalksAProgramsOwnIterable  # does not compile: member reference base type 'const int' is not a structure or union (a constructor's vararg)
 programiterators/AForLoopWalksAProgramsIteratorAndIterable  # does not compile: no matching function for call to 'walkIterator' - a program's Iterator class does not deduce as a generic Iterator<T> parameter
 programiterators/AProgramsSequenceAndAnIteratorWrittenAsAnObjectAreWalked  # refused: ktox-cpp cannot emit an object literal with a FUNCTION member ('hasNext')
 propertydelegation/AProvideDelegateProviderStoresWhatItProvidesOnce  # refused: ktox-cpp: `this` used as a VALUE inside the construction of 'Tagged' - the provided delegate's holder passes it to provideDelegate as the constructor runs, before a shared_ptr owns the object
@@ -82,4 +81,3 @@ unitvalues/AUnitReadAsAValueIsKotlinsUnit  # does not compile: no matching funct
 userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
 uuids/AUuidHashesOrdersAndConvertsAsTheStandardLibrary  # does not compile: `Uuid` is undeclared - C++ does not take the runtime library, whose KtoxUuid.kt the dynamic targets take
 uuids/AUuidReadsAndWritesItsText  # does not compile: `Uuid` is undeclared - the C++ runtime has no kotlin.uuid
-varargconstructors/AConstructorsVarargTakesEveryArgument  # does not compile: member reference base type 'int32_t' (aka 'int') is not a structure or union (a constructor's vararg)

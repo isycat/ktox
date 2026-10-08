@@ -4101,6 +4101,32 @@ class CppExpressionTranspiler(
         (argument.parent as? org.jetbrains.kotlin.psi.KtValueArgument)?.getSpreadElement() != null
 
     /**
+     * The argument list of a call element that is no call expression - a class's super-type call (`: Bag(1, *extra,
+     * 9)`) - by position, a trailing vararg packed as [buildArgList] packs one: the constructor core bound the entry
+     * to (RESOLVED_CALLEE) names the parameters. The entry's text used to go out as written, `*extra` included.
+     */
+    fun buildCallElementArgList(
+        call: org.jetbrains.kotlin.psi.KtCallElement,
+        context: TranspilerContext,
+    ): String {
+        val args = call.valueArguments.mapNotNull { it.getArgumentExpression() }
+        val params = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.valueParameters.orEmpty()
+        val varargIndex = params.indexOfFirst { it.isVararg }
+        if (varargIndex >= 0 && varargIndex == params.lastIndex) {
+            val head = args.take(varargIndex).map { asExpression(it, context) }
+            val tail = args.drop(varargIndex)
+            val packed =
+                if (tail.any { isSpreadArgument(it) }) {
+                    spreadArgsCall(tail, null, context)
+                } else {
+                    "{${tail.joinToString(", ") { asExpression(it, context) }}}"
+                }
+            return (head + packed).joinToString(", ")
+        }
+        return args.joinToString(", ") { asExpression(it, context) }
+    }
+
+    /**
      * `ktox::spreadArgs(a, ktox::Spread{arr}, b)`: a ktox::List of the plain arguments and the spreads' elements, in
      * order, typed by [elementType] when the caller knows it and by the arguments otherwise.
      */

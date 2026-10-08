@@ -744,10 +744,13 @@ object KtoxAnalysis {
      *
      * Null when [call] is not part of the analyzed tree (a lowering-SYNTHESIZED node never was) or
      * analysis is unavailable — callers fall back to name-based resolution.
+     *
+     * Any call element: a call expression, a class's super-type call (`: Bag(1, *extra)`) and a secondary
+     * constructor's delegation (`: this(n, 0)`) are each bound to one constructor the same way.
      */
-    fun resolvedCallee(call: KtCallExpression): ResolvedCallee? =
+    fun resolvedCallee(call: org.jetbrains.kotlin.psi.KtCallElement): ResolvedCallee? =
         KtoxTiming.count("KtoxAnalysis.resolvedCallee") {
-            val context = contextOf(call) ?: return@count null
+            val context = providers[call.project]?.get()?.invoke(call) ?: return@count null
             val resolved = call.getResolvedCall(context) ?: return@count null
             calleeOf(resolved.resultingDescriptor, call.project, implicitReceiverClassOf(resolved))
         }

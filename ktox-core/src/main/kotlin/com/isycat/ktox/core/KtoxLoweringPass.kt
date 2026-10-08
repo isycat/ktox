@@ -4568,6 +4568,9 @@ class KtoxLoweringPass(
                     )
                 val builtCall =
                     ((function.bodyExpression as KtBlockExpression).statements.first() as KtProperty).initializer as KtCallExpression
+                // The written call is the delegation's, bound to the constructor the frontend bound that to: a target
+                // packing a trailing vararg (C++) reads the parameters off the call, which a written one has none of.
+                KtoxAnalysis.resolvedCallee(delegation)?.let { builtCall.putUserData(RESOLVED_CALLEE, it) }
                 val slots = builtCall.valueArguments.map { it.getArgumentExpression()!! }
                 delegation.valueArguments.forEachIndexed { index, argument ->
                     val expression = argument.getArgumentExpression() ?: return@forEachIndexed
@@ -9282,6 +9285,12 @@ class KtoxLoweringPass(
      */
     private fun stampResolvedTargets(file: KtFile) {
         KtoxTiming.count("lower.stampResolvedCallParams") {
+            // A class's super-type call (`class Framed(vararg extra: Int) : Bag(1, *extra, 9)`) is bound to the base's
+            // constructor as any call is: a target packing a trailing vararg reads the parameters off it.
+            for (entry in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()) {
+                if (!entry.isValid) continue
+                KtoxAnalysis.resolvedCallee(entry)?.let { entry.putUserData(RESOLVED_CALLEE, it) }
+            }
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
                 // A target taking the runtime library takes every sequence function from it: one the frontend bound to
                 // the standard library's is one the library does not declare, and no target has it.

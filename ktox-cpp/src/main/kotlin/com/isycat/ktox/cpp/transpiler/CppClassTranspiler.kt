@@ -83,13 +83,13 @@ object CppClassTranspiler : KtClassTranspiler {
                 ?.substringBefore("(")
 
         // The arguments passed to the super class constructor (e.g. `Animal(name)` → "name").
+        // The base's constructor arguments, rendered as expressions (a `*spread` is no C++), a trailing vararg packed
+        // by the constructor core bound the call to (RESOLVED_CALLEE on the entry).
         val superCtorArgs =
             cls.superTypeListEntries
                 .filterIsInstance<KtSuperTypeCallEntry>()
                 .firstOrNull()
-                ?.valueArgumentList
-                ?.arguments
-                ?.joinToString(", ") { it.text }
+                ?.let { expr.buildCallElementArgList(it, context) }
                 ?: ""
 
         // Additional interfaces (KtSuperTypeEntry, no constructor args) appear as
@@ -145,14 +145,14 @@ object CppClassTranspiler : KtClassTranspiler {
         val plainFieldParams = fieldParams.filter { shouldEmitConstructorParamBackingField(it) }
         for (param in plainFieldParams) {
             val pName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
-            val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+            val pType = fileTranspiler.parameterType(param)
             writer.line("$pType $pName;")
         }
         // A constructor property that OVERRIDES an interface's answers the interface's virtual accessors too (an
         // interface-typed reference reads `getName()`; a class-typed one reads the field).
         for (param in plainFieldParams.filter { it.hasModifier(KtTokens.OVERRIDE_KEYWORD) }) {
             val pName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
-            val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+            val pType = fileTranspiler.parameterType(param)
             val capName = pName.replaceFirstChar { it.uppercaseChar() }
             writer.line("$pType get$capName() const { return $pName; }")
             if (param.isMutable) writer.line("void set$capName($pType value) { $pName = value; }")
@@ -259,8 +259,7 @@ object CppClassTranspiler : KtClassTranspiler {
             val paramList =
                 ctorParams.joinToString(", ") { param ->
                     val pName = param.name ?: "_"
-                    val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                    "$pType $pName"
+                    "${fileTranspiler.parameterType(param)} $pName"
                 }
             val fieldInitList =
                 plainFieldParams.joinToString(", ") {
