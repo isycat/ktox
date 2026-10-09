@@ -39,6 +39,10 @@ class CppFileTranspiler(
     override val reservedTopLevelNames: Set<String>
         get() = KotlinMetadata.CPP_RESERVED_NAMES + KotlinMetadata.CPP_LIBRARY_GLOBAL_NAMES
 
+    // An extension on a primitive receiver is emitted under its bare name: a reserved one renames.
+    override val renamesReservedExtensionFunctions: Boolean
+        get() = true
+
     // C++'s words: a member named with one (`bool not()`, `int32_t new;`) does not compile.
     override val reservedMemberNames: Set<String>
         get() = KotlinMetadata.CPP_RESERVED_NAMES

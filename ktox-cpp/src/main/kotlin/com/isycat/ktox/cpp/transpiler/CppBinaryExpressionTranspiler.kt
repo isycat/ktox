@@ -75,6 +75,16 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 val sep = if (expr.exprIsPointer(e.left)) "->" else "."
                 return "$left$sep${emission.name}($right)"
             }
+        // A named infix the frontend bound to a program EXTENSION (`infix fun Any.or(other: Any)`): the free function
+        // its declaration emitted, under the name core respelled on the operation reference (`or_` for C++'s word).
+        // `true or false` went to the runtime's Boolean `or`, whatever the frontend had bound.
+        e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)
+            ?.takeIf { e.operationReference.operationSignTokenType == null && it.isExtension && it.declaration != null }
+            ?.let {
+                val name = e.operationReference.text
+                val cppName = expr.fileTranspilerRef.extensionFunctions[name] ?: name
+                return "$cppName($left, $right)"
+            }
         // CHAR arithmetic, from core's classification of the operand types. A Kotlin Char is a `char` here, and C++
         // promotes `char + int` to an int, so `'c' + 1` printed 100 where Kotlin prints d.
         e.getUserData(KtoxLoweringPass.CHAR_ARITHMETIC)?.let { kind ->

@@ -633,6 +633,14 @@ abstract class KtFileTranspiler(
         get() = KotlinMetadata.RESERVED_LOCAL_NAMES
 
     /**
+     * Whether a top-level EXTENSION function named with one of [reservedTopLevelNames] renames too: true for a target
+     * whose free face of an extension on a primitive receiver is the bare name (C++, `std::string or(..)`), false where
+     * every face carries the receiver's prefix (`string_repeat`, `Sub_N_ext_let`), which no word can collide with.
+     */
+    protected open val renamesReservedExtensionFunctions: Boolean
+        get() = false
+
+    /**
      * The words THIS target cannot name a MEMBER with, which a program member declared with one respells for
      * ([KtoxLoweringPass]'s reservedMemberNames). Empty unless the language names its own.
      */
@@ -718,7 +726,14 @@ abstract class KtFileTranspiler(
                     // half-rewritten Kotlin).
                     KtoxAnalysis.prime(file)
                     KtoxTiming.count("KtoxLoweringPass.lower") {
-                        KtoxLoweringPass(resolution, ::hasTranspiledSymbol, reservedTopLevelNames, reservedMemberNames, overloadsByParameters).lower(file)
+                        KtoxLoweringPass(
+                            resolution,
+                            ::hasTranspiledSymbol,
+                            reservedTopLevelNames,
+                            reservedMemberNames,
+                            overloadsByParameters = overloadsByParameters,
+                            renamesReservedExtensionFunctions = renamesReservedExtensionFunctions,
+                        ).lower(file)
                     }
                 }
             }

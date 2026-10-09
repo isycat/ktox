@@ -59,7 +59,6 @@ sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not co
 standardinterfaces/AnIsCheckAgainstAStandardInterfaceAnswersKotlins  # does not compile: invalid operands to binary expression ('std::ostringstream' and 'const ktox::KtoxSequence<int>') (a sequence held as Any)
 timemarks/ATimeMarkMeasuresForward  # does not compile: `TimeSource` is undeclared - the C++ runtime has no kotlin.time
 toplevel/AFunctionNamedLikeAClassIsCalled  # does not compile: use of undeclared identifier 'Sequencektox' (Sequence { } and Iterable { })
-userinfixresolution/AnExtensionNamedLikeAnOperatorIsTheExtensionWhereTheFrontend  # does not compile: expected unqualified-id
 uuids/AUuidHashesOrdersAndConvertsAsTheStandardLibrary  # does not compile: `Uuid` is undeclared - C++ does not take the runtime library, whose KtoxUuid.kt the dynamic targets take
 uuids/AUuidReadsAndWritesItsText  # does not compile: `Uuid` is undeclared - the C++ runtime has no kotlin.uuid
 programiterables/TheStandardLibraryWalksAProgramsOwnIterable  # does not compile: no viable conversion from 'shared_ptr<Bag>' to 'const ktox::Collection<int32_t>' - a program's own class implementing Iterable<Int> handed to the standard library, which takes the runtime's Collection (the program-iterables plan)

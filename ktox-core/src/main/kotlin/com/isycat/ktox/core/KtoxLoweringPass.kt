@@ -160,6 +160,11 @@ class KtoxLoweringPass(
      */
     private val reservedMemberNames: Set<String> = emptySet(),
     /**
+     * Whether a top-level EXTENSION function named with a reserved word renames ([KtFileTranspiler
+     * .renamesReservedExtensionFunctions]): only where the target's free face of it is the bare name.
+     */
+    private val renamesReservedExtensionFunctions: Boolean = false,
+    /**
      * Whether the target's functions overload by their parameters, as Kotlin's do (C++): a member overloaded in Kotlin
      * keeps its own name ([respelledMemberEmission]), where a target with one slot per name (lua, JS) names each overload
      * with its suffix (`f_Int`).
@@ -11830,8 +11835,12 @@ class KtoxLoweringPass(
                 (
                     isReservedAtTopLevel(name) &&
                         (
+                            // An EXTENSION's free face on a primitive receiver is the bare name as a global in C++ (`infix fun
+                            // Any.or(..)` was `std::string or(..)`, which no grammar of it takes); lua and JS prefix every face
+                            // (`string_repeat`), and rename none.
                             (
-                                decl is KtNamedFunction && decl.parent is KtFile && decl.receiverTypeReference == null &&
+                                decl is KtNamedFunction && decl.parent is KtFile &&
+                                    (decl.receiverTypeReference == null || renamesReservedExtensionFunctions) &&
                                     !decl.isExternalBinding() && decl.declaredNativeName() == null
                             ) ||
                                 (
@@ -11874,12 +11883,23 @@ class KtoxLoweringPass(
                             }
                         }
                 }
+        // A named INFIX use of a renamed function (`true or false` bound to `infix fun Any.or`): its operation reference
+        // names the function as a bare reference does, and follows it.
+        val infixReferences =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtOperationReferenceExpression::class.java)
+                .filter { op ->
+                    val name = op.getReferencedName()
+                    // The frontend's target, asked directly: the callee stamp is written after this pass.
+                    op.operationSignTokenType == null && isReservedAnywhere(name) && op.parent is KtBinaryExpression &&
+                        (KtoxAnalysis.declarationOfReference(op) as? KtNamedDeclaration)?.let { renames(it, name) } == true
+                }
         val declarations =
             org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
                 .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
                 .filter { decl -> decl.name?.let { isReservedAnywhere(it) && renames(decl, it) } == true }
         renameReservedMembers(file)
-        if (references.isEmpty() && declarations.isEmpty()) return
+        if (references.isEmpty() && infixReferences.isEmpty() && declarations.isEmpty()) return
         // Every name the file spells, before anything is renamed: a declaration's, and a reference's to a declaration
         // in any file.
         val used = HashSet<String>()
@@ -11893,6 +11913,9 @@ class KtoxLoweringPass(
         fun respelled(name: String): String = spellings.getOrPut(name) { respelling(name, used) }
         for (ref in references) {
             ref.getReferencedNameElement().replace(factory.createNameIdentifier(respelled(ref.getReferencedName())))
+        }
+        for (op in infixReferences) {
+            op.getReferencedNameElement().replace(factory.createNameIdentifier(respelled(op.getReferencedName())))
         }
         for (decl in declarations) {
             val name = decl.name ?: continue
