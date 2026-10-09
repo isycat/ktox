@@ -639,11 +639,13 @@ object KtoxAnalysis {
             if (parameters.isEmpty()) return@count null
             parameters.map { parameter ->
                 val argument = resolved.typeArguments[parameter] ?: return@count null
-                val fqn = fqnOf(argument) ?: return@count null
                 // In type-reference shape, its own arguments kept: `MutableList<Int>` is a list of Ints, and the bare
-                // `MutableList` a target wrote for it named no type at all. A type Kotlin cannot denote keeps the
-                // classifier's simple name alone.
-                if (isDenotable(argument)) renderType(argument) else fqn.substringAfterLast('.')
+                // `MutableList` a target wrote for it named no type at all. A type Kotlin cannot denote renders as
+                // [renderType] spells every type with an undenotable part - an intersection is the class among its
+                // members, else Any: `mapTo(mutableListOf("start"))` fills a `MutableList<Comparable<*> & Serializable>`,
+                // which C++ wrote as a bare `MutableList`, and `flatMapTo(mutableListOf()) { listOf(it, it.length) }`
+                // answers an intersection itself, which left the call with no type arguments and a `{}` deducing none.
+                renderType(argument)
             }
         }
 

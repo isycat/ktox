@@ -487,7 +487,16 @@ object CppClassTranspiler : KtClassTranspiler {
                                     body2.callsImplicitReceiverMemberFunction()
                             // An OPEN property's getter is virtual, as an open function is: an override's is the one a
                             // base-typed reference reaches.
-                            val getterSignature = "$pType $getterName()${if (handsThisOn) "" else " const"}"
+                            // A getter that WRITES - a read counter, a cache - is no const member: `reads += 1` bound a
+                            // const field to the runtime's reference parameter.
+                            val writes =
+                                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                                    .collectElementsOfType(body2, org.jetbrains.kotlin.psi.KtBinaryExpression::class.java)
+                                    .any { it.operationToken in KtTokens.ALL_ASSIGNMENTS } ||
+                                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                                        .collectElementsOfType(body2, org.jetbrains.kotlin.psi.KtUnaryExpression::class.java)
+                                        .any { it.operationToken == KtTokens.PLUSPLUS || it.operationToken == KtTokens.MINUSMINUS }
+                            val getterSignature = "$pType $getterName()${if (handsThisOn || writes) "" else " const"}"
                             val getterDeclaredAs = if (decl.hasModifier(KtTokens.OPEN_KEYWORD)) "virtual $getterSignature" else getterSignature
                             bodiedMember(context, cls, getterSignature, declaredAs = getterDeclaredAs) { ex, cx, w ->
                                 if (body2 is org.jetbrains.kotlin.psi.KtBlockExpression) {
