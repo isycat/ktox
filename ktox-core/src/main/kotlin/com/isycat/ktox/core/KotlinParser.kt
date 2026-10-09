@@ -276,7 +276,18 @@ open class KotlinParser(
     private class AnalysisSession(
         val trace: org.jetbrains.kotlin.resolve.BindingTrace,
         val analyzer: org.jetbrains.kotlin.resolve.LazyTopDownAnalyzer,
+        /** The frontend's analysis without its diagnostic checkers ([KtoxTopDownAnalyzer]); null runs the frontend's own. */
+        val ktoxAnalyzer: KtoxTopDownAnalyzer?,
     ) {
+        /** Resolves [declarations] - every one a top-level declaration of a file this session holds. */
+        fun analyze(declarations: List<org.jetbrains.kotlin.psi.KtDeclaration>) {
+            if (ktoxAnalyzer != null) {
+                ktoxAnalyzer.analyzeDeclarations(declarations)
+            } else {
+                analyzer.analyzeDeclarations(org.jetbrains.kotlin.resolve.TopDownAnalysisMode.TopLevelDeclarations, declarations)
+            }
+        }
+
         // Concurrent (PsiElement equality IS identity): the oracle fast path reads this
         // set lock-free from every emission worker while the serial phases write it.
         val analyzedDeclarations: MutableSet<org.jetbrains.kotlin.psi.KtDeclaration> =
@@ -466,10 +477,7 @@ open class KotlinParser(
         if (session.analyzedDeclarations.add(topLevel)) {
             val started = System.nanoTime()
             try {
-                session.analyzer.analyzeDeclarations(
-                    org.jetbrains.kotlin.resolve.TopDownAnalysisMode.TopLevelDeclarations,
-                    listOf(topLevel),
-                )
+                session.analyze(listOf(topLevel))
             } catch (e: Throwable) {
                 // The declaration stays marked: a failing declaration would otherwise
                 // re-analyze (and re-fail) on every query against it.
@@ -538,10 +546,7 @@ open class KotlinParser(
         }
         fun analyze(batch: List<org.jetbrains.kotlin.psi.KtDeclaration>) {
             try {
-                session.analyzer.analyzeDeclarations(
-                    org.jetbrains.kotlin.resolve.TopDownAnalysisMode.TopLevelDeclarations,
-                    batch,
-                )
+                session.analyze(batch)
             } catch (e: Throwable) {
                 // NO RETRY. A batch that throws part-way has already recorded the declarations it
                 // got through, and re-analysing those re-records write-once slices — the retry was
@@ -625,9 +630,13 @@ open class KotlinParser(
                                         .FileBasedDeclarationProviderFactory(storageManager, ktFiles)
                                 },
                             )
+                        // The checkers only report; a transpiler reads the trace. `-Dktox.k1.checkers=true` keeps them, for
+                        // comparison.
+                        val checkers = System.getProperty("ktox.k1.checkers") == "true"
                         AnalysisSession(
                             trace,
                             container.create(org.jetbrains.kotlin.resolve.LazyTopDownAnalyzer::class.java),
+                            if (checkers) null else KtoxTopDownAnalyzer(container, trace),
                         )
                     }
                 } catch (e: Throwable) {
