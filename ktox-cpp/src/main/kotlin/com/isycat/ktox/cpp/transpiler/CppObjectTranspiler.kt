@@ -56,7 +56,8 @@ object CppObjectTranspiler : KtObjectTranspiler {
             writer.line("return inst;")
             writer.endBlock()
             writer.line()
-            val superArgs = superCall?.valueArguments?.joinToString(", ") { arg -> arg.getArgumentExpression()?.let { expr.asExpression(it, context) } ?: "" }
+            // By the base's parameters, defaults filled, a vararg packed: the constructor-call path's shape.
+            val superArgs = superCall?.let { expr.buildCallElementArgList(it, context) } ?: ""
             writer.beginBlock(if (extendsReference) "$name() : $superName($superArgs)" else "$name()")
             for (init in initBlocks) {
                 (init.body as? org.jetbrains.kotlin.psi.KtBlockExpression)?.let { expr.transpileBlock(it, context) }

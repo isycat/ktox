@@ -325,7 +325,8 @@ class CppExpressionTranspiler(
         when (e) {
             is KtConstantExpression -> transpileConstant(e, context)
             is KtStringTemplateExpression -> transpileStringTemplate(e, context)
-            is KtNameReferenceExpression -> enumCompanionFace(e) ?: objectAsValue(e) ?: narrowedToSmartCast(e, transpileName(e, context))
+            is KtNameReferenceExpression ->
+                enumCompanionFace(e) ?: objectAsValue(e) ?: interfacePropertyRead(e) ?: narrowedToSmartCast(e, transpileName(e, context))
             is KtThisExpression -> transpileThis(e, context)
             is KtSuperExpression -> transpileSuper(e, context)
             is KtDotQualifiedExpression -> transpileDot(e, context)
@@ -1211,13 +1212,12 @@ class CppExpressionTranspiler(
                 init != null -> innerWriter.line("std::decay_t<decltype($init)> $name = $init;")
             }
         }
+        // By the base's parameters, defaults filled, a vararg packed (buildCallElementArgList): `object : Effect(turns = 4,
+        // wire = "tailwind") {}` went out in source order, and `Effect("reflect")` named no constructor of two parameters.
         val superArgs =
             (decl.superTypeListEntries.firstOrNull() as? KtSuperTypeCallEntry)
-                ?.valueArgumentList
-                ?.arguments
+                ?.let { innerExpr.buildCallElementArgList(it, innerCtx) }
                 .orEmpty()
-                .mapNotNull { it.getArgumentExpression() }
-                .joinToString(", ") { innerExpr.asExpression(it, innerCtx) }
         val captureParams =
             captures.joinToString(", ") { capture ->
                 val type = fileTranspiler.mapType(capture.type)
@@ -1370,6 +1370,18 @@ class CppExpressionTranspiler(
         // two containers did not compile.
         if (op == "as" && e.getUserData(KtoxLoweringPass.CAST_DROPS_ELEMENT_NULLS) == true) {
             return "ktox::unwrapElements($left)"
+        }
+        // A reference-model target: the runtime's checked casts of a reference (ktox::cast throws Kotlin's
+        // ClassCastException, ktox::safeCast answers the nullable reference's optional). `dynamic_cast<std::shared_ptr<
+        // Effect>*>(&x)` cast between two unrelated class types (never an instance) and took the address of a temporary
+        // (`Reflect::instance()`).
+        if (typeText != null && fileTranspiler.typeModel.isPointer(typeText.substringBefore('<').trimEnd('?').trim())) {
+            val pointee = fileTranspiler.mapType(typeText.trimEnd('?'), wrapPointer = false)
+            return when (op) {
+                "as" -> "ktox::cast<$pointee>($left)"
+                "as?" -> "ktox::safeCast<$pointee>($left)"
+                else -> left
+            }
         }
         val type = typeText?.let { fileTranspiler.mapType(it) } ?: "auto"
         return when (op) {
@@ -1899,12 +1911,16 @@ class CppExpressionTranspiler(
                 // `recv.<Prefix>_<name>()`, whose emitted implementation takes the receiver as its
                 // ARGUMENT. The tree looks like a method call; rendering it as one names a member
                 // the struct does not have (#247).
+                // An OBJECT named as the receiver of a free function (an extension on it, `Clock.noon()`) is its instance,
+                // the value the function takes; as a qualifier the name was rendered bare, and `Clock_noon(Clock)` named a type.
+                val receiverValue =
+                    if (receiverExpr is KtNameReferenceExpression && receiver in fileTranspiler.objectSingletonNames) "$receiver::instance()" else receiver
                 if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
                     val freeArgs = buildArgList(selector, context)
                     // With the type arguments Kotlin inferred: C++ cannot deduce `T` of `fun <T> T?.orDefault(d: T)` from an
                     // optional and a literal.
                     val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
-                    return if (freeArgs.isEmpty()) "$funcName$typeArgs($receiver)" else "$funcName$typeArgs($receiver, $freeArgs)"
+                    return if (freeArgs.isEmpty()) "$funcName$typeArgs($receiverValue)" else "$funcName$typeArgs($receiverValue, $freeArgs)"
                 }
                 // If this is a same-file extension function, emit as free call: funcName(receiver, args). Not a call the
                 // frontend bound to a member, nor a member's accessor a property read was rewritten to: the name alone
@@ -1921,7 +1937,7 @@ class CppExpressionTranspiler(
                     // With its type arguments: a REIFIED parameter (`mixed.only<String>()`) appears in no argument, and C++
                     // cannot deduce it.
                     val typeArgs = buildTypeArgString(selector).let { if (it.isEmpty()) "" else "<$it>" }
-                    return if (args.isEmpty()) "$cppName$typeArgs($receiver)" else "$cppName$typeArgs($receiver, $args)"
+                    return if (args.isEmpty()) "$cppName$typeArgs($receiverValue)" else "$cppName$typeArgs($receiverValue, $args)"
                 }
                 // An enum's synthetic statics are the free functions emitted beside it: Color.values() → Color_values()
                 if (receiver in fileTranspiler.enumClassNames && (funcName == "values" || funcName == "valueOf")) {
@@ -2050,6 +2066,24 @@ class CppExpressionTranspiler(
      * a nullable is held in: `if (x == null) "-" else x`, `return x` after a null check and `x.length` after one all
      * read the optional itself and did not compile. ktox::unwrap answers a pointer or a plain value as it is.
      */
+    /**
+     * A bare read of the enclosing INTERFACE's own property from one of its default bodies (`fun greet() = "hi " + who`):
+     * the accessor, which is all an interface property is here (a pure virtual the implementor answers). The field name
+     * went out, and `Greeter::greet()` read a `who` the interface never had.
+     */
+    private fun interfacePropertyRead(e: KtNameReferenceExpression): String? {
+        val owner = ownerClass as? KtClass ?: return null
+        if (!owner.isInterface()) return null
+        val parent = e.parent
+        if (parent is KtQualifiedExpression && parent.selectorExpression === e) return null
+        if (parent is KtCallExpression && parent.calleeExpression === e) return null
+        val name = e.getReferencedName()
+        val property = owner.body?.properties?.firstOrNull { it.name == name } ?: return null
+        if (property.hasInitializer() || property.delegate != null) return null
+        val getter = property.declaredNativeName("get") ?: "get${name.replaceFirstChar { it.uppercaseChar() }}"
+        return "$getter()"
+    }
+
     /**
      * An object's bare name used as a VALUE (`listOf(Circle(1.0), Empty)`, `s == Empty`): its instance. As a
      * qualifier or a selector the name is rendered by the qualified path.
@@ -3543,6 +3577,19 @@ class CppExpressionTranspiler(
         (e.calleeExpression as? KtNameReferenceExpression)
             ?.getUserData(KtoxLoweringPass.ENUM_COMPANION_MEMBER)
             ?.let { enumName -> return "${enumName}_$callee(${buildArgList(e, context)})" }
+        // A bare call core bound to a named OBJECT's member from outside it (core's DOTTED_NATIVE_CALLEE, `Owner.member`):
+        // its one instance's member. Rendered bare, `at(12, 0)` inside `fun Clock.noon()` named nothing. Any other owner
+        // (a companion's static, an enum's free function, a reified type parameter's `T.values`) keeps the rendering below.
+        if ((e.parent as? KtQualifiedExpression)?.selectorExpression !== e) {
+            e.getUserData(KtoxLoweringPass.DOTTED_NATIVE_CALLEE)?.let { dotted ->
+                val owner = dotted.substringBeforeLast('.')
+                val member = dotted.substringAfterLast('.')
+                if ('.' in dotted && owner in fileTranspiler.objectSingletonNames) {
+                    val sep = if (owner in fileTranspiler.pointerObjectNames) "->" else "."
+                    return "$owner::instance()$sep$member(${buildArgList(e, context)})"
+                }
+            }
+        }
         // Kotlin's Regex(pattern[, option]) (core's REGEX_VALUE): the runtime's ktox::Regex over std::regex.
         e.getUserData(KtoxLoweringPass.REGEX_VALUE)?.let { flags ->
             val pattern = e.valueArguments.firstOrNull()?.getArgumentExpression()?.let { asExpression(it, context) } ?: "\"\""
@@ -4144,19 +4191,31 @@ class CppExpressionTranspiler(
         call: org.jetbrains.kotlin.psi.KtCallElement,
         context: TranspilerContext,
     ): String {
-        val args = call.valueArguments.mapNotNull { it.getArgumentExpression() }
         val params = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.valueParameters.orEmpty()
+        // The base's primary constructor: its parameters' defaults, and a vararg's element type.
+        val base = (call as? org.jetbrains.kotlin.psi.KtSuperTypeCallEntry)?.calleeExpression?.typeReference?.text?.substringBefore('<')?.trim()
+        val psiParams =
+            base?.let { name -> fileTranspiler.resolveSymbols(name).filterIsInstance<org.jetbrains.kotlin.psi.KtClass>().firstOrNull() }
+                ?.primaryConstructorParameters
+                ?.takeIf { it.size == params.size }
+        if (params.isEmpty()) return call.valueArguments.mapNotNull { it.getArgumentExpression() }.joinToString(", ") { asExpression(it, context) }
+        // By the base's parameters, as the constructor-call path orders a call: a named argument goes to the slot it
+        // names, and an omitted one is filled from the parameter's default, since the emitted constructor carries none.
+        // `object Tailwind : Effect("tailwind", turns = 4)` went out as written, and `Effect("reflect")` named no
+        // constructor of two parameters.
+        val reordered = KtArgumentReorderer.reorderValueArguments(call.valueArguments, params.map { it.name }).toMutableList()
+        while (reordered.size < params.size) reordered.add(null)
         val varargIndex = params.indexOfFirst { it.isVararg }
-        if (varargIndex >= 0 && varargIndex == params.lastIndex) {
-            val head = args.take(varargIndex).map { asExpression(it, context) }
-            // The base's primary constructor, for the vararg's element type.
-            val base = (call as? org.jetbrains.kotlin.psi.KtSuperTypeCallEntry)?.calleeExpression?.typeReference?.text?.substringBefore('<')?.trim()
-            val declared =
-                base?.let { name -> fileTranspiler.resolveSymbols(name).filterIsInstance<org.jetbrains.kotlin.psi.KtClass>().firstOrNull() }
-                    ?.primaryConstructorParameters?.getOrNull(varargIndex)?.takeIf { it.isVarArg }
-            return (head + packedVararg(args.drop(varargIndex), declared, context)).joinToString(", ")
+        val slots = if (varargIndex >= 0 && varargIndex == params.lastIndex) varargIndex else params.size
+        val head =
+            (0 until slots).map { i ->
+                reordered.getOrNull(i)?.let { asExpression(it, context) } ?: materializeDefault(psiParams, i, context)
+            }
+        if (slots < params.size) {
+            val declared = psiParams?.getOrNull(varargIndex)?.takeIf { it.isVarArg }
+            return (head + packedVararg(reordered.drop(varargIndex).filterNotNull(), declared, context)).joinToString(", ")
         }
-        return args.joinToString(", ") { asExpression(it, context) }
+        return head.joinToString(", ")
     }
 
     /**

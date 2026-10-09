@@ -464,6 +464,8 @@ class TranspilerNativeNameTest {
             class GoodDayHud : public Panel {
             public:
 
+                GoodDayHud() : Panel(std::nullopt) {}
+
                 auto onLoad() {
                     this->SetAcceptsFocus(true);
                     const auto focusval = this->BAcceptsFocus();
