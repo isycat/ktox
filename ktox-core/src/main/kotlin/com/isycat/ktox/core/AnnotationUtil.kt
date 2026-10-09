@@ -48,6 +48,12 @@ private val forNameNegativeCache: MutableSet<String> = ConcurrentHashMap.newKeyS
 private val forNameKnownLoadable: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
 /**
+ * The classes [forName] loaded, by the same loader-scoped key, held WEAKLY: a quarter of a million loads by name a
+ * module (pocket2) were the loader's map lookups of names loaded before. A weak reference pins no classloader.
+ */
+private val forNameLoaded: ConcurrentHashMap<String, java.lang.ref.WeakReference<Class<*>>> = ConcurrentHashMap()
+
+/**
  * Memo for [resolveNativeName]'s imported-package extension scan, keyed by
  * (loader, imported packages, receiver FQN, member name, use-site target) — hit AND miss.
  */
@@ -208,6 +214,7 @@ internal fun loaderScopedKey(raw: String): String {
 fun forName(className: String): Class<*>? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
     val cacheKey = loaderScopedKey(className)
+    forNameLoaded[cacheKey]?.get()?.let { return it }
     if (cacheKey in forNameNegativeCache) return null
     // Resource probe BEFORE Class.forName, but only for NEVER-LOADED names: resolution
     // tries thousands of GUESSED FQNs (resolveFqn's current-package fallback,
@@ -229,7 +236,10 @@ fun forName(className: String): Class<*>? {
     }
     return try {
         KtoxTiming.count("forName.load") { Class.forName(className, false, cl) }
-            .also { forNameKnownLoadable.add(cacheKey) }
+            .also {
+                forNameKnownLoadable.add(cacheKey)
+                forNameLoaded[cacheKey] = java.lang.ref.WeakReference(it)
+            }
     } catch (_: Throwable) {
         // Catches ClassNotFoundException, NoClassDefFoundError (missing transitive
         // dependency), and any other loading / verification failure.

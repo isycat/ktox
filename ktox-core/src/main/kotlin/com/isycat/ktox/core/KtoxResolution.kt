@@ -933,6 +933,11 @@ class KtoxResolution(
      * 3. This expression (current class name).
      * 4. Guessing from the receiver name if it's a class/object name.
      */
+    /** The name a receiver spells a classifier by: the name itself, or a dotted spelling's last name (`Outer.Inner`). */
+    private fun classifierReference(receiver: KtExpression): KtNameReferenceExpression? =
+        receiver as? KtNameReferenceExpression
+            ?: (receiver as? KtDotQualifiedExpression)?.selectorExpression as? KtNameReferenceExpression
+
     fun getReceiverFqn(
         receiver: KtExpression?,
         ownerClass: KtClassOrObject?,
@@ -958,6 +963,10 @@ class KtoxResolution(
         // heuristics run only for nodes the lowering synthesized/rewrote (absent from the
         // analyzed tree, so the oracle answers null).
         KtoxAnalysis.typeFqnOf(receiver)?.let { return it.trimEnd('?') }
+        // A name the frontend bound to a CLASS or an OBJECT (`Registry.get(k)`, a companion's or an enum's own name,
+        // `Outer.Inner` too) has no type and IS the classifier: its qualified name, which the walk below reached last.
+        classifierReference(receiver)?.let { ref -> KtoxAnalysis.classifierFqnOfReference(ref)?.let { return it } }
+        if (KtoxTiming.enabled) KtoxTiming.add("grf.k1miss." + receiver.javaClass.simpleName, 0)
 
         // Strip !! (not-null assertion) — it does not change the receiver type.
         if (receiver is KtPostfixExpression && receiver.operationReference.text == "!!") {

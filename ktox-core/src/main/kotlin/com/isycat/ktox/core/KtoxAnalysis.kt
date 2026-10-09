@@ -1674,6 +1674,19 @@ object KtoxAnalysis {
             topLevelDeclarationOf(target.original)?.fqNameSafe?.asString()?.takeIf { it.isNotEmpty() }
         }
 
+    /**
+     * The qualified name of the CLASS or OBJECT the frontend bound [ref] to (`Registry` in `Registry.get(k)`, an enum's or
+     * a companion's own name), or null for a reference to anything else, or without analysis. Such a reference has no
+     * TYPE to answer: the resolver's by-name walk reached the class last, after every local, property and supertype
+     * question, three hundred thousand times a module.
+     */
+    fun classifierFqnOfReference(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.classifierFqnOfReference") {
+            val context = contextOf(ref) ?: return@count null
+            val target = context[BindingContext.REFERENCE_TARGET, ref] as? ClassDescriptor ?: return@count null
+            target.fqNameSafe.asString().takeIf { it.isNotEmpty() }
+        }
+
     /** The lateinit property [ref] names, or null when it names none (or analysis is unavailable). */
     fun lateinitPropertyOf(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): org.jetbrains.kotlin.psi.KtProperty? =
         KtoxTiming.count("KtoxAnalysis.lateinitPropertyOf") {
