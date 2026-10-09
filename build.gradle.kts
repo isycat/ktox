@@ -9,6 +9,9 @@ subprojects {
     // held 379,603 `ktox-*` directories after a few days of builds, and every temporary file and every V8 or LuaJIT the
     // emission checks spawn crawled through it (a JS suite of 20 minutes took 80).
     tasks.withType<Test>().configureEach {
+        // Never from the build cache (org.gradle.caching, gradle.properties): a test task's outputs are its results, and
+        // an edge executes its tests, whatever an identical checkout answered before.
+        outputs.cacheIf { false }
         val scratch = layout.buildDirectory.dir("tmp/test-scratch/$name").get().asFile
         systemProperty("java.io.tmpdir", scratch.absolutePath)
         // One compiler environment alive for the test JVM's life, so parser after parser does not build it again
