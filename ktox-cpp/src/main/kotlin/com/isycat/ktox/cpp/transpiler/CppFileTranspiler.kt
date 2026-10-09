@@ -161,6 +161,11 @@ class CppFileTranspiler(
         return ordered
     }
 
+    /** The last classifier this file emits: a definition deferred after it stands after every class of the file. */
+    internal val lastEmittedClassifierName: String? by lazy {
+        emittedDeclarations.filterIsInstance<KtClassOrObject>().lastOrNull()?.name
+    }
+
     /** Names of `enum class` declarations this file emits, a nested one included. */
     internal val enumClassNames: Set<String> by lazy {
         emittedDeclarations

@@ -3666,7 +3666,9 @@ class CppExpressionTranspiler(
                     .firstOrNull {
                         it.getArgumentExpression() !is KtLambdaExpression
                     }?.getArgumentExpression()
-            val objExpr = objArg?.let { asExpression(it, context) } ?: ""
+            // A string LITERAL receiver is a std::string, as a qualified receiver's is: `with("xyz") { length }` bound
+            // the lambda's `self` to a `const char[4]`, which has no size().
+            val objExpr = objArg?.let { asExpression(it, context) }?.let { if (isStringLiteral(objArg)) "std::string($it)" else it } ?: ""
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             if (lambdaArg != null) {
                 val innerWriter = writer.createInnerWriter()

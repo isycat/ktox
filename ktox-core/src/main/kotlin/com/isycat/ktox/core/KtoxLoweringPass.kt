@@ -14636,10 +14636,14 @@ class KtoxLoweringPass(
         // the written-out read carries it, on the qualified expression as a written `this.x` read does, or the targets
         // answered the slot unchecked (pocket2's `val portrait = portrait` lost its ktox_lateinit).
         val lateinitRead = ref.getUserData(LATEINIT_READ)
+        // The read's own type, which the written node must carry: no analysis sees it, and C++ asked the written
+        // `this.scope` what it holds to pick `->` for the pointer it is, and read `self->scope.label()` off a value.
+        val readType = KtoxAnalysis.typeFqnOf(ref)
         val replaced = ref.replace(factory.createExpression("this.$name"))
         (replaced as? KtQualifiedExpression)?.let { qualified ->
             if (bound != null) qualified.selectorExpression?.putUserData(RESOLVED_PROPERTY, bound)
             receiverType?.let { qualified.receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+            readType?.let { qualified.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
             lateinitRead?.let { qualified.putUserData(LATEINIT_READ, it) }
             // A bare `name`, `ordinal` or kept property in an extension on an enum (`fun Mode.label() = name`), spelled
             // after the enum reads were stamped: stamped here, as a written-out read is. C++ read `self.name` off an
@@ -15404,6 +15408,9 @@ class KtoxLoweringPass(
         val skeleton = factory.createExpression("this.__ktox_c()") as KtQualifiedExpression
         val skeletonCall = skeleton.selectorExpression as KtCallExpression
         receiverTypeFqn?.let { skeleton.receiverExpression.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
+        // The call's own type on the written expression: `uppercase() + length` in a String extension added a
+        // std::string and an int in C++, the written `this.uppercase()` answering no type to the concatenation.
+        KtoxAnalysis.typeFqnOf(call)?.let { skeleton.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
         val callNode = call.node
         val holder = call.parent.node
         holder.replaceChild(callNode, skeleton.node)

@@ -877,6 +877,13 @@ object CppClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) = Unit
 
+    /** An interface's companion is emitted inside the interface ([transpileInterfaceDeclaration]), not after it. */
+    override fun transpileInterfaceCompanion(
+        iface: KtClass,
+        companion: org.jetbrains.kotlin.psi.KtObjectDeclaration,
+        context: TranspilerContext,
+    ) = Unit
+
     override fun transpileInterfaceDeclaration(
         iface: KtClass,
         name: String,
@@ -1004,6 +1011,39 @@ object CppClassTranspiler : KtClassTranspiler {
                 writer.line("virtual $propType get$capName() const = 0;")
             }
             if (prop.isVar) writer.line("virtual void set$capName($propType value) = 0;")
+        }
+        // The interface's COMPANION: its members are the interface's statics, declared in the class as a class's
+        // companion members are (the base emitted them after the class, outside it). A function's body stands after
+        // the last class of the file: `fun make(v: Int): Contract = Plain(v)` builds an implementor declared below the
+        // interface, which nothing before it can name.
+        for (companion in iface.companionObjects) {
+            for (member in companion.declarations) {
+                if (member !is KtNamedFunction) {
+                    context.transpileDefault(member)
+                    continue
+                }
+                val returnType = ctx.fileTranspiler.resolvedReturnType(member)
+                val funcName = member.declaredNativeName() ?: member.name ?: continue
+                val savedOwner = ctx.fileTranspiler.outOfLineOwner
+                val savedAfter = ctx.fileTranspiler.outOfLineAfter
+                ctx.fileTranspiler.outOfLineOwner = name
+                ctx.fileTranspiler.outOfLineAfter = ctx.fileTranspiler.lastEmittedClassifierName ?: name
+                bodiedMember(
+                    context,
+                    iface,
+                    "$returnType $funcName(${ctx.fileTranspiler.buildParamList(member, withDefaults = false)})",
+                    declaredAs = "static $returnType $funcName(${ctx.fileTranspiler.buildParamList(member)})",
+                ) { ex, cx, w ->
+                    val body = member.bodyExpression
+                    when {
+                        body is KtBlockExpression -> ex.transpileBlock(body, cx)
+                        body != null && returnType == "void" -> w.line("${ex.asExpression(body, cx)};")
+                        body != null -> w.line("return ${ex.asExpression(body, cx)};")
+                    }
+                }
+                ctx.fileTranspiler.outOfLineOwner = savedOwner
+                ctx.fileTranspiler.outOfLineAfter = savedAfter
+            }
         }
         writer.line("virtual ~$name() = default;")
         writer.endBlock(";")
