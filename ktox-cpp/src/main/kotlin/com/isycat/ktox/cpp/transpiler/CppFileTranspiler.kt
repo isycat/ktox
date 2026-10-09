@@ -524,6 +524,13 @@ class CppFileTranspiler(
         if (t.startsWith("kotlin.") && !t.contains('<') && t.substringAfterLast('.') in KOTLIN_TYPE_TO_CPP) {
             return mapType(t.substringAfterLast('.'), wrapPointer)
         }
+        // The same with type arguments (`kotlin.collections.List<Int>`): the simple name with the arguments as written.
+        if (t.startsWith("kotlin.") && t.contains('<')) {
+            val simple = t.substringBefore('<').substringAfterLast('.').trim()
+            if (simple in KOTLIN_COLLECTION_TO_CPP || simple in KOTLIN_TYPE_TO_CPP || simple in RUNTIME_GENERIC_TYPES) {
+                return mapType(simple + t.substring(t.indexOf('<')), wrapPointer)
+            }
+        }
         flattenedNestedTypeName(t)?.let { return mapType(it, wrapPointer) }
         // A value class is its underlying value: the type it erases to, in every position.
         typeModel.valueClassUnderlying(t)?.let { return mapType(it, wrapPointer) }
