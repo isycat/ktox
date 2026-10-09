@@ -86,6 +86,13 @@ tasks.named<Test>("test") {
     // The conformance corpus (ktox-conformance): its programs are this suite's ConformanceTest, and its classes answer them.
     systemProperty("ktox.conformance.dir", project(":ktox-conformance").file("src/main/kotlin/conformance").absolutePath)
     inputs.dir(project(":ktox-conformance").file("src/main/kotlin/conformance")).withPropertyName("conformanceCorpus")
+    // Forward the ktox tuning/diagnostic knobs into the test JVM, as ktox-lua's test task does.
+    for (knob in listOf("ktox.timing", "ktox.parallel", "ktox.parallelAnalysis")) {
+        System.getProperty(knob)?.let { systemProperty(knob, it) }
+    }
+    System.getProperty("ktox.jfr")?.let {
+        jvmArgs("-XX:StartFlightRecording=filename=$it,settings=profile,dumponexit=true")
+    }
 }
 
 tasks.register<Exec>("docs") {
