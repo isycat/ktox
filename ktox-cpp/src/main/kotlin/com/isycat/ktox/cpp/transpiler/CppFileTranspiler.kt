@@ -86,7 +86,79 @@ class CppFileTranspiler(
      * `Outer.Kind.SECOND` as a member read on a value instead of `Kind::SECOND`.
      */
     private val emittedDeclarations: List<org.jetbrains.kotlin.psi.KtDeclaration> by lazy {
-        hoistingNestedClassifiers(file.declarations)
+        dependencyOrdered(hoistingNestedClassifiers(file.declarations))
+    }
+
+    /**
+     * [declarations] with every classifier a declaration reads - an enum, a class, an interface, an object - moved
+     * ahead of it where the source declares the classifier later. Kotlin resolves across the whole file; a C++
+     * translation unit is read in order, and an object's initializer naming an enum entry (`val stage = Stage.START`),
+     * a class extending one declared below it, a top-level value built from one, needs the type complete there.
+     * `Stage` was an undeclared identifier.
+     *
+     * A classifier's supertypes are placed before it whatever else is asked (a base must be complete); a classifier
+     * named in a body or an initializer is pulled ahead only where none of its own supertypes is the declaration being
+     * placed - a sealed class's subclass stays after the owner that names it - and a cycle keeps the source order.
+     * Functions are declared ahead of their callers already ([emitPrototypesFor]).
+     */
+    private fun dependencyOrdered(declarations: List<org.jetbrains.kotlin.psi.KtDeclaration>): List<org.jetbrains.kotlin.psi.KtDeclaration> {
+        val classifiers = HashMap<String, KtClassOrObject>()
+        for (declaration in declarations) {
+            if (declaration is KtClassOrObject) declaration.name?.let { classifiers[it] = declaration }
+        }
+        if (classifiers.size < 2) return declarations
+        fun supertypesOf(classifier: KtClassOrObject): List<KtClassOrObject> =
+            classifier.superTypeListEntries.mapNotNull { entry ->
+                entry.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim()?.let { classifiers[it] }
+            }.filter { it !== classifier }
+        /** Every classifier [classifier] extends, transitively. */
+        fun bases(classifier: KtClassOrObject): Set<KtClassOrObject> {
+            val out = LinkedHashSet<KtClassOrObject>()
+            val queue = ArrayDeque(supertypesOf(classifier))
+            while (queue.isNotEmpty()) {
+                val next = queue.removeFirst()
+                if (out.add(next)) queue.addAll(supertypesOf(next))
+            }
+            return out
+        }
+        /** The outers of an inner class (core's INNER_CLASS_OUTER), up the chain: declared ahead of it, never pulled. */
+        fun outersOf(declaration: org.jetbrains.kotlin.psi.KtDeclaration): Set<String> {
+            val out = HashSet<String>()
+            var outer = (declaration as? org.jetbrains.kotlin.psi.KtClass)?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INNER_CLASS_OUTER)
+            while (outer != null && out.add(outer)) {
+                outer = classifiers[outer]?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INNER_CLASS_OUTER)
+            }
+            return out
+        }
+        fun named(declaration: org.jetbrains.kotlin.psi.KtDeclaration): List<KtClassOrObject> {
+            val names = LinkedHashSet<String>()
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .collectElementsOfType(declaration, org.jetbrains.kotlin.psi.KtNameReferenceExpression::class.java)
+                .forEach { names += it.getReferencedName() }
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .collectElementsOfType(declaration, org.jetbrains.kotlin.psi.KtUserType::class.java)
+                .forEach { type -> type.referencedName?.let { names += it } }
+            // An inner class precedes its outer, which is forward-declared for it and whose members that reach the
+            // inner are defined after both (the emission loop's arrangement): the outer is no dependency of the inner.
+            names.removeAll(outersOf(declaration))
+            return names.mapNotNull { classifiers[it] }.filter { it !== declaration }
+        }
+        val ordered = ArrayList<org.jetbrains.kotlin.psi.KtDeclaration>(declarations.size)
+        val placed = HashSet<org.jetbrains.kotlin.psi.KtDeclaration>()
+        val visiting = HashSet<org.jetbrains.kotlin.psi.KtDeclaration>()
+        fun place(declaration: org.jetbrains.kotlin.psi.KtDeclaration) {
+            if (declaration in placed || !visiting.add(declaration)) return
+            if (declaration is KtClassOrObject) for (base in supertypesOf(declaration)) place(base)
+            for (dependency in named(declaration)) {
+                if (dependency in placed || dependency in visiting) continue
+                if (bases(dependency).any { it in visiting }) continue
+                place(dependency)
+            }
+            visiting.remove(declaration)
+            if (placed.add(declaration)) ordered.add(declaration)
+        }
+        for (declaration in declarations) place(declaration)
+        return ordered
     }
 
     /** Names of `enum class` declarations this file emits, a nested one included. */

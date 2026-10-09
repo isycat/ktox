@@ -4571,9 +4571,12 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String = "${cppStaticOwner(owner) ?: "this->"}${setter.name}($rhsStr)"
 
-    /** `Owner::` for a companion's member, null (the object's own `this->`) for an object's. */
+    /**
+     * `Owner::` for a companion's member, and the object's own name for an object's: its members are statics, and
+     * `this->` named nothing inside another static's initializer (`val label = ... + stage.name`).
+     */
     private fun cppStaticOwner(owner: org.jetbrains.kotlin.psi.KtObjectDeclaration): String? {
-        if (!owner.isCompanion()) return null
+        if (!owner.isCompanion()) return owner.name?.let { "$it::" }
         val cls = (owner.parent?.parent as? org.jetbrains.kotlin.psi.KtClass)?.name ?: return null
         return if (cls in fileTranspiler.genericCompanionClasses) "${cls}_Companion::" else "$cls::"
     }

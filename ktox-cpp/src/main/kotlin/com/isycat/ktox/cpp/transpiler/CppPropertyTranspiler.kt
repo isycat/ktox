@@ -54,21 +54,19 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
                 // A string-literal VAR deduces `const char*` under auto — no `+=`, no
                 // std::string reassignment. A constexpr VAL keeps auto: std::string is not
                 // constexpr-constructible under C++17 and const char* reads fine.
+                // A String VAL is a std::string as well: under auto a string literal deduced `const char*`, and a
+                // concatenation another initializer started from it (`Labels.name + ":"`) added two pointers.
                 val type =
                     element.typeReference?.text?.let { fileTranspiler.mapType(it) }
-                        ?: if (element.isVar && element.initializer is KtStringTemplateExpression) {
+                        ?: if (element.initializer is KtStringTemplateExpression) {
                             "std::string"
                         } else {
                             "auto"
                         }
                 // C++17: a val with a LITERAL initializer → `static constexpr`; a var, or a val holding a runtime
-                // value (a list, a map, an object) → `static inline`: those types are not literal types, and a
-                // constexpr of one did not compile.
-                val literal =
-                    element.initializer.let {
-                        it is org.jetbrains.kotlin.psi.KtConstantExpression ||
-                            (it is KtStringTemplateExpression && !it.hasInterpolation())
-                    }
+                // value (a list, a map, an object, a std::string) → `static inline`: those types are not literal
+                // types, and a constexpr of one did not compile.
+                val literal = element.initializer is org.jetbrains.kotlin.psi.KtConstantExpression
                 val staticKw = if (element.isVar || !literal) "static inline" else "static constexpr"
                 writer.line("$staticKw $type $name = ${outsideEveryFunction(expr.asExpression(element.initializer!!, context), type)};")
                 writer.line()
