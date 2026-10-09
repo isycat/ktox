@@ -847,6 +847,12 @@ object KotlinMetadata {
     /** The bare stdlib functions that answer a Result, which every runtime defines under the ktox_ / ktox:: spelling. */
     val RESULT_FUNCTIONS: Set<String> = setOf("runCatching")
 
+    /**
+     * The companion statics of a runtime class, by the class's FQN, which every runtime defines under the class's own
+     * name (`Result.success(x)`, `Result.failure(e)`): KtoxLoweringPass.RUNTIME_CLASS_STATIC.
+     */
+    val RUNTIME_CLASS_STATICS: Map<String, Set<String>> = mapOf("kotlin.Result" to setOf("success", "failure"))
+
     /** The types whose values every runtime defines as a class of its own, whose members are that class's. */
     /** Kotlin's Regex and its match results: runtime classes of their own in every target. */
     val REGEX_FQNS: Set<String> =

@@ -3031,6 +3031,8 @@ class JsExpressionTranspiler(
         if (call.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
             return if (args.isEmpty()) "$receiver.$funcName.invoke()" else "$receiver.$funcName.invoke($args)"
         }
+        // A runtime class's companion static (core's RUNTIME_CLASS_STATIC): the runtime class's own, `ktox_Result.success(x)`.
+        call.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC)?.let { cls -> return "ktox_$cls.$funcName($args)" }
         if (!call.isStdlibEligibleCall()) {
             rejectUnloweredStandardLibraryCall(call, funcName)
             return plainDotCall()

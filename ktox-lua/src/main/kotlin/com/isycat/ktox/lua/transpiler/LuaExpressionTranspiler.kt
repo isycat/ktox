@@ -1925,6 +1925,9 @@ class LuaExpressionTranspiler(
                     // carries `__call`, so the DOT form calls the value; the colon form would look
                     // up a method named after the PROPERTY and die.
                     "${luaDot(receiver, funcName)}($args)"
+                } else if (selectorCall.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC) != null) {
+                    // A runtime class's companion static (`Result.success(x)`): the runtime table's own function.
+                    "ktox_${selectorCall.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC)}.$funcName($args)"
                 } else {
                     rejectUnloweredStandardLibraryCall(selectorCall, funcName)
                     luaMethodCall(receiver, funcName, args)
@@ -4112,6 +4115,9 @@ class LuaExpressionTranspiler(
                     // onto a free face without the free-call tag surviving to here — one guard
                     // beats trusting every path that could rename it.
                     freeExtensionCall(nativeName, receiver, args)
+                } else if (selector.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC) != null) {
+                    // A runtime class's companion static (`Result.success(x)`): the runtime table's own function.
+                    "ktox_${selector.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC)}.$nativeName($args)"
                 } else {
                     // The colon call is the ONLY shape that lands a bare name on a plain table, so
                     // the rejection belongs here and not before the dot-syntax branches above —
@@ -4531,6 +4537,9 @@ class LuaExpressionTranspiler(
                     safeValue(receiver, if (args.isEmpty()) "$nativeName($receiver)" else "$nativeName($receiver, $args)", selector)
                 } else if (receiver in staticReceivers || isStdlibReceiver) {
                     safeValue(receiver, "$receiver.$nativeName($args)", selector)
+                } else if (selector.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC) != null) {
+                    // A runtime class's companion static (`Result.success(x)`): the runtime table's own function.
+                    "ktox_${selector.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC)}.$nativeName($args)"
                 } else {
                     rejectUnloweredStandardLibraryCall(selector, funcName)
                     "$receiver and ${luaMethodCall(receiver, nativeName, args)}"

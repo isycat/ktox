@@ -1859,6 +1859,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.runtimeClassMember")
 
         /**
+         * A call of a RUNTIME CLASS's companion static (`Result.success(x)`, `Result.failure(e)`,
+         * KotlinMetadata.RUNTIME_CLASS_STATICS): the class's simple name, which every target renders as the runtime
+         * class's own static (`ktox_Result.success(x)`, `ktox::Result<T>::success(x)`), never through a name-based
+         * lowering, and never refused as an unlowered stdlib call - which it was on every target.
+         */
+        val RUNTIME_CLASS_STATIC: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.runtimeClassStatic")
+
+        /**
          * The receiver of a stdlib member call is a SET - on the receiver expression. A target whose set is an array
          * table at run time (lua) cannot tell a set from a list by the value, and Kotlin's set semantics (a hash that
          * is the sum of the members, an add that keeps one of each) are the type's, which the frontend names.
@@ -13682,6 +13691,14 @@ class KtoxLoweringPass(
         receiverExpr: KtExpression?,
         owner: KtClassOrObject?,
     ) {
+        // A runtime class's companion static (`Result.success(x)`): the runtime class's own, under the class's name.
+        if (receiverExpr is KtNameReferenceExpression && !boundToProgramDeclaration(call)) {
+            val receiverFqn = KtoxAnalysis.typeFqnOf(receiverExpr)?.removeSuffix(".Companion")
+            if (receiverFqn != null && source in KotlinMetadata.RUNTIME_CLASS_STATICS[receiverFqn].orEmpty()) {
+                call.putUserData(RUNTIME_CLASS_STATIC, receiverFqn.substringAfterLast('.'))
+                return
+            }
+        }
         // Not a call bound to a stdlib extension on ANY receiver: `sb.apply(block)` is the scope function, which every
         // target lowers, and taken for the class's member it rendered `sb:apply(block)` - a nil call. An extension
         // on the class itself (`sb.clear()`, `sb.isEmpty()`) is the runtime class's member.

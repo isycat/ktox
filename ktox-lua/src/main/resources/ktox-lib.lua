@@ -179,6 +179,9 @@ local function ktox_result_failure(e)
     return setmetatable({failure = e, isSuccess = false, isFailure = true}, KtoxResult)
 end
 
+-- The companion's statics (`Result.success(x)`, `Result.failure(e)`): core's RUNTIME_CLASS_STATIC, under the class's name.
+ktox_Result = { success = ktox_result_success, failure = ktox_result_failure }
+
 function KtoxResult:getOrNull() return self.value end
 function KtoxResult:exceptionOrNull() return self.failure end
 function KtoxResult:getOrThrow()

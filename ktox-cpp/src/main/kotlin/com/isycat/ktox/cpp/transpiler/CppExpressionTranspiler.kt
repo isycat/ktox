@@ -1988,6 +1988,17 @@ class CppExpressionTranspiler(
                 // Any other call on an enum's own name - a computed companion property's getter core called
                 // (`Step.first` read as `Step.getFirst()`): the enum's companion is free faces beside it, `Step_getFirst()`.
                 if (receiver in fileTranspiler.enumClassNames) return "${receiver}_$funcName(${buildArgList(selector, context)})"
+                // A runtime class's companion static (core's RUNTIME_CLASS_STATIC): the runtime class's own, instantiated
+                // to the call's result type (`ktox::Result<int32_t>::success(21)`); a failure holds its exception as the
+                // pointer the runtime rethrows.
+                selector.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC)?.let {
+                    val resultType =
+                        callResultType(selector)
+                            ?: throw KtoxUnsupportedException("ktox: the result type of `${selector.text.take(80)}` is not known")
+                    val owner = fileTranspiler.checkTargetType(resultType)
+                    val cppArgs = buildArgList(selector, context)
+                    return if (funcName == "failure") "$owner::failed(std::make_exception_ptr($cppArgs))" else "$owner::$funcName($cppArgs)"
+                }
                 // Companion class static method: Config.foo() → Config::foo(); a GENERIC class's companion is its own
                 // struct (`Box_Companion::of(21)`).
                 if (receiver in fileTranspiler.companionClasses) {
