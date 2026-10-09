@@ -9167,22 +9167,31 @@ class KtoxLoweringPass(
      * empty array), and the declaration takes that parameter plainly (the emitters gate their
      * rest-parameter shape on the vararg being last). Subtrees MOVE: the frontend's stamps inside
      * the elements survive.
+     *
+     * A spread AMONG several arguments keeps its star in the literal (`arrayOf(1, *more)`), which every target
+     * builds from the plain elements and the spread's own; packed without it, the literal held the spread's array as
+     * one element (`{1, {2, 3}}`, lua answering `1-[2, 3]` for `1-2-3`). The literal is a node the frontend never saw:
+     * it is stamped with the array type the parameter is, which names the element type for a target that must.
      */
     private fun packLeadingVararg(call: KtCallExpression) {
-        val (paramName, supplied) = KtoxAnalysis.leadingVarargArguments(call) ?: return
+        val (paramName, supplied, arrayType) = KtoxAnalysis.leadingVarargArguments(call) ?: return
         val psiArgs = supplied.filterIsInstance<KtValueArgument>()
         if (psiArgs.any { it.getArgumentName() != null }) return
         val packed: org.jetbrains.kotlin.com.intellij.lang.ASTNode =
             if (psiArgs.size == 1 && psiArgs[0].getSpreadElement() != null) {
                 detachNode(psiArgs[0].getArgumentExpression() ?: return)
             } else {
-                val slots = psiArgs.indices.joinToString(", ") { "__ktox_v$it" }
+                val slots =
+                    psiArgs.indices.joinToString(", ") { i ->
+                        (if (psiArgs[i].getSpreadElement() != null) "*" else "") + "__ktox_v$i"
+                    }
                 val skeleton = factory.createExpression("arrayOf($slots)") as KtCallExpression
                 val placeholders = skeleton.valueArguments.map { it.getArgumentExpression() ?: return }
                 for ((i, arg) in psiArgs.withIndex()) {
                     val placeholder = placeholders[i].node
                     placeholder.treeParent.replaceChild(placeholder, detachNode(arg.getArgumentExpression() ?: return))
                 }
+                arrayType?.let { skeleton.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
                 skeleton.node
             }
         val argList = call.valueArgumentList

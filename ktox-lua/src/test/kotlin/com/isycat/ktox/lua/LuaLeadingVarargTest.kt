@@ -59,13 +59,14 @@ class LuaLeadingVarargTest {
 
         fun probe(): String =
             tag(1, 2, sep = ";") { "[" + it + "]" } + " " + tag(3) { it } + " " + tag { "(" + it + ")" } + " " +
-                Picker().chooses("a", "b", tail = "!") + " " + sum(4, 5)
+                Picker().chooses("a", "b", tail = "!") + " " + sum(4, 5) + " " +
+                tag(1, *intArrayOf(2, 3), sep = "-") { it } + " " + Picker().chooses(*arrayOf("c"), "d", tail = "?")
         """
 
     @Test
     fun `a leading vararg arrives packed, a trailing one stays the rest parameter`() {
         val lua = transpile(source)
         assertFalse(lua.contains("(..., "), "no `...` anywhere but last:\n$lua")
-        assertEquals("[1;2] 3 () a|b|!2 9", run(lua))
+        assertEquals("[1;2] 3 () a|b|!2 9 1-2-3 c|d|?2", run(lua))
     }
 }

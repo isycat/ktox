@@ -1922,7 +1922,7 @@ object KtoxAnalysis {
      * for any other call. Neither target has a rest parameter anywhere but last, so the lowering
      * packs these into one array argument ([KtoxLoweringPass.packLeadingVararg]).
      */
-    fun leadingVarargArguments(call: KtCallExpression): Pair<String, List<org.jetbrains.kotlin.psi.ValueArgument>>? =
+    fun leadingVarargArguments(call: KtCallExpression): LeadingVararg? =
         KtoxTiming.count("KtoxAnalysis.leadingVarargArguments") {
             val context = contextOf(call) ?: return@count null
             val resolved = call.getResolvedCall(context) ?: return@count null
@@ -1933,8 +1933,20 @@ object KtoxAnalysis {
             val vararg = params.firstOrNull { it.varargElementType != null } ?: return@count null
             if (vararg.index == params.size - 1) return@count null
             val supplied = resolved.valueArguments[vararg] ?: return@count null
-            vararg.name.asString() to supplied.arguments
+            LeadingVararg(vararg.name.asString(), supplied.arguments, fqnOf(vararg.type))
         }
+
+    /**
+     * A vararg parameter that is not the last, and what the call supplied it ([leadingVarargArguments]): the
+     * parameter's name, its arguments in source order, and the FQN of the array the parameter is (`kotlin.IntArray`
+     * for `vararg xs: Int`, `kotlin.Array` for a reference element), which is the type of the array they are packed
+     * into.
+     */
+    data class LeadingVararg(
+        val name: String,
+        val supplied: List<org.jetbrains.kotlin.psi.ValueArgument>,
+        val arrayType: String?,
+    )
 
     /** kotlin.Comparator, and the Java interface it aliases on the JVM. */
     val COMPARATOR_FQNS: Set<String> = setOf("kotlin.Comparator", "java.util.Comparator")

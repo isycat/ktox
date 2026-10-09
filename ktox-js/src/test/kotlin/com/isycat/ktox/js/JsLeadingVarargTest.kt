@@ -39,7 +39,8 @@ class JsLeadingVarargTest {
 
             fun probe(): String =
                 tag(1, 2, sep = ";") { "[" + it + "]" } + " " + tag(3) { it } + " " + tag { "(" + it + ")" } + " " +
-                    Picker().chooses("a", "b", tail = "!") + " " + sum(4, 5)
+                    Picker().chooses("a", "b", tail = "!") + " " + sum(4, 5) + " " +
+                    tag(1, *intArrayOf(2, 3), sep = "-") { it } + " " + Picker().chooses(*arrayOf("c"), "d", tail = "?")
             """
         val transpiler = KotlinToJsTranspiler(useV8 = true)
         val js =
@@ -49,7 +50,7 @@ class JsLeadingVarargTest {
             } finally {
                 transpiler.close()
             }
-        val expected = "[1;2] 3 () a|b|!2 9"
+        val expected = "[1;2] 3 () a|b|!2 9 1-2-3 c|d|?2"
         val script =
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + KtoxJsRuntime.all + "\n" + js + "\n" +
                 "const got = String(probe());\n" +

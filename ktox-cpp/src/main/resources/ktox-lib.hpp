@@ -2439,6 +2439,11 @@ inline std::string rtrim(std::string s, const std::string& chars) {
     return s;
 }
 
+// The chars as the List a `*spread` among them builds (`trim(*chars)`).
+inline std::string trim(std::string s, const List<char>& chars) { return trim(std::move(s), std::string(chars.begin(), chars.end())); }
+inline std::string ltrim(std::string s, const List<char>& chars) { return ltrim(std::move(s), std::string(chars.begin(), chars.end())); }
+inline std::string rtrim(std::string s, const List<char>& chars) { return rtrim(std::move(s), std::string(chars.begin(), chars.end())); }
+
 inline bool starts_with(const std::string& s, const std::string& prefix) {
     return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
 }

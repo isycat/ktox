@@ -3075,7 +3075,8 @@ class CppExpressionTranspiler(
                     "trimEnd" -> "rtrim"
                     else -> "trim"
                 }
-                val chars = call.stdlibVarargArguments("chars").map { asExpression(it, context) }
+                val charArguments = call.stdlibVarargArguments("chars")
+                val chars = charArguments.map { asExpression(it, context) }
                 when {
                     chars.isEmpty() && call.valueArguments.isNotEmpty() ->
                         throw KtoxUnsupportedException(
@@ -3083,6 +3084,9 @@ class CppExpressionTranspiler(
                                 "wrap it in a lambda over a loop instead (${call.containingKtFile.name}).",
                         )
                     chars.isEmpty() -> "ktox::$helper($receiver)"
+                    // A `*spread` among the chars cannot be braced into a string: the runtime builds their List, which
+                    // the helper's overload takes. `std::string{ktox::List<char>{..}}` named no constructor.
+                    charArguments.any { isSpreadArgument(it) } -> "ktox::$helper($receiver, ${spreadArgsCall(charArguments, "char", context)})"
                     // One std::string of every char to strip, which is what the helper's overload takes.
                     else -> "ktox::$helper($receiver, std::string{${chars.joinToString(", ")}})"
                 }
