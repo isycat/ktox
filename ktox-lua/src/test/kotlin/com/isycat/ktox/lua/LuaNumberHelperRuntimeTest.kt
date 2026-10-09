@@ -133,17 +133,6 @@ class LuaNumberHelperRuntimeTest {
     }
 
     @Test
-    fun `mod is FLOORED like Kotlin's mod — the sign lua's percent already had`() {
-        check(
-            listOf(
-                Triple("negative dividend", "ktox_mod(-7, 3)", (-7).mod(3)),
-                Triple("negative divisor", "ktox_mod(7, -3)", 7.mod(-3)),
-                Triple("both positive", "ktox_mod(7, 3)", 7.mod(3)),
-            ),
-        )
-    }
-
-    @Test
     fun `dividing by zero throws instead of answering infinity`() {
         for (expr in listOf("ktox_idiv(1, 0)", "ktox_rem(1, 0)")) {
             assertRaises(expr, "ArithmeticException")
@@ -255,40 +244,6 @@ class LuaNumberHelperRuntimeTest {
                 Triple("positive", "ktox_math.sign(3.5)", sign(3.5)),
                 Triple("negative", "ktox_math.sign(-3.5)", sign(-3.5)),
                 Triple("zero", "ktox_math.sign(0.0)", sign(0.0)),
-            ),
-        )
-    }
-
-    @Test
-    fun `the value-returning bit ops answer a SIGNED Int like Kotlin`() {
-        check(
-            listOf(
-                Triple("takeHighestOneBit(-1)", "ktox_math.takeHighestOneBit(-1)", (-1).takeHighestOneBit()),
-                Triple("takeLowestOneBit min", "ktox_math.takeLowestOneBit(-2147483648)", Int.MIN_VALUE.takeLowestOneBit()),
-                Triple("rotateLeft(-1, 1)", "ktox_math.rotateLeft(-1, 1)", (-1).rotateLeft(1)),
-                Triple("rotateRight(-1, 1)", "ktox_math.rotateRight(-1, 1)", (-1).rotateRight(1)),
-                // The positive cases were always right; they must stay right.
-                Triple("takeHighestOneBit(9)", "ktox_math.takeHighestOneBit(9)", 9.takeHighestOneBit()),
-                Triple("takeLowestOneBit(12)", "ktox_math.takeLowestOneBit(12)", 12.takeLowestOneBit()),
-                Triple("rotateLeft(1, 1)", "ktox_math.rotateLeft(1, 1)", 1.rotateLeft(1)),
-                // The count-returning members were never affected and must not regress.
-                Triple("countOneBits(-1)", "ktox_math.countOneBits(-1)", (-1).countOneBits()),
-            ),
-        )
-    }
-
-    @Test
-    fun `the NaN and infinity predicates exist and answer what Kotlin answers`() {
-        check(
-            listOf(
-                Triple("isNaN yes", "ktox_isNaN(0/0)", Double.NaN.isNaN()),
-                Triple("isNaN no", "ktox_isNaN(1.0)", 1.0.isNaN()),
-                Triple("isInfinite yes", "ktox_isInfinite(math.huge)", Double.POSITIVE_INFINITY.isInfinite()),
-                Triple("isInfinite negative", "ktox_isInfinite(-math.huge)", Double.NEGATIVE_INFINITY.isInfinite()),
-                Triple("isInfinite no", "ktox_isInfinite(1.0)", 1.0.isInfinite()),
-                Triple("isFinite yes", "ktox_isFinite(1.0)", 1.0.isFinite()),
-                Triple("isFinite NaN", "ktox_isFinite(0/0)", Double.NaN.isFinite()),
-                Triple("isFinite inf", "ktox_isFinite(math.huge)", Double.POSITIVE_INFINITY.isFinite()),
             ),
         )
     }

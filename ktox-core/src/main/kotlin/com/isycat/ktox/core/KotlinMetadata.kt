@@ -367,7 +367,6 @@ object KotlinMetadata {
             "requireNoNulls",
             "asSequence",
             "asIterable",
-            "constrainOnce",
             "isNullOrEmpty",
             KotlinInfix.MATCHES,
             // ---------------------------------------------------------------------------------
@@ -454,7 +453,6 @@ object KotlinMetadata {
             "sortDescending",
             "reverse",
             "shuffle",
-            "swap",
             "addFirst",
             "addLast",
         )
@@ -476,7 +474,7 @@ object KotlinMetadata {
                 // MutableCollection / MutableList
                 "addFirst", "addLast", "removeAll", "retainAll", "removeIf", "replaceAll",
                 "set", "fill", "shuffle", "sort", "sortBy", "sortByDescending", "sortWith",
-                "sortDescending", "reverse", "swap",
+                "sortDescending", "reverse",
                 // MutableMap
                 "put", "putAll", "putIfAbsent", "getOrPut", "merge",
                 "compute", "computeIfAbsent", "computeIfPresent",
@@ -1108,9 +1106,7 @@ object KotlinMetadata {
     val STRING_FUNCTIONS: Set<String> =
         setOf(
             "uppercase",
-            "toUpperCase",
             "lowercase",
-            "toLowerCase",
             "trim",
             "trimStart",
             "trimEnd",
@@ -1498,9 +1494,7 @@ object KotlinMetadata {
             "drop" to "List",
             "dropWhile" to "List",
             "uppercase" to "String",
-            "toUpperCase" to "String",
             "lowercase" to "String",
-            "toLowerCase" to "String",
             "trim" to "String",
             "trimStart" to "String",
             "trimEnd" to "String",

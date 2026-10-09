@@ -242,15 +242,6 @@ local function _new_random(seed)
         return bytes
     end
 
-    -- MutableList.shuffle(random): from the last index down, each element swapped with one drawn below it.
-    function rng:shuffle(list)
-        for i = #list - 1, 1, -1 do
-            local j = nextIntRange(0, i + 1)
-            list[i + 1], list[j + 1] = list[j + 1], list[i + 1]
-        end
-        return list
-    end
-
     return rng
 end
 
@@ -354,17 +345,6 @@ function ktox_random.nextBits(bitCount)
     return math.random(0, (2 ^ bitCount) - 1)
 end
 
--- shuffle(list): shuffles a table in-place and returns it.
-function ktox_random.shuffle(list)
-    if type(list) ~= "table" then error("Random.shuffle: expected table, got " .. type(list)) end
-    local n = #list
-    for i = n, 2, -1 do
-        local j = math.random(1, i)
-        list[i], list[j] = list[j], list[i]
-    end
-    return list
-end
-
 -- nextBytes(size): a table of `size` random Bytes, -128..127 as Kotlin's (0..255 printed a Byte no Kotlin has).
 function ktox_random.nextBytes(size)
     if type(size) ~= "number" then error("Random.nextBytes: expected number, got " .. type(size)) end
@@ -382,7 +362,7 @@ ktox_random.Default = ktox_random
 
 -- The default Random held as a value (`val r: Random = Random`, a Random parameter handed the default) is called as an
 -- instance: `r:nextInt(n)` hands the module itself in first, which each member takes off.
-for _, name in ipairs({ "nextInt", "nextLong", "nextFloat", "nextDouble", "nextBoolean", "nextBits", "nextBytes", "shuffle" }) do
+for _, name in ipairs({ "nextInt", "nextLong", "nextFloat", "nextDouble", "nextBoolean", "nextBits", "nextBytes" }) do
     local member = ktox_random[name]
     ktox_random[name] = function(first, ...)
         if first == ktox_random then return member(...) end

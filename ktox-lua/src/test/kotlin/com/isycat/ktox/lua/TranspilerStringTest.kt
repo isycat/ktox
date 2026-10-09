@@ -194,16 +194,6 @@ class TranspilerStringTest {
     }
 
     @Test
-    fun `toUpperCase routed to ktox_toUpperCase`() {
-        val lua = transpileSource(
-            """
-            fun test(s: String) = s.toUpperCase()
-            """.trimIndent()
-        )
-        assertContains(lua, "ktox_toUpperCase(s)")
-    }
-
-    @Test
     fun `lowercase routed to ktox_lowercase`() {
         val lua = transpileSource(
             """

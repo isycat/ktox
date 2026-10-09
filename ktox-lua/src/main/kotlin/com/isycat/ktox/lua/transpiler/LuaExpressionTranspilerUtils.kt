@@ -190,8 +190,6 @@ fun setAwareHelperName(
         // way: an empty list and an empty map are the same table at runtime, which is exactly why
         // ktox_mapPlus had to be split out of ktox_plus.
         funcName == "toMap" && receiver?.resolvesToListType() == true -> "pairsToMap"
-        // A shallow copy IS Kotlin's toMutableMap contract, and the copy must be independent.
-        funcName == "toMutableMap" -> "toMap"
         // `get` / `getOrElse` are declared on Map AND on List, so the NAME cannot decide the
         // lowering — the receiver does. Both were registered for maps only, and the getOrElse
         // consequence was the nastier of the two: ktox_getOrElse read the lua table at the RAW

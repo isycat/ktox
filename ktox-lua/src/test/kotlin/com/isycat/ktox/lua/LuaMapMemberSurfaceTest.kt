@@ -218,7 +218,7 @@ class LuaMapMemberSurfaceTest {
         val fromMap = transpile("val r = ro.toMap()")
         assertTrue("ktox_toMap(ro)" in fromMap, "a map copies:\n$fromMap")
         val mutableCopy = transpile("val r = ro.toMutableMap()")
-        assertTrue("ktox_toMap(ro)" in mutableCopy, "toMutableMap is the same shallow copy:\n$mutableCopy")
+        assertTrue("ktox_toMutableMap(ro)" in mutableCopy, "toMutableMap is the same shallow copy under its own name:\n$mutableCopy")
     }
 
     @Test

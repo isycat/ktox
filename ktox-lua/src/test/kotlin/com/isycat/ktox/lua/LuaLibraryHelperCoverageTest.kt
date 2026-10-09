@@ -42,6 +42,9 @@ class LuaLibraryHelperCoverageTest {
             // `string.byte` on the other) — the emitter maps these before routing.
             "code" to "routed as ktox_charCode",
             "toChar" to "routed as ktox_charFromCode",
+            // The operator, whose helper the emitter selects from the operand's static type; a runtime dispatcher
+            // (ktox_minus) answered nothing the typed helpers do not, and is gone.
+            "minus" to "routed by the operand's type as ktox_minusElement, ktox_minusAll, ktox_mapMinusKey or ktox_mapMinus",
             // The runtime library's (written in Kotlin): the frontend binds every asSequence there, and nothing routes it
             // to ktox-lib on lua.
             "asSequence" to "the runtime library's",
@@ -49,6 +52,16 @@ class LuaLibraryHelperCoverageTest {
             // threw "null element found at index i." where Kotlin names the collection, and is gone.
             "requireNoNulls" to "the Kotlin-written runtime's",
         )
+
+    /**
+     * Whether the Kotlin-written runtime (ktox-core's Collections.kt) answers [name] on lua for every receiver: it
+     * declares the function, and lua keeps no face of it for ktox-lib. The frontend binds such a call to the runtime's
+     * declaration, so no helper is routed to and none need exist - the hand-written `ktox_filterTo` and its kin were
+     * dead code behind the registry's name.
+     */
+    private fun runtimeAnswers(name: String): Boolean =
+        name in com.isycat.ktox.core.KtoxKotlinRuntime.names &&
+            KotlinToLuaTranspiler.KOTLIN_RUNTIME_FUNCTIONS.kept.none { it == name || it.endsWith(".$name") }
 
     @Test
     fun `every routed registry name has a ktox-lib helper or a stated refusal`() {
@@ -60,7 +73,7 @@ class LuaLibraryHelperCoverageTest {
                 KotlinMetadata.STRING_FUNCTIONS +
                 KotlinMetadata.CHAR_FUNCTIONS +
                 KotlinMetadata.CHAR_PROPERTIES
-        val missing = routed.filterNot { ktoxLibDefines(it) || it in refused }
+        val missing = routed.filterNot { ktoxLibDefines(it) || it in refused || runtimeAnswers(it) }
         assertTrue(
             missing.isEmpty(),
             "these names are REGISTERED for helper routing and ktox-lib.lua defines no ktox_<name> for " +

@@ -2083,28 +2083,6 @@ function ktox_irem(a, b)
     return math.fmod(a, b) + 0
 end
 
--- mod: Kotlin's `Int.mod`/`Double.mod` — FLOORED, which is precisely what lua's native `%` already
--- is. The two Kotlin functions differ in sign for exactly the negative operands people reach for
--- `mod` to get: `(-7).mod(3)` is 2 where `(-7) % 3` is -1.
-function ktox_mod(a, b)
-    if b == 0 then ktox_throw("ArithmeticException", "/ by zero") end
-    return a % b
-end
-
--- isNaN / isInfinite / isFinite: Kotlin's Double/Float predicates. `x ~= x` inline would read the
--- receiver TWICE, so these are helpers rather than inline expressions.
-function ktox_isNaN(v)
-    return v ~= v
-end
-
-function ktox_isInfinite(v)
-    return v == math.huge or v == -math.huge
-end
-
-function ktox_isFinite(v)
-    return v == v and v ~= math.huge and v ~= -math.huge
-end
-
 -- toShort / toByte: Kotlin's narrowing conversions are SIGN-EXTENDING TRUNCATIONS, not clamps —
 -- `40000.toShort()` is -25536. Expressed arithmetically so the helpers load on 5.1 with no `bit`
 -- library.
@@ -2190,27 +2168,6 @@ function ktox_mapPlus(m1, m2, eq)
     return r
 end
 
--- minus: removes an element from a list or a key from a map.
--- • list - scalar → new list without the FIRST occurrence of scalar
--- • map  - key    → new map without the given key
--- The optional trailing `eq` is the structural comparer gated sites pass: the KEY comparer for a
--- map receiver, the ELEMENT comparer for a list/set one — the emitter picks from the static type.
-function ktox_minus(t, elem, eq)
-    if #t == 0 or ktox_isMapValue(t) then
-        -- Map: remove key.
-        local r = ktox_mapOf()
-        local be = box(elem)
-        for k, v in ktox_mpairs(t) do
-            if not slotEq(k, be, eq) then r[k] = v end
-        end
-        return r
-    end
-    -- List: Kotlin's `minus(element)` removes only the FIRST occurrence — removing all of them
-    -- here answered `listOf(1, 2, 1) - 1` as {2}, a plausible list with no error anywhere. The
-    -- iterable form (every occurrence of each subtrahend element) is ktox_minusAll's.
-    return ktox_minusElement(t, elem, eq)
-end
-
 -- plusAssign: implements Kotlin's `+=` operator for both numeric, string, and collection types.
 -- • number += number → arithmetic addition
 -- • string += string → concatenation
@@ -2248,16 +2205,14 @@ function ktox_plusAssign(left, right)
     return ktox_plus(left, right)
 end
 
--- minusAssign: implements Kotlin's `-=` operator for both numeric and collection types.
--- • number -= number → arithmetic subtraction
--- • list   -= element → new list with all occurrences of element removed (rebinds)
--- • map    -= key     → new map without the given key                    (rebinds)
+-- minusAssign: Kotlin's `-=` on a number. A collection's `-=` is emitted by its static type
+-- (ktox_minusElement, ktox_minusAll, ktox_mapMinusKey, ktox_mapMinus), never through here.
 -- Intended usage: `left = ktox_minusAssign(left, right)`
 -- `list - Iterable` / `set - Iterable`: every element the right side holds, removed.
 --
--- Split from ktox_minus at emit time, the way ktox_mapMinus is and for the same reason: the scalar
--- helper compares each element against the whole right-hand TABLE, so nothing ever matched and the
--- receiver came back unchanged. Equality is `==`, so a data class's own `__eq` decides.
+-- Its own helper, the way ktox_mapMinus is and for the same reason: a scalar helper compared each
+-- element against the whole right-hand TABLE, so nothing ever matched and the receiver came back
+-- unchanged. Equality is `==`, so a data class's own `__eq` decides.
 function ktox_minusAll(t, others, eq)
     local drop, n = {}, #others
     for i = 1, n do drop[i] = others[i] end
@@ -2273,10 +2228,7 @@ function ktox_minusAll(t, others, eq)
 end
 
 function ktox_minusAssign(left, right)
-    if type(left) ~= "table" then
-        return left - right
-    end
-    return ktox_minus(left, right)
+    return left - right
 end
 
 -- Kotlin's `require(n >= 0)` for the count-taking members. A negative count is an
@@ -2688,11 +2640,6 @@ function ktox_addLast(t, v)
     t[#t + 1] = box(v)
 end
 
--- swap: Kotlin's Collections.swap — both indices are 0-based.
-function ktox_swap(t, i, j)
-    t[i + 1], t[j + 1] = t[j + 1], t[i + 1]
-end
-
 -- joinToString: Kotlin's FULL signature —
 --   joinToString(separator = ", ", prefix = "", postfix = "", limit = -1, truncated = "...", transform = null)
 --
@@ -2720,20 +2667,6 @@ function ktox_joinToString(t, separator, prefix, postfix, limit, truncated, tran
         body = body .. ((count > 0) and separator or "") .. truncated
     end
     return prefix .. body .. postfix
-end
-
--- joinTo: appends joined elements to a buffer (list of strings) and returns it.
-function ktox_joinTo(t, buffer, separator, fn)
-    if separator == nil then separator = ", " end
-    local n = #t
-    for i = 1, n do
-        local v = unbox(t[i])
-        if fn ~= nil then v = fn(v) end
-        local s = ktox_tostring(v)
-        buffer[#buffer + 1] = s
-        if i < n then buffer[#buffer + 1] = separator end
-    end
-    return buffer
 end
 
 -- -------------------------------------------------------------------------
@@ -3168,42 +3101,6 @@ function ktox_mapIterator(m)
     return setmetatable({__t = ktox_entries(m), __i = 0, __map = m}, KtoxIterator)
 end
 
--- filterTo: appends elements matching fn to dst and returns dst.
-function ktox_filterTo(t, dst, fn)
-    local n = #dst
-    for i = 1, #t do
-        if fn(unbox(t[i])) then n = n + 1; dst[n] = t[i] end
-    end
-    return dst
-end
-
--- filterNotTo: appends elements not matching fn to dst and returns dst.
-function ktox_filterNotTo(t, dst, fn)
-    local n = #dst
-    for i = 1, #t do
-        if not fn(unbox(t[i])) then n = n + 1; dst[n] = t[i] end
-    end
-    return dst
-end
-
--- filterNotNullTo: appends non-nil elements to dst and returns dst.
-function ktox_filterNotNullTo(t, dst)
-    local n = #dst
-    for i = 1, #t do
-        if t[i] ~= nil then n = n + 1; dst[n] = t[i] end
-    end
-    return dst
-end
-
--- filterIndexedTo: appends elements matching fn(index, value) to dst and returns dst.
-function ktox_filterIndexedTo(t, dst, fn)
-    local n = #dst
-    for i = 1, #t do
-        if fn(i - 1, unbox(t[i])) then n = n + 1; dst[n] = t[i] end
-    end
-    return dst
-end
-
 -- filterIsInstanceTo: appends elements that are instances of cls to dst and returns dst.
 --
 -- Its reified R is inferred from the DESTINATION (`filterIsInstanceTo(mutableListOf<Move>())`), so the
@@ -3230,30 +3127,6 @@ end
 -- Additional transformations
 -- -------------------------------------------------------------------------
 
--- mapTo: applies fn to each element, appending results to dst, and returns dst.
-function ktox_mapTo(t, dst, fn)
-    local n = #dst
-    for i = 1, #t do n = n + 1; dst[n] = box(fn(unbox(t[i]))) end
-    return dst
-end
-
--- mapIndexedTo: like mapIndexed, appending results to dst, and returns dst.
-function ktox_mapIndexedTo(t, dst, fn)
-    local n = #dst
-    for i = 1, #t do n = n + 1; dst[n] = box(fn(i - 1, unbox(t[i]))) end
-    return dst
-end
-
--- mapNotNullTo: like mapNotNull, appending non-nil results to dst, and returns dst.
-function ktox_mapNotNullTo(t, dst, fn)
-    local n = #dst
-    for i = 1, #t do
-        local v = fn(unbox(t[i]))
-        if v ~= nil then n = n + 1; dst[n] = v end
-    end
-    return dst
-end
-
 -- mapIndexedNotNull: maps with index and removes nil results.
 function ktox_mapIndexedNotNull(t, fn)
     local r, n = {}, 0
@@ -3264,26 +3137,6 @@ function ktox_mapIndexedNotNull(t, fn)
     return r
 end
 
--- mapIndexedNotNullTo: like mapIndexedNotNull, appending to dst, and returns dst.
-function ktox_mapIndexedNotNullTo(t, dst, fn)
-    local n = #dst
-    for i = 1, #t do
-        local v = fn(i - 1, unbox(t[i]))
-        if v ~= nil then n = n + 1; dst[n] = v end
-    end
-    return dst
-end
-
--- flatMapTo: appends flatMapped elements to dst and returns dst.
-function ktox_flatMapTo(t, dst, fn)
-    local n = #dst
-    for i = 1, #t do
-        local sub = fn(unbox(t[i]))
-        for j = 1, #sub do n = n + 1; dst[n] = sub[j] end
-    end
-    return dst
-end
-
 -- flatMapIndexed: flatMap with the KOTLIN 0-based index argument (#93).
 function ktox_flatMapIndexed(t, fn)
     local r, n = {}, 0
@@ -3292,16 +3145,6 @@ function ktox_flatMapIndexed(t, fn)
         for j = 1, #sub do n = n + 1; r[n] = sub[j] end
     end
     return r
-end
-
--- flatMapIndexedTo: appends flatMapIndexed elements to dst and returns dst.
-function ktox_flatMapIndexedTo(t, dst, fn)
-    local n = #dst
-    for i = 1, #t do
-        local sub = fn(i - 1, unbox(t[i]))
-        for j = 1, #sub do n = n + 1; dst[n] = sub[j] end
-    end
-    return dst
 end
 
 -- -------------------------------------------------------------------------
@@ -3728,11 +3571,6 @@ function ktox_compareValuesBy(a, b, ...)
     return 0
 end
 
--- `Comparator { a, b -> … }` — the SAM literal. Wrapped so `.thenBy { … }` composes on it too.
-function ktox_Comparator(fn)
-    return _comparator(fn)
-end
-
 -- distinctBy: returns a list containing only elements with distinct keys (fn(element)).
 -- With a comparer the seen TABLE cannot serve — a table KEY is raw identity and never consults
 -- `__eq`, so structural selector keys never collapsed, even for constructed instances.
@@ -3772,41 +3610,6 @@ function ktox_associateWith(t, fn, eq)
     local m = ktox_mapOf()
     for i = 1, #t do ktox_put(m, t[i], fn(unbox(t[i])), eq) end
     return m
-end
-
--- associateTo: like associate but puts results into an existing map dst.
-function ktox_associateTo(t, dst, fn)
-    for i = 1, #t do
-        local pair = fn(unbox(t[i]))
-        dst[pair[1]] = pair[2]
-    end
-    return dst
-end
-
--- associateByTo: like associateBy but puts results into an existing map dst.
--- Optional valueFn transforms the value; defaults to the element itself.
-function ktox_associateByTo(t, dst, keyFn, valueFn)
-    for i = 1, #t do
-        local key = box(keyFn(unbox(t[i])))
-        dst[key] = valueFn and box(valueFn(unbox(t[i]))) or t[i]
-    end
-    return dst
-end
-
--- associateWithTo: like associateWith but puts results into an existing map dst.
-function ktox_associateWithTo(t, dst, fn)
-    for i = 1, #t do dst[t[i]] = box(fn(unbox(t[i]))) end
-    return dst
-end
-
--- groupByTo: like groupBy but puts results into an existing map dst.
-function ktox_groupByTo(t, dst, fn)
-    for i = 1, #t do
-        local k = box(fn(unbox(t[i])))
-        if dst[k] == nil then dst[k] = {} end
-        local g = dst[k]; g[#g + 1] = t[i]
-    end
-    return dst
 end
 
 -- groupingBy: Kotlin's Grouping, the source and its key selector. Nothing is grouped until an operation on it
@@ -4055,15 +3858,6 @@ function ktox_onEachIndexed(t, fn)
     return t
 end
 
--- plusElement: returns a new list with the single element appended.
-function ktox_plusElement(t, elem)
-    local n = #t
-    local r = {}
-    for i = 1, n do r[i] = t[i] end
-    r[n + 1] = box(elem)
-    return r
-end
-
 -- minusElement: returns a new list with the first occurrence of elem removed.
 function ktox_minusElement(t, elem, eq)
     local r, n, removed = {}, 0, false
@@ -4072,17 +3866,6 @@ function ktox_minusElement(t, elem, eq)
         else n = n + 1; r[n] = t[i] end
     end
     return r
-end
-
--- toCollection: adds all elements to dst, which keeps one of each when it is a set, and returns dst.
-function ktox_toCollection(t, dst, eq)
-    if _ktox_sets[dst] then
-        for i = 1, #t do ktox_addUnique(dst, t[i], eq) end
-        return dst
-    end
-    local n = #dst
-    for i = 1, #t do n = n + 1; dst[n] = t[i] end
-    return dst
 end
 
 -- toSet: returns an array-table of distinct elements (set semantics).
@@ -4137,11 +3920,6 @@ end
 
 -- asIterable: returns the collection as-is (already iterable in Lua).
 function ktox_asIterable(t)
-    return t
-end
-
--- constrainOnce: in Kotlin sequences, constrains to a single iteration; no-op here.
-function ktox_constrainOnce(t)
     return t
 end
 
@@ -4466,8 +4244,8 @@ end
 
 -- mapMinus: map - collection-of-keys → new map without any of those keys.
 --
--- ktox_minus's map branch compares `k ~= elem` with elem a TABLE, so no key ever matched and the
--- whole map came back as a "filtered" copy. The scalar `map - key` form stays in ktox_minus. The
+-- A map-or-list dispatcher compared `k ~= elem` with elem a TABLE, so no key ever matched and the
+-- whole map came back as a "filtered" copy. The scalar `map - key` form is ktox_mapMinusKey. The
 -- discriminator cannot come from the runtime — a Pair and a list of keys are both `#t > 0` tables —
 -- so the emitter selects this helper from the operand's TYPE, the way ktox_mapPlus already is.
 function ktox_mapMinus(m, keys, eq)
@@ -4595,9 +4373,7 @@ function ktox_toMap(m, eq)
     return r
 end
 
--- toMutableMap: the same COPY. Registered in MAP_FUNCTIONS with no helper behind it, so every
--- `m.toMutableMap()` emitted a call to a nil global — the sixteenth instance of #235's
--- registered-but-absent defect, found by LuaLibraryHelperCoverageTest rather than by a crash.
+-- toMutableMap: the same shallow copy, which IS Kotlin's contract (the copy is independent).
 ktox_toMutableMap = ktox_toMap
 
 -- keys: returns an array of the map's keys.
@@ -4674,16 +4450,6 @@ end
 function ktox_mapTransform(m, fn)
     local r, n = {}, 0
     for k, v in ktox_mpairs(m) do n = n + 1; r[n] = box(fn(unbox(k), unbox(v))) end
-    return r
-end
-
--- mapFlatMap: flat-maps fn(key, value) → list into a single list.
-function ktox_mapFlatMap(m, fn)
-    local r, n = {}, 0
-    for k, v in ktox_mpairs(m) do
-        local inner = fn(unbox(k), unbox(v))
-        for i = 1, #inner do n = n + 1; r[n] = inner[i] end
-    end
     return r
 end
 
@@ -4764,17 +4530,15 @@ function ktox_matches(s, p)
     return string.match(s, "^" .. p .. "$") ~= nil
 end
 
--- uppercase / toUpperCase: returns the string in upper case.
+-- uppercase: returns the string in upper case.
 function ktox_uppercase(s)
     return string.upper(s)
 end
-ktox_toUpperCase = ktox_uppercase
 
--- lowercase / toLowerCase: returns the string in lower case.
+-- lowercase: returns the string in lower case.
 function ktox_lowercase(s)
     return string.lower(s)
 end
-ktox_toLowerCase = ktox_lowercase
 
 -- The trim family. Kotlin's argument is a Char VARARG or a PREDICATE, and both used to be dropped on
 -- the floor: `"xxaxx".trim('x')` emitted `ktox_trim("xxaxx", 'x')` against a one-parameter helper and
@@ -6709,7 +6473,6 @@ ktox_Pair.__ktox_eq = function(a, b)
     return ktox_deepEquals(a[1], b[1]) and ktox_deepEquals(a[2], b[2])
 end
 ktox_Pair.__eq = ktox_Pair.__ktox_eq
-ktox_Pair.equals = function(a, b) return ktox_Pair.__ktox_eq(a, b) end
 ktox_Pair.__tostring = function(p) return "(" .. ktox_tostring(p[1]) .. ", " .. ktox_tostring(p[2]) .. ")" end
 function ktox_pairOf(a, b)
     return setmetatable({a, b}, ktox_Pair)
@@ -6729,7 +6492,6 @@ ktox_Triple.__ktox_eq = function(a, b)
     return ktox_deepEquals(a[1], b[1]) and ktox_deepEquals(a[2], b[2]) and ktox_deepEquals(a[3], b[3])
 end
 ktox_Triple.__eq = ktox_Triple.__ktox_eq
-ktox_Triple.equals = function(a, b) return ktox_Triple.__ktox_eq(a, b) end
 ktox_Triple.__tostring = function(t)
     return "(" .. ktox_tostring(t[1]) .. ", " .. ktox_tostring(t[2]) .. ", " .. ktox_tostring(t[3]) .. ")"
 end

@@ -2223,9 +2223,8 @@ class PocketIssueMatrixTest {
                 .bufferedReader()
                 .readText()
         for (helper in listOf(
-            "ktox_forEachIndexed", "ktox_mapIndexed", "ktox_filterIndexed", "ktox_filterIndexedTo",
-            "ktox_mapIndexedTo", "ktox_mapIndexedNotNull", "ktox_mapIndexedNotNullTo",
-            "ktox_flatMapIndexed", "ktox_flatMapIndexedTo", "ktox_foldIndexed",
+            "ktox_forEachIndexed", "ktox_mapIndexed", "ktox_filterIndexed", "ktox_mapIndexedNotNull",
+            "ktox_flatMapIndexed", "ktox_foldIndexed",
             "ktox_reduceIndexed", "ktox_reduceIndexedOrNull", "ktox_runningFoldIndexed",
         )) {
             val body = lib.substringAfter("function $helper(").substringBefore("\nend")
