@@ -53,7 +53,6 @@ programiterators/AForLoopWalksAProgramsIteratorAndIterable  # does not compile: 
 programiterators/AProgramsSequenceAndAnIteratorWrittenAsAnObjectAreWalked  # refused: ktox-cpp cannot emit an object literal with a FUNCTION member ('hasNext')
 propertydelegation/AProvideDelegateProviderStoresWhatItProvidesOnce  # refused: ktox-cpp: `this` used as a VALUE inside the construction of 'Tagged' - the provided delegate's holder passes it to provideDelegate as the constructor runs, before a shared_ptr owns the object
 propertydelegation/AProvidedDelegatedVarWritesThroughTheProvidedSetValue  # refused: ktox-cpp: `this` used as a VALUE inside the construction of 'Box' - the provided delegate's holder passes it to provideDelegate as the constructor runs, before a shared_ptr owns the object
-qualifiedstandardlibrary/StandardLibraryCallsSpelledWithTheirPackageReachTheStandardL  # does not compile: use of undeclared identifier 'Random'
 resultcatching/RunCatchingHoldsWhatWasThrownAndLetsAReturnThrough  # does not compile: dynamic_cast from 'const std::optional<Throwable> *' to 'DomainError *' casts away qualifiers (an `is` on the Throwable? it holds)
 sequencebuilders/ASequenceBuilderYieldsOnlyWhatIsAsked  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 sequencebuilders/AYieldInsideALoopOrAnInlineLambdaYieldsFromTheBuilder  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet

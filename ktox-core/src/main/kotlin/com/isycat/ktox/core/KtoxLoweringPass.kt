@@ -11436,6 +11436,10 @@ class KtoxLoweringPass(
         for ((dot, pkg, name) in expressions) {
             requireBareNameReaches(file, dot, pkg, name, type = false)
             importIfMissing(file, "$pkg.$name")
+            // The frontend typed the qualified expression, not its selector (`kotlin.random.Random` is a Random.Default;
+            // the name `Random` inside it has no type of its own): the selector that stands in for it carries that type
+            // (SYNTHESIZED_TYPE), so every later question - the default Random's stamp - answers as for the bare spelling.
+            KtoxAnalysis.typeFqnOf(dot)?.let { fqn -> dot.selectorExpression?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, fqn) }
             val selector = dot.selectorExpression!!.node
             val parent = dot.parent.node
             dot.node.removeChild(selector)

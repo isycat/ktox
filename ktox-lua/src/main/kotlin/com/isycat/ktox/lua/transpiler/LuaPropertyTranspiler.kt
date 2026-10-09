@@ -52,7 +52,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             // Standard top-level property
             val kotlinName = resolveNativeName(element, element.name ?: "") ?: element.name ?: return
             // A property the HOST provides (`@get:NativeName("GetWorldMinX") val worldMinX: Float external get`, as the
-            // dota bindings declare the world bounds; core's definition suppression) declares nothing: its reads call the
+            // bindings declare its world bounds; core's definition suppression) declares nothing: its reads call the
             // host's getter. `worldMinX = nil` was a stray global.
             if (element.isDefinitionSuppressed("get") && !element.hasInitializer() && element.delegate == null) return
 
