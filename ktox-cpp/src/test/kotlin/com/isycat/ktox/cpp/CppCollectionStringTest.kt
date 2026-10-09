@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A collection, a map or a pair turned into a string — by `+`, by a template, by `toString()` — EXECUTED under zig c++.
@@ -9,6 +10,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppCollectionStringTest {
     private data class P(
         val x: Int,

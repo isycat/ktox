@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * `indexOf` and `lastIndexOf` on a STRING search for a substring or a character, EXECUTED under zig c++, while the
@@ -11,6 +12,7 @@ import kotlin.test.Test
  * char *')` — the C++ compile fails. No test caught it, because the string probes that name indexOf never executed
  * this path; the regenerated cpp-example did. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppStringIndexOfTest {
     @Test
     fun `indexOf on a string finds a substring, and on a list finds an element`() {

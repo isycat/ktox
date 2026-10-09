@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp
 
 import kotlin.math.sqrt
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * An eighth set of everyday Kotlin shapes, one per probe, EXECUTED under zig c++: when with ranges and subject bindings,
@@ -10,6 +11,7 @@ import kotlin.test.Test
  * sequences, Result, object expressions and nullable collections. Every expected value is what the same Kotlin
  * answers in this JVM (each probe's source is written once and is also its JVM twin below).
  */
+@RunWith(CppProbeBatch::class)
 class CppLanguageShapes8Test {
     private fun classify(n: Int): String =
         when {

@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A defaulted parameter BEFORE one without a default — Kotlin's usual shape for a trailing lambda —
  * EXECUTED. The signature carried the default where C++ allows none (MSVC C2548: "missing default
  * argument"), so no such function compiled; each call site fills the slot instead.
  */
+@RunWith(CppProbeBatch::class)
 class CppLeadingDefaultParameterTest {
     @Test
     fun `a default before a parameter without one is filled at the call site`() {

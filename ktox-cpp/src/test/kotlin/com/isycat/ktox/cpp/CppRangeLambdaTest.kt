@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A lambda over a RANGE takes each value, EXECUTED under zig c++. `(1..5).map { it * 2 }` did not compile: the
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * to the block was viable. Over a list the same block is fine, because there `*begin()` is an lvalue. Each expected
  * value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppRangeLambdaTest {
     @Test
     fun `map and sumOf over a range answer what Kotlin answers`() {

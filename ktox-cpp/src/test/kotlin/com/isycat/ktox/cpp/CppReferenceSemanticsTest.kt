@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * EXECUTED contract for the reference model: Kotlin objects are REFERENCES, and the emitted
@@ -10,6 +11,7 @@ import kotlin.test.Test
  * introduces and must keep Kotlin-true (identity vs structural equality, null-safe calls,
  * reference casts).
  */
+@RunWith(CppProbeBatch::class)
 class CppReferenceSemanticsTest {
     // ── The two proven defects ────────────────────────────────────────────────
 

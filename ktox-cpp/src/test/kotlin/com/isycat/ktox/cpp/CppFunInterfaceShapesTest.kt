@@ -6,6 +6,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
+import org.junit.runner.RunWith
 
 /**
  * The places a function value becomes a `fun interface` object, beyond a top-level argument
@@ -16,6 +17,7 @@ import kotlin.test.assertFailsWith
  * C++ interface members are all pure virtual, so an interface with default members has no adapter object: a
  * conversion to one is refused (the lua and JS twins carry the defaults).
  */
+@RunWith(CppProbeBatch::class)
 class CppFunInterfaceShapesTest {
     /** The probe, in this JVM: the expected value. */
     private object Mirror {

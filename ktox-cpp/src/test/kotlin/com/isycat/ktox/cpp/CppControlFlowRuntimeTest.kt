@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Control flow EXECUTED: where a `try`, a loop or a jump hands control is only visible by running it.
  * Each probe's `probe()` answers a string built along the path the program took — the twin of
  * LuaControlFlowRuntimeTest and JsControlFlowRuntimeTest.
  */
+@RunWith(CppProbeBatch::class)
 class CppControlFlowRuntimeTest {
     @Test
     fun `a try with only a finally runs the finally on every exit`() {

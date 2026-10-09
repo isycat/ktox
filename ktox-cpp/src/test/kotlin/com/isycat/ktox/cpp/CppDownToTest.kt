@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A descending range used as a VALUE, EXECUTED under zig c++. `downTo` has always emitted `ktox::range_down_to(…)`,
  * which the runtime did not define, so `(5 downTo 1).map { }` did not compile — only the counted `for` loop form
  * worked, because that never builds a range at all. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppDownToTest {
     @Test
     fun `a descending range yields its values from start down to end`() {

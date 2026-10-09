@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Locals and parameters named with a word JavaScript or C++ reserves, EXECUTED under zig c++.
@@ -12,6 +13,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppReservedLocalNameTest {
     private fun f(
         new: Int,

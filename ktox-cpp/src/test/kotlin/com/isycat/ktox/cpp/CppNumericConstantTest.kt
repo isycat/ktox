@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A numeric type's CONSTANTS, EXECUTED under zig c++.
@@ -11,6 +12,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppNumericConstantTest {
     @Test
     fun `an integer type's bounds and sizes are its own`() {

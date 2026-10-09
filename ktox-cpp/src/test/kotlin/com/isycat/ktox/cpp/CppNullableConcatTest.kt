@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * String concatenation with a NULLABLE operand, and with an operand whose rendering binds looser than `+`, EXECUTED
@@ -12,6 +13,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppNullableConcatTest {
     private class V(val v: Int)
 

@@ -8,6 +8,7 @@ import kotlin.properties.Delegates
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A ninth set of everyday Kotlin shapes, one per probe, EXECUTED under zig c++: value classes, strings and templates,
@@ -16,6 +17,7 @@ import kotlin.test.Test
  * sealed classes, scope functions and builders, and interfaces. Every expected value is what the same Kotlin
  * answers in this JVM (each probe's source is written once and is also its JVM twin below).
  */
+@RunWith(CppProbeBatch::class)
 class CppLanguageShapes9Test {
     @JvmInline
     private value class Meters(val v: Int)

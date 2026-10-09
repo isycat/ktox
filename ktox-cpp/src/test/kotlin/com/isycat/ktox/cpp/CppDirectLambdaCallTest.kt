@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A lambda called where it is written, EXECUTED under zig c++: `{ x: Int -> x + 1 }(3)`, `({ x: Int -> x * 2 })(4)`
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * not compile. Core parenthesizes the bare form; C++ renders the callee expression and calls it. Every expected value
  * is what the same Kotlin answers here.
  */
+@RunWith(CppProbeBatch::class)
 class CppDirectLambdaCallTest {
     private class C(val base: Int = 10) {
         fun f(n: Int): Int = base + n

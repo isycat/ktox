@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's stdlib exception TYPES, EXECUTED under zig c++. This backend maps each Kotlin exception onto a C++ standard
@@ -13,6 +14,7 @@ import kotlin.test.Test
  * The suite never saw it because every existing probe throws and catches the SAME type. Each expected value here is
  * what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppExceptionTypingTest {
     @Test
     fun `a catch clause does not take a different Kotlin type that shares its C++ mapping`() {

@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A range whose end is before its start yields nothing, EXECUTED under zig c++. Its iterator compared its current
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * made the two equal: every walk over such a range ran forever, and the probe timed out. Each expected value is what
  * the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppEmptyRangeTest {
     @Test
     fun `a range that ends before it starts yields nothing`() {

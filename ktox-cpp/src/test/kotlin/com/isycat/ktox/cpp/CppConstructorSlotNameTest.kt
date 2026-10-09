@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A constructor `val`/`var` parameter named with a Lua reserved word, EXECUTED under zig c++.
@@ -13,6 +14,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppConstructorSlotNameTest {
     private data class D(
         val end: Int,

@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * `by lazy` computes once, whatever the value turns out to be — the executed matrix ported from
@@ -17,6 +18,7 @@ import kotlin.test.Test
  * concatenation evaluates its operands in unspecified order, so a template reading `runs` next
  * to the calls that bump it would race the very count it asserts.
  */
+@RunWith(CppProbeBatch::class)
 class CppLazyCachingTest {
     @Test
     fun `a lazy with a real value still caches`() {

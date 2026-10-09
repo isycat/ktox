@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * The pure-data interface + object-literal pair, EXECUTED. The golden pin
@@ -9,6 +10,7 @@ import kotlin.test.Test
  * an interface has was a compile error three files from its cause, on every consumer with a C++
  * gate, and invisible here without executing.
  */
+@RunWith(CppProbeBatch::class)
 class CppInterfaceObjectTest {
     @Test
     fun `a pure-data interface constructs through its designated initialiser`() {

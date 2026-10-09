@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 private fun interface Command {
     fun run(
@@ -27,6 +28,7 @@ private fun invoke(command: Command): String = command.run("cmd", "a", "b") + ";
  *
  * The expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppFunInterfaceVarargTest {
     @Test
     fun `a fun interface value is called through its method, with a vararg`() {

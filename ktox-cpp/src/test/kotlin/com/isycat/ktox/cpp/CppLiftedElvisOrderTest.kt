@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A jump-elvis in a value position whose statement evaluates something BEFORE it, EXECUTED under zig c++.
@@ -15,6 +16,7 @@ import kotlin.test.Test
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case, and every case calls
  * its function once with a key that is present and once with one that is not.
  */
+@RunWith(CppProbeBatch::class)
 class CppLiftedElvisOrderTest {
     private val prelude =
         """

@@ -7,6 +7,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A fifth set of everyday Kotlin shapes, one per probe, EXECUTED under zig c++: sealed classes, labelled loops and
@@ -16,6 +17,7 @@ import kotlin.test.Test
  * `when` over Any, integer and floating arithmetic, defaults with named and vararg arguments, and lazy sequences.
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppLanguageShapes5Test {
     private sealed class Shape {
         data class Circle(val r: Double) : Shape()

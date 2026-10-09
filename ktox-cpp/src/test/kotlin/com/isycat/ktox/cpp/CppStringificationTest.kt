@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin stringification, EXECUTED: a Boolean prints the word and a nullable prints its value or
  * "null". The generic ostream `ktox::toString` printed 1/0 for booleans (silent wrong text) and
  * did not compile at all for `std::optional`.
  */
+@RunWith(CppProbeBatch::class)
 class CppStringificationTest {
     @Test
     fun `booleans and nullables stringify as Kotlin spells them`() {

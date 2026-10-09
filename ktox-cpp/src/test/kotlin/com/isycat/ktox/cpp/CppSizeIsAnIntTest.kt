@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's `length`, `size` and `count()` are an Int — a SIGNED one — EXECUTED under zig c++.
@@ -11,6 +12,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppSizeIsAnIntTest {
     @Test
     fun `subtracting two lengths goes negative`() {

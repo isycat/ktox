@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Member functions declared in an enum's body, EXECUTED under zig c++.
@@ -15,6 +16,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppEnumMemberFunctionTest {
     private enum class RoundParity {
         EVEN,

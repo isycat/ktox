@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Sorting keeps the order of elements whose keys compare equal, EXECUTED under zig c++. Kotlin's sorted, sortedBy,
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * a key that repeats could come out in a different order than Kotlin's for the same input, with exit 0. Each
  * expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppSortStabilityTest {
     @Test
     fun `sorting keeps the order of elements with equal keys`() {

@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's `check`, `require` and `error`, EXECUTED under zig c++.
@@ -14,6 +15,7 @@ import kotlin.test.Test
  * Each expected value is what the same Kotlin answers in this JVM: `check` and `error` throw
  * IllegalStateException, `require` throws IllegalArgumentException.
  */
+@RunWith(CppProbeBatch::class)
 class CppPreconditionTest {
     @Test
     fun `check and error throw an IllegalStateException a clause can take`() {

@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A `null` with no other type, and a map holding one, EXECUTED under zig c++. `Nothing?` was std::optional<void>, no
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * nullable values answered a nested optional for a read, so `m["a"] == null` was FALSE for the null the map held.
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppNullTypedShapesTest {
     @Test
     fun `a map whose value type is only null`() {

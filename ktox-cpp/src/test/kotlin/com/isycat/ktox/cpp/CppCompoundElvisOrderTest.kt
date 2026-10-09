@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A compound assignment reads its target BEFORE the elvis lifted out of its right side, EXECUTED under zig c++.
@@ -13,6 +14,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppCompoundElvisOrderTest {
     private var total = 0
 

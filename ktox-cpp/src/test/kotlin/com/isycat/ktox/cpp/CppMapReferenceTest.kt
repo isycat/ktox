@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A Kotlin map is a reference whose entries iterate in insertion order, EXECUTED under zig c++: passing, assigning,
  * storing or returning one shares the one map, a `val` holding a mutable map can still change it, and its entries come
  * out in the order their keys were first put. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppMapReferenceTest {
     private class Holder(val m: MutableMap<String, Int>)
 

@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * EXECUTED contract for data classes under the reference model: a Kotlin data class is a
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * shared_ptr must keep BOTH halves: mutation through a parameter reaches the caller's object
  * (the reference half), while ==/copy()/destructuring stay structural (the data half).
  */
+@RunWith(CppProbeBatch::class)
 class CppDataClassReferenceTest {
     /** The oracle for the map test's expected values; each probe declares its own Point in its source. */
     private data class Point(val x: Int, val y: Int)

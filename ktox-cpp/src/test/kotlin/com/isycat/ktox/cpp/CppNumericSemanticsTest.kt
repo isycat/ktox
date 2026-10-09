@@ -5,6 +5,7 @@ import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Numeric semantics where C++ differed from Kotlin, EXECUTED under zig c++.
@@ -15,6 +16,7 @@ import kotlin.test.Test
  * double does not compile (std::fmod). The named operator forms and `roundToInt`/`toChar` had no rendering. Every
  * expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppNumericSemanticsTest {
     @Test
     fun `remainder and division of negatives`() {

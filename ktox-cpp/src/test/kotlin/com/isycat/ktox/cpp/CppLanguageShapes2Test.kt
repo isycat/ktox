@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A second set of everyday Kotlin shapes, one per probe, EXECUTED under zig c++: destructuring in a lambda, a local
@@ -9,6 +10,7 @@ import kotlin.test.Test
  * `?.let ?: run`, `when` mixing ranges and type checks, a string-operation batch, comparators and folds, a generic
  * with a bound, and tail recursion. Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppLanguageShapes2Test {
     private fun destructuringLambdaProbe(): String {
         val pairs = listOf(1 to "a", 2 to "b")

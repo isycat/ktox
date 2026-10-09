@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * `toString()` on a number or a Boolean, EXECUTED under zig c++: its value is a string, whatever is done with it next.
@@ -10,6 +11,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppScalarToStringTest {
     private fun probe(body: String): String = "fun probe(): String {\n$body\n}\n"
 

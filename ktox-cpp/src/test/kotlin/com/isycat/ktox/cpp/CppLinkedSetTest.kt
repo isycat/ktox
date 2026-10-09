@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's Set in C++, EXECUTED under zig c++: one of each element, iterated in insertion order, compared as a set.
  * Every Set factory built a std::vector, so `setOf(1, 1, 2).size` answered 3, and a declared `Set<Int>` did not compile
  * against the std::unordered_set its type mapped to. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppLinkedSetTest {
     @Test
     fun `a set keeps one of each element in insertion order`() {

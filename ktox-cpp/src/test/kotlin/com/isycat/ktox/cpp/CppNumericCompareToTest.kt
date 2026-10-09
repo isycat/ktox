@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * `a.compareTo(b)` on NUMBERS, EXECUTED under zig c++.
@@ -13,6 +14,7 @@ import kotlin.test.Test
  * Every expected value is what the same Kotlin answers in this JVM — Kotlin's number comparison is a TOTAL order, so
  * a NaN is greater than every number and equal to itself, and -0.0 is less than 0.0, none of which `<` answers.
  */
+@RunWith(CppProbeBatch::class)
 class CppNumericCompareToTest {
     @Test
     fun `comparing numbers answers Kotlin's own -1, 0 and 1`() {

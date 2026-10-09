@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Reading a key a map does not hold answers null and leaves the map alone, EXECUTED under zig c++. The read emitted
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * answered 0 where Kotlin answers null. The write faces still put. Each expected value is what the same Kotlin
  * answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppMapMissingKeyTest {
     @Test
     fun `reading a key the map does not hold answers null and does not put it`() {

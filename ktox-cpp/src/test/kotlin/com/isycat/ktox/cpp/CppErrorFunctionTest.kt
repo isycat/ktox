@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's `error(...)` and `TODO(...)`, caught, EXECUTED under zig c++.
@@ -11,6 +12,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppErrorFunctionTest {
     private object Jvm {
         fun typed(): String {

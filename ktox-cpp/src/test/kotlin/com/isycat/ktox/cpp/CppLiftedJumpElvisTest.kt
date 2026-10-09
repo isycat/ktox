@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A jump-elvis core LIFTS out of an expression keeps the frontend's types, EXECUTED under zig c++.
@@ -13,6 +14,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppLiftedJumpElvisTest {
     private var calls = 0
 

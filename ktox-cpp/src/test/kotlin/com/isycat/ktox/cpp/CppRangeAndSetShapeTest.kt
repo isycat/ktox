@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * An operation that answers a Kotlin LIST answers a list, whatever it read, EXECUTED under zig c++. The helpers built
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * and appended to), and over a set it answered a SET, which drops an element a Kotlin List keeps. Each expected value
  * is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppRangeAndSetShapeTest {
     @Test
     fun `filter, take, drop and reversed over a range answer a list`() {

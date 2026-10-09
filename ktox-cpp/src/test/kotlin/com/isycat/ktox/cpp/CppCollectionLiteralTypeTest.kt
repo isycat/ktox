@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A collection literal takes the type the frontend gave it, EXECUTED under zig c++. `listOf(listOf(1, 2))` emitted
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * class template, so the outer literal WAS the inner list: it answered size 2 where Kotlin answers 1, and reading a
  * row out of it did not compile. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppCollectionLiteralTypeTest {
     @Test
     fun `a list of one list has one element`() {

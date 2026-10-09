@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A FUNCTION VALUE is a function in C++ too, EXECUTED under zig c++.
@@ -14,6 +15,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppFunctionValueTest {
     private fun nullableFunctionType(): String {
         val yes: (() -> Boolean)? = { true }

@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Int arithmetic WRAPS at 32 bits, EXECUTED under zig c++.
@@ -12,6 +13,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppIntWrapTest {
     @Test
     fun `a sum, a difference and a product wrap`() {

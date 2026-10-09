@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * removeAt and indexOf on a list, EXECUTED under zig c++. `removeAt(i)` answered the ITERATOR that erase() hands
  * back, which is not a value any Kotlin program reads, and `indexOf(x)` emitted `.find(x)`, a member a list does not
  * have — so both failed the C++ compile. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppListIndexTest {
     @Test
     fun `removeAt answers the element it took out`() {

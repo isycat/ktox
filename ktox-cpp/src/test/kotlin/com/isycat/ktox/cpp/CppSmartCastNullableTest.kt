@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A nullable reference Kotlin SMART-CASTS to non-null, read where the non-null value is wanted, EXECUTED under
  * zig c++: the else branch of an `if` expression, a `return` after a null check, a member read after one, the
  * operand of a String concatenation, and a class reference (a pointer, read as it is). Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppSmartCastNullableTest {
     private fun label(x: String?): String = if (x == null) "-" else x
 

@@ -2,11 +2,13 @@ package com.isycat.ktox.cpp
 
 import kotlin.reflect.KClass
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A tenth set of Kotlin shapes, one per probe, EXECUTED under zig c++: unary operators (a class's own, an extension's, double negations, negated mapped calls), and the collection maxOf / minOf beside the comparisons package's. Every expected value is
  * what the same Kotlin answers in this JVM (each probe's source is written once and is also its JVM twin below).
  */
+@RunWith(CppProbeBatch::class)
 class CppLanguageShapes10Test {
     private class Box(val n: Int) {
         operator fun unaryMinus(): Box = Box(-n)

@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A property's storage under its accessors, EXECUTED under zig c++. `var x = 1; set(value) { field = value * 2 }`
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * compile error), and `var y = "a"; get() = field + "?"` declared its hidden slot WITHOUT the initializer, so the
  * first read answered "?" (silent). `field` names the storage the class declared; a hidden slot keeps the initializer.
  */
+@RunWith(CppProbeBatch::class)
 class CppPropertyStorageTest {
     @Test
     fun `accessors write and read the storage the class declares`() {

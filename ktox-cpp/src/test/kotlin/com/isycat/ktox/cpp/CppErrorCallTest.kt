@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's `error(msg)`, EXECUTED under zig c++.
@@ -14,6 +15,7 @@ import kotlin.test.Test
  * pinned here: `error` answers `Nothing`, so it is also legal where a value is wanted (`x ?: error("m")`), and that
  * shape needs the jump-elvis lowering rather than this one — its own fix, with its own test.
  */
+@RunWith(CppProbeBatch::class)
 class CppErrorCallTest {
     @Test
     fun `error throws an IllegalStateException a clause can take`() {

@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A property initializer may read a CONSTRUCTOR PARAMETER, EXECUTED under zig c++.
@@ -16,6 +17,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppConstructorParameterInitializerTest {
     private class Wrap(n: Int) {
         val label: String = "w" + n

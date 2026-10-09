@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp
 
 import com.isycat.ktox.annotations.NativeName
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * What a NATIVE enum's value knows about itself, EXECUTED under zig c++.
@@ -14,6 +15,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM, where the fixture is an ordinary Kotlin enum.
  */
+@RunWith(CppProbeBatch::class)
 class CppNativeEnumMembersTest {
     /** What the host declares: the enum's own type name and a constant per entry. */
     private val hostEnum =

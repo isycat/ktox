@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's PRIMITIVE arrays as C++ types, EXECUTED under zig c++.
@@ -16,6 +17,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppPrimitiveArrayTest {
     @Test
     fun `an IntArray crosses a function boundary as the same array`() {

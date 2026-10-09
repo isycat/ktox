@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp
 
 import kotlin.math.pow
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Everyday Kotlin shapes, one per probe, EXECUTED under zig c++: `pow` with an Int and a Double exponent, a labeled
@@ -10,6 +11,7 @@ import kotlin.test.Test
  * expression with `finally`, a `vararg` spread, `indices`/`lastIndex`, and a `do`/`while`. Every expected value is
  * what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppLanguageShapesTest {
     private fun powProbe(): String = "" + 2.0.pow(3) + "|" + 2.0.pow(0.5).toInt() + "|" + 10.0.pow(-1)
 

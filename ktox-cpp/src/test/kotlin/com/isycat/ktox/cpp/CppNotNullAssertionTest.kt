@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * `x!!` on null throws NullPointerException, so a clause naming it takes the failure — a nullable String (a
  * std::optional here) and a nullable object (a std::shared_ptr) alike. EXECUTED under zig c++; the expected value is
  * the same Kotlin in this JVM. Twins: LuaNotNullAssertionTest, JsNotNullAssertionTest.
  */
+@RunWith(CppProbeBatch::class)
 class CppNotNullAssertionTest {
     private object Mirror {
         class Box(

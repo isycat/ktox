@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Parsing a String to a number, EXECUTED under zig c++.
@@ -12,6 +13,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppStringToNumberTest {
     @Test
     fun `a whole number parses, and trailing text is refused as Kotlin refuses it`() {

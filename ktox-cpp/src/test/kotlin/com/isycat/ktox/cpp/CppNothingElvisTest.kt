@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * An elvis whose right side NEVER COMPLETES — `x ?: error("m")` — EXECUTED under zig c++.
@@ -15,6 +16,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppNothingElvisTest {
     @Test
     fun `an elvis defaulting to error throws, and is caught by its Kotlin type`() {

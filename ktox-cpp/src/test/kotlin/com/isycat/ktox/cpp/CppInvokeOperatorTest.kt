@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A class with `operator fun invoke`, called as `instance(args)`, EXECUTED under zig c++. The operator is emitted as
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * operator — `triple(5)` did not compile. The call has to go through the reference. Each expected value is what the
  * same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppInvokeOperatorTest {
     @Test
     fun `invoke through a reference calls the operator on the object`() {

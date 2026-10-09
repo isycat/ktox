@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A constructor call that omits EVERY argument, EXECUTED under zig c++: `C()` for `class C(val base: Int = 10)` was
@@ -9,6 +10,7 @@ import kotlin.test.Test
  * argument, as a receiver and inside a held lambda's call alike. Every expected value is what the same Kotlin answers
  * here.
  */
+@RunWith(CppProbeBatch::class)
 class CppOmittedConstructorArgumentsTest {
     private class C(val base: Int = 10) {
         fun f(n: Int): Int = base + n

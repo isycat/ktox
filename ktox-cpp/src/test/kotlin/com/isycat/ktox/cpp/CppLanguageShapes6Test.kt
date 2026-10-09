@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp
 
 import kotlin.reflect.KProperty
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A sixth set of everyday Kotlin shapes, one per probe, EXECUTED under zig c++: arrays, regular expressions, string
@@ -10,6 +11,7 @@ import kotlin.test.Test
  * windows and folds, comparators, set algebra and list mutation, and matrices with labelled loops. Every expected
  * value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppLanguageShapes6Test {
     private fun arraysProbe(): String {
         val a = IntArray(4) { it * it }

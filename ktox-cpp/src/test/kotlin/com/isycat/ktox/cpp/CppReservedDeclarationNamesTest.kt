@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Names Kotlin allows and C++ does not, EXECUTED under zig c++.
@@ -10,6 +11,7 @@ import kotlin.test.Test
  * A top-level `val log` or `fun abs` is a fine C++ declaration that REDEFINES the C library's global of the name
  * (`::log` from `<cmath>`) or overloads it into ambiguity: those rename for C++ too, and for C++ only.
  */
+@RunWith(CppProbeBatch::class)
 class CppReservedDeclarationNamesTest {
     @Test
     fun `a top-level declaration keeps a name only another target reserves`() {

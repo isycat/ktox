@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * `this` inside a value-position `when` or `if` in an EXTENSION function, EXECUTED under zig c++.
@@ -13,6 +14,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppExtensionThisValueTest {
     private enum class Mode { A, B }
 

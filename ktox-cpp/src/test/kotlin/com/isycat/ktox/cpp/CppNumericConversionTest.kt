@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A NUMBER's conversion to another number, EXECUTED under zig c++.
@@ -13,6 +14,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM — a truncation toward zero included.
  */
+@RunWith(CppProbeBatch::class)
 class CppNumericConversionTest {
     private fun converted(): String {
         val d = -1.9

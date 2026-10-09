@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * `+=` and `-=` on a mutable collection change THAT collection, EXECUTED under zig c++. Kotlin resolves them to
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * rebound the name to a fresh collection instead, which does not compile for a `val` and leaves the other names on
  * the old collection for a `var`. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppPlusAssignTest {
     @Test
     fun `plusAssign on a val list is seen through every name holding it`() {

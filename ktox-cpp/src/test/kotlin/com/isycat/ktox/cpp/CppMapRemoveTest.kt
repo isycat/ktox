@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * `remove(key)` on a map deletes by KEY and answers what the key held, EXECUTED under zig c++. The call emitted the
  * LIST shape — erase over the elements equal to the argument — which over a map of pairs did not compile at all.
  * Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppMapRemoveTest {
     @Test
     fun `remove takes a key out of the map and answers what it held`() {

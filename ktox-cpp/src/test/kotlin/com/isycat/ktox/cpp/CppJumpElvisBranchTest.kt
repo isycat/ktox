@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A jump-elvis where it only SOMETIMES runs, or where its value is the value of its block, EXECUTED under zig c++.
@@ -11,6 +12,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppJumpElvisBranchTest {
     private val prelude =
         """

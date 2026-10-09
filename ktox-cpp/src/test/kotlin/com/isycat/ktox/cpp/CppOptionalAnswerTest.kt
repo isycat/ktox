@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * `firstOrNull`, `lastOrNull`, `minOrNull` and `maxOrNull` answer a value or nothing, EXECUTED under zig c++.
@@ -13,6 +14,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppOptionalAnswerTest {
     private fun answers(): String {
         val values = listOf(4, 9, 2)

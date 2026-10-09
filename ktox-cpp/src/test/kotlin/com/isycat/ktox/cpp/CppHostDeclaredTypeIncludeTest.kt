@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp
 
 import hostbindings.HostFacing
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A type the HOST declares has no header of ours to include, EXECUTED under zig c++.
@@ -11,6 +12,7 @@ import kotlin.test.Test
  * every use of the binding in it already correct. ktox's own bindings hid this behind the package prefixes the
  * include filter skips; a consumer declares its bindings in its own package ([HostFacing]), where nothing skipped them.
  */
+@RunWith(CppProbeBatch::class)
 class CppHostDeclaredTypeIncludeTest {
     /** What the host declares: the type and a constant per entry, as its own header would. */
     private val hostHeader =

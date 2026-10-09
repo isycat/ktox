@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A fourth set of everyday Kotlin shapes, one per probe, EXECUTED under zig c++: an inner class, an object literal
@@ -10,6 +11,7 @@ import kotlin.test.Test
  * per branch, labelled returns, enum entries with bodies, a vararg before a named parameter, comparators with thenBy,
  * a companion invoke factory, lateinit with lazy, and a lateinit read before its assignment. Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppLanguageShapes4Test {
     private class Outer(val tag: String) {
         private val secret = 5

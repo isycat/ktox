@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's array COPY and CONVERSION calls, EXECUTED under zig c++.
@@ -17,6 +18,7 @@ import kotlin.test.Test
  * Each expected value is what the same Kotlin answers in this JVM. Each call is its own case, so one that does not
  * build cannot hide what the others answer.
  */
+@RunWith(CppProbeBatch::class)
 class CppArrayCopyTest {
     @Test
     fun `copyOf is a copy of the array`() {

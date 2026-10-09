@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * An extension function is declared under the name its call sites use, EXECUTED under zig c++. Core rewrites a call to
  * an extension on a source class into its free name (`Box_bump(b)`), and the declaration emitter adds the receiver
  * prefix; C++ added none, so `fun Box.bump()` was declared as `bump` and every call to it named an undeclared function.
  */
+@RunWith(CppProbeBatch::class)
 class CppExtensionFunctionNameTest {
     @Test
     fun `extensions on a class, their overloads, an implicit-receiver call and a primitive receiver resolve`() {

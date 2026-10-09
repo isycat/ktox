@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * An ELVIS whose value is a String concatenates, EXECUTED under zig c++.
@@ -11,6 +12,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppElvisStringConcatTest {
     @Test
     fun `an elvis answering a String concatenates with a number`() {

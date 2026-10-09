@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A class property with no DECLARED type takes the type of what it is initialized with, EXECUTED under zig c++. The
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * holding a list, a set, a map or a counter did not compile at all. Each expected value is what the same Kotlin
  * answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppUntypedFieldTest {
     @Test
     fun `an untyped property takes the type of its initializer`() {

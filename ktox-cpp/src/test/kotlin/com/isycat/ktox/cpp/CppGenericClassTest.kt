@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A generic class constructed without spelling its type argument, EXECUTED under zig c++. `Box(99)` emitted
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * emission spells only the type arguments the SOURCE spells, and Kotlin infers this one from the constructor
  * argument. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppGenericClassTest {
     @Test
     fun `a generic class takes the type argument Kotlin inferred`() {

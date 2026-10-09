@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A Char's `++`/`--`, its `code` and its arithmetic, EXECUTED under zig c++.
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * The twin of LuaCharStepTest. A C++ char steps by itself; what it lacked was `code`, which core stamps as a Char
  * member (CHAR_MEMBER) and C++ now widens. Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppCharStepTest {
     @Test
     fun `a char steps, computes and ranges as Kotlin does`() {

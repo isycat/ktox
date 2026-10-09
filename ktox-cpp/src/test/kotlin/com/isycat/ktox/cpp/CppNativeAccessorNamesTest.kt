@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A SOURCE class whose accessors carry @get:/@set:NativeName, EXECUTED under zig c++. The use sites called
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * error. The property keeps its backing field and the class defines the accessors under the annotated names, a
  * bodied getter under its.
  */
+@RunWith(CppProbeBatch::class)
 class CppNativeAccessorNamesTest {
     @Test
     fun `annotated accessors execute`() {

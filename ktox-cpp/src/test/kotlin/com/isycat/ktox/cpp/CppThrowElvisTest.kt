@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * An elvis whose right side throws — `m[k] ?: throw …`, or a call to a function that returns `Nothing` — in a VALUE
@@ -13,6 +14,7 @@ import kotlin.test.Test
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case, and every case asks for
  * a key that is present and one that is not.
  */
+@RunWith(CppProbeBatch::class)
 class CppThrowElvisTest {
     private object Jvm {
         fun body(

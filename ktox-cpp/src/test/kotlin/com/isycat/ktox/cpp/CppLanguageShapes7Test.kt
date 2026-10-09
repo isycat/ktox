@@ -12,6 +12,7 @@ import kotlin.math.sign
 import kotlin.math.sqrt
 import kotlin.math.truncate
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A seventh set of everyday Kotlin shapes, one per probe, EXECUTED under zig c++: an ArrayDeque as queue and stack,
@@ -22,6 +23,7 @@ import kotlin.test.Test
  * arithmetic and conversions, the preconditions, and recursion with memoization. Every expected value is what the
  * same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppLanguageShapes7Test {
     private fun dequeProbe(): String {
         val q = ArrayDeque<Int>()

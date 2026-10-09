@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A Kotlin list is a reference, EXECUTED under zig c++: passing, assigning, storing or returning one shares the one
  * list, so a change made through any of those names is seen through all of them, and a `val` holding a mutable list
  * can still change it. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppCollectionReferenceTest {
     private class Bag {
         val items: MutableList<Int> = mutableListOf()

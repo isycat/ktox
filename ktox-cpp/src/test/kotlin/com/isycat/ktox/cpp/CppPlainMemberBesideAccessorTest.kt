@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A plain member keeps being a field when another class in the file gives the same name a setter, EXECUTED under
@@ -12,6 +13,7 @@ import kotlin.test.Test
  * class (PLAIN_MEMBER_ACCESS), and those are fields whatever the file's other classes declare. Lua and JS decide the
  * same access from core's resolution alone and were never wrong here.
  */
+@RunWith(CppProbeBatch::class)
 class CppPlainMemberBesideAccessorTest {
     private class H(var hp: Int)
 

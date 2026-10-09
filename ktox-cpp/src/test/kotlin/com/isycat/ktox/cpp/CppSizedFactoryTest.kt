@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's SIZED collection factories — `IntArray(n)`, `IntArray(n) { … }`, `Array(n) { … }`, `List(n) { … }`,
@@ -17,6 +18,7 @@ import kotlin.test.Test
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case, so one that does not
  * build cannot hide what the others answer.
  */
+@RunWith(CppProbeBatch::class)
 class CppSizedFactoryTest {
     @Test
     fun `a sized primitive array is filled with its element default`() {

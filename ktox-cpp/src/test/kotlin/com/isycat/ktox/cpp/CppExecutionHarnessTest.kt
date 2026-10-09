@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Pins the transpile → compile → run round trip itself, and with it that ktox-lib.hpp COMPILES
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * a single green probe converts "reviewed by hand, never compiled" (KTOX-ISSUES #118) into an
  * executed fact.
  */
+@RunWith(CppProbeBatch::class)
 class CppExecutionHarnessTest {
     @Test
     fun `hello-world probe round-trips through the toolchain`() {

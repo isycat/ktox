@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's set algebra — `union`, `intersect`, `subtract` and `containsAll` — EXECUTED under zig c++. Core stamps all
@@ -13,6 +14,7 @@ import kotlin.test.Test
  * would answer four elements where Kotlin answers three, so the result is built as a LinkedSet, whose add already
  * dedupes through `eq`. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppSetAlgebraTest {
     @Test
     fun `infix union intersect and subtract answer a deduped set in encounter order`() {

@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's `subList` BOUNDS, EXECUTED under zig c++. Kotlin throws IndexOutOfBoundsException for a range the list
@@ -14,6 +15,7 @@ import kotlin.test.Test
  * Only the BOUNDS are pinned here. Kotlin's subList is also a write-through VIEW of the backing list, and every ktox
  * backend answers a COPY; that deviation is shared by lua and js, so it is not this backend's to decide alone.
  */
+@RunWith(CppProbeBatch::class)
 class CppSubListBoundsTest {
     @Test
     fun `a range the list holds answers that slice`() {

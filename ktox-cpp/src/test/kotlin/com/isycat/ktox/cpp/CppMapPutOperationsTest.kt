@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's `getOrPut`, `putIfAbsent` and `getValue` on a MutableMap, EXECUTED under zig c++. Core stamps all three
@@ -11,6 +12,7 @@ import kotlin.test.Test
  * `getValue` is covered here only for a key the map HOLDS. Kotlin throws NoSuchElementException for one it does not,
  * and that type maps to nothing in C++ today, so the throwing face is pinned with the fix that maps it.
  */
+@RunWith(CppProbeBatch::class)
 class CppMapPutOperationsTest {
     @Test
     fun `getOrPut inserts once and answers the value under the key`() {

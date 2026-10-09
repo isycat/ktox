@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp
 
 import java.io.File
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * EXECUTED contract for behavior-carrying object literals: `object : Iface { override … }` over
@@ -10,6 +11,7 @@ import kotlin.test.Test
  * emission silently dropped the method (or refused the file). A literal reading an enclosing
  * local or parameter carries it as a member (core's OBJECT_LITERAL_CAPTURES).
  */
+@RunWith(CppProbeBatch::class)
 class CppObjectLiteralBehaviorTest {
     @Test
     fun `a literal's override dispatches through the interface reference`() {

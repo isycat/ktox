@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * The collection operations JS used to REFUSE, EXECUTED under zig c++.
@@ -14,6 +15,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppRefusedCollectionOpsTest {
     @Test
     fun `flatten joins one level`() {

@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A Kotlin set is a reference, EXECUTED under zig c++: passing, assigning, storing or returning one shares the one
  * set, so a change made through any of those names is seen through all of them, and a `val` holding a mutable set
  * can still change it. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppSetReferenceTest {
     private class Holder(val s: MutableSet<Int>)
 

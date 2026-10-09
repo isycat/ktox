@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Standard-library edges where C++ differed from Kotlin, EXECUTED under zig c++. An Int sum overflowed an int32_t
@@ -9,6 +10,7 @@ import kotlin.test.Test
  * entry's `key`/`value` were read on a std::pair; a String's takeLast, a List's windowed, chunked and associateWith
  * had no rendering at all. Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppStdlibEdgeTest {
     @Test
     fun `an Int sum wraps at 32 bits`() {

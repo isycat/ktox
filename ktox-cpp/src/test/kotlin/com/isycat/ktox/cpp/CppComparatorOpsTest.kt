@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * The standard library's COMPARATOR operations, EXECUTED under zig c++.
@@ -12,6 +13,7 @@ import kotlin.test.Test
  * Every expected value is what the same Kotlin answers in this JVM, including which of two equal elements Kotlin
  * keeps (the FIRST, for both maxWith and minWith).
  */
+@RunWith(CppProbeBatch::class)
 class CppComparatorOpsTest {
     @Test
     fun `sortWith orders the list in place`() {

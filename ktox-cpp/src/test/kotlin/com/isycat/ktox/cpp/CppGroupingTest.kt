@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's Grouping in C++: counted, folded (from a value and from an initial selector), reduced and aggregated per
  * key, into a fresh map and into one holding entries, keyed by a String, a data class and a nullable, EXECUTED under
  * zig c++. C++ had no groupingBy at all. The lua and JS faces are LuaGroupingTest / JsGroupingTest.
  */
+@RunWith(CppProbeBatch::class)
 class CppGroupingTest {
     private class Fetch(val key: String, val n: Int)
 

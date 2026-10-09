@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Collection operations ktox-cpp did not compile - CppRefusedCollectionOpsTest recorded them as missing from
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * `if` expression joining a String and a String?. EXECUTED under zig c++; every expected value is what the same
  * Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppCollectionEdgeOpsTest {
     private fun elementAtProbe(): String {
         val items = listOf("a", "b", "c")

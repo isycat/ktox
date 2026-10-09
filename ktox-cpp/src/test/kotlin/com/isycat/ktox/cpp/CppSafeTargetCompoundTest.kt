@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A compound assignment or a `++`/`--` through a SAFE call, EXECUTED under zig c++.
@@ -10,6 +11,7 @@ import kotlin.test.Test
  *
  * Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppSafeTargetCompoundTest {
     private class H(var hp: Int)
 

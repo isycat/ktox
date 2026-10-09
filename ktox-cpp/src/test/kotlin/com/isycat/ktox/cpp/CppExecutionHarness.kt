@@ -16,6 +16,134 @@ import kotlin.test.assertEquals
  * suite never skips.
  */
 object CppExecutionHarness {
+    /** A probe a test asserts on: its Kotlin (trimmed), the answer it expects, and the C++ written above the emission. */
+    data class Probe(
+        val source: String,
+        val expected: String,
+        val prelude: String,
+    )
+
+    private val collecting = ThreadLocal<MutableList<Probe>?>()
+
+    /** The probes [block]'s test methods assert on (each [assertProbe] records its probe and asserts nothing). */
+    fun collect(block: () -> Unit): List<Probe> {
+        val probes = mutableListOf<Probe>()
+        collecting.set(probes)
+        try {
+            block()
+        } finally {
+            collecting.set(null)
+        }
+        return probes.distinct()
+    }
+
+    /** What the batch answered for a probe; only an answer equal to the expected one is kept. */
+    private val answered = java.util.concurrent.ConcurrentHashMap<Probe, String>()
+
+    /** The probe a test asserted on in the collect pass, by its source and prelude: what it expected then. */
+    private val firstSeen = java.util.concurrent.ConcurrentHashMap<String, Probe>()
+
+    private val PACKAGE_LINE = Regex("^\\s*package\\s+([\\w.]+)", RegexOption.MULTILINE)
+
+    /**
+     * Transpiles [probes] with one transpiler, compiles them into one executable - each probe in a package of its own
+     * (`ktoxprobe<i>`) unless its Kotlin names one - runs it once, and keeps every answer that is the expected one
+     * ([answered]); [assertProbe] then passes those without a compile of their own. A probe whose package another probe
+     * of the batch shares, a batch that does not compile, and a probe whose batch answer differs are left to the alone
+     * path, whose log and emission a failure needs. [CppRunCache] keeps the batch's answers as it keeps every other.
+     */
+    fun answerBatch(
+        label: String,
+        probes: List<Probe>,
+    ) {
+        if (probes.size < 2) return
+        val tc = toolchain
+        val dir = Files.createTempDirectory("ktox-cpp-probes").toFile()
+        try {
+            val transpiler = KotlinToCppTranspiler()
+            val emitted = mutableListOf<Triple<Probe, String, String>>()
+            // The emission check (core's KtoxEmissionCheck) would compile each probe's header alone as it is emitted,
+            // a second per probe; the batch compiles, links and runs them, and a probe it cannot answer compiles alone
+            // with the check on.
+            val verifying = System.getProperty(com.isycat.ktox.core.KtoxEmissionCheck.PROPERTY)
+            System.setProperty(com.isycat.ktox.core.KtoxEmissionCheck.PROPERTY, "false")
+            try {
+                probes.forEachIndexed { i, probe ->
+                    val own = PACKAGE_LINE.find(probe.source)?.groupValues?.get(1)
+                    val source = if (own == null) "package ktoxprobe$i" + System.lineSeparator() + System.lineSeparator() + probe.source else probe.source
+                    val namespace = (own ?: "ktoxprobe$i").replace(".", "::")
+                    val kt = File(dir, "Probe$i.kt").apply { writeText(source) }
+                    val cpp =
+                        try {
+                            transpiler.transpile(kt, allSourceFiles = listOf(kt))
+                        } catch (e: Exception) {
+                            return@forEachIndexed
+                        }
+                    emitted += Triple(probe, namespace, if (probe.prelude.isBlank()) cpp else probe.prelude.trimIndent() + System.lineSeparator() + cpp)
+                }
+            } finally {
+                if (verifying == null) {
+                    System.clearProperty(com.isycat.ktox.core.KtoxEmissionCheck.PROPERTY)
+                } else {
+                    System.setProperty(com.isycat.ktox.core.KtoxEmissionCheck.PROPERTY, verifying)
+                }
+                transpiler.close()
+            }
+            // Two probes of one namespace define one `probe()`: neither joins the batch.
+            val shared = emitted.groupBy { it.second }.filterValues { it.size > 1 }.keys
+            val batch = emitted.filter { it.second !in shared }
+            if (batch.size < 2) return
+            val main = StringBuilder()
+            main.append("#include <iostream>").append(System.lineSeparator()).append("#include <exception>").append(System.lineSeparator())
+            batch.forEachIndexed { i, _ -> main.append("#include \"Probe$i.hpp\"").append(System.lineSeparator()) }
+            main.append("int main() {").append(System.lineSeparator())
+            batch.forEachIndexed { i, (_, namespace, _) ->
+                main.append("    std::cout << \"\\n__ktox_begin $i\\n\" << std::flush;").append(System.lineSeparator())
+                main.append("    try { std::cout << $namespace::probe(); }").append(System.lineSeparator())
+                main.append("    catch (const std::exception& e) { std::cout << \"!! \" << e.what(); }").append(System.lineSeparator())
+                main.append("    catch (...) { std::cout << \"!! a non-std exception\"; }").append(System.lineSeparator())
+                main.append("    std::cout << \"\\n__ktox_end $i\\n\" << std::flush;").append(System.lineSeparator())
+            }
+            main.append("    return 0;").append(System.lineSeparator()).append("}").append(System.lineSeparator())
+            val (compileCode, compileLog, _, printed) =
+                CppRunCache.answer("probebatch", listOf(main.toString()) + batch.map { it.third }) {
+                    batch.forEachIndexed { i, (_, _, cpp) -> File(dir, "Probe$i.hpp").writeText(cpp) }
+                    val mainCpp = File(dir, "main.cpp").apply { writeText(main.toString()) }
+                    val exe = ZigToolchain.programFile(dir, "probes")
+                    val pch = precompiledRuntime
+                    val command =
+                        listOf(
+                            tc.driver.absolutePath, "c++", "-std=c++20", "-include-pch", pch.absolutePath,
+                            "-I", pch.parentFile.absolutePath, "-I", dir.absolutePath, mainCpp.absolutePath, "-o", exe.absolutePath,
+                        )
+                    val (code, log) = tc.run(command, dir, timeoutSeconds = 1800)
+                    if (code != 0) {
+                        listOf(code.toString(), CppRunCache.capped(log), "", "")
+                    } else {
+                        val (exit, out) = tc.run(listOf(exe.absolutePath), dir, timeoutSeconds = 120)
+                        listOf("0", "", exit.toString(), out)
+                    }
+                }
+            if (compileCode != "0") {
+                System.err.println(
+                    "ktox: the probe batch of $label does not compile, so its probes compile alone: " +
+                        (compileLog.lineSequence().firstOrNull { ": error:" in it } ?: compileLog.take(300)),
+                )
+                return
+            }
+            val output = printed.replace("\r\n", "\n")
+            batch.forEachIndexed { i, (probe, _, _) ->
+                val begin = output.indexOf("\n__ktox_begin $i\n")
+                val end = output.indexOf("\n__ktox_end $i\n")
+                if (begin < 0 || end <= begin) return@forEachIndexed
+                val answer = output.substring(begin + "\n__ktox_begin $i\n".length, end).trim()
+                if (answer == probe.expected) answered[probe] = answer
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     val toolchain: CppOutputChecker.Toolchain by lazy {
         CppOutputChecker.Toolchain(File(requiredProperty("ktox.zig.dir")), File(requiredProperty("ktox.zig.cache")))
     }
@@ -109,6 +237,19 @@ object CppExecutionHarness {
         expected: String,
         prelude: String = "",
     ) {
+        val key = source.trimIndent() + "\u0000" + prelude
+        // Collecting (CppProbeBatch's first pass): the probe is recorded, and nothing is asserted. What the test
+        // expected THEN is what it expects: a method runs twice under the runner, and a twin that keeps state across
+        // calls (an object's counter) answers its first run's value only once.
+        collecting.get()?.let {
+            val probe = Probe(source.trimIndent(), expected, prelude)
+            firstSeen.putIfAbsent(key, probe)
+            it += probe
+            return
+        }
+        val probe = firstSeen[key] ?: Probe(source.trimIndent(), expected, prelude)
+        // Answered by the class's batch with what the test expects: the pass needs no compile of its own.
+        if (answered[probe] == probe.expected) return
         val tc = toolchain
         val dir = Files.createTempDirectory("ktox-cpp-exec").toFile()
         try {
@@ -157,7 +298,7 @@ object CppExecutionHarness {
             assertEquals("0", compileCode, "C++ compile failed (${tc.label}):\n$compileLog\n--- Snippet.hpp ---\n$cpp")
             // Expected-correct output only, never a specific wrong value: the defects this suite
             // pins dereference an empty std::optional, and what THAT answers is the runtime's whim.
-            assertEquals(expected, runOut.trim(), "probe() under ${tc.label} (exit $runCode):\n--- Snippet.hpp ---\n$cpp")
+            assertEquals(probe.expected, runOut.trim(), "probe() under ${tc.label} (exit $runCode):\n--- Snippet.hpp ---\n$cpp")
             assertEquals("0", runCode, "probe() exited non-zero under ${tc.label}:\n$runOut")
         } finally {
             dir.deleteRecursively()

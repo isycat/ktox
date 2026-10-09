@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * The String, Char and Triple surface C++ lacked, EXECUTED under zig c++: String.compareTo, equals/startsWith/endsWith
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * and a `count { }` whose predicate answered nothing, and a Triple's first/second/third (a std::tuple has no such
  * members). Every expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppStringSurfaceTest {
     @Test
     fun `compareTo orders as Kotlin's does`() {

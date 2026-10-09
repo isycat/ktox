@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Subtrees core MOVES while it rewrites keep the frontend's types, EXECUTED under zig c++.
@@ -20,6 +21,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each rewrite is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppMovedSubtreeTest {
     private object Jvm {
         data class P(

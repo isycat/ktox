@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * Kotlin's numeric LITERALS keep their Kotlin type in C++, EXECUTED under zig c++.
@@ -18,6 +19,7 @@ import kotlin.test.Test
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case, so a probe that does
  * not build cannot hide what the others answer.
  */
+@RunWith(CppProbeBatch::class)
 class CppNumericLiteralTest {
     @Test
     fun `a Long accumulator declared from a literal holds Longs`() {

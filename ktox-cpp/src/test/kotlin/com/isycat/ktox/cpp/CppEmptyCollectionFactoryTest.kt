@@ -1,12 +1,14 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * An empty collection built from the type its variable is declared with, EXECUTED under zig c++. `mutableListOf()`,
  * `listOf()` and `emptyList()` with no type argument emitted `ktox::List{}`, and empty braces deduce no element type,
  * so none of the three compiled. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppEmptyCollectionFactoryTest {
     @Test
     fun `an empty list, set and map take their type from the declaration`() {

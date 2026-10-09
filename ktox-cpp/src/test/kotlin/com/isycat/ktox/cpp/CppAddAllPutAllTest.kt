@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * addAll and putAll read their argument once, and putAll replaces the value of a key the map already holds, EXECUTED
@@ -8,6 +9,7 @@ import kotlin.test.Test
  * one container per spelling, so the range ran between two different containers. putAll also kept the value an
  * existing key had, where Kotlin replaces it. Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppAddAllPutAllTest {
     @Test
     fun `addAll appends every element of a temporary and of a named list`() {

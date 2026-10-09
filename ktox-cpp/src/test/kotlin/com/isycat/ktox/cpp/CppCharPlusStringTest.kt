@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * `Char + String` is Kotlin's String plus, EXECUTED under zig c++, while `Char + Int`, `Char - Int` and `Char - Char`
@@ -11,6 +12,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppCharPlusStringTest {
     @Test
     fun `a Char plus a String is the String`() {

@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A third set of everyday Kotlin shapes, one per probe, EXECUTED under zig c++: named arguments on members,
@@ -12,6 +13,7 @@ import kotlin.test.Test
  * with super calls, an object and a companion factory, and string templates with a char batch. Every expected value
  * is what the same Kotlin answers in this JVM.
  */
+@RunWith(CppProbeBatch::class)
 class CppLanguageShapes3Test {
     private class Sink {
         fun put(a: Int, b: Int = a * 2, c: String = "c", d: Boolean = false): String = "" + a + "/" + b + "/" + c + "/" + d

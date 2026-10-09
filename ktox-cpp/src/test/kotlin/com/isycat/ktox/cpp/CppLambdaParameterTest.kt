@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp
 
 import kotlin.test.Test
+import org.junit.runner.RunWith
 
 /**
  * A lambda's PARAMETERS come from its Kotlin type, EXECUTED under zig c++.
@@ -14,6 +15,7 @@ import kotlin.test.Test
  *
  * Each expected value is what the same Kotlin answers in this JVM. Each shape is its own case.
  */
+@RunWith(CppProbeBatch::class)
 class CppLambdaParameterTest {
     private fun run0(block: () -> Int): Int = block()
 
