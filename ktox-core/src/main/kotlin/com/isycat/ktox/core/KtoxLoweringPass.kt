@@ -1044,6 +1044,12 @@ class KtoxLoweringPass(
         val MATH_EXTENSION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.mathExtension")
 
+        /** The integers' bit extensions `kotlin` declares beside kotlin.math's: stamped as [MATH_EXTENSION] alike. */
+        private val NUMBER_BIT_EXTENSIONS: Set<String> =
+            listOf("countOneBits", "countLeadingZeroBits", "countTrailingZeroBits", "takeHighestOneBit", "takeLowestOneBit", "rotateLeft", "rotateRight")
+                .map { "kotlin.$it" }
+                .toSet()
+
         /**
          * A call the Kotlin-written runtime makes to the one conversion no Kotlin can write - the JVM's decimal-to-double
          * (java.lang.Double.parseDouble on a text the runtime's grammar validated): the runtime function's name a target
@@ -4121,7 +4127,10 @@ class KtoxLoweringPass(
         for (property in file.collectDescendantsOfType<KtProperty>()) {
             if (!property.isValid || !property.isLocal || property.typeReference != null) continue
             val initializer = property.initializer ?: continue
-            KtoxAnalysis.expressionTypeText(initializer)?.let { property.putUserData(INFERRED_PROPERTY_TYPE, it) }
+            // A local typed Nothing (`val n = try { error("x") } finally { .. }`) is named as such: it never gets a value,
+            // and a target that must declare it declares nothing of it.
+            val type = KtoxAnalysis.expressionTypeText(initializer) ?: if (KtoxAnalysis.isNothing(initializer)) "Nothing" else null
+            type?.let { property.putUserData(INFERRED_PROPERTY_TYPE, it) }
         }
     }
 
@@ -4313,7 +4322,9 @@ class KtoxLoweringPass(
             // A kotlin.math receiver extension the frontend bound ([MATH_EXTENSION]).
             (call.calleeExpression as? KtNameReferenceExpression)?.let { callee ->
                 val bound = KtoxAnalysis.resolvedCallableFqn(callee)
-                if (bound != null && bound.startsWith("kotlin.math.") && bound.substringAfterLast('.') == callee.getReferencedName()) {
+                if (bound != null && (bound.startsWith("kotlin.math.") || bound in NUMBER_BIT_EXTENSIONS) &&
+                    bound.substringAfterLast('.') == callee.getReferencedName()
+                ) {
                     call.putUserData(MATH_EXTENSION, callee.getReferencedName())
                 }
             }

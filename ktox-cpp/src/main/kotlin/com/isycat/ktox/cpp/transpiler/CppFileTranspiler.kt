@@ -548,7 +548,7 @@ class CppFileTranspiler(
                 return mapType(rawArgs[0], wrapPointer)
             }
             ERASED_RUNTIME_TYPES[baseName]?.takeIf { typeModel.kindOf(baseName) == null }?.let { return it }
-            val typeArgs = rawArgs.joinToString(", ") { mapType(it) }
+            val typeArgs = rawArgs.joinToString(", ") { mapTypeArgument(it) }
             KOTLIN_COLLECTION_TO_CPP[baseName]?.let { return "$it<$typeArgs>" }
             // kotlin.properties' delegate interfaces and kotlin.reflect's KProperty: the runtime's.
             RUNTIME_GENERIC_TYPES[baseName]?.takeIf { typeModel.kindOf(baseName) == null }?.let { return "$it<$typeArgs>" }
@@ -689,6 +689,17 @@ class CppFileTranspiler(
             writer.line("$type $name = ${calleeDefaultParameterName(name)}.orElse([&]() -> $type { return $default; });")
         }
     }
+
+    /**
+     * A type ARGUMENT's C++ spelling: [mapType]'s, except that Unit and Nothing are VALUES there (`List<Unit>`, a
+     * `keep<Unit>(...)`), the runtime's Unit and Never - `void` names no element and instantiates no template.
+     */
+    fun mapTypeArgument(kotlinType: String): String =
+        when (kotlinType.trim()) {
+            "Unit" -> "ktox::Unit"
+            "Nothing" -> "ktox::Never"
+            else -> mapType(kotlinType)
+        }
 
     /**
      * The C++ type a parameter is declared with: its type, or for a `vararg` a ktox::List of it - not a

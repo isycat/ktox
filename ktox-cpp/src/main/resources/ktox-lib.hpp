@@ -17,6 +17,7 @@
 #include <tuple>
 #include <initializer_list>
 #include <cmath>
+#include <bit>
 #include <limits>
 #include <cstdlib>
 #include <cstdio>
@@ -3188,6 +3189,49 @@ public:
 // `runCatching { }`: the block's value as a Result, or the exception it threw. A block answering Unit answers a
 // Result over a placeholder. It is Kotlin's Unit object too, where a program reads one as a value: it prints as
 // Kotlin prints it, and is equal to itself.
+// Kotlin's Nothing, where a name has to carry it (`val n = try { error("x") } finally { .. }`): nothing is ever of it.
+struct Never {
+    std::string toString() const { return "kotlin.Nothing"; }
+};
+inline std::string toString(const Never&) { return "kotlin.Nothing"; }
+
+// kotlin.math's receiver extensions over the integers (core's MATH_EXTENSION): Kotlin's answers over the unsigned bits.
+template<typename I>
+int32_t countOneBits(I value) { return std::popcount(static_cast<std::make_unsigned_t<I>>(value)); }
+template<typename I>
+int32_t countLeadingZeroBits(I value) { return std::countl_zero(static_cast<std::make_unsigned_t<I>>(value)); }
+template<typename I>
+int32_t countTrailingZeroBits(I value) { return std::countr_zero(static_cast<std::make_unsigned_t<I>>(value)); }
+template<typename I>
+I takeHighestOneBit(I value) {
+    using U = std::make_unsigned_t<I>;
+    const U bits = static_cast<U>(value);
+    return bits == 0 ? I(0) : static_cast<I>(std::bit_floor(bits));
+}
+template<typename I>
+I takeLowestOneBit(I value) {
+    using U = std::make_unsigned_t<I>;
+    const U bits = static_cast<U>(value);
+    return static_cast<I>(bits & (U(0) - bits));
+}
+template<typename I>
+I rotateLeft(I value, int32_t bits) { return static_cast<I>(std::rotl(static_cast<std::make_unsigned_t<I>>(value), bits)); }
+template<typename I>
+I rotateRight(I value, int32_t bits) { return static_cast<I>(std::rotr(static_cast<std::make_unsigned_t<I>>(value), bits)); }
+// Kotlin's ulp: the distance to the next double away from zero (Math.ulp); NaN stays, an infinity is positive infinity.
+inline double ulp(double x) {
+    if (std::isnan(x)) return x;
+    if (std::isinf(x)) return std::numeric_limits<double>::infinity();
+    const double magnitude = std::fabs(x);
+    return std::nextafter(magnitude, std::numeric_limits<double>::infinity()) - magnitude;
+}
+inline float ulp(float x) {
+    if (std::isnan(x)) return x;
+    if (std::isinf(x)) return std::numeric_limits<float>::infinity();
+    const float magnitude = std::fabs(x);
+    return std::nextafter(magnitude, std::numeric_limits<float>::infinity()) - magnitude;
+}
+
 struct Unit {
     bool operator==(const Unit&) const = default;
 };
@@ -4293,9 +4337,12 @@ auto maxByOrNull(const C& container, F selector)
         [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
 }
 
-// kotlin.math's sign(x): -1.0 or 1.0 by the sign; a zero (either) or a NaN is itself.
+// kotlin.math's sign(x): -1.0 or 1.0 by the sign; a zero (either) or a NaN is itself. An integer's sign (`n.sign`,
+// a property kotlin.math declares on Int and Long) is -1, 0 or 1 of its own type.
 inline double sign(double x) { return x > 0 ? 1.0 : (x < 0 ? -1.0 : x); }
 inline float sign(float x) { return x > 0 ? 1.0f : (x < 0 ? -1.0f : x); }
+inline int32_t sign(int32_t x) { return x > 0 ? 1 : (x < 0 ? -1 : 0); }
+inline int64_t sign(int64_t x) { return x > 0 ? 1 : (x < 0 ? -1 : 0); }
 // kotlin.math's log(x, base): NaN for a base that is not positive, or is 1.
 inline double log(double x, double base) {
     if (base <= 0.0 || base == 1.0) return std::numeric_limits<double>::quiet_NaN();

@@ -416,6 +416,14 @@ class CppExpressionTranspiler(
         // any shape (a conditional of two literals is a `const char*`, which `taken + " "` cannot add), and a
         // conditional's or a try's value, whose branches deduce no common type where Kotlin names one.
         val inferred = property.getUserData(KtoxLoweringPass.INFERRED_PROPERTY_TYPE)
+        // A local Kotlin types as Nothing (`val n = try { error("x") } finally { .. }`) never gets its value: the
+        // initializer runs as a statement, and the name is a Never for the reads that follow it. The initializer's lambda
+        // answers nothing, and `const auto n` of it was a void.
+        if (inferred == "Nothing" && init != null) {
+            writer.line("${asExpression(init, context)};")
+            writer.line("const ktox::Never $name{};")
+            return
+        }
         val cppType =
             when {
                 typeRef != null -> fileTranspiler.mapType(typeRef)
@@ -1572,12 +1580,14 @@ class CppExpressionTranspiler(
                 "std::numeric_limits<$cppType>::infinity()"
             constant.value == com.isycat.ktox.core.KotlinMetadata.NEGINF_SENTINEL ->
                 "-std::numeric_limits<$cppType>::infinity()"
-            // Kotlin's MIN_VALUE for a floating type is the smallest POSITIVE value, which C++ calls min(); for an
-            // integer type it is the lowest, which C++ calls lowest(). max() is the largest of both.
+            // Kotlin's MIN_VALUE for a floating type is the smallest POSITIVE value, the subnormal 4.9e-324 (Java's
+            // Double.MIN_VALUE), which C++ calls denorm_min() - its min() is the smallest NORMAL, 2.2e-308, so
+            // `Double.MIN_VALUE.nextDown() == 0.0` answered false; for an integer type it is the lowest, which C++ calls
+            // lowest(). max() is the largest of both.
             constant.constantName == "MAX_VALUE" -> "std::numeric_limits<$cppType>::max()"
             constant.constantName == "MIN_VALUE" ->
                 if (cppType == "float" || cppType == "double") {
-                    "std::numeric_limits<$cppType>::min()"
+                    "std::numeric_limits<$cppType>::denorm_min()"
                 } else {
                     "std::numeric_limits<$cppType>::lowest()"
                 }
@@ -1994,6 +2004,16 @@ class CppExpressionTranspiler(
                         }
                         // A Char's `code` (core's CHAR_MEMBER): a char is its code, widened.
                         if (e.charMember() == "code") return "static_cast<int32_t>($receiver)"
+                        // A kotlin.math extension PROPERTY (core's MATH_EXTENSION on the read): `2.0.ulp` was a suffix on a
+                        // literal, and `.absoluteValue` a member no double has.
+                        e.getUserData(KtoxLoweringPass.MATH_EXTENSION)?.let { property ->
+                            when (property) {
+                                "ulp" -> return "ktox::ulp($receiver)"
+                                "absoluteValue" -> return "std::abs($receiver)"
+                                "sign" -> return "ktox::sign($receiver)"
+                                else -> {}
+                            }
+                        }
                         transpileDotProperty(
                             receiver,
                             propName,
@@ -2276,6 +2296,18 @@ class CppExpressionTranspiler(
                 "roundToInt" -> return "ktox::roundToInt32($receiver)"
                 "roundToLong" -> return "ktox::roundToInt64($receiver)"
                 "pow" -> return "std::pow($receiver, $args)"
+                // The IEEE remainder and the sign copy are <cmath>'s; the neighbours are nextafter towards an infinity
+                // or the value given. Written as members, `5.0.IEEErem(3.0)` was a suffix on a literal.
+                "IEEErem" -> return "std::remainder($receiver, $args)"
+                "withSign" -> return "std::copysign($receiver, $args)"
+                "nextUp" -> return "std::nextafter($receiver, std::numeric_limits<double>::infinity())"
+                "nextDown" -> return "std::nextafter($receiver, -std::numeric_limits<double>::infinity())"
+                "nextTowards" -> return "std::nextafter($receiver, $args)"
+                "ulp" -> return "ktox::ulp($receiver)"
+                // The integers' bit functions: the runtime's, over the receiver's own width.
+                "countOneBits", "countLeadingZeroBits", "countTrailingZeroBits", "takeHighestOneBit", "takeLowestOneBit" ->
+                    return "ktox::$fn($receiver)"
+                "rotateLeft", "rotateRight" -> return "ktox::$fn($receiver, $args)"
                 else -> {}
             }
         }
@@ -4219,11 +4251,11 @@ class CppExpressionTranspiler(
     private fun buildTypeArgString(e: KtCallExpression): String {
         if (e.typeArguments.isEmpty()) {
             return e.getUserData(KtoxLoweringPass.RESOLVED_TYPE_ARGUMENTS)
-                ?.joinToString(", ") { fileTranspiler.mapType(it) }
+                ?.joinToString(", ") { fileTranspiler.mapTypeArgument(it) }
                 .orEmpty()
         }
         return e.typeArguments.joinToString(", ") { ta ->
-            ta.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+            ta.typeReference?.text?.let { fileTranspiler.mapTypeArgument(it) } ?: "auto"
         }
     }
 
