@@ -5,3 +5,4 @@ enumgeneric/AnEntryIsComparedThroughComparable  # answers HEARTS where Kotlin an
 nonascii/ATextOutsideAsciiCountsInUtf16Units  # answers a length of 5 where Kotlin answers 3: a lua String is the engine's UTF-8 bytes, and its length, characters, substrings and reverse count bytes
 stringtonumber/ALongKeepsIts64Bits  # throws NumberFormatException: a Long is a double in lua 5.1, which holds no integer beyond 2^53
 timemarks/ATimeMarkMeasuresForward  # refused: `elapsedNow()` has no lua lowering - ktox_time.lua has durations and markNow, no mark arithmetic or hasPassedNow
+doubleasany/AWholeDoubleHeldAsAnyPrintsItsPoint  # answers 3 where Kotlin answers 3.0: a lua number carries no int-or-double mark, so a whole Double held as an Any or beside an Int prints as the integer it equals (a Double the static type names prints as Kotlin does); a boxed Double is a representation change for the user to decide

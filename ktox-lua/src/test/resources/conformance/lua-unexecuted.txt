@@ -58,8 +58,6 @@ ktox_random.shuffle
 ktox_sam_fn
 ktox_settle_faces
 ktox_slotEq
-ktox_sumBy
-ktox_sumByDouble
 ktox_swap
 ktox_time.timeMark_elapsedNow
 ktox_time.timeMark_hasPassedMs

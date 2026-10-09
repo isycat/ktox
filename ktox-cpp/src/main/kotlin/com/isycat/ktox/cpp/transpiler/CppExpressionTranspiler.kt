@@ -2638,7 +2638,7 @@ class CppExpressionTranspiler(
                 }
             }
 
-            "sumOf" -> {
+            "sumOf", "sumBy", "sumByDouble" -> {
                 val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::sumOf($receiver, $lambda)"
             }
