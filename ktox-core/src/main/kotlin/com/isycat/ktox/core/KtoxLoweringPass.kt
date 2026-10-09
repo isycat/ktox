@@ -2524,7 +2524,18 @@ class KtoxLoweringPass(
         // walker's child snapshot predates the insertion, so rewriting mid-walk would leave both the
         // moved initializer and the new locals unlowered.
         pass("rewriteComponentNDestructuringStatements") { rewriteComponentNDestructuringStatements(file) }
-        pass("lowerChildren") { lowerChildren(file, owner = null) }
+        pass("lowerChildren") {
+            // The names a local function, a local property, a parameter or a destructuring entry carries anywhere in
+            // the file, for [localCallableShadows]: a name none of them has shadows nothing, and the walk up the scopes
+            // ran for every call of the pass on names no local ever had. What the pass writes derives its locals from
+            // declarations already here, or spells them `__ktox_`.
+            locallyDeclaredNames = localCallableNamesOf(file)
+            try {
+                lowerChildren(file, owner = null)
+            } finally {
+                locallyDeclaredNames = null
+            }
+        }
         pass("stampOuterLoopJumps") { stampOuterLoopJumps(file) }
         pass("lowerNonLocalExits") { lowerNonLocalExits(file) }
         // LAST: what each `when` answers, the ones the lowerings above wrote included.
@@ -15555,6 +15566,22 @@ class KtoxLoweringPass(
         return null
     }
 
+    /** While [lowerChildren] runs over a file: every name a local declaration of the file carries, else null. */
+    private var locallyDeclaredNames: Set<String>? = null
+
+    private fun localCallableNamesOf(file: KtFile): Set<String> {
+        val names = HashSet<String>()
+        for (function in PsiWalks.ofType(file, KtNamedFunction::class.java)) {
+            if (function.parent is KtBlockExpression) function.name?.let { names.add(it) }
+        }
+        for (property in PsiWalks.ofType(file, KtProperty::class.java)) {
+            if (property.parent is KtBlockExpression) property.name?.let { names.add(it) }
+        }
+        for (parameter in PsiWalks.ofType(file, org.jetbrains.kotlin.psi.KtParameter::class.java)) parameter.name?.let { names.add(it) }
+        for (entry in PsiWalks.ofType(file, org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry::class.java)) entry.name?.let { names.add(it) }
+        return names
+    }
+
     /**
      * Whether a local function, function-typed local, or function-typed parameter named [source]
      * is in scope at [call] — those shadow a companion member of the enclosing class.
@@ -15563,6 +15590,7 @@ class KtoxLoweringPass(
         call: KtCallExpression,
         source: String,
     ): Boolean {
+        locallyDeclaredNames?.let { names -> if (source !in names) return false }
         var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = call
         while (current != null && current !is KtClassOrObject && current !is KtFile) {
             when (current) {
