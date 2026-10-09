@@ -112,17 +112,28 @@ object CppRunCache {
     }
 
     /**
-     * Past its cap, the store drops its least recently read answers until it holds half; a write a JVM never finished
-     * (an hour-old `.tmp`) goes whatever the size.
+     * At most once an hour across every JVM (a stamp in the store): an answer not read for a week goes, as does a write
+     * a JVM never finished (an hour-old `.tmp`); past its cap the store drops its least recently read answers until it
+     * holds half. Every test JVM used to stat the whole store at its first answer - 96,000 files, 15 s of each JVM.
      */
     private fun prune() {
         val store = dir ?: return
-        val hourAgo = System.currentTimeMillis() - 3_600_000
-        store.listFiles()?.filter { it.name.endsWith(".tmp") && it.lastModified() < hourAgo }?.forEach { it.delete() }
-        val files = store.listFiles()?.filter { it.isFile } ?: return
-        var size = files.sumOf { it.length() }
+        val now = System.currentTimeMillis()
+        val stamp = File(store, ".pruned")
+        if (stamp.isFile && stamp.lastModified() > now - 3_600_000) return
+        store.mkdirs()
+        stamp.writeText(now.toString())
+        val hourAgo = now - 3_600_000
+        val weekAgo = now - 7L * 24 * 3_600_000
+        val files = store.listFiles()?.filter { it.isFile && it !== stamp && it.name != stamp.name } ?: return
+        val kept = mutableListOf<File>()
+        for (file in files) {
+            val stale = if (file.name.endsWith(".tmp")) file.lastModified() < hourAgo else file.lastModified() < weekAgo
+            if (stale) file.delete() else kept += file
+        }
+        var size = kept.sumOf { it.length() }
         if (size <= capBytes) return
-        for (file in files.sortedBy { it.lastModified() }) {
+        for (file in kept.sortedBy { it.lastModified() }) {
             if (size <= capBytes / 2) break
             val length = file.length()
             if (file.delete()) size -= length

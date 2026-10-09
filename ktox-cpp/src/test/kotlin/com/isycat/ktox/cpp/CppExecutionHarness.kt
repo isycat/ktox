@@ -60,7 +60,7 @@ object CppExecutionHarness {
         val tc = toolchain
         val dir = Files.createTempDirectory("ktox-cpp-probes").toFile()
         try {
-            val transpiler = KotlinToCppTranspiler()
+            val transpiler = KotlinToCppTranspiler(classpath = probeClasspath)
             val emitted = mutableListOf<Triple<Probe, String, String>>()
             // The emission check (core's KtoxEmissionCheck) would compile each probe's header alone as it is emitted,
             // a second per probe; the batch compiles, links and runs them, and a probe it cannot answer compiles alone
@@ -144,6 +144,22 @@ object CppExecutionHarness {
         }
     }
 
+    /**
+     * The classpath a probe transpiles against: the standard library and ktox's annotations (a probe binding what the host
+     * declares names them), as the conformance corpus takes the standard library alone. A transpiler given none
+     * analyses against the test JVM's whole classpath - forty-odd jars the frontend opens and indexes at its first use
+     * in each test JVM, 15 s a JVM.
+     */
+    private val probeClasspath: List<File> by lazy {
+        System
+            .getProperty("java.class.path")
+            .split(File.pathSeparator)
+            .filter { it.isNotBlank() }
+            .map { File(it) }
+            .filter { it.extension == "jar" && (it.name.startsWith("kotlin-stdlib") || it.name.startsWith("ktox-annotations")) }
+            .also { check(it.isNotEmpty()) { "ktox: no kotlin-stdlib jar on the test classpath" } }
+    }
+
     val toolchain: CppOutputChecker.Toolchain by lazy {
         CppOutputChecker.Toolchain(File(requiredProperty("ktox.zig.dir")), File(requiredProperty("ktox.zig.cache")))
     }
@@ -186,7 +202,7 @@ object CppExecutionHarness {
         val dir = Files.createTempDirectory("ktox-cpp-exec").toFile()
         try {
             val sources = files.map { (name, text) -> File(dir, name).apply { writeText(text.trimIndent()) } }
-            val transpiler = KotlinToCppTranspiler()
+            val transpiler = KotlinToCppTranspiler(classpath = probeClasspath)
             val headers =
                 try {
                     sources.map { kt -> kt.nameWithoutExtension + ".hpp" to transpiler.transpile(kt, allSourceFiles = sources) }
@@ -253,7 +269,7 @@ object CppExecutionHarness {
         val tc = toolchain
         val dir = Files.createTempDirectory("ktox-cpp-exec").toFile()
         try {
-            val transpiler = KotlinToCppTranspiler()
+            val transpiler = KotlinToCppTranspiler(classpath = probeClasspath)
             val cpp =
                 try {
                     val kt = File(dir, "Test.kt").apply { writeText(source.trimIndent()) }
