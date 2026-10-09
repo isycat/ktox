@@ -99,7 +99,7 @@ abstract class JsConformanceTest(
                     listOf(
                         "var __ktox_before = new Set(Object.getOwnPropertyNames(globalThis));\nvar $ = { Msg: function () {} };",
                         STRICT + KtoxJsRuntime.lib,
-                        WRAP,
+                        wrap,
                         STRICT + KtoxJsRuntime.panorama,
                         STRICT + js + "\n" + ASK,
                     ).mapIndexed { i, text -> File(dir, "part$i.js").apply { writeText(text) } }
@@ -126,13 +126,22 @@ abstract class JsConformanceTest(
             ConformanceLedger.record("js", ran, defined, executed)
         }
 
-        /** Wraps every function the runtime scripts added to the global object, recording its calls. */
-        private val WRAP =
+        /**
+         * Wraps every function the runtime script added to the global object, recording its calls, and every `class` it
+         * declared: a class is a lexical binding no property of the global object names, so its methods went uncounted and
+         * the class stood on the ledger by name alone, executed or not. Each of its prototype methods and accessors is
+         * recorded as `ktox_X.m`, a static as `ktox_X.static.m` (lua's ledger names a table's members `t.f` alike), and the
+         * binding is rebound to a constructor that records `ktox_X.new` and builds through the class with the caller's
+         * `new.target`, so a program's subclass and `instanceof` see the class's own prototype.
+         */
+        private val wrap: String by lazy {
+            val classes = Regex("""^class (ktox_\w+)""", RegexOption.MULTILINE).findAll(KtoxJsRuntime.lib).map { it.groupValues[1] }.toList()
             """
             var __ktox_defined = [];
             var __ktox_executed = new Set();
+            const __ktox_classes = new Set(${classes.joinToString(",", "[", "]") { "\"$it\"" }});
             for (const k of Object.getOwnPropertyNames(globalThis)) {
-              if (__ktox_before.has(k) || k.startsWith("__ktox")) continue;
+              if (__ktox_before.has(k) || k.startsWith("__ktox") || __ktox_classes.has(k)) continue;
               const f = globalThis[k];
               if (typeof f !== "function") continue;
               __ktox_defined.push(k);
@@ -141,7 +150,42 @@ abstract class JsConformanceTest(
                 return new.target ? Reflect.construct(f, args, new.target) : f.apply(this, args);
               };
             }
-            """.trimIndent()
+            function __ktox_wrapMembers(owner, prefix) {
+              for (const m of Object.getOwnPropertyNames(owner)) {
+                if (m === "constructor" || m === "length" || m === "name" || m === "prototype") continue;
+                const d = Object.getOwnPropertyDescriptor(owner, m);
+                if (!d.configurable) continue;
+                const label = prefix + m;
+                if (typeof d.value === "function") {
+                  const f = d.value;
+                  __ktox_defined.push(label);
+                  d.value = function (...args) { __ktox_executed.add(label); return f.apply(this, args); };
+                } else if (typeof d.get === "function" || typeof d.set === "function") {
+                  __ktox_defined.push(label);
+                  const g = d.get, s = d.set;
+                  if (g) d.get = function () { __ktox_executed.add(label); return g.call(this); };
+                  if (s) d.set = function (v) { __ktox_executed.add(label); return s.call(this, v); };
+                } else {
+                  continue;
+                }
+                Object.defineProperty(owner, m, d);
+              }
+            }
+            function __ktox_wrapClass(name, C) {
+              __ktox_wrapMembers(C.prototype, name + ".");
+              __ktox_wrapMembers(C, name + ".static.");
+              const label = name + ".new";
+              __ktox_defined.push(label);
+              const W = function (...args) { __ktox_executed.add(label); return Reflect.construct(C, args, new.target || W); };
+              W.prototype = C.prototype;
+              Object.setPrototypeOf(W, C);
+              Object.defineProperty(W, "name", { value: name, configurable: true });
+              // The runtime also publishes the class on the global object (a page's scripts read it there); one wrapper.
+              if (Object.getOwnPropertyDescriptor(globalThis, name)) globalThis[name] = W;
+              return W;
+            }
+            """.trimIndent() + "\n" + classes.joinToString("\n") { "$it = __ktox_wrapClass(\"$it\", $it);" }
+        }
 
         /** Asks `probe()`, and prints its answer and the runtime's record, each URI-encoded on its own line. */
         private val ASK =

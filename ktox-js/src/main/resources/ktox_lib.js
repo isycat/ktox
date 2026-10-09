@@ -998,16 +998,6 @@ class ktox_SeededRandom {
         for (let i = 0; i < remainder; i++) bytes[position + i] = ((last >>> (i * 8)) << 24) >> 24;
         return bytes;
     }
-    // MutableList.shuffle(random): from the last index down, each element swapped with one drawn below it.
-    shuffle(list) {
-        for (let i = list.length - 1; i >= 1; i--) {
-            const j = this.intRange(0, i + 1);
-            const held = list[j];
-            list[j] = list[i];
-            list[i] = held;
-        }
-        return list;
-    }
 }
 // The default Random held as a value (`val r: Random = Random`, a Random parameter handed the default): the same
 // members, over Math.random.
@@ -1044,9 +1034,6 @@ const ktox_defaultRandom = {
     },
     nextBytes(size) {
         return ktox_randomBytes(size);
-    },
-    shuffle(list) {
-        return ktox_shuffle(list);
     },
 };
 function ktox_random(a) {

@@ -1,20 +1,13 @@
-# js runtime functions no conformance program executes. Only shrinks: JsConformanceTest fails for an unlisted one and for a
-# listed one a program now executes.
-ktox_IndexedValue
-ktox_Iterator
-ktox_ListIterator
-ktox_MatchGroup
-ktox_MatchResult
-ktox_Object  # a class: a program builds it with `new`, which the ledger does not count (as ktox_Pair); plainobjects/ runs it
-ktox_Pair
-ktox_Regex
-ktox_Result
-ktox_SeededRandom
-ktox_SortedMap
-ktox_SortedSet
-ktox_StringBuilder
-ktox_Triple
-ktox_WalkingIterator
+# js runtime functions no conformance program executes, a class's members as `ktox_X.m` (its constructor `ktox_X.new`, a
+# static `ktox_X.static.m`). Only shrinks: JsConformanceTest fails for an unlisted one and for a listed one a program now executes.
+ktox_IndexedValue.equals  # the lowering answers it in a runtime function (`t[0]`, ktox_tupleToString, the class's __ktox_eq), Any-typed and map-key equality included; the member is the class's face for host JS reading a value ktox handed it
+ktox_Pair.equals  # the lowering answers it in a runtime function (`t[0]`, ktox_tupleToString, the class's __ktox_eq), Any-typed and map-key equality included; the member is the class's face for host JS reading a value ktox handed it
+ktox_Result.new  # built by its own statics (success, failure), whose class-scope binding the ledger's wrapper cannot rebind; it runs whenever those do
+ktox_Triple.equals  # the lowering answers it in a runtime function (`t[0]`, ktox_tupleToString, the class's __ktox_eq), Any-typed and map-key equality included; the member is the class's face for host JS reading a value ktox handed it
+ktox_Triple.first  # the lowering answers it in a runtime function (`t[0]`, ktox_tupleToString, the class's __ktox_eq), Any-typed and map-key equality included; the member is the class's face for host JS reading a value ktox handed it
+ktox_Triple.second  # the lowering answers it in a runtime function (`t[0]`, ktox_tupleToString, the class's __ktox_eq), Any-typed and map-key equality included; the member is the class's face for host JS reading a value ktox handed it
+ktox_Triple.third  # the lowering answers it in a runtime function (`t[0]`, ktox_tupleToString, the class's __ktox_eq), Any-typed and map-key equality included; the member is the class's face for host JS reading a value ktox handed it
+ktox_Triple.toString  # the lowering answers it in a runtime function (`t[0]`, ktox_tupleToString, the class's __ktox_eq), Any-typed and map-key equality included; the member is the class's face for host JS reading a value ktox handed it
 ktox_asNative  # a class the runtime defines (NATIVE_CLASS_CHECK); the JVM has none, so JsNativeClassCheckTest runs it, no program
 ktox_isNative  # a class the runtime defines (NATIVE_CLASS_CHECK); the JVM has none, so JsNativeClassCheckTest runs it, no program
 ktox_nativeClass  # a class the runtime defines (NATIVE_CLASS_CHECK); the JVM has none, so JsNativeClassCheckTest runs it, no program
