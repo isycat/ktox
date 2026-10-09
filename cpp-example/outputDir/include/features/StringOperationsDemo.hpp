@@ -17,8 +17,8 @@ namespace com {
 
             std::string demoCaseConversion() {
                 const std::string word = "Kotlin";
-                const auto upper = ktox::to_upper(word);
-                const auto lower = ktox::to_lower(word);
+                const std::string upper = ktox::to_upper(word);
+                const std::string lower = ktox::to_lower(word);
                 return upper + " " + lower;
             }
 
@@ -72,7 +72,7 @@ namespace com {
                 if (occurrence < 0) {
                     return self;
                 }
-                const auto step = (static_cast<int32_t>(oldValue.size()) < 1 ? 1 : static_cast<int32_t>(oldValue.size()));
+                const int32_t step = (static_cast<int32_t>(oldValue.size()) < 1 ? 1 : static_cast<int32_t>(oldValue.size()));
                 const auto result = ktox::StringBuilder();
                 auto copied = 0;
                 while (true) {
@@ -103,24 +103,24 @@ namespace com {
                 if (limit < 0) {
                     throw ktox::IllegalArgumentException(ktox::toString("Limit must be non-negative, but was ") + ktox::toString(limit));
                 }
-                const auto text = ktox::toString(self);
+                const std::string text = ktox::toString(self);
                 const auto result = ktox::List<std::string>{};
                 if (static_cast<int32_t>(delimiters.size()) == 1 && !delimiters[0].empty()) {
-                    const auto delimiter = delimiters[0];
+                    const std::string delimiter = delimiters[0];
                     auto current = 0;
                     auto next = indexOf(text, delimiter, current, ignoreCase);
                     if (next == -1 || limit == 1) {
                         return ktox::List<std::string>{text};
                     }
                     while (next != -1) {
-                        result.push_back(ktox::substring(text, current, next));
+                        result.add(ktox::substring(text, current, next));
                         current = ktox::add32(next, static_cast<int32_t>(delimiter.size()));
                         if (limit > 0 && static_cast<int32_t>(result.size()) == ktox::sub32(limit, 1)) {
                             break;
                         }
                         next = indexOf(text, delimiter, current, ignoreCase);
                     }
-                    result.push_back(ktox::substring(text, current));
+                    result.add(ktox::substring(text, current));
                     return result;
                 }
                 const auto strings = ktox::toList(delimiters);
@@ -137,11 +137,11 @@ namespace com {
                         break;
                     }
                     const auto match = __ktox_opt_match.value();
-                    result.push_back(ktox::substring(text, start, match.first));
+                    result.add(ktox::substring(text, start, match.first));
                     start = ktox::add32(match.first, static_cast<int32_t>(match.second.size()));
                     search = ktox::add32(start, (match.second.empty() ? 1 : 0));
                 }
-                result.push_back(ktox::substring(text, start));
+                result.add(ktox::substring(text, start));
                 return result;
             }
             #endif
@@ -189,7 +189,7 @@ namespace com {
             #ifndef KTOX_RUNTIME_COM_EXAMPLE_FEATURES_INDEXOF_E567883D
             #define KTOX_RUNTIME_COM_EXAMPLE_FEATURES_INDEXOF_E567883D
             int32_t indexOf(std::string self, std::string string, int32_t startIndex, bool ignoreCase) {
-                auto index = (startIndex < 0 ? 0 : (!ignoreCase && startIndex > static_cast<int32_t>(self.size()) ? static_cast<int32_t>(self.size()) : startIndex));
+                int32_t index = (startIndex < 0 ? 0 : (!ignoreCase && startIndex > static_cast<int32_t>(self.size()) ? static_cast<int32_t>(self.size()) : startIndex));
                 while (index <= ktox::sub32(static_cast<int32_t>(self.size()), static_cast<int32_t>(string.size()))) {
                     if (ktoxRegionMatches__StringOperationsDemo_310e(self, index, string, ignoreCase)) {
                         return index;
@@ -209,8 +209,8 @@ namespace com {
             #define KTOX_RUNTIME_COM_EXAMPLE_FEATURES_KTOXFINDANYOF__STRINGOPERATIONSDEMO_310E_2D60BE72
             std::optional<std::pair<int32_t, std::string>> ktoxFindAnyOf__StringOperationsDemo_310e(std::string text, ktox::Collection<std::string> strings, int32_t startIndex, bool ignoreCase, bool last) {
                 if (!ignoreCase && static_cast<int32_t>(strings.size()) == 1) {
-                    const auto string = ktox::first(strings);
-                    const auto found = (last ? lastIndexOf(text, string, startIndex) : indexOf(text, string, startIndex));
+                    const std::string string = ktox::first(strings);
+                    const int32_t found = (last ? lastIndexOf(text, string, startIndex) : indexOf(text, string, startIndex));
                     if (found < 0) {
                         return std::nullopt;
                     }
@@ -219,7 +219,7 @@ namespace com {
                     }
                 }
                 if (last) {
-                    auto index = (startIndex > ktox::sub32(static_cast<int32_t>(text.size()), 1) ? ktox::sub32(static_cast<int32_t>(text.size()), 1) : startIndex);
+                    int32_t index = (startIndex > ktox::sub32(static_cast<int32_t>(text.size()), 1) ? ktox::sub32(static_cast<int32_t>(text.size()), 1) : startIndex);
                     while (index >= 0) {
                         for (auto&& candidate : strings) {
                             if (ktoxRegionMatches__StringOperationsDemo_310e(text, index, candidate, ignoreCase)) {
@@ -230,7 +230,7 @@ namespace com {
                     }
                 }
                 else {
-                    auto index = (startIndex < 0 ? 0 : startIndex);
+                    int32_t index = (startIndex < 0 ? 0 : startIndex);
                     while (index <= static_cast<int32_t>(text.size())) {
                         for (auto&& candidate : strings) {
                             if (ktoxRegionMatches__StringOperationsDemo_310e(text, index, candidate, ignoreCase)) {
@@ -248,8 +248,8 @@ namespace com {
             #define KTOX_RUNTIME_COM_EXAMPLE_FEATURES_LASTINDEXOF_957D7173
             int32_t lastIndexOf(std::string self, std::string string, ktox::Defaulted<int32_t> __ktox_given_startIndex, bool ignoreCase) {
                 int32_t startIndex = __ktox_given_startIndex.orElse([&]() -> int32_t { return ktox::sub32(static_cast<int32_t>(self.size()), 1); });
-                const auto latest = (ignoreCase ? ktox::sub32(static_cast<int32_t>(self.size()), 1) : ktox::sub32(static_cast<int32_t>(self.size()), static_cast<int32_t>(string.size())));
-                auto index = (startIndex > latest ? latest : startIndex);
+                const int32_t latest = (ignoreCase ? ktox::sub32(static_cast<int32_t>(self.size()), 1) : ktox::sub32(static_cast<int32_t>(self.size()), static_cast<int32_t>(string.size())));
+                int32_t index = (startIndex > latest ? latest : startIndex);
                 while (index >= 0) {
                     if (ktoxRegionMatches__StringOperationsDemo_310e(self, index, string, ignoreCase)) {
                         return index;

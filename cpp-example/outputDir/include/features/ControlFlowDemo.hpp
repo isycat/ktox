@@ -19,7 +19,7 @@ namespace com {
                 while (x > 5) {
                     x = ktox::sub32(x, 1);
                 }
-                const auto result = (sum == 15 ? [&]() {
+                const int32_t result = (sum == 15 ? [&]() {
                 return ktox::add32(sum, x);
 }() : [&]() {
                 return 0;

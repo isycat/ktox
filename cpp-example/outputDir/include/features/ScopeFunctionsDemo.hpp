@@ -19,10 +19,10 @@ namespace com {
             }
 
             std::string demoLetChain() {
-                const auto trimmed = ktox::let(std::string("  hello  "), [&](auto&& it) {
+                const std::string trimmed = ktox::let(std::string("  hello  "), [&](auto&& it) {
                 return ktox::trim(it);
 });
-                const auto upper = ktox::let(trimmed, [&](auto&& it) {
+                const std::string upper = ktox::let(trimmed, [&](auto&& it) {
                 return ktox::to_upper(it);
 });
                 return upper;

@@ -17,6 +17,7 @@
 #include <tuple>
 #include <initializer_list>
 #include <cmath>
+#include <bit>
 #include <limits>
 #include <cstdlib>
 #include <cstdio>
@@ -320,6 +321,28 @@ template<typename T, typename F>
 void safe_call(const std::optional<T>& opt, F func) {
     if (opt.has_value()) func(*opt);
 }
+
+// `x?.f()` on a value no optional holds: a type parameter instantiated with a type that holds no null (`element?.hashCode()`
+// in a runtime function over `Array<out T>`, with T an Int). The value is there, so the call is made, in the nullable
+// result shape Kotlin gives the expression.
+template<typename T, typename F>
+    requires (!IsOptional<T>::value && !IsSharedPtr<T>::value && !std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>)
+auto safe_call(const T& value, F func) {
+    using R = std::decay_t<decltype(func(value))>;
+    if constexpr (IsOptional<R>::value) return func(value); else return std::optional<R>{func(value)};
+}
+template<typename T, typename F>
+    requires (!IsOptional<T>::value && !IsSharedPtr<T>::value && std::is_void_v<decltype(std::declval<F&>()(std::declval<const T&>()))>)
+void safe_call(const T& value, F func) { func(value); }
+
+// `x == null` on a value typed by a type parameter (core's NULL_CHECK_OF_TYPE_PARAMETER): whether the value's own shape
+// holds a null - an optional's absence, a reference's nullptr; a value of any other type is never null.
+template<typename T> bool isNull(const std::optional<T>& value) { return !value.has_value(); }
+template<typename T> bool isNull(const std::shared_ptr<T>& value) { return value == nullptr; }
+inline bool isNull(std::nullopt_t) { return true; }
+template<typename T>
+    requires (!IsOptional<T>::value && !IsSharedPtr<T>::value)
+bool isNull(const T&) { return false; }
 
 template<typename T, typename F>
 auto safe_get(const std::optional<T>& opt, F func) {
@@ -1032,6 +1055,11 @@ public:
     }
 
     void push_back(const T& element) const { items_->push_back(element); }
+    // Kotlin's add: a list takes every element, and answers that it changed.
+    bool add(const T& element) const {
+        items_->push_back(element);
+        return true;
+    }
 
     // A MutableList's (and ArrayDeque's) ends, Kotlin's: removeFirst / removeLast throw on an empty list, their OrNull
     // forms answer null.
@@ -1052,13 +1080,14 @@ public:
     std::optional<T> removeFirstOrNull() const { return items_->empty() ? std::nullopt : std::optional<T>(removeFirst()); }
     std::optional<T> removeLastOrNull() const { return items_->empty() ? std::nullopt : std::optional<T>(removeLast()); }
 
-    // Kotlin's addAll: appends every element. The range is read ONCE, and copied out first so that appending a list
-    // to itself is defined; the emitted call used to spell its argument twice, which for a temporary built one list
-    // per spelling and ran the range from one list's begin to another's end.
+    // Kotlin's addAll: appends every element, and answers whether any was. The range is read ONCE, and copied out first
+    // so that appending a list to itself is defined; the emitted call used to spell its argument twice, which for a
+    // temporary built one list per spelling and ran the range from one list's begin to another's end.
     template<typename C>
-    void addAll(const C& elements) const {
+    bool addAll(const C& elements) const {
         std::vector<T> incoming(elements.begin(), elements.end());
         items_->insert(items_->end(), incoming.begin(), incoming.end());
+        return !incoming.empty();
     }
     // addAll(index, elements): every element inserted at the index, in order; whether any was.
     template<typename C>
@@ -1204,6 +1233,13 @@ public:
 
     LinkedSet(const LinkedSet&) = default;
     LinkedSet(LinkedSet&& other) noexcept : items_(other.items_) {}
+    // Kotlin's Set is covariant (`Set<out E>`): a Set of a subtype's references, or of the non-null elements, stands
+    // where a Set of the supertype's or of the nullable ones is declared, as a copy (as a List does).
+    template<typename U>
+        requires(!std::is_same_v<U, T> && std::is_convertible_v<const U&, T>)
+    LinkedSet(const LinkedSet<U>& other) {
+        for (const auto& element : other) add(element);
+    }
     LinkedSet& operator=(const LinkedSet&) = default;
     LinkedSet& operator=(LinkedSet&& other) noexcept {
         items_ = other.items_;
@@ -2242,18 +2278,20 @@ auto minWith(const C& container, F comparator) {
     return *std::min_element(container.begin(), container.end(), asLess(comparator));
 }
 
+// Kotlin's `T?` of a nullable T is that T: the extremes over nullable elements answer the element's own type (OrNull),
+// where an optional of the optional element read a null element as a value, and `maxWithOrNull(c) == null` as false.
 template<typename C, typename F>
 auto maxWithOrNull(const C& container, F comparator) {
     using T = std::remove_cvref_t<decltype(*container.begin())>;
-    if (container.begin() == container.end()) return std::optional<T>{};
-    return std::optional<T>{*std::max_element(container.begin(), container.end(), asLess(comparator))};
+    if (container.begin() == container.end()) return OrNull<T>{};
+    return OrNull<T>{*std::max_element(container.begin(), container.end(), asLess(comparator))};
 }
 
 template<typename C, typename F>
 auto minWithOrNull(const C& container, F comparator) {
     using T = std::remove_cvref_t<decltype(*container.begin())>;
-    if (container.begin() == container.end()) return std::optional<T>{};
-    return std::optional<T>{*std::min_element(container.begin(), container.end(), asLess(comparator))};
+    if (container.begin() == container.end()) return OrNull<T>{};
+    return OrNull<T>{*std::min_element(container.begin(), container.end(), asLess(comparator))};
 }
 
 template<typename C>
@@ -2400,6 +2438,11 @@ inline std::string rtrim(std::string s, const std::string& chars) {
     s.erase(last == std::string::npos ? 0 : last + 1);
     return s;
 }
+
+// The chars as the List a `*spread` among them builds (`trim(*chars)`).
+inline std::string trim(std::string s, const List<char>& chars) { return trim(std::move(s), std::string(chars.begin(), chars.end())); }
+inline std::string ltrim(std::string s, const List<char>& chars) { return ltrim(std::move(s), std::string(chars.begin(), chars.end())); }
+inline std::string rtrim(std::string s, const List<char>& chars) { return rtrim(std::move(s), std::string(chars.begin(), chars.end())); }
 
 inline bool starts_with(const std::string& s, const std::string& prefix) {
     return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
@@ -3151,6 +3194,49 @@ public:
 // `runCatching { }`: the block's value as a Result, or the exception it threw. A block answering Unit answers a
 // Result over a placeholder. It is Kotlin's Unit object too, where a program reads one as a value: it prints as
 // Kotlin prints it, and is equal to itself.
+// Kotlin's Nothing, where a name has to carry it (`val n = try { error("x") } finally { .. }`): nothing is ever of it.
+struct Never {
+    std::string toString() const { return "kotlin.Nothing"; }
+};
+inline std::string toString(const Never&) { return "kotlin.Nothing"; }
+
+// kotlin.math's receiver extensions over the integers (core's MATH_EXTENSION): Kotlin's answers over the unsigned bits.
+template<typename I>
+int32_t countOneBits(I value) { return std::popcount(static_cast<std::make_unsigned_t<I>>(value)); }
+template<typename I>
+int32_t countLeadingZeroBits(I value) { return std::countl_zero(static_cast<std::make_unsigned_t<I>>(value)); }
+template<typename I>
+int32_t countTrailingZeroBits(I value) { return std::countr_zero(static_cast<std::make_unsigned_t<I>>(value)); }
+template<typename I>
+I takeHighestOneBit(I value) {
+    using U = std::make_unsigned_t<I>;
+    const U bits = static_cast<U>(value);
+    return bits == 0 ? I(0) : static_cast<I>(std::bit_floor(bits));
+}
+template<typename I>
+I takeLowestOneBit(I value) {
+    using U = std::make_unsigned_t<I>;
+    const U bits = static_cast<U>(value);
+    return static_cast<I>(bits & (U(0) - bits));
+}
+template<typename I>
+I rotateLeft(I value, int32_t bits) { return static_cast<I>(std::rotl(static_cast<std::make_unsigned_t<I>>(value), bits)); }
+template<typename I>
+I rotateRight(I value, int32_t bits) { return static_cast<I>(std::rotr(static_cast<std::make_unsigned_t<I>>(value), bits)); }
+// Kotlin's ulp: the distance to the next double away from zero (Math.ulp); NaN stays, an infinity is positive infinity.
+inline double ulp(double x) {
+    if (std::isnan(x)) return x;
+    if (std::isinf(x)) return std::numeric_limits<double>::infinity();
+    const double magnitude = std::fabs(x);
+    return std::nextafter(magnitude, std::numeric_limits<double>::infinity()) - magnitude;
+}
+inline float ulp(float x) {
+    if (std::isnan(x)) return x;
+    if (std::isinf(x)) return std::numeric_limits<float>::infinity();
+    const float magnitude = std::fabs(x);
+    return std::nextafter(magnitude, std::numeric_limits<float>::infinity()) - magnitude;
+}
+
 struct Unit {
     bool operator==(const Unit&) const = default;
 };
@@ -3949,7 +4035,7 @@ int32_t compareValues(const T& a, const T& b);
 
 // By compareValues (a declared compareTo through the reference): std::min_element on shared_ptrs ordered by address.
 template<typename C>
-auto minOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto minOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
     auto best = *container.begin();
     for (const auto& item : container) {
@@ -3959,7 +4045,7 @@ auto minOrNull(const C& container) -> std::optional<std::decay_t<decltype(*conta
 }
 
 template<typename C>
-auto maxOrNull(const C& container) -> std::optional<std::decay_t<decltype(*container.begin())>> {
+auto maxOrNull(const C& container) -> OrNull<std::decay_t<decltype(*container.begin())>> {
     if (container.begin() == container.end()) return std::nullopt;
     auto best = *container.begin();
     for (const auto& item : container) {
@@ -4032,6 +4118,27 @@ ListResult<C> filterIndexed(const C& container, F predicate) {
         if (predicate(index++, item)) result.push_back(item);
     }
     return result;
+}
+
+// An unchecked cast between a container of nullable elements and the container of the elements themselves (core's
+// CAST_DROPS_ELEMENT_NULLS: `this as List<T>` in requireNoNulls, after every element was checked): the elements out of
+// their optionals. Kotlin's cast changes nothing; here the element type is the container's.
+template<typename T>
+List<T> unwrapElements(const List<std::optional<T>>& list) {
+    List<T> result;
+    for (const auto& item : list) result.push_back(*item);
+    return result;
+}
+template<typename T>
+LinkedSet<T> unwrapElements(const LinkedSet<std::optional<T>>& set) {
+    LinkedSet<T> result;
+    for (const auto& item : set) result.add(*item);
+    return result;
+}
+template<typename T>
+Collection<T> unwrapElements(const Collection<std::optional<T>>& c) {
+    if (c.heldSet()) return Collection<T>(unwrapElements(*c.heldSet()));
+    return Collection<T>(unwrapElements(c.asList()));
 }
 
 // filterNotNull: removes nullopt values from a container of optional<T>
@@ -4221,7 +4328,7 @@ ListResult<C> sortedByDescending(const C& container, F selector) {
 // minByOrNull / maxByOrNull: find min/max element by key selector
 template<typename C, typename F>
 auto minByOrNull(const C& container, F selector)
-    -> std::optional<typename C::value_type> {
+    -> OrNull<typename C::value_type> {
     if (container.empty()) return std::nullopt;
     return *std::min_element(container.begin(), container.end(),
         [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
@@ -4229,15 +4336,18 @@ auto minByOrNull(const C& container, F selector)
 
 template<typename C, typename F>
 auto maxByOrNull(const C& container, F selector)
-    -> std::optional<typename C::value_type> {
+    -> OrNull<typename C::value_type> {
     if (container.empty()) return std::nullopt;
     return *std::max_element(container.begin(), container.end(),
         [&](const auto& a, const auto& b) { return selector(a) < selector(b); });
 }
 
-// kotlin.math's sign(x): -1.0 or 1.0 by the sign; a zero (either) or a NaN is itself.
+// kotlin.math's sign(x): -1.0 or 1.0 by the sign; a zero (either) or a NaN is itself. An integer's sign (`n.sign`,
+// a property kotlin.math declares on Int and Long) is -1, 0 or 1 of its own type.
 inline double sign(double x) { return x > 0 ? 1.0 : (x < 0 ? -1.0 : x); }
 inline float sign(float x) { return x > 0 ? 1.0f : (x < 0 ? -1.0f : x); }
+inline int32_t sign(int32_t x) { return x > 0 ? 1 : (x < 0 ? -1 : 0); }
+inline int64_t sign(int64_t x) { return x > 0 ? 1 : (x < 0 ? -1 : 0); }
 // kotlin.math's log(x, base): NaN for a base that is not positive, or is 1.
 inline double log(double x, double base) {
     if (base <= 0.0 || base == 1.0) return std::numeric_limits<double>::quiet_NaN();
@@ -4475,10 +4585,11 @@ LinkedMap<K, V> filterValues(const LinkedMap<K, V>& map, F predicate) {
     return result;
 }
 
+// Kotlin's Map.keys is a Set: a `Set<K>` holds it, `keys == setOf(..)` compares as sets, `keys - other` answers a set.
+// (A List answered: `val ks: Set<Int> = m.keys` did not convert.)
 template<typename K, typename V>
-List<K> keys(const LinkedMap<K, V>& map) {
-    List<K> result;
-    result.reserve(map.size());
+LinkedSet<K> keys(const LinkedMap<K, V>& map) {
+    LinkedSet<K> result;
     for (const auto& p : map) result.push_back(p.first);
     return result;
 }
@@ -6025,8 +6136,23 @@ auto flatMapIndexed(const C& container, F block) {
 
 // Kotlin's toDouble / toFloat on any receiver: a String parses, a number widens - `it.toDouble()` on a `T : Number`
 // is one spelling for both.
-inline double toDouble(const std::string& s) { return std::stod(s); }
-inline float toFloat(const std::string& s) { return std::stof(s); }
+// The runtime's one primitive (core's RUNTIME_PRIMITIVE, java.lang.Double.parseDouble in the Kotlin-written grammar):
+// a decimal the grammar validated, correctly rounded.
+inline double parseDecimalDouble(const std::string& s) { return std::strtod(s.c_str(), nullptr); }
+// A text that is no double is Kotlin's NumberFormatException (an IllegalArgumentException), with Kotlin's message;
+// std::stod threw std::invalid_argument, which no Kotlin clause names. (A program's own toDouble is the Kotlin-written
+// grammar's, declared into its file; these answer the runtime's internal reads.)
+inline double toDouble(const std::string& s) {
+    const auto value = ktox::toDoubleOrNull(s);
+    if (!value.has_value()) throw ktox::NumberFormatException(s.empty() ? std::string("empty String") : "For input string: \"" + s + "\"");
+    return *value;
+}
+inline std::optional<float> toFloatOrNull(const std::string& s) {
+    const auto value = ktox::toDoubleOrNull(s);
+    if (!value.has_value()) return std::nullopt;
+    return static_cast<float>(*value);
+}
+inline float toFloat(const std::string& s) { return static_cast<float>(toDouble(s)); }
 template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
 double toDouble(T value) { return static_cast<double>(value); }
 template<typename T, typename = std::enable_if_t<std::is_arithmetic_v<T>>>
@@ -6094,6 +6220,12 @@ int32_t compareValues(const T& a, const T& b) {
         return a < b ? -1 : (b < a ? 1 : 0);
     }
 }
+// A null beside a value (`compareValues(null, 1)`): Kotlin orders a null before every value, two nulls alike.
+template<typename T>
+int32_t compareValues(std::nullopt_t, const T&) { return -1; }
+template<typename T>
+int32_t compareValues(const T&, std::nullopt_t) { return 1; }
+inline int32_t compareValues(std::nullopt_t, std::nullopt_t) { return 0; }
 // A Kotlin Comparator is a VALUE that carries thenBy / thenByDescending / thenComparator / reversed: a functor over
 // the three-way function, which sortedWith and friends call as they call any comparator. A bare lambda had no
 // members, so `compareBy { }.thenBy { }` did not compile.
@@ -6207,22 +6339,43 @@ private:
     std::function<int32_t(const T&, const T&)> cmp_;
 };
 
-template<typename... Fs>
+// With Kotlin's explicit type argument (`compareBy<String> { it.length }`), the comparator is a Comparator<T>
+// (ComparatorOf), whose compare takes T's: a text literal handed to it is a String inside, as in Kotlin, where the
+// generic functor's selector read it as a char array.
+template<typename T = void, typename... Fs>
 auto compareBy(Fs... selectors) {
-    return makeComparator([=](const auto& a, const auto& b) -> int32_t {
+    auto comparator = makeComparator([=](const auto& a, const auto& b) -> int32_t {
         int32_t result = 0;
         ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
         return result;
     });
+    if constexpr (std::is_void_v<T>) {
+        return comparator;
+    } else {
+        return ComparatorOf<T>(comparator);
+    }
 }
-template<typename... Fs>
+template<typename T = void, typename... Fs>
 auto compareByDescending(Fs... selectors) {
     auto ascending = compareBy(selectors...);
-    return makeComparator([=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); });
+    auto comparator = makeComparator([=](const auto& a, const auto& b) -> int32_t { return -ascending(a, b); });
+    if constexpr (std::is_void_v<T>) {
+        return comparator;
+    } else {
+        return ComparatorOf<T>(comparator);
+    }
 }
-// compareValuesBy(a, b, selectors...): the first selector whose values differ decides, Kotlin's way.
+// compareValuesBy(a, b, selectors...): the first selector whose values differ decides, Kotlin's way. Text literals are
+// the Strings they are in Kotlin (two of different lengths are two array types, which the selector cannot read).
 template<typename A, typename B, typename... S>
+    requires(!std::is_array_v<A> && !std::is_array_v<B>)
 int32_t compareValuesBy(const A& a, const B& b, S... selectors) {
+    int32_t result = 0;
+    ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
+    return result;
+}
+template<typename... S>
+int32_t compareValuesBy(const std::string& a, const std::string& b, S... selectors) {
     int32_t result = 0;
     ((result == 0 ? (result = compareValues(selectors(a), selectors(b))) : result), ...);
     return result;
@@ -6231,20 +6384,67 @@ int32_t compareValuesBy(const A& a, const B& b, S... selectors) {
 // maxOf / minOf over Comparables that are not numbers (core's COMPARABLE_MINMAX): by compareValues, two or more.
 template<typename T>
 T maxOf(const T& a, const T& b) { return compareValues(a, b) >= 0 ? a : b; }
+// Three or more VALUES: a trailing comparator is no value, and takes the overloads below (a literal bound exactly here
+// beat the comparator overload's conversion of it to a std::string, and the comparator was cast to one).
 template<typename T, typename... R>
+    requires((std::is_convertible_v<const R&, T> && ...))
 T maxOf(const T& a, const T& b, const R&... rest) { return maxOf(maxOf(a, b), rest...); }
 template<typename T>
 T minOf(const T& a, const T& b) { return compareValues(a, b) <= 0 ? a : b; }
 template<typename T, typename... R>
+    requires((std::is_convertible_v<const R&, T> && ...))
 T minOf(const T& a, const T& b, const R&... rest) { return minOf(minOf(a, b), rest...); }
 // Strings: literals of different lengths are different array types no one T is deduced from (`maxOf("kiwi", "apple")`).
+// maxOf / minOf BY A COMPARATOR (Kotlin's `maxOf(a, b, comparator)`, two or three values): the comparator's order, the
+// first value on a tie. The comparator took the slot of a third value, which it is not.
+template<typename T, typename F>
+T maxOf(const T& a, const T& b, const Comparator<F>& comparator) { return comparator(a, b) >= 0 ? a : b; }
+template<typename T, typename F>
+T maxOf(const T& a, const T& b, const T& c, const Comparator<F>& comparator) { return maxOf(maxOf(a, b, comparator), c, comparator); }
+template<typename T, typename F>
+T minOf(const T& a, const T& b, const Comparator<F>& comparator) { return comparator(a, b) <= 0 ? a : b; }
+template<typename T, typename F>
+T minOf(const T& a, const T& b, const T& c, const Comparator<F>& comparator) { return minOf(minOf(a, b, comparator), c, comparator); }
+// A Comparator<T> (ComparatorOf) names the values' type itself: T is the comparator's, and the values convert to it
+// (two text literals of different lengths deduce no one T).
+template<typename T>
+T maxOf(const std::type_identity_t<T>& a, const std::type_identity_t<T>& b, const ComparatorOf<T>& comparator) {
+    return comparator(a, b) >= 0 ? a : b;
+}
+template<typename T>
+T maxOf(const std::type_identity_t<T>& a, const std::type_identity_t<T>& b, const std::type_identity_t<T>& c, const ComparatorOf<T>& comparator) {
+    return maxOf(maxOf(a, b, comparator), c, comparator);
+}
+template<typename T>
+T minOf(const std::type_identity_t<T>& a, const std::type_identity_t<T>& b, const ComparatorOf<T>& comparator) {
+    return comparator(a, b) <= 0 ? a : b;
+}
+template<typename T>
+T minOf(const std::type_identity_t<T>& a, const std::type_identity_t<T>& b, const std::type_identity_t<T>& c, const ComparatorOf<T>& comparator) {
+    return minOf(minOf(a, b, comparator), c, comparator);
+}
+// Text literals: two of different lengths deduce no one T.
+template<typename F>
+std::string maxOf(const std::string& a, const std::string& b, const Comparator<F>& comparator) { return comparator(a, b) >= 0 ? a : b; }
+template<typename F>
+std::string maxOf(const std::string& a, const std::string& b, const std::string& c, const Comparator<F>& comparator) {
+    return maxOf(maxOf(a, b, comparator), c, comparator);
+}
+template<typename F>
+std::string minOf(const std::string& a, const std::string& b, const Comparator<F>& comparator) { return comparator(a, b) <= 0 ? a : b; }
+template<typename F>
+std::string minOf(const std::string& a, const std::string& b, const std::string& c, const Comparator<F>& comparator) {
+    return minOf(minOf(a, b, comparator), c, comparator);
+}
 inline std::string maxOf(const std::string& a, const std::string& b) { return compareValues(a, b) >= 0 ? a : b; }
 template<typename... R>
+    requires((std::is_convertible_v<const R&, std::string> && ...))
 std::string maxOf(const std::string& a, const std::string& b, const R&... rest) {
     return maxOf(maxOf(a, b), std::string(rest)...);
 }
 inline std::string minOf(const std::string& a, const std::string& b) { return compareValues(a, b) <= 0 ? a : b; }
 template<typename... R>
+    requires((std::is_convertible_v<const R&, std::string> && ...))
 std::string minOf(const std::string& a, const std::string& b, const R&... rest) {
     return minOf(minOf(a, b), std::string(rest)...);
 }
@@ -6771,13 +6971,15 @@ auto anyAsOrNull(const std::optional<Any>& any) -> std::optional<decltype(anyAs<
     return anyAs<T>(*any);
 }
 
-// `x as Any` / `x as Any?`: into the box; a null into the non-null type is Kotlin's NullPointerException.
+// `x as Any` / `x as Any?`: into the box; a null into the non-null type is Kotlin's NullPointerException. A value held
+// in an optional of an optional (a `T?` whose T was instantiated with a nullable type) is boxed through the same
+// functions: its inner null is a null, its value the value.
 template <typename T>
 Any toAny(const T& value) { return Any(value); }
 template <typename T>
 Any toAny(const std::optional<T>& value) {
     if (!value.has_value()) throw NullPointerException("null cannot be cast to non-null type Any");
-    return Any(*value);
+    return toAny(*value);
 }
 inline Any toAny(const Any& value) { return value; }
 inline Any toAny(const std::optional<Any>& value) {
@@ -6789,9 +6991,11 @@ std::optional<Any> toAnyOrNull(const T& value) { return Any(value); }
 template <typename T>
 std::optional<Any> toAnyOrNull(const std::optional<T>& value) {
     if (!value.has_value()) return std::nullopt;
-    return Any(*value);
+    return toAnyOrNull(*value);
 }
 inline std::optional<Any> toAnyOrNull(const std::optional<Any>& value) { return value; }
+// A written `null` (`listOf<Any?>(null, 1)`): no value to box.
+inline std::optional<Any> toAnyOrNull(std::nullopt_t) { return std::nullopt; }
 
 inline std::string toString(const Any& any) {
     if (any.object) return toString(any.object);

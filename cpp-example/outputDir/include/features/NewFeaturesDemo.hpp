@@ -41,7 +41,7 @@ namespace com {
             }
 
             std::string demoNewRun() {
-                const auto greeting = ktox::run([&]() {
+                const std::string greeting = ktox::run([&]() {
                 const std::string prefix = "Hello";
                 const std::string world = "World";
                 return "" + ktox::toString(prefix) + ", " + ktox::toString(world) + "!";

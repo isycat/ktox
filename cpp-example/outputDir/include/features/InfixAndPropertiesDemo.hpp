@@ -22,8 +22,8 @@ namespace com {
                 }
 
                 int32_t manhattanDistanceTo(std::shared_ptr<Vector2> other) {
-                    const auto dx = (x > other->x ? ktox::sub32(x, other->x) : ktox::sub32(other->x, x));
-                    const auto dy = (y > other->y ? ktox::sub32(y, other->y) : ktox::sub32(other->y, y));
+                    const int32_t dx = (x > other->x ? ktox::sub32(x, other->x) : ktox::sub32(other->x, x));
+                    const int32_t dy = (y > other->y ? ktox::sub32(y, other->y) : ktox::sub32(other->y, y));
                     return ktox::add32(dx, dy);
                 }
 
@@ -40,7 +40,7 @@ namespace com {
                 auto b = std::make_shared<Vector2>(1, 2);
                 const auto dotProduct = a->dot(b);
                 const auto dist = a->manhattanDistanceTo(b);
-                const auto surrounded = surroundWith("hello", "**");
+                const std::string surrounded = surroundWith("hello", "**");
                 return "" + ktox::toString(dotProduct) + ":" + ktox::toString(dist) + ":" + ktox::toString(surrounded) + "";
             }
 
@@ -121,8 +121,8 @@ namespace com {
             }
 
             std::string demoImplicitReturnLambda() {
-                const auto value = ktox::let(std::string("  kotlin  "), [&](auto&& it) {
-                const auto trimmed = ktox::trim(it);
+                const std::string value = ktox::let(std::string("  kotlin  "), [&](auto&& it) {
+                const std::string trimmed = ktox::trim(it);
                 return ktox::to_upper(trimmed);
 });
                 return value;
