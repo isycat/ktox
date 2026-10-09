@@ -29,9 +29,6 @@ languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # 
 languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v
 mapkeysfromone/G012BuildMapPutPutToMutableMapOfApplyThis  # does not compile: use of undeclared identifier 'SortedMap'
 mapnotnullchain/AKeyTheTableDoesNotCarryIsDroppedNotAssertedOn  # does not compile: type 'std::pair<std::string, std::shared_ptr<conformance::mapnotnullchain::akeythetabledoesnotcarryisdroppednotassertedon::Move>>' d
-memberoverloadfaces/ABareReferenceToATopLevelFunctionBesideASameNamedMemberTakes  # does not compile: reference to non-static member function must be called
-memberoverloadfaces/ABareReferenceToAnExtensionPropertyThroughTheImplicitThisTak  # does not compile: no member named 'p' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionpropertythroughtheimplicitthist
-memberoverloadfaces/ABareReferenceToAnExtensionThroughTheImplicitThisTakesTheExt  # does not compile: no member named 'f' in 'std::shared_ptr<conformance::memberoverloadfaces::abarereferencetoanextensionthroughtheimplicitthistakesthee
 nonascii/ATextOutsideAsciiCountsInUtf16Units  # does not compile: character too large for enclosing character literal type - a Char outside ASCII in a char literal, and a String is UTF-8 bytes
 objectexpression/AMemberBodyWritesItsEnclosingInstance  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
 objectexpression/ASiblingReadBuildsEachPropertyInOrder  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver

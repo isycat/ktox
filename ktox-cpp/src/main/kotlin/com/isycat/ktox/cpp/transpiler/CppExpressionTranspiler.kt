@@ -340,7 +340,7 @@ class CppExpressionTranspiler(
             is KtWhenExpression -> transpileWhen(e, context, inline = inline)
             is KtLambdaExpression -> transpileLambda(e, context)
             is KtNamedFunction -> transpileAnonymousFunction(e, context)
-            is KtCallableReferenceExpression -> transpileCallableReference(e, context)
+            is KtCallableReferenceExpression -> topLevelReferenceInClass(e) ?: transpileCallableReference(e, context)
             is org.jetbrains.kotlin.psi.KtClassLiteralExpression -> transpileClassLiteral(e, context)
             is KtObjectLiteralExpression ->
                 if (e.getUserData(KtoxLoweringPass.PLAIN_OBJECT) == true) transpilePlainObject(e, context) else transpileObjectLiteral(e, context)
@@ -785,12 +785,39 @@ class CppExpressionTranspiler(
         return "[](auto&&... args){ return $ownerName::instance()$sep$name(std::forward<decltype(args)>(args)...); }"
     }
 
+    /**
+     * A bare `::f` inside a class the frontend bound to a TOP-LEVEL function (core's RESOLVED_CALLEE, a package owner),
+     * beside a member of the same name: forwarded to the function by its namespace, since the bare name inside the
+     * class is the member's (`return f;` was a reference to a non-static member function). Null for every other shape.
+     */
+    private fun topLevelReferenceInClass(e: KtCallableReferenceExpression): String? {
+        if (e.receiverExpression != null || ownerClass == null) return null
+        val callee = e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE) ?: return null
+        if (callee.owner != com.isycat.ktox.core.CalleeOwner.PACKAGE || callee.isExtension || callee.declaration == null) return null
+        val name = e.callableReference.getReferencedName()
+        val namespace = e.containingKtFile.packageFqName.asString().replace(".", "::")
+        return "[](auto&&... args){ return ${if (namespace.isEmpty()) "" else "$namespace::"}$name(std::forward<decltype(args)>(args)...); }"
+    }
+
     override fun transpileExplicitReceiverCallableReference(
         e: KtCallableReferenceExpression,
         receiver: String,
         name: String,
         context: TranspilerContext,
     ): String {
+        // Bound to an EXTENSION (core's REFERENCE_EXTENSION_RECEIVER, the receiver type it resolves to): the free face
+        // the extension emitted, the receiver its first argument - a function's by the file's map, a property's its
+        // `Receiver_name` getter. `::p` on an extension property went to a member the class never had.
+        e.getUserData(KtoxLoweringPass.REFERENCE_EXTENSION_RECEIVER)?.let { receiverFqn ->
+            val prefix = receiverFqn.substringAfterLast('.').substringBefore('<').trimEnd('?')
+            // A function's face is the name its declaration emitted under (core's EXTENSION_FREE_NAME: `Base_f` on a
+            // class receiver, the bare name on a primitive's); a property's is its `Receiver_name` getter.
+            val face =
+                e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.declaration?.let { declaration ->
+                    declaration.getUserData(KtoxLoweringPass.EXTENSION_FREE_NAME) ?: declaration.declaredNativeName() ?: declaration.name
+                } ?: "${prefix}_$name"
+            return "[=](auto&&... args){ return $face($receiver, std::forward<decltype(args)>(args)...); }"
+        }
         val sep = memberSep(e.receiverExpression, receiver)
         // Any arity, forwarded: `p::dist` takes none, and a one-argument lambda could not be called without one. The
         // receiver by VALUE: a bound reference holds the receiver it was made with, and core holds a computed one in a
