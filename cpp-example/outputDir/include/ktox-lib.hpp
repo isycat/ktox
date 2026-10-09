@@ -3891,6 +3891,8 @@ template<typename A, typename B>
 int32_t hashCode(const std::pair<A, B>& pair);
 template<typename A, typename B, typename C>
 int32_t hashCode(const Triple<A, B, C>& triple);
+template<typename T>
+int32_t hashCode(const IndexedValue<T>& value);
 inline int32_t hashCode(const Any& any);
 template<typename E>
     requires std::is_enum_v<E>
@@ -3932,6 +3934,12 @@ template<typename A, typename B, typename C>
 int32_t hashCode(const Triple<A, B, C>& triple) {
     const uint32_t h = static_cast<uint32_t>(hashCode(triple.first)) * 31u + static_cast<uint32_t>(hashCode(triple.second));
     return static_cast<int32_t>(h * 31u + static_cast<uint32_t>(hashCode(triple.third)));
+}
+// An IndexedValue is a data class: its index and value's hash. Without its own overload it hashed as a box, whose
+// hash is this function over the value it holds - a recursion with no floor.
+template<typename T>
+int32_t hashCode(const IndexedValue<T>& value) {
+    return static_cast<int32_t>(static_cast<uint32_t>(value.index) * 31u + static_cast<uint32_t>(hashCode(value.value)));
 }
 
 // single / singleOrNull: the only element, or the only one the predicate takes. Kotlin's two failures are DIFFERENT

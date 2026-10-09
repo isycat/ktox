@@ -6914,6 +6914,8 @@ function ktox_hashCode(v)
         local cls = type(mt) == "table" and rawget(mt, "__ktox_class_name") or nil
         if cls == nil and type(mt) == "table" and mt.__index ~= nil then cls = rawget(mt, "__ktox_class_name") end
         if cls == "Pair" then return ktox_wrap32(ktox_imul(ktox_hashCode(v.first), 31) + ktox_hashCode(v.second)) end
+        -- An IndexedValue is a data class: its two properties' hash, where a table with a metatable hashed by identity.
+        if cls == "IndexedValue" then return ktox_wrap32(ktox_imul(ktox_hashCode(v.index), 31) + ktox_hashCode(v.value)) end
         if cls == "Triple" then
             local h = ktox_wrap32(ktox_imul(ktox_hashCode(v.first), 31) + ktox_hashCode(v.second))
             return ktox_wrap32(ktox_imul(h, 31) + ktox_hashCode(v.third))
