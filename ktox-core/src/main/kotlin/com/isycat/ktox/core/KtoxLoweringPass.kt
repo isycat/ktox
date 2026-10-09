@@ -1389,6 +1389,14 @@ class KtoxLoweringPass(
          * `T` is a primitive — or a value class over one, whose instances ARE the underlying value.
          * Nothing else can answer it: a String and an Int are not class-shaped at runtime at all.
          */
+        /**
+         * The TYPE a `filterIsInstance` / `filterIsInstanceTo` filter keeps, in type-reference shape, written or
+         * inferred from the destination (`filterIsInstanceTo(mutableListOf<Int>())`): what a statically typed target
+         * names the filter by, whichever of [INSTANCE_FILTER_KIND] and [INSTANCE_FILTER_TABLE] the dynamic ones read.
+         */
+        val INSTANCE_FILTER_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.instanceFilterType")
+
         val INSTANCE_FILTER_KIND: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.instanceFilter.kind")
 
@@ -15943,6 +15951,7 @@ class KtoxLoweringPass(
                 ?: call.typeArguments.singleOrNull()?.typeReference?.text
                 ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, source)
         val simple = resolved.substringBefore('<').trimEnd('?').trim().substringAfterLast('.')
+        call.putUserData(INSTANCE_FILTER_TYPE, resolved.substringAfterLast('.').trim())
         // A Char is a one-char STRING in every ktox runtime, which is also the closest thing to a
         // check that exists for it — `primitiveRuntimeKind` leaves it out because `as? Char` is a
         // separate question (a String would pass that guard too).

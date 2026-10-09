@@ -1832,6 +1832,14 @@ object KtoxAnalysis {
             // never saw the node, and an emitter that must name the type (C++ pins a lambda's return type) has
             // nothing else to go on. The stamp holds an FQN; this answers in type-reference shape, as it always has.
             expression.getUserData(SYNTHESIZED_TYPE)?.let { stamped ->
+                // A qualified expression a lowering wrote around a MOVED call (`this.copyOf(n)` for a bare call in an
+                // extension body) is typed by the frontend through its selector, arguments and all (`Array<T?>`); the
+                // stamp names the classifier alone, which a target that builds the type cannot use.
+                (expression as? org.jetbrains.kotlin.psi.KtQualifiedExpression)?.selectorExpression?.let { selector ->
+                    contextOf(selector)?.getType(selector)?.let { type ->
+                        return@count if (KotlinBuiltIns.isUnit(type) || KotlinBuiltIns.isNothing(type)) null else renderType(type)
+                    }
+                }
                 val nullable = if (stamped.endsWith("?")) "?" else ""
                 val fqn = stamped.removeSuffix("?")
                 if (fqn == "kotlin.Unit" || fqn == "kotlin.Nothing") return@count null

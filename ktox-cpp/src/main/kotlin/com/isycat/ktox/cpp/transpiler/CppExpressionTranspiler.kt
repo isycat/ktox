@@ -2493,6 +2493,23 @@ class CppExpressionTranspiler(
                 "ktox::filterIsInstance<${fileTranspiler.checkTargetType(target)}>($receiver)"
             }
 
+            // Kotlin's listIterator([index]): the runtime's cursor over the list's shared storage.
+            "listIterator" -> {
+                if (args.isEmpty()) "ktox::listIterator($receiver)" else "ktox::listIterator($receiver, $args)"
+            }
+
+            // Its `To` twin: the elements that are a T added to the destination, which is answered.
+            "filterIsInstanceTo" -> {
+                // The reified R is inferred from the destination's element type as often as written: core's
+                // INSTANCE_FILTER_TYPE names it either way.
+                val target =
+                    call.typeArguments.singleOrNull()?.typeReference?.text
+                        ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TYPE)
+                        ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)
+                        ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, funcName)
+                "ktox::filterIsInstanceTo<${fileTranspiler.checkTargetType(target)}>($receiver, $args)"
+            }
+
             "mapNotNull" -> {
                 val lambda = lambdaStr("auto&& it", implicitReturn = true)
                 "ktox::mapNotNull($receiver, $lambda)"

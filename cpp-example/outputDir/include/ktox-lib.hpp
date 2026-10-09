@@ -1687,6 +1687,8 @@ std::optional<std::shared_ptr<T>> safeCast(const std::shared_ptr<U>& p) {
     return std::optional<std::shared_ptr<T>>{std::move(r)};
 }
 
+struct NumberCheck;  // the Number check's tag, declared with the boxes below
+
 // `filterIsInstance<T>()`: the elements that ARE a T. A reference element by dynamic cast (a null is none); a value
 // element by its type, which is fixed for the whole list.
 template<typename T, typename C>
@@ -1699,12 +1701,89 @@ auto filterIsInstance(const C& container) {
         }
         return result;
     } else {
-        List<T> result;
-        if constexpr (std::is_same_v<E, T>) {
-            for (const auto& element : container) result.push_back(element);
+        if constexpr ((std::is_same_v<E, Any> || std::is_same_v<E, std::optional<Any>>) && std::is_same_v<T, NumberCheck>) {
+            // The boxed elements that hold a Number, kept as the boxes they are (a `List<Number>` holds Any here).
+            List<Any> result;
+            for (const auto& element : container) {
+                if (isA<NumberCheck>(element)) result.push_back(unwrap(element));
+            }
+            return result;
+        } else {
+            List<T> result;
+            if constexpr (std::is_same_v<E, T>) {
+                for (const auto& element : container) result.push_back(element);
+            } else if constexpr (std::is_same_v<E, Any> || std::is_same_v<E, std::optional<Any>>) {
+                // A boxed element (a List<Any>): the ones that hold a T, taken out of the box.
+                for (const auto& element : container) {
+                    if (isA<T>(element)) result.push_back(anyAs<T>(element));
+                }
+            }
+            return result;
         }
-        return result;
     }
+}
+
+// Kotlin's MutableListIterator over a List's shared storage: a cursor between elements, walked both ways, that sets,
+// removes or adds at the element last answered, as `xs.listIterator()` / `listIterator(index)` do. Its state is shared,
+// as a List's is: a `val it = xs.listIterator()` is a const handle here, and every step mutates through it.
+template<typename T>
+class ListIterator {
+    struct State {
+        List<T> list;
+        int32_t cursor;
+        int32_t last;
+    };
+
+public:
+    ListIterator(List<T> list, int32_t index) : s_(std::make_shared<State>(State{std::move(list), index, -1})) {}
+    bool hasNext() const { return s_->cursor < static_cast<int32_t>(s_->list.size()); }
+    bool hasPrevious() const { return s_->cursor > 0; }
+    int32_t nextIndex() const { return s_->cursor; }
+    int32_t previousIndex() const { return s_->cursor - 1; }
+    T next() const {
+        if (!hasNext()) throw NoSuchElementException("the iterator has no next element");
+        s_->last = s_->cursor;
+        return s_->list[static_cast<std::size_t>(s_->cursor++)];
+    }
+    T previous() const {
+        if (!hasPrevious()) throw NoSuchElementException("the iterator has no previous element");
+        s_->last = --s_->cursor;
+        return s_->list[static_cast<std::size_t>(s_->cursor)];
+    }
+    void set(const T& value) const {
+        if (s_->last < 0) throw IllegalStateException("set after next or previous, before another remove or add");
+        s_->list[static_cast<std::size_t>(s_->last)] = value;
+    }
+    void remove() const {
+        if (s_->last < 0) throw IllegalStateException("remove after next or previous, before another remove or add");
+        removeAt(s_->list, s_->last);
+        if (s_->last < s_->cursor) s_->cursor -= 1;
+        s_->last = -1;
+    }
+    void add(const T& value) const {
+        s_->list.add(s_->cursor, value);
+        s_->cursor += 1;
+        s_->last = -1;
+    }
+
+private:
+    std::shared_ptr<State> s_;
+};
+
+template<typename T>
+ListIterator<T> listIterator(const List<T>& list, int32_t index = 0) {
+    if (index < 0 || index > static_cast<int32_t>(list.size())) {
+        throw IndexOutOfBoundsException("Index: " + std::to_string(index) + ", Size: " + std::to_string(list.size()));
+    }
+    return ListIterator<T>(list, index);
+}
+
+// `filterIsInstanceTo<T>(destination)`: the elements that ARE a T added to the destination, which is answered - the
+// same handle, as Kotlin's `..To` functions answer the collection they were given.
+template<typename T, typename C, typename D>
+D filterIsInstanceTo(const C& container, D destination) {
+    for (auto&& element : filterIsInstance<T>(container)) destination.add(element);
+    return destination;
 }
 
 // ---------------------------------------------------------------------------
