@@ -145,10 +145,11 @@ object CppExecutionHarness {
     }
 
     /**
-     * The classpath a probe transpiles against: the standard library and ktox's annotations (a probe binding what the host
-     * declares names them), as the conformance corpus takes the standard library alone. A transpiler given none
-     * analyses against the test JVM's whole classpath - forty-odd jars the frontend opens and indexes at its first use
-     * in each test JVM, 15 s a JVM.
+     * The classpath a probe transpiles against: the standard library, ktox's annotations (a probe binding what the host
+     * declares names them) and the build's own class directories (a probe importing a host class this module's tests
+     * declare, `com.isycat.ktox.cpp.EngineOrder`), as the conformance corpus takes the standard library alone. A
+     * transpiler given none analyses against the test JVM's whole classpath - forty-odd jars the frontend opens and
+     * indexes at its first use in each test JVM.
      */
     private val probeClasspath: List<File> by lazy {
         System
@@ -156,8 +157,8 @@ object CppExecutionHarness {
             .split(File.pathSeparator)
             .filter { it.isNotBlank() }
             .map { File(it) }
-            .filter { it.extension == "jar" && (it.name.startsWith("kotlin-stdlib") || it.name.startsWith("ktox-annotations")) }
-            .also { check(it.isNotEmpty()) { "ktox: no kotlin-stdlib jar on the test classpath" } }
+            .filter { it.isDirectory || (it.extension == "jar" && (it.name.startsWith("kotlin-stdlib") || it.name.startsWith("ktox-annotations"))) }
+            .also { check(it.any { file -> file.name.startsWith("kotlin-stdlib") }) { "ktox: no kotlin-stdlib jar on the test classpath" } }
     }
 
     val toolchain: CppOutputChecker.Toolchain by lazy {
