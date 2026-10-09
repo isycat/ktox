@@ -367,6 +367,7 @@ object KotlinMetadata {
             "requireNoNulls",
             "asSequence",
             "asIterable",
+            "constrainOnce",
             "isNullOrEmpty",
             KotlinInfix.MATCHES,
             // ---------------------------------------------------------------------------------
