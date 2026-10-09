@@ -75,4 +75,23 @@ class ExternValGlobalTest {
             )
         assertTrue(lua.contains("GetWorldMinX()"), "extern val read must CALL the getter:\n$lua")
     }
+
+    @Test
+    fun `a top-level extern val declared in the program reads as a getter call and declares nothing`() {
+        val lua =
+            transpileSource(
+                """
+                import com.isycat.ktox.annotations.NativeName
+
+                @get:NativeName("GetWorldMinX")
+                val worldMinX: Float
+                    external get
+
+                fun clampX(x: Float): Float = if (x < worldMinX) worldMinX else x
+                """,
+            )
+        assertTrue(lua.contains("GetWorldMinX()"), "an extern val read must call its getter:\n$lua")
+        assertFalse(lua.contains(Regex("""GetWorldMinX[^(]|GetWorldMinX$""")), "no bare GetWorldMinX token:\n$lua")
+        assertFalse(lua.contains("worldMinX ="), "the host provides the value; nothing is declared for it:\n$lua")
+    }
 }

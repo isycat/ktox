@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.isDefinitionSuppressed
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredExtensionReceiverPrefix
@@ -164,6 +165,10 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
 
         // Top-level property
         val name = element.declaredNativeName() ?: element.name ?: return
+        // A property the HOST provides (`@get:NativeName("GetWorldMinX") val worldMinX: Float external get`, as the dota
+        // bindings declare the world bounds; core's definition suppression) declares nothing here: its reads call the
+        // host's getter. `const worldMinX;` was no JS at all.
+        if (element.isDefinitionSuppressed("get") && !element.hasInitializer() && element.delegate == null) return
         val keyword = if (element.isVar) "let" else "const"
 
         // An EXTENSION property's getter is a FREE function taking the receiver as its argument.

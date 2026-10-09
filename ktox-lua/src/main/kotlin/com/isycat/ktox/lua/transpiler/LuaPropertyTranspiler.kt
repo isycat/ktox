@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.isDefinitionSuppressed
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredExtensionReceiverPrefix
@@ -50,6 +51,10 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         } else {
             // Standard top-level property
             val kotlinName = resolveNativeName(element, element.name ?: "") ?: element.name ?: return
+            // A property the HOST provides (`@get:NativeName("GetWorldMinX") val worldMinX: Float external get`, as the
+            // dota bindings declare the world bounds; core's definition suppression) declares nothing: its reads call the
+            // host's getter. `worldMinX = nil` was a stray global.
+            if (element.isDefinitionSuppressed("get") && !element.hasInitializer() && element.delegate == null) return
 
             // Extension property: `val ReceiverType.propName: T get() = ...`
             // Dispatch on receiver type to determine the Lua naming/style.
