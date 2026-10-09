@@ -90,6 +90,12 @@ abstract class CppConformanceTest(
                 futures += pool.submit(Callable { runBatch(dir, batch) })
             }
             val transpiler = KotlinToCppTranspiler(classpath = ConformanceCorpus.transpilerClasspath)
+            // The emission check (core's KtoxEmissionCheck, on for every pin test) compiled each program's header alone
+            // as it was emitted - a second compile of every program, inside the one transpiling thread, and most of
+            // the C++ stage. The batch below compiles, links and RUNS every emission, and a batch that fails compiles
+            // each program alone: the check this suite makes is the stronger one.
+            val verifying = System.getProperty(com.isycat.ktox.core.KtoxEmissionCheck.PROPERTY)
+            System.setProperty(com.isycat.ktox.core.KtoxEmissionCheck.PROPERTY, "false")
             try {
                 for (file in files.values) transpiler.parseFile(file)
                 var pending = mutableListOf<Pair<ConformanceProgram, String>>()
@@ -117,6 +123,7 @@ abstract class CppConformanceTest(
                 }
                 if (pending.isNotEmpty()) submit(pending)
             } finally {
+                if (verifying == null) System.clearProperty(com.isycat.ktox.core.KtoxEmissionCheck.PROPERTY) else System.setProperty(com.isycat.ktox.core.KtoxEmissionCheck.PROPERTY, verifying)
                 transpiler.close()
             }
             try {
