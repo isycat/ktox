@@ -1110,18 +1110,6 @@ function ktox_deepEqualsUnordered(a, b) {
  * @param {function(*, *): boolean} eq
  * @returns {boolean}
  */
-/**
- * Where an element EQUAL to v sits in an array, or -1 — the indexOf face of ktox_hasBy, for the callers that must
- * change the element they found (a list's `-=` splices it out). indexOf alone compares with SameValueZero, which
- * never finds a structural equal.
- */
-function ktox_indexOfBy(a, v, eq) {
-    for (var i = 0; i < a.length; i++) {
-        if (eq(a[i], v)) return i;
-    }
-    return -1;
-}
-
 // A collection read through a type that does not say whether it is a list or a set (an Iterable, a Collection), as
 // the list of its elements: the array itself where it is one, else its elements in the order it answers them.
 function ktox_asList(c) {
@@ -2472,7 +2460,6 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_coll_clear = ktox_coll_clear;
     globalThis.ktox_coll_removeWhere = ktox_coll_removeWhere;
     globalThis.ktox_coll_holds = ktox_coll_holds;
-    globalThis.ktox_indexOfBy = ktox_indexOfBy;
     globalThis.ktox_entryBy = ktox_entryBy;
     globalThis.ktox_dedupeBy = ktox_dedupeBy;
     globalThis.ktox_entriesDedupeBy = ktox_entriesDedupeBy;

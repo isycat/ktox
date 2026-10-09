@@ -567,7 +567,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 val operandIsCollection = e.right?.resolvesToCollectionType() == true
                 val eq = expr.elementComparer(e.left)
                 val dropOne =
-                    eq?.let { "const __i = ktox_indexOfBy(__a, __v, $it.__ktox_eq); if (__i >= 0) __a.splice(__i, 1);" }
+                    eq?.let { "const __i = __a.findIndex((__e) => $it.__ktox_eq(__e, __v)); if (__i >= 0) __a.splice(__i, 1);" }
                         ?: "const __i = __a.indexOf(__v); if (__i >= 0) __a.splice(__i, 1);"
                 return when {
                     adding && operandIsCollection -> "((__a, __xs) => { __a.push(...__xs); })($left, $right)"

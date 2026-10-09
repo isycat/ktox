@@ -16,7 +16,6 @@ ktox_StringBuilder
 ktox_Triple
 ktox_WalkingIterator
 ktox_asNative  # a class the runtime defines (NATIVE_CLASS_CHECK); the JVM has none, so JsNativeClassCheckTest runs it, no program
-ktox_indexOfBy
 ktox_isNative  # a class the runtime defines (NATIVE_CLASS_CHECK); the JVM has none, so JsNativeClassCheckTest runs it, no program
 ktox_nativeClass  # a class the runtime defines (NATIVE_CLASS_CHECK); the JVM has none, so JsNativeClassCheckTest runs it, no program
 ktox_samFn
