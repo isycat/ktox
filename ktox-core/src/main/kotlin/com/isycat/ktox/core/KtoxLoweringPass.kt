@@ -11874,15 +11874,22 @@ class KtoxLoweringPass(
                 .filter { it.isLocal && it.parent is KtBlockExpression }
         if (locals.isEmpty()) return
         var used: HashSet<String>? = null
+        // A block's references by name, read once per block: walking the block for each of its locals walked a
+        // builder function's thousand statements once per local (a generated table's 581 `val kv` - a quarter second).
+        val referencesByBlock = HashMap<KtBlockExpression, Map<String, List<KtNameReferenceExpression>>>()
         for (local in locals) {
             if (!local.isValid) continue
             val name = local.name ?: continue
             val block = local.parent as KtBlockExpression
             val declaredAt = local.textRange.endOffset
             val named =
-                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                    .findChildrenOfType(block, KtNameReferenceExpression::class.java)
-                    .filter { it.getReferencedName() == name }
+                referencesByBlock
+                    .getOrPut(block) {
+                        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                            .findChildrenOfType(block, KtNameReferenceExpression::class.java)
+                            .groupBy { it.getReferencedName() }
+                    }[name]
+                    .orEmpty()
             val readsAnother =
                 named.any { ref ->
                     ref.textRange.startOffset < declaredAt &&
