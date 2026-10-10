@@ -60,6 +60,37 @@ import java.util.WeakHashMap
  * BEFORE the lowering mutates a tree — the computed context stays keyed to the pristine
  * node identities.
  */
+
+/** What [resolvedCallMemo] keeps on a node: the context it was asked under, and the call (null kept as [NO_RESOLVED_CALL]). */
+private class ResolvedCallMemo(
+    val context: BindingContext,
+    val call: Any,
+)
+
+private val NO_RESOLVED_CALL = Any()
+
+private val RESOLVED_CALL_MEMO: org.jetbrains.kotlin.com.intellij.openapi.util.Key<ResolvedCallMemo> =
+    org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolvedCallMemo")
+
+/**
+ * The frontend's resolved call for this element under [context], asked of the trace ONCE: every fact the lowering stamps
+ * about a call (its callee, its SAM arguments, whether it is native, invokes a value, packs a vararg, ...) fetched the same
+ * resolved call again through the synchronized trace - ten times a call, a million and a half times a module. The memo is
+ * the node's, keyed by the context's identity: a tree analyzed again under a new context is asked again.
+ */
+private fun org.jetbrains.kotlin.psi.KtElement.resolvedCallMemo(context: BindingContext): org.jetbrains.kotlin.resolve.calls.model.ResolvedCall<out CallableDescriptor>? {
+    if (KtoxTiming.enabled) KtoxTiming.add("KtoxAnalysis.resolvedCallMemo", 0)
+    getUserData(RESOLVED_CALL_MEMO)?.let { memo ->
+        if (memo.context === context) {
+            @Suppress("UNCHECKED_CAST")
+            return if (memo.call === NO_RESOLVED_CALL) null else memo.call as org.jetbrains.kotlin.resolve.calls.model.ResolvedCall<out CallableDescriptor>
+        }
+    }
+    val resolved = KtoxTiming.count("KtoxAnalysis.resolvedCallMemo.miss") { getResolvedCall(context) }
+    putUserData(RESOLVED_CALL_MEMO, ResolvedCallMemo(context, resolved ?: NO_RESOLVED_CALL))
+    return resolved
+}
+
 object KtoxAnalysis {
     // WEAK on both sides: the map key is the parser's Project, and a strongly-held provider
     // lambda captures the parser → environment → THAT SAME PROJECT, which would pin every
@@ -371,7 +402,7 @@ object KtoxAnalysis {
         val argument = expr.parent as? org.jetbrains.kotlin.psi.KtValueArgument
         if (argument != null && argument.getArgumentExpression() === expr) {
             val call = argument.parent?.parent as? KtCallExpression ?: return false
-            val resolved = call.getResolvedCall(context) ?: return false
+            val resolved = call.resolvedCallMemo(context) ?: return false
             val match = resolved.getArgumentMapping(argument) as? org.jetbrains.kotlin.resolve.calls.model.ArgumentMatch ?: return false
             val parameterType = (match.valueParameter.varargElementType ?: match.valueParameter.type).unwrap()
             // A platform type (`T!`, `(T..T?)`): one whose lower bound is not nullable takes the value Kotlin knows is
@@ -470,7 +501,7 @@ object KtoxAnalysis {
             // the member's dispatch receiver is the nullable `this` the call takes implicitly, accepted without a
             // diagnostic.
             val call = (callee.parent as? KtCallExpression)?.takeIf { it.calleeExpression === callee } ?: callee
-            val resolved = (call as? KtElement)?.getResolvedCall(context) ?: return@count null
+            val resolved = (call as? KtElement)?.resolvedCallMemo(context) ?: return@count null
             val dispatch = resolved.dispatchReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ExtensionReceiver ?: return@count null
             if (!dispatch.type.isMarkedNullable) return@count null
             if (resolved.resultingDescriptor.dispatchReceiverParameter?.type?.isMarkedNullable != false) return@count null
@@ -498,8 +529,8 @@ object KtoxAnalysis {
                     is org.jetbrains.kotlin.psi.KtArrayAccessExpression -> context[BindingContext.INDEXED_LVALUE_GET, site]
                     is org.jetbrains.kotlin.psi.KtForExpression ->
                         site.loopRange?.let { context[BindingContext.LOOP_RANGE_ITERATOR_RESOLVED_CALL, it] }
-                    is org.jetbrains.kotlin.psi.KtBinaryExpression -> site.operationReference.getResolvedCall(context)
-                    else -> site.getResolvedCall(context)
+                    is org.jetbrains.kotlin.psi.KtBinaryExpression -> site.operationReference.resolvedCallMemo(context)
+                    else -> site.resolvedCallMemo(context)
                 } ?: return@count null
             if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count null
             val descriptor = resolved.resultingDescriptor
@@ -632,7 +663,7 @@ object KtoxAnalysis {
     fun resolvedTypeArgumentsOf(call: KtCallExpression): List<String>? =
         KtoxTiming.count("KtoxAnalysis.resolvedTypeArgumentsOf") {
             val context = contextOf(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             // Keyed by the CANDIDATE's own type parameters: the resulting descriptor is the SUBSTITUTED one, whose
             // parameters are not the keys this map was built with, so asking it found nothing at all.
             val parameters = resolved.candidateDescriptor.typeParameters
@@ -669,7 +700,7 @@ object KtoxAnalysis {
                 val readsParameter =
                     target is org.jetbrains.kotlin.descriptors.ValueParameterDescriptor &&
                         org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(target) in parameters
-                val call = reference.getResolvedCall(context)
+                val call = reference.resolvedCallMemo(context)
                 readsParameter ||
                     call?.dispatchReceiver is org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver ||
                     call?.extensionReceiver is org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
@@ -688,7 +719,7 @@ object KtoxAnalysis {
     ): Map<String, List<org.jetbrains.kotlin.psi.ValueArgument>>? =
         KtoxTiming.count("KtoxAnalysis.suppliedArguments") {
             val context = contextOf(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             val supplied = LinkedHashMap<String, List<org.jetbrains.kotlin.psi.ValueArgument>>()
             for (parameter in resolved.resultingDescriptor.valueParameters) {
                 val argument = resolved.valueArguments[parameter] ?: continue
@@ -709,7 +740,7 @@ object KtoxAnalysis {
     fun argumentsInDeclaredOrder(call: KtCallExpression): List<KtValueArgument>? =
         KtoxTiming.count("KtoxAnalysis.argumentsInDeclaredOrder") {
             val context = contextOf(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             val parenthesized = call.valueArgumentList?.arguments ?: return@count null
             val ordered = ArrayList<KtValueArgument>()
             var omitted = false
@@ -753,7 +784,7 @@ object KtoxAnalysis {
     fun resolvedCallee(call: org.jetbrains.kotlin.psi.KtCallElement): ResolvedCallee? =
         KtoxTiming.count("KtoxAnalysis.resolvedCallee") {
             val context = providers[call.project]?.get()?.invoke(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             calleeOf(resolved.resultingDescriptor, call.project, implicitReceiverClassOf(resolved))
         }
 
@@ -765,7 +796,7 @@ object KtoxAnalysis {
     fun staticCalleeFqn(call: KtCallExpression): String? =
         KtoxTiming.count("KtoxAnalysis.staticCalleeFqn") {
             val context = contextOf(call) ?: return@count null
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = call.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             if (descriptor.dispatchReceiverParameter != null || descriptor.extensionReceiverParameter != null) return@count null
             val owner = descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor ?: return@count null
             org.jetbrains.kotlin.resolve.DescriptorUtils.getFqNameSafe(owner).asString() + "." + descriptor.name.asString()
@@ -795,7 +826,7 @@ object KtoxAnalysis {
     fun implicitReceiverBindingOf(call: KtCallExpression): ImplicitReceiverBinding? =
         KtoxTiming.count("KtoxAnalysis.implicitReceiverBindingOf") {
             val context = contextOf(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             val variableAsFunction = resolved as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall
             // A receiver function value called bare (`fn()` on a `Ctx.() -> R` inside `fun Ctx.dsl`)
             // takes the innermost `this` as the value's receiver — the invoke's implicit extension
@@ -843,7 +874,7 @@ object KtoxAnalysis {
     fun implicitReceiverTypeFqnOf(expression: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.implicitReceiverTypeFqnOf") {
             val context = contextOf(expression) ?: return@count null
-            val resolved = expression.getResolvedCall(context) ?: return@count null
+            val resolved = expression.resolvedCallMemo(context) ?: return@count null
             val receiver =
                 resolved.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
                     ?: resolved.dispatchReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
@@ -862,7 +893,7 @@ object KtoxAnalysis {
     ): Pair<org.jetbrains.kotlin.com.intellij.psi.PsiElement, Boolean>? =
         KtoxTiming.count("KtoxAnalysis.implicitDispatchReceiverOf") {
             val context = contextOf(expression) ?: return@count null
-            val resolved = expression.getResolvedCall(context) ?: return@count null
+            val resolved = expression.resolvedCallMemo(context) ?: return@count null
             if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count null
             if (resolved.resultingDescriptor.extensionReceiverParameter != null) return@count null
             val implicit =
@@ -979,7 +1010,7 @@ object KtoxAnalysis {
     fun invokesFunctionValue(call: KtCallExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.invokesFunctionValue") {
             val context = contextOf(call) ?: return@count false
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count false
+            val descriptor = call.resolvedCallMemo(context)?.resultingDescriptor ?: return@count false
             isFunctionTypeInvoke(descriptor)
         }
 
@@ -1025,7 +1056,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.extensionPropertyOfReference") {
             val context = contextOf(e) ?: return@count null
             val descriptor =
-                e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                e.callableReference.resolvedCallMemo(context)?.resultingDescriptor
                     ?: context[BindingContext.REFERENCE_TARGET, e.callableReference] as? CallableDescriptor
                     ?: return@count null
             if (descriptor !is org.jetbrains.kotlin.descriptors.PropertyDescriptor) return@count null
@@ -1045,7 +1076,7 @@ object KtoxAnalysis {
     fun resolvesToStandardLibrary(call: KtCallExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.resolvesToStandardLibrary") {
             val context = contextOf(call) ?: return@count false
-            isStandardLibraryCall(call.getResolvedCall(context) ?: return@count false, call.project)
+            isStandardLibraryCall(call.resolvedCallMemo(context) ?: return@count false, call.project)
         }
 
     /**
@@ -1055,7 +1086,7 @@ object KtoxAnalysis {
     fun topLevelFunctionPackageOf(call: KtCallExpression): String? =
         KtoxTiming.count("KtoxAnalysis.topLevelFunctionPackageOf") {
             val context = contextOf(call) ?: return@count null
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = call.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             if (descriptor.extensionReceiverParameter != null) return@count null
             (descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.PackageFragmentDescriptor)?.fqName?.asString()
         }
@@ -1064,7 +1095,7 @@ object KtoxAnalysis {
     fun infixResolvesToStandardLibrary(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.infixResolvesToStandardLibrary") {
             val context = contextOf(binary) ?: return@count false
-            isStandardLibraryCall(binary.operationReference.getResolvedCall(context) ?: return@count false, binary.project)
+            isStandardLibraryCall(binary.operationReference.resolvedCallMemo(context) ?: return@count false, binary.project)
         }
 
     private fun isStandardLibraryCall(
@@ -1170,7 +1201,7 @@ object KtoxAnalysis {
     fun containsIsProgramDeclaration(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.containsIsProgramDeclaration") {
             val context = contextOf(binary) ?: return@count false
-            val descriptor = binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count false
+            val descriptor = binary.operationReference.resolvedCallMemo(context)?.resultingDescriptor ?: return@count false
             sourceOf(descriptor) is org.jetbrains.kotlin.psi.KtNamedFunction
         }
 
@@ -1178,7 +1209,7 @@ object KtoxAnalysis {
     fun stepIsProgramDeclaration(unary: org.jetbrains.kotlin.psi.KtUnaryExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.stepIsProgramDeclaration") {
             val context = contextOf(unary) ?: return@count false
-            val descriptor = unary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count false
+            val descriptor = unary.operationReference.resolvedCallMemo(context)?.resultingDescriptor ?: return@count false
             sourceOf(descriptor) is org.jetbrains.kotlin.psi.KtNamedFunction
         }
 
@@ -1192,7 +1223,7 @@ object KtoxAnalysis {
             val context = contextOf(call) ?: return@count false
             // The ORIGINAL declaration's receiver: the resolved call's is substituted (`T.apply` on a StringBuilder
             // reads as `StringBuilder.apply`), which named every scope function a runtime class's member.
-            val receiver = call.getResolvedCall(context)?.resultingDescriptor?.original?.extensionReceiverParameter ?: return@count false
+            val receiver = call.resolvedCallMemo(context)?.resultingDescriptor?.original?.extensionReceiverParameter ?: return@count false
             receiver.type.constructor.declarationDescriptor is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor
         }
 
@@ -1203,7 +1234,7 @@ object KtoxAnalysis {
     fun programMemberUnaryOperatorOf(unary: org.jetbrains.kotlin.psi.KtUnaryExpression): String? =
         KtoxTiming.count("KtoxAnalysis.programMemberUnaryOperatorOf") {
             val context = contextOf(unary) ?: return@count null
-            val descriptor = unary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = unary.operationReference.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             if (sourceOf(descriptor) !is org.jetbrains.kotlin.psi.KtNamedFunction) return@count null
             // A MEMBER only: an extension operator is a free function, called as every other extension is.
             if (descriptor.dispatchReceiverParameter == null || descriptor.extensionReceiverParameter != null) return@count null
@@ -1217,7 +1248,7 @@ object KtoxAnalysis {
     fun programOperatorNameOf(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): String? =
         KtoxTiming.count("KtoxAnalysis.programOperatorNameOf") {
             val context = contextOf(binary) ?: return@count null
-            val descriptor = binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = binary.operationReference.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             if (sourceOf(descriptor) !is org.jetbrains.kotlin.psi.KtNamedFunction) return@count null
             descriptor.name.asString()
         }
@@ -1227,7 +1258,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.constructsAny") {
             val context = contextOf(call) ?: return@count false
             val constructor =
-                call.getResolvedCall(context)?.resultingDescriptor as? org.jetbrains.kotlin.descriptors.ConstructorDescriptor
+                call.resolvedCallMemo(context)?.resultingDescriptor as? org.jetbrains.kotlin.descriptors.ConstructorDescriptor
                     ?: return@count false
             constructor.constructedClass.fqNameSafe.asString() == "kotlin.Any"
         }
@@ -1241,7 +1272,7 @@ object KtoxAnalysis {
     fun constructsRuntimeOwnedClass(call: KtCallExpression): Boolean? =
         KtoxTiming.count("KtoxAnalysis.constructsRuntimeOwnedClass") {
             val context = contextOf(call) ?: return@count null
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = call.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             val constructor =
                 (descriptor as? org.jetbrains.kotlin.descriptors.impl.TypeAliasConstructorDescriptor)
                     ?.underlyingConstructorDescriptor
@@ -1353,7 +1384,7 @@ object KtoxAnalysis {
     fun implicitContainerReceiverTypeOf(expression: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.implicitContainerReceiverTypeOf") {
             val context = contextOf(expression) ?: return@count null
-            val resolved = expression.getResolvedCall(context) ?: return@count null
+            val resolved = expression.resolvedCallMemo(context) ?: return@count null
             if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count null
             if (!resolved.resultingDescriptor.original.fqNameSafe.asString().startsWith("kotlin.")) return@count null
             val receiver =
@@ -1373,7 +1404,7 @@ object KtoxAnalysis {
     fun singleParameterName(call: KtCallExpression): String? =
         KtoxTiming.count("KtoxAnalysis.singleParameterName") {
             val context = contextOf(call) ?: return@count null
-            call.getResolvedCall(context)?.resultingDescriptor?.valueParameters?.singleOrNull()?.name?.asString()
+            call.resolvedCallMemo(context)?.resultingDescriptor?.valueParameters?.singleOrNull()?.name?.asString()
         }
 
     /** Whether the frontend types [expr] as a container of the standard library: a collection, a map, an array, a sequence. */
@@ -1436,7 +1467,7 @@ object KtoxAnalysis {
     fun extensionReceiverName(reference: org.jetbrains.kotlin.psi.KtSimpleNameExpression): String? =
         KtoxTiming.count("KtoxAnalysis.extensionReceiverName") {
             val context = contextOf(reference) ?: return@count null
-            val resolved = reference.getResolvedCall(context) ?: return@count null
+            val resolved = reference.resolvedCallMemo(context) ?: return@count null
             resolved.resultingDescriptor.original.extensionReceiverParameter
                 ?.type
                 ?.constructor
@@ -1457,7 +1488,7 @@ object KtoxAnalysis {
     ): KtExpression? =
         KtoxTiming.count("KtoxAnalysis.argumentBoundTo") {
             val context = contextOf(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             resolved.valueArguments.entries
                 .firstOrNull { it.key.name.asString() == parameter }
                 ?.value
@@ -1480,7 +1511,7 @@ object KtoxAnalysis {
     fun operatorParameterName(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): String? =
         KtoxTiming.count("KtoxAnalysis.operatorParameterName") {
             val context = contextOf(binary) ?: return@count null
-            binary.operationReference.getResolvedCall(context)?.resultingDescriptor?.valueParameters?.singleOrNull()?.name?.asString()
+            binary.operationReference.resolvedCallMemo(context)?.resultingDescriptor?.valueParameters?.singleOrNull()?.name?.asString()
         }
 
     /**
@@ -1494,7 +1525,7 @@ object KtoxAnalysis {
             val context = contextOf(element) ?: return@count null
             val resolved =
                 when (element) {
-                    is org.jetbrains.kotlin.psi.KtOperationExpression -> element.operationReference.getResolvedCall(context)
+                    is org.jetbrains.kotlin.psi.KtOperationExpression -> element.operationReference.resolvedCallMemo(context)
                     is org.jetbrains.kotlin.psi.KtArrayAccessExpression -> {
                         val assigned =
                             (element.parent as? org.jetbrains.kotlin.psi.KtBinaryExpression)?.let {
@@ -1503,7 +1534,7 @@ object KtoxAnalysis {
                         context[if (assigned) BindingContext.INDEXED_LVALUE_SET else BindingContext.INDEXED_LVALUE_GET, element]
                     }
                     is KtCallExpression ->
-                        (element.getResolvedCall(context) as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall)
+                        (element.resolvedCallMemo(context) as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall)
                             ?.functionCall
                     else -> null
                 } ?: return@count null
@@ -1543,7 +1574,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.programEnumInfixCallee") {
             if (binary.operationToken != org.jetbrains.kotlin.lexer.KtTokens.IDENTIFIER) return@count null
             val context = contextOf(binary) ?: return@count null
-            val descriptor = binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = binary.operationReference.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             val declaration = sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction ?: return@count null
             if (!isProgramEnumMember(declaration)) return@count null
             calleeOf(descriptor, binary.project)
@@ -1629,7 +1660,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.resolvedInfixCallee") {
             val context = contextOf(binary) ?: return@count null
             calleeOf(
-                binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null,
+                binary.operationReference.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null,
                 binary.project,
             )
         }
@@ -1668,7 +1699,7 @@ object KtoxAnalysis {
             val context = contextOf(ref) ?: return@count null
             val target =
                 context[BindingContext.REFERENCE_TARGET, ref]
-                    ?: ref.getResolvedCall(context)?.resultingDescriptor
+                    ?: ref.resolvedCallMemo(context)?.resultingDescriptor
                     ?: return@count null
             if (sourceOf(target) != null) return@count null
             topLevelDeclarationOf(target.original)?.fqNameSafe?.asString()?.takeIf { it.isNotEmpty() }
@@ -1751,7 +1782,7 @@ object KtoxAnalysis {
     fun programOperatorDeclarationOf(binary: org.jetbrains.kotlin.psi.KtBinaryExpression): org.jetbrains.kotlin.psi.KtNamedFunction? =
         KtoxTiming.count("KtoxAnalysis.programOperatorDeclarationOf") {
             val context = contextOf(binary) ?: return@count null
-            val descriptor = binary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = binary.operationReference.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction
         }
 
@@ -1759,7 +1790,7 @@ object KtoxAnalysis {
     fun programUnaryDeclarationOf(unary: org.jetbrains.kotlin.psi.KtUnaryExpression): org.jetbrains.kotlin.psi.KtNamedFunction? =
         KtoxTiming.count("KtoxAnalysis.programUnaryDeclarationOf") {
             val context = contextOf(unary) ?: return@count null
-            val descriptor = unary.operationReference.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = unary.operationReference.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction
         }
 
@@ -1939,7 +1970,7 @@ object KtoxAnalysis {
     fun invokesReceiverFunctionValue(call: KtCallExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.invokesReceiverFunctionValue") {
             val context = contextOf(call) ?: return@count false
-            val resolved = call.getResolvedCall(context) ?: return@count false
+            val resolved = call.resolvedCallMemo(context) ?: return@count false
             if (!isFunctionTypeInvoke(resolved.resultingDescriptor)) return@count false
             val receiver = resolved.extensionReceiver ?: return@count false
             // The qualifier spelled, or Kotlin's implicit one: `fn()` inside `fun Ctx.dsl(fn: Ctx.()
@@ -1958,7 +1989,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.implicitInvokeOnProperty") {
             val context = contextOf(call) ?: return@count false
             val resolved =
-                call.getResolvedCall(context)
+                call.resolvedCallMemo(context)
                     as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall
                     ?: return@count false
             resolved.variableCall.resultingDescriptor is org.jetbrains.kotlin.descriptors.PropertyDescriptor
@@ -1973,7 +2004,7 @@ object KtoxAnalysis {
     fun leadingVarargArguments(call: KtCallExpression): LeadingVararg? =
         KtoxTiming.count("KtoxAnalysis.leadingVarargArguments") {
             val context = contextOf(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             // A STDLIB callee is not the function that gets called (`split(vararg delimiters, ..)`
             // lowers to the runtime's own helper, which takes them positionally).
             if (isStandardLibrary(resolved.resultingDescriptor, call.project)) return@count null
@@ -2022,7 +2053,7 @@ object KtoxAnalysis {
             val context = contextOf(call as? KtExpression ?: return@count null) ?: return@count null
             val resolvedElement =
                 (call as? org.jetbrains.kotlin.psi.KtBinaryExpression)?.operationReference ?: call
-            val resolved = resolvedElement.getResolvedCall(context) ?: return@count null
+            val resolved = resolvedElement.resolvedCallMemo(context) ?: return@count null
             val descriptor = resolved.resultingDescriptor
             val conversions = LinkedHashMap<KtExpression, SamConversion>()
             val handoffs = LinkedHashMap<KtExpression, SamHandoff>()
@@ -2083,7 +2114,7 @@ object KtoxAnalysis {
     fun callsNative(call: KtCallExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.callsNative") {
             val context = contextOf(call) ?: return@count false
-            val resolved = call.getResolvedCall(context) ?: return@count false
+            val resolved = call.resolvedCallMemo(context) ?: return@count false
             if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count false
             val descriptor = resolved.resultingDescriptor
             descriptor is CallableMemberDescriptor &&
@@ -2353,7 +2384,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.unwrittenSequenceFunction") {
             if (!call.containingKtFile.takesRuntimeLibrary()) return@count null
             val context = contextOf(call) ?: return@count null
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor as? FunctionDescriptor ?: return@count null
+            val descriptor = call.resolvedCallMemo(context)?.resultingDescriptor as? FunctionDescriptor ?: return@count null
             if (!isStandardLibrary(descriptor, call.project)) return@count null
             val receiver = descriptor.extensionReceiverParameter?.type?.constructor?.declarationDescriptor as? ClassDescriptor
             val onSequence = receiver?.fqNameSafe == org.jetbrains.kotlin.name.FqName("kotlin.sequences.Sequence")
@@ -2574,7 +2605,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.resolvedReferenceCallee") {
             val context = contextOf(e) ?: return@count null
             val descriptor =
-                e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                e.callableReference.resolvedCallMemo(context)?.resultingDescriptor
                     ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
                         as? org.jetbrains.kotlin.descriptors.FunctionDescriptor
                     ?: return@count null
@@ -2598,7 +2629,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.bareExtensionReferenceBindsInnermostThis") {
             if (e.receiverExpression != null) return@count null
             val context = contextOf(e) ?: return@count null
-            val resolved = e.callableReference.getResolvedCall(context) ?: return@count null
+            val resolved = e.callableReference.resolvedCallMemo(context) ?: return@count null
             if (resolved.resultingDescriptor.extensionReceiverParameter == null) return@count null
             val receiver =
                 resolved.extensionReceiver as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver
@@ -2645,7 +2676,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.extensionReceiverFqnOfReference") {
             val context = contextOf(e) ?: return@count null
             val descriptor =
-                e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                e.callableReference.resolvedCallMemo(context)?.resultingDescriptor
                     ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
                         as? org.jetbrains.kotlin.descriptors.CallableDescriptor
                     ?: return@count null
@@ -2834,7 +2865,7 @@ object KtoxAnalysis {
     fun bareReadBindsInnermostThis(ref: org.jetbrains.kotlin.psi.KtNameReferenceExpression): Boolean? =
         KtoxTiming.count("KtoxAnalysis.bareReadBindsInnermostThis") {
             val context = contextOf(ref) ?: return@count null
-            val resolved = ref.getResolvedCall(context) ?: return@count null
+            val resolved = ref.resolvedCallMemo(context) ?: return@count null
             val receiver =
                 (resolved.dispatchReceiver ?: resolved.extensionReceiver)
                     as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver ?: return@count null
@@ -2852,7 +2883,7 @@ object KtoxAnalysis {
     fun bareReadBindsReceiverDeclaration(ref: org.jetbrains.kotlin.psi.KtNameReferenceExpression): Boolean? =
         KtoxTiming.count("KtoxAnalysis.bareReadBindsReceiverDeclaration") {
             val context = contextOf(ref) ?: return@count null
-            val resolved = ref.getResolvedCall(context) ?: return@count null
+            val resolved = ref.resolvedCallMemo(context) ?: return@count null
             val receiver =
                 (resolved.extensionReceiver ?: resolved.dispatchReceiver)
                     as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver ?: return@count false
@@ -2936,7 +2967,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.companionInvokeThroughClass") {
             val callee = call.calleeExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression ?: return@count false
             val context = contextOf(call) ?: return@count false
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor as? FunctionDescriptor ?: return@count false
+            val descriptor = call.resolvedCallMemo(context)?.resultingDescriptor as? FunctionDescriptor ?: return@count false
             if (descriptor.name != org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE || !descriptor.isOperator) return@count false
             val owner = descriptor.containingDeclaration as? ClassDescriptor ?: return@count false
             if (!owner.isCompanionObject) return@count false
@@ -3256,7 +3287,7 @@ object KtoxAnalysis {
     fun constructorArgumentsOf(call: org.jetbrains.kotlin.psi.KtCallElement): EnumEntryArguments? =
         KtoxTiming.count("KtoxAnalysis.constructorArgumentsOf") {
             val context = providers[call.project]?.get()?.invoke(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             val constructor = resolved.resultingDescriptor as? org.jetbrains.kotlin.descriptors.ClassConstructorDescriptor ?: return@count null
             val arguments =
                 constructor.valueParameters.map { parameter ->
@@ -3281,7 +3312,7 @@ object KtoxAnalysis {
     fun resolvedSecondaryConstructorFactory(call: org.jetbrains.kotlin.psi.KtCallElement): String? =
         KtoxTiming.count("KtoxAnalysis.resolvedSecondaryConstructorFactory") {
             val context = providers[call.project]?.get()?.invoke(call) ?: return@count null
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = call.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             val constructor =
                 (descriptor as? org.jetbrains.kotlin.descriptors.impl.TypeAliasConstructorDescriptor)
                     ?.underlyingConstructorDescriptor
@@ -3367,7 +3398,7 @@ object KtoxAnalysis {
     fun memberExtensionUseOf(expression: KtExpression): MemberExtensionUse? =
         KtoxTiming.count("KtoxAnalysis.memberExtensionUseOf") {
             val context = contextOf(expression) ?: return@count null
-            val resolved = expression.getResolvedCall(context) ?: return@count null
+            val resolved = expression.resolvedCallMemo(context) ?: return@count null
             if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count null
             val descriptor = resolved.resultingDescriptor
             if (descriptor.extensionReceiverParameter == null || descriptor.dispatchReceiverParameter == null) return@count null
@@ -3421,7 +3452,7 @@ object KtoxAnalysis {
     ): Pair<org.jetbrains.kotlin.com.intellij.psi.PsiElement?, org.jetbrains.kotlin.com.intellij.psi.PsiElement?>? =
         KtoxTiming.count("KtoxAnalysis.implicitReceiverOwnersOf") {
             val context = contextOf(expression) ?: return@count null
-            val resolved = expression.getResolvedCall(context) ?: return@count null
+            val resolved = expression.resolvedCallMemo(context) ?: return@count null
             val reached =
                 (resolved as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall)?.variableCall ?: resolved
             val dispatch =
@@ -3438,7 +3469,7 @@ object KtoxAnalysis {
     fun innerClassOuterFqn(call: KtCallExpression): String? =
         KtoxTiming.count("KtoxAnalysis.innerClassOuterFqn") {
             val context = contextOf(call) ?: return@count null
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = call.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             val constructor =
                 (descriptor as? org.jetbrains.kotlin.descriptors.impl.TypeAliasConstructorDescriptor)?.underlyingConstructorDescriptor
                     ?: descriptor as? org.jetbrains.kotlin.descriptors.ClassConstructorDescriptor
@@ -3515,7 +3546,7 @@ object KtoxAnalysis {
     fun nativeClassOfReifiedArgument(call: KtCallExpression): String? =
         KtoxTiming.count("KtoxAnalysis.nativeClassOfReifiedArgument") {
             val context = contextOf(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             val reified = resolved.typeArguments.entries.singleOrNull { it.key.isReified }?.value ?: return@count null
             val descriptor = reified.constructor.declarationDescriptor as? ClassDescriptor ?: return@count null
             nativeClassName(descriptor, call.project)
@@ -3605,7 +3636,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.enumsAMemberReceiverCanBe") {
             if (enums.isEmpty()) return@count emptyList()
             val context = contextOf(selector) ?: return@count emptyList()
-            val resolved = selector.getResolvedCall(context) ?: return@count emptyList()
+            val resolved = selector.resolvedCallMemo(context) ?: return@count emptyList()
             // A call through a value the receiver holds (`x.callback(3)`) reads a member before it calls one.
             val reached =
                 (resolved as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall)?.variableCall
@@ -3674,7 +3705,7 @@ object KtoxAnalysis {
     fun eitherCollectionMemberOf(selector: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.eitherCollectionMemberOf") {
             val context = contextOf(selector) ?: return@count null
-            val resolved = selector.getResolvedCall(context) ?: return@count null
+            val resolved = selector.resolvedCallMemo(context) ?: return@count null
             if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count null
             val descriptor = resolved.resultingDescriptor as? CallableMemberDescriptor ?: return@count null
             if (descriptor.extensionReceiverParameter != null || descriptor.dispatchReceiverParameter == null) return@count null
@@ -3847,7 +3878,7 @@ object KtoxAnalysis {
     fun eitherCollectionsReadBy(selector: KtExpression): List<KtExpression> =
         KtoxTiming.count("KtoxAnalysis.eitherCollectionsReadBy") {
             val context = contextOf(selector) ?: return@count emptyList()
-            val resolved = selector.getResolvedCall(context) ?: return@count emptyList()
+            val resolved = selector.resolvedCallMemo(context) ?: return@count emptyList()
             val descriptor = resolved.resultingDescriptor.original
             if (!descriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count emptyList()
 
@@ -3888,7 +3919,7 @@ object KtoxAnalysis {
     fun eitherImplicitReceiverOf(selector: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.eitherImplicitReceiverOf") {
             val context = contextOf(selector) ?: return@count null
-            val resolved = selector.getResolvedCall(context) ?: return@count null
+            val resolved = selector.resolvedCallMemo(context) ?: return@count null
             val descriptor = resolved.resultingDescriptor.original
             if (!descriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count null
             val given =
@@ -3918,7 +3949,7 @@ object KtoxAnalysis {
     fun eitherCollectionWalkedBy(selector: KtExpression): KtExpression? =
         KtoxTiming.count("KtoxAnalysis.eitherCollectionWalkedBy") {
             val context = contextOf(selector) ?: return@count null
-            val resolved = selector.getResolvedCall(context) ?: return@count null
+            val resolved = selector.resolvedCallMemo(context) ?: return@count null
             val descriptor = resolved.resultingDescriptor.original
             if (!descriptor.fqNameSafe.asString().startsWith("kotlin.collections.")) return@count null
             val declared =
@@ -3941,7 +3972,7 @@ object KtoxAnalysis {
     fun eitherCollectionChangedBy(selector: KtExpression): KtExpression? =
         KtoxTiming.count("KtoxAnalysis.eitherCollectionChangedBy") {
             val context = contextOf(selector) ?: return@count null
-            val resolved = selector.getResolvedCall(context) ?: return@count null
+            val resolved = selector.resolvedCallMemo(context) ?: return@count null
             val descriptor = resolved.resultingDescriptor.original
             if (!descriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count null
             val declared =
@@ -4100,7 +4131,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.referenceStaticOwnerName") {
             val context = contextOf(e) ?: return@count null
             val descriptor =
-                e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                e.callableReference.resolvedCallMemo(context)?.resultingDescriptor
                     ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
                         as? org.jetbrains.kotlin.descriptors.CallableDescriptor
                     ?: return@count null
@@ -4124,7 +4155,7 @@ object KtoxAnalysis {
             val context = contextOf(e) ?: return@count null
             val property =
                 (
-                    e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                    e.callableReference.resolvedCallMemo(context)?.resultingDescriptor
                         ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
                 ) as? org.jetbrains.kotlin.descriptors.PropertyDescriptor ?: return@count null
             if (property.extensionReceiverParameter != null) return@count null
@@ -4210,7 +4241,7 @@ object KtoxAnalysis {
     fun kotlinComparatorCombinatorOf(call: KtCallExpression): String? =
         KtoxTiming.count("KtoxAnalysis.kotlinComparatorCombinatorOf") {
             val context = contextOf(call) ?: return@count null
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = call.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             val owner = (descriptor.containingDeclaration as? ClassDescriptor)?.fqNameSafe?.asString()
             if (owner != "java.util.Comparator") return@count null
             val parameter = descriptor.valueParameters.singleOrNull() ?: return@count null
@@ -4235,7 +4266,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.sortedConstructionOf") {
             val context = contextOf(call) ?: return@count null
             val constructor =
-                call.getResolvedCall(context)?.resultingDescriptor as? org.jetbrains.kotlin.descriptors.ConstructorDescriptor
+                call.resolvedCallMemo(context)?.resultingDescriptor as? org.jetbrains.kotlin.descriptors.ConstructorDescriptor
                     ?: return@count null
             val kind =
                 when (constructor.constructedClass.fqNameSafe.asString()) {
@@ -4447,7 +4478,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.referenceTargetOfReference") {
             val context = contextOf(e) ?: return@count null
             val descriptor =
-                e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                e.callableReference.resolvedCallMemo(context)?.resultingDescriptor
                     ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
                         as? org.jetbrains.kotlin.descriptors.CallableDescriptor
                     ?: return@count null
@@ -4620,14 +4651,14 @@ object KtoxAnalysis {
     fun callsReifiedFunctionKtoxEmitted(call: KtCallExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.callsReifiedFunctionKtoxEmitted") {
             val context = contextOf(call) ?: return@count false
-            val descriptor = call.getResolvedCall(context)?.candidateDescriptor ?: return@count false
+            val descriptor = call.resolvedCallMemo(context)?.candidateDescriptor ?: return@count false
             descriptor.typeParameters.any { it.isReified } && sourceOf(descriptor) == null && isEmittedByKtox(descriptor, call.project)
         }
 
     fun reifiedTypeArgumentsOf(call: KtCallExpression): List<ReifiedTypeArgument>? =
         KtoxTiming.count("KtoxAnalysis.reifiedTypeArgumentsOf") {
             val context = contextOf(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             val reified = resolved.candidateDescriptor.typeParameters.filter { it.isReified }
             if (reified.isEmpty()) return@count null
             reified.map { parameter ->
@@ -4653,7 +4684,7 @@ object KtoxAnalysis {
     fun reifiedTypeArgumentFqn(call: KtCallExpression): String? =
         KtoxTiming.count("KtoxAnalysis.reifiedTypeArgumentFqn") {
             val context = contextOf(call) ?: return@count null
-            val resolved = call.getResolvedCall(context) ?: return@count null
+            val resolved = call.resolvedCallMemo(context) ?: return@count null
             val reified =
                 resolved.typeArguments.entries
                     .singleOrNull { it.key.isReified }
@@ -4676,7 +4707,7 @@ object KtoxAnalysis {
     fun parameterTypeFqns(call: KtCallExpression): List<String?> =
         KtoxTiming.count("KtoxAnalysis.parameterTypeFqns") {
             val context = contextOf(call) ?: return@count emptyList()
-            val resolved = call.getResolvedCall(context) ?: return@count emptyList()
+            val resolved = call.resolvedCallMemo(context) ?: return@count emptyList()
             val byIndex = HashMap<Int, String?>()
             for ((parameter, argument) in resolved.valueArguments) {
                 for (value in argument.arguments) {
@@ -4710,7 +4741,7 @@ object KtoxAnalysis {
                 return@count null
             }
             val context = contextOf(call) ?: return@count null
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            val descriptor = call.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             if (descriptor.name != org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE) return@count null
             if ((descriptor as? org.jetbrains.kotlin.descriptors.FunctionDescriptor)?.isOperator != true) {
                 return@count null
@@ -4743,7 +4774,7 @@ object KtoxAnalysis {
                 return@count false
             }
             val context = contextOf(call) ?: return@count false
-            val resolved = call.getResolvedCall(context) ?: return@count false
+            val resolved = call.resolvedCallMemo(context) ?: return@count false
             val descriptor = resolved.resultingDescriptor as? FunctionDescriptor ?: return@count false
             if (descriptor.name != org.jetbrains.kotlin.util.OperatorNameConventions.INVOKE || !descriptor.isOperator) {
                 return@count false
@@ -4869,7 +4900,7 @@ object KtoxAnalysis {
                 valueTypeText = renderType(descriptor.type),
                 factory =
                     factoryCall
-                        ?.getResolvedCall(context)
+                        ?.resolvedCallMemo(context)
                         ?.resultingDescriptor
                         ?.let { delegatesFactoryOf(it, property.project) },
                 provideDelegateFqn = provideDelegate?.fqNameSafe?.asString(),
@@ -4890,7 +4921,7 @@ object KtoxAnalysis {
     fun isMapKeyTest(reference: org.jetbrains.kotlin.psi.KtSimpleNameExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.isMapKeyTest") {
             val context = contextOf(reference) ?: return@count false
-            val resolved = reference.getResolvedCall(context) ?: return@count false
+            val resolved = reference.resolvedCallMemo(context) ?: return@count false
             val descriptor = resolved.resultingDescriptor.original
             if (descriptor.fqNameSafe.asString() != "kotlin.collections.contains") return@count false
             descriptor.extensionReceiverParameter?.type?.let { isMapType(it) } == true
