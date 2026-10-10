@@ -1687,6 +1687,31 @@ object KtoxAnalysis {
             target.fqNameSafe.asString().takeIf { it.isNotEmpty() }
         }
 
+    /**
+     * Whether the frontend bound [ref] to a LOCAL declaration: true for a local variable, a destructuring entry, a loop
+     * variable or a parameter (a lambda's, a function's, a secondary constructor's, a catch's, a setter's); false for a
+     * member, a top-level declaration, a class, a type parameter or a package; null where the binding tells nothing the
+     * scope walk does not decide - a primary constructor's parameter, which an initializer reads as the parameter and a
+     * member as the property - or without analysis.
+     */
+    fun bindsToLocalDeclaration(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.bindsToLocalDeclaration") {
+            val context = contextOf(ref) ?: return@count null
+            when (val target = context[BindingContext.REFERENCE_TARGET, ref] ?: return@count null) {
+                is org.jetbrains.kotlin.descriptors.impl.LocalVariableDescriptor -> true
+                is org.jetbrains.kotlin.descriptors.ValueParameterDescriptor ->
+                    if ((target.containingDeclaration as? org.jetbrains.kotlin.descriptors.ConstructorDescriptor)?.isPrimary == true) null else true
+                is org.jetbrains.kotlin.descriptors.PropertyDescriptor ->
+                    if (org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(target) is org.jetbrains.kotlin.psi.KtParameter) null else false
+                is org.jetbrains.kotlin.descriptors.FunctionDescriptor,
+                is ClassDescriptor,
+                is org.jetbrains.kotlin.descriptors.TypeParameterDescriptor,
+                is org.jetbrains.kotlin.descriptors.PackageViewDescriptor,
+                -> false
+                else -> null
+            }
+        }
+
     /** The lateinit property [ref] names, or null when it names none (or analysis is unavailable). */
     fun lateinitPropertyOf(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): org.jetbrains.kotlin.psi.KtProperty? =
         KtoxTiming.count("KtoxAnalysis.lateinitPropertyOf") {

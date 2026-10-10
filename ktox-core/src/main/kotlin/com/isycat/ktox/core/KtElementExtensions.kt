@@ -438,6 +438,12 @@ val KtExpression?.isMapConstructor: Boolean
  * [name] is a local variable rather than a named function.
  */
 fun KtExpression.isLocalVariableName(name: String): Boolean {
+    // The frontend's binding first: a reference it bound to a local declaration is one, and one it bound to a member or
+    // a top-level declaration is not, whatever same-named declaration the scopes hold; the walk answers for a node it
+    // did not analyze, and for a primary constructor's parameter, which it counts as the class's binding throughout.
+    if (this is org.jetbrains.kotlin.psi.KtNameReferenceExpression && getReferencedName() == name) {
+        KtoxAnalysis.bindsToLocalDeclaration(this)?.let { return it }
+    }
     // The block's statements BEFORE the one holding this expression, by sibling order - what comparing every
     // statement's text offset with this one's answered, with no offset (a walk to the file's root each) and no list.
     var child: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = null
