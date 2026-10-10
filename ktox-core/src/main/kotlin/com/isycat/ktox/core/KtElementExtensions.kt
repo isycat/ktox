@@ -229,20 +229,29 @@ fun KtExpression.asElvisWithJump(): Pair<KtExpression, KtExpression>? {
  */
 private val lineStartsCache =
     java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<org.jetbrains.kotlin.com.intellij.psi.PsiFile, IntArray>(),
+        java.util.WeakHashMap<org.jetbrains.kotlin.com.intellij.psi.PsiFile, LineStarts>(),
     )
+
+/** A file's line starts and its text's length: what [kotlinLine] needs, read off the file's text ONCE. */
+private class LineStarts(
+    val starts: IntArray,
+    val textLength: Int,
+)
 
 fun KtElement.kotlinLine(): Int {
     val file = containingFile ?: return 1
-    val text = file.text ?: return 1
-    val starts =
+    // The file's text is read once: a factory-made file's `text` is a fresh copy of the whole file on every call,
+    // and the source map asked for a line per statement - 15k copies of a 500 KB table (pocket2's UnitKVData).
+    val lines =
         lineStartsCache.getOrPut(file) {
+            val text = file.text ?: ""
             val list = ArrayList<Int>()
             list.add(0)
             for (i in text.indices) if (text[i] == '\n') list.add(i + 1)
-            list.toIntArray()
+            LineStarts(list.toIntArray(), text.length)
         }
-    val offset = textOffset.coerceIn(0, text.length)
+    val starts = lines.starts
+    val offset = textOffset.coerceIn(0, lines.textLength)
     val idx = java.util.Arrays.binarySearch(starts, offset)
     // Exact hit: the element starts a line (1-based index). Miss: the insertion point counts the
     // line starts at or before the offset — which IS the 1-based line number.
