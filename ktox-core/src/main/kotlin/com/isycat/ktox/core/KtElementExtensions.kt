@@ -3150,12 +3150,27 @@ fun KtNamedDeclaration.enclosingClassSimpleName(): String? {
     return null
 }
 
+/**
+ * Whether [declaration] ends the scopes a bare name is looked up through: a NAMED class does, an object expression or a
+ * local class does not - Kotlin captures the enclosing function's locals in them.
+ */
+private fun isScopeBoundary(declaration: KtClassOrObject): Boolean =
+    !((declaration is org.jetbrains.kotlin.psi.KtObjectDeclaration && declaration.isObjectLiteral()) || declaration.isLocal)
+
 fun KtExpression.isShadowedByLocalBinding(name: String): Boolean {
+    // The frontend's binding first: the reference IS a local's or it is not, whatever the scopes around it look like.
+    if (this is org.jetbrains.kotlin.psi.KtNameReferenceExpression && getReferencedName() == name) {
+        KtoxAnalysis.bindsToLocalDeclaration(this)?.let { return it }
+    }
     var child: org.jetbrains.kotlin.com.intellij.psi.PsiElement = this
     var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = astParentOf(this)
     while (current != null) {
         when (current) {
-            is KtClassOrObject -> return false // stop at class boundary — never shadowed by a member
+            // A NAMED class is a boundary: its members shadow nothing outside it, and nothing outside it is in scope.
+            // An object EXPRESSION or a local class is not: Kotlin captures the enclosing function's locals there, and
+            // `object : Props { override val style = style }` inside `fun child(style: String)` reads the PARAMETER -
+            // stopping here read the object's own property, nil (pocket2 PopupLayer.createChild on lua).
+            is KtClassOrObject -> if (isScopeBoundary(current)) return false
             // The statements before the one holding this expression: `val x = <init>` does not shadow references
             // WITHIN its own initializer (`val parent = parent.valid()` reads the member accessor on the RHS).
             is KtBlockExpression -> if (precedingStatementBinds(child, name)) return true

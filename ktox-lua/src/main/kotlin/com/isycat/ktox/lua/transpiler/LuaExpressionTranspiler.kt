@@ -26,6 +26,7 @@ import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isUnloweredStandardLibraryCall
 import com.isycat.ktox.core.isStdlibEligibleMember
+import com.isycat.ktox.core.isShadowedByLocalBinding
 import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
@@ -940,6 +941,10 @@ class LuaExpressionTranspiler(
         expression: KtNameReferenceExpression,
         name: String,
     ): Boolean {
+        // A name a LOCAL shadows is never a bare member read, whatever member the owner declares under it: core found the
+        // local (the frontend's binding first), and `object : Props { override val style = style }` reads the enclosing
+        // function's parameter, not the property it initializes (pocket2 PopupLayer.createChild on lua: `self.style`, nil).
+        if (expression.isShadowedByLocalBinding(name)) return false
         val owner = ownerClass ?: return false
         // A constructor parameter in scope (see [constructorParamLocals]) is the parameter here, not
         // the eventual `self.<member>` — it must render bare.
