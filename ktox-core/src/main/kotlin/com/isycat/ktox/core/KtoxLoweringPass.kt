@@ -1867,6 +1867,10 @@ class KtoxLoweringPass(
         val RUNTIME_CLASS_STATIC: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.runtimeClassStatic")
 
+        /** On a batch's first file: the names of the batch's slot-sharing member functions ([batchSlotSharingNames]). */
+        private val BATCH_SLOT_SHARING_NAMES: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Set<String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.batchSlotSharingNames")
+
         /**
          * Whether [file] is a data file (`@file:KtoxDataFile`), whose bodies the frontend never analyzes (KotlinParser's
          * body exclusion, by the same annotation): a pass that only stamps what the frontend answers has nothing to
@@ -12016,7 +12020,7 @@ class KtoxLoweringPass(
                         (ref.parent as? KtQualifiedExpression)?.selectorExpression !== ref &&
                         ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
                         ref.parent !is org.jetbrains.kotlin.psi.KtImportDirective &&
-                        KtoxAnalysis.declarationOfReference(ref).let { target ->
+                        KtoxTiming.count("lower.renameSelfCollisions.resolved") { KtoxAnalysis.declarationOfReference(ref) }.let { target ->
                             when {
                                 target != null -> renames(target, name)
                                 // Bound by the frontend to something with no source - a library symbol, Kotlin's own
@@ -12111,6 +12115,27 @@ class KtoxLoweringPass(
         return true
     }
 
+    /**
+     * The names of the member functions, in every class of the batch, that share a stored property's slot by name
+     * ([sharesASlotWithAProperty] without its verdict on overridability): computed once per batch, kept on its first file.
+     */
+    private fun batchSlotSharingNames(): Set<String> {
+        val holder = resolution.allFiles.firstOrNull() ?: return emptySet()
+        holder.getUserData(BATCH_SLOT_SHARING_NAMES)?.let { return it }
+        val names = HashSet<String>()
+        for (file in resolution.allFiles) {
+            for (owner in file.collectDescendantsOfType<KtClassOrObject>()) {
+                for (function in owner.declarations) {
+                    if (function !is KtNamedFunction || function.receiverTypeReference != null) continue
+                    val name = function.getUserData(ORIGINAL_NAME) ?: function.name ?: continue
+                    if (storedPropertiesNamed(owner, name).isNotEmpty()) names.add(name)
+                }
+            }
+        }
+        holder.putUserData(BATCH_SLOT_SHARING_NAMES, names)
+        return names
+    }
+
     /** The stored properties of [owner] named [name] - declared in its body or by its constructor - with no getter of their own. */
     private fun storedPropertiesNamed(
         owner: KtClassOrObject,
@@ -12203,18 +12228,20 @@ class KtoxLoweringPass(
         // which is what a function sharing a property's slot is reached through.
         // The names of the private properties that respell beside an overridable function: a plain read reaches one too.
         val privateSlotNames =
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
+            file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtNamedDeclaration>()
                 .filter { isPrivatePropertySharingASlot(it) }
                 .mapNotNullTo(HashSet()) { it.name }
+        // A reference the frontend could bind to a reserved member is spelled with that member's name: a reserved word, a
+        // private slot-sharing property's name, or the name of a function sharing a stored property's slot in any class
+        // of the batch ([batchSlotSharingNames]) - which is what a call's callee or a callable reference could reach in
+        // another file. Resolving every callee instead was most of this pass on a generated table.
+        val slotNames = batchSlotSharingNames()
         fun mayNameARespelledMember(ref: org.jetbrains.kotlin.psi.KtSimpleNameExpression): Boolean =
             ref.getReferencedName() in reservedMemberNames ||
                 ref.getReferencedName() in privateSlotNames ||
-                (ref.parent as? KtCallExpression)?.calleeExpression === ref ||
-                (ref.parent as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression)?.callableReference === ref
+                ref.getReferencedName() in slotNames
         val references =
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtSimpleNameExpression::class.java)
+            file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtSimpleNameExpression>()
                 .filter { ref ->
                     mayNameARespelledMember(ref) &&
                         ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
@@ -12227,12 +12254,11 @@ class KtoxLoweringPass(
                                 ?: (ref.parent as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression)
                                     ?.takeIf { it.callableReference === ref }
                                     ?.let { KtoxAnalysis.resolvedReferenceCallee(it)?.declaration }
-                                ?: KtoxAnalysis.declarationOfReference(ref),
+                                ?: KtoxTiming.count("lower.renameReservedMembers.resolved") { KtoxAnalysis.declarationOfReference(ref) },
                         )
                 }
         val declarations =
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
+            file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtNamedDeclaration>()
                 .filter { isReservedMember(it) }
         for (ref in references) {
             val element = ref.getReferencedNameElement()
