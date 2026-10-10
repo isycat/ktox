@@ -77,15 +77,27 @@ object KtoxEmissionCheck {
     }
 }
 
+/** What a PROGRAM's files bind and declare, for [bindsHostDeclarations]: the same for every file of the program. */
+private class ProgramBindings(
+    /** The program's files by name: a batch that parsed more files, or others, is another program. */
+    val fileNames: Set<String>,
+    val bindsInSource: Boolean,
+    val packages: Set<String>,
+    val declarations: Set<String>,
+)
+
+private val PROGRAM_BINDINGS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<ProgramBindings> =
+    org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.programBindings")
+
 /**
- * Whether [file], in the program [allFiles], binds declarations its host provides: an `external` declaration, a
- * `@NativeName` binding (the engine's name for a member or a class), a `@ReplaceReferencesWithLiteral` constant (the
- * host's literal), or an import of a declaration that is neither the program's nor the Kotlin or Java libraries'.
+ * The program-wide half of [bindsHostDeclarations], computed ONCE per program and kept on its first file: it walked
+ * every file of the program for every file transpiled - quadratic in the program, and most of a transpile with the
+ * check on (35 s of pocket2's 228 files, where the lowering itself is 12 s; a shard's growing parsed set in the suites).
  */
-fun bindsHostDeclarations(
-    file: KtFile,
-    allFiles: List<KtFile>,
-): Boolean {
+private fun programBindings(allFiles: List<KtFile>): ProgramBindings {
+    val holder = allFiles.firstOrNull() ?: return ProgramBindings(emptySet(), false, emptySet(), emptySet())
+    val fileNames = allFiles.mapTo(HashSet()) { it.name }
+    holder.getUserData(PROGRAM_BINDINGS)?.takeIf { it.fileNames == fileNames }?.let { return it }
     val bindsInSource =
         allFiles.any { program ->
             PsiTreeUtil.collectElementsOfType(program, KtAnnotated::class.java).any { annotated ->
@@ -96,13 +108,28 @@ fun bindsHostDeclarations(
                     annotated.replaceReferencesWithLiteral() != null
             }
         }
-    if (bindsInSource) return true
-    val programPackages = allFiles.map { it.packageFqName.asString() }.toSet()
-    val programDeclarations =
+    val packages = allFiles.map { it.packageFqName.asString() }.toSet()
+    val declarations =
         allFiles
             .flatMap { program -> PsiTreeUtil.collectElementsOfType(program, KtNamedDeclaration::class.java) }
             .mapNotNull { it.fqName?.asString() }
             .toSet()
+    return ProgramBindings(fileNames, bindsInSource, packages, declarations).also { holder.putUserData(PROGRAM_BINDINGS, it) }
+}
+
+/**
+ * Whether [file], in the program [allFiles], binds declarations its host provides: an `external` declaration, a
+ * `@NativeName` binding (the engine's name for a member or a class), a `@ReplaceReferencesWithLiteral` constant (the
+ * host's literal), or an import of a declaration that is neither the program's nor the Kotlin or Java libraries'.
+ */
+fun bindsHostDeclarations(
+    file: KtFile,
+    allFiles: List<KtFile>,
+): Boolean {
+    val program = programBindings(allFiles)
+    if (program.bindsInSource) return true
+    val programPackages = program.packages
+    val programDeclarations = program.declarations
     return file.importDirectives.any { import ->
         val fqn = import.importedFqName?.asString() ?: return@any false
         when {
