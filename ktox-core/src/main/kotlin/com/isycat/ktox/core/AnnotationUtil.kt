@@ -2570,6 +2570,21 @@ fun resolveNativeName(
     useSiteTarget: String? = null,
     file: org.jetbrains.kotlin.psi.KtFile? = null,
     argTypeFqns: List<String?>? = null,
+): String? = resolveNativeNameTyping(resolved, name, receiverFqn, useSiteTarget, file) { argTypeFqns }
+
+/**
+ * [resolveNativeName] with the call's argument types typed only if its classpath overload step asks for them: a caller
+ * that types every call's arguments up front pays for what the steps before it never read. Its own function, since
+ * ktox-dota's jar binds [resolveNativeName]'s signature (a parameter added there, default or not, is a new
+ * `$default` synthetic and a NoSuchMethodError against the published jar).
+ */
+fun resolveNativeNameTyping(
+    resolved: KtNamedDeclaration?,
+    name: String,
+    receiverFqn: String?,
+    useSiteTarget: String?,
+    file: org.jetbrains.kotlin.psi.KtFile?,
+    argTypes: () -> List<String?>?,
 ): String? {
     if (resolved != null) {
         // The LOWERING'S STAMP WINS over a fresh annotation read. It carries the annotation value
@@ -2627,7 +2642,7 @@ fun resolveNativeName(
 
     if (receiverFqn != null) {
         KtoxTiming.count("rnn.classpathMember") {
-            resolveNativeNameFromClasspath(receiverFqn, name, useSiteTarget, argTypeFqns)
+            resolveNativeNameFromClasspath(receiverFqn, name, useSiteTarget, argTypes())
         }?.let { return it }
 
         // Extension function fallback: the receiverFqn might resolve to a top-level property

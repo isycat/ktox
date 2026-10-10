@@ -1591,29 +1591,81 @@ class KtoxResolution(
         // base type and left inherited engine methods UNRENAMED (`unit:addNoDraw()` nil).
         val receiverFqn = KtoxTiming.count("rcnn.getReceiverFqn") { getReceiverFqn(receiverExpr, ownerClass) }
         // Argument types let resolveNativeName pick the OVERLOAD matching the call site (only consulted
-        // when several methods share the name); null when the caller didn't supply the arguments.
-        val argTypeFqns = KtoxTiming.count("rcnn.argumentTypeFqns") { args?.let { argumentTypeFqns(it, ownerClass) } }
+        // when several methods share the name); null when the caller didn't supply the arguments - and typed only
+        // when the answer reads them ([CallArgumentTypes]): typing every argument of every call was most of what the
+        // memo left.
+        val types =
+            CallArgumentTypes(
+                lazy { KtoxTiming.count("rcnn.argumentTypeFqns") { args?.let { argumentTypeFqns(it, ownerClass) } } },
+                lazy { callProvesKClassArgument(args) },
+            )
         // Everything past the call's own typing is a question of the name, the types and the file: asked once per
         // key per pass. A data file spells a handful of names over the same argument shapes thirty thousand times,
         // and each walked the symbol index, the classpath and the overload matcher again (pocket2: 65k calls).
-        val key =
+        // The first level of the memo is keyed without the types: an answer computed without reading them is every
+        // such call's, whatever its arguments; one that read them is kept under the typed key.
+        val untyped =
             CallNativeNameKey(
                 funcName,
                 receiverExpr == null,
                 receiverFqn,
-                argTypeFqns,
+                null,
                 args?.size,
-                callProvesKClassArgument(args),
+                false,
                 ownerClass,
                 frontendResolvedToMember,
+                typed = false,
             )
-        callNativeNameMemo[key]?.let { return it.orElse(null) }
+        fun typedKey() = untyped.copy(argTypeFqns = types.argTypeFqns, hasKClassArg = types.hasKClassArg, typed = true)
+        when (val memo = callNativeNameMemo[untyped]) {
+            is CallNativeNameMemo.Answer -> return memo.name
+            CallNativeNameMemo.ByTypes -> (callNativeNameMemo[typedKey()] as? CallNativeNameMemo.Answer)?.let { return it.name }
+            null -> Unit
+        }
         val answer =
             KtoxTiming.count("rcnn.miss") {
-                resolveCallNativeNameUncached(key)
+                resolveCallNativeNameUncached(untyped, types)
             }
-        callNativeNameMemo[key] = java.util.Optional.ofNullable(answer)
+        if (types.read) {
+            callNativeNameMemo[untyped] = CallNativeNameMemo.ByTypes
+            callNativeNameMemo[typedKey()] = CallNativeNameMemo.Answer(answer)
+        } else {
+            callNativeNameMemo[untyped] = CallNativeNameMemo.Answer(answer)
+        }
         return answer
+    }
+
+    /** A call's argument types, typed at the first read, and whether a resolution read them. */
+    private class CallArgumentTypes(
+        private val typesLazy: Lazy<List<String?>?>,
+        private val kclassLazy: Lazy<Boolean>,
+    ) {
+        var read: Boolean = false
+            private set
+
+        val argTypeFqns: List<String?>?
+            get() {
+                read = true
+                return typesLazy.value
+            }
+
+        val hasKClassArg: Boolean
+            get() {
+                read = true
+                return kclassLazy.value
+            }
+
+        /** The types for a reader outside this class, typed only if it asks ([resolveNativeName]). */
+        val provider: () -> List<String?>? = { argTypeFqns }
+    }
+
+    private sealed class CallNativeNameMemo {
+        class Answer(
+            val name: String?,
+        ) : CallNativeNameMemo()
+
+        /** The answer under this untyped key reads the argument types: it is kept under the typed key. */
+        object ByTypes : CallNativeNameMemo()
     }
 
     /** What [resolveCallNativeName]'s answer depends on besides the file: see [callNativeNameMemo]. */
@@ -1626,20 +1678,23 @@ class KtoxResolution(
         val hasKClassArg: Boolean,
         val ownerClass: KtClassOrObject?,
         val frontendResolvedToMember: Boolean,
+        val typed: Boolean,
     )
 
     /**
      * [resolveCallNativeName]'s answers in this file, by [CallNativeNameKey]. The lowering clears it at every pass
      * boundary ([clearCallNativeNameMemo]): a pass may respell a declaration the by-name index answers for.
      */
-    private val callNativeNameMemo = HashMap<CallNativeNameKey, java.util.Optional<String>>()
+    private val callNativeNameMemo = HashMap<CallNativeNameKey, CallNativeNameMemo>()
 
     fun clearCallNativeNameMemo() = callNativeNameMemo.clear()
 
-    private fun resolveCallNativeNameUncached(key: CallNativeNameKey): String? {
+    private fun resolveCallNativeNameUncached(
+        key: CallNativeNameKey,
+        types: CallArgumentTypes,
+    ): String? {
         val funcName = key.funcName
         val ownerClass = key.ownerClass
-        val argTypeFqns = key.argTypeFqns
         val frontendResolvedToMember = key.frontendResolvedToMember
         var receiverFqn = key.receiverFqn
         // A BARE call inside a class binds Kotlin's implicit `this`, so there is no receiver
@@ -1652,7 +1707,7 @@ class KtoxResolution(
         // (pocket2 KTOX-ISSUES #182).
         if (key.bare && receiverFqn == null && ownerClass != null) {
             implicitThisExternRoot(ownerClass, funcName, key.argCount ?: 0)?.let { root ->
-                resolveNativeName(null, funcName, root, null, file, argTypeFqns)?.let { return it }
+                resolveNativeNameTyping(null, funcName, root, null, file, types.provider)?.let { return it }
             }
         }
         // A BARE call the extern-root rule above did not answer TYPES its implicit receiver as
@@ -1686,7 +1741,7 @@ class KtoxResolution(
         // classpath member. This lets a library extension overload (taking a KClass) and
         // the native binding (addNewModifier(String)) coexist under one name — the call picks by arg type.
         val overloadResolved =
-            if (rawResolved is KtNamedFunction && argTypeFqns != null) {
+            if (rawResolved is KtNamedFunction && types.argTypeFqns != null) {
                 // Source overload resolution: among ALL same-named source functions, pick the one whose
                 // parameter types match the call's arguments (the source analog of the classpath overload
                 // matcher) — e.g. `@NativeName("AddByName") fun add(String)` vs `@NativeName("AddByCount")
@@ -1702,10 +1757,10 @@ class KtoxResolution(
                         .filterIsInstance<KtNamedFunction>()
                         .sortedBy { receiverTypeDistance(it, receiverFqn) }
                 if (overloads.size > 1) {
-                    overloads.firstOrNull { sourceFunctionParamsMatch(it, argTypeFqns) }
-                        ?: overloads.firstOrNull { !sourceFunctionHasKnownArgMismatch(it, argTypeFqns) }
+                    overloads.firstOrNull { sourceFunctionParamsMatch(it, types.argTypeFqns.orEmpty()) }
+                        ?: overloads.firstOrNull { !sourceFunctionHasKnownArgMismatch(it, types.argTypeFqns.orEmpty()) }
                         ?: rawResolved
-                } else if (sourceFunctionHasKnownArgMismatch(rawResolved, argTypeFqns)) {
+                } else if (sourceFunctionHasKnownArgMismatch(rawResolved, types.argTypeFqns.orEmpty())) {
                     null
                 } else {
                     rawResolved
@@ -1747,7 +1802,7 @@ class KtoxResolution(
             if (memberWins ||
                 (
                     gateApplies &&
-                        key.argCount != null && !key.hasKClassArg &&
+                        key.argCount != null && !types.hasKClassArg &&
                         receiverFqn != null &&
                         classpathDeclaresMemberFunction(receiverFqn, funcName)
                 )
@@ -1765,9 +1820,8 @@ class KtoxResolution(
         // classpath type declares the member and the call proves no KClass argument, the
         // member's rename wins — the facade-metadata matcher is too lenient to be trusted
         // with the discrimination (#100, widened to resolved KClass types in #126).
-        val hasKClassArg = key.hasKClassArg
-        if (resolved == null && argTypeFqns != null && receiverFqn != null &&
-            (hasKClassArg || !classpathDeclaresMemberFunction(receiverFqn, funcName))
+        if (resolved == null && receiverFqn != null && types.argTypeFqns != null &&
+            (types.hasKClassArg || !classpathDeclaresMemberFunction(receiverFqn, funcName))
         ) {
             // A SOURCE receiver type grounds to its CLASSPATH supertype root for the jar-face
             // match — forName can never load the source interface itself, so without the
@@ -1780,7 +1834,7 @@ class KtoxResolution(
                     receiverFqn
                 }
             file.let { f ->
-                resolveImportedExtensionNativeName(f, funcName, jarReceiverFqn, argTypeFqns)?.let { return it }
+                resolveImportedExtensionNativeName(f, funcName, jarReceiverFqn, types.argTypeFqns.orEmpty())?.let { return it }
             }
         }
         // A SOURCE receiver type that declares no such member inherits it from its CLASSPATH
@@ -1794,7 +1848,7 @@ class KtoxResolution(
                 receiverFqn
             }
         return KtoxTiming.count("rcnn.resolveNativeName") {
-            resolveNativeName(resolved, funcName, effectiveFqn, null, file, argTypeFqns)
+            resolveNativeNameTyping(resolved, funcName, effectiveFqn, null, file, types.provider)
         }
     }
 
