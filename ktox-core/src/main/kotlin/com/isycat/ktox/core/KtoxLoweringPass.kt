@@ -15104,7 +15104,7 @@ class KtoxLoweringPass(
         if (access.isFunctionCall) {
             (e.parent as? KtBinaryExpression)?.let { bin ->
                 if (bin.left == e && bin.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ) {
-                    val setter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, true, owner)
+                    val setter = KtoxTiming.count("lower.rewriteReadAccessor.setter") { resolution.resolveMemberPropertyAccess(receiverExpr, propName, true, owner) }
                     if (!setter.isFunctionCall && setter.name != propName) {
                         return rewriteFieldRename(e, selector, setter.name, owner)
                     }
@@ -15127,32 +15127,34 @@ class KtoxLoweringPass(
             // program class's member of the name — `xs.size` on a `listOfNotNull(a?.b)` result took
             // `Events.size` and read a field the list does not have (pocket2 KTOX-ISSUES #212's positions).
             // A runtime class's property (a StringBuilder's `length`) is the plain field read every target has.
-            if (receiverExpr != null && isRuntimeClassValue(receiverExpr)) {
+            if (receiverExpr != null && KtoxTiming.count("lower.rewriteReadAccessor.runtimeClass") { isRuntimeClassValue(receiverExpr) }) {
                 e.putUserData(RUNTIME_CLASS_MEMBER, true)
                 return null
             }
             // The PROGRAM's extension property, as the frontend bound it (`val <T> List<T>.second`), is its own, whatever
             // standard library member shares its name: taken for one, `list.second` read a Pair's `[2]`.
-            val boundDeclaration = (selector as? KtNameReferenceExpression)?.let { KtoxAnalysis.declarationOfReference(it) }
+            val boundDeclaration = KtoxTiming.count("lower.rewriteReadAccessor.boundDecl") { (selector as? KtNameReferenceExpression)?.let { KtoxAnalysis.declarationOfReference(it) } }
             if (boundDeclaration is KtProperty && boundDeclaration.receiverTypeReference != null) {
                 e.putUserData(EXTENSION_PROPERTY_READ, boundDeclaration)
                 return null
             }
-            if ((receiverExpr != null && KtoxAnalysis.isStandardLibraryOwnedReceiver(receiverExpr)) ||
-                !claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))
+            if (KtoxTiming.count("lower.rewriteReadAccessor.stdlibEligible") {
+                    (receiverExpr != null && KtoxAnalysis.isStandardLibraryOwnedReceiver(receiverExpr)) ||
+                        !claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))
+                }
             ) {
                 e.putUserData(STDLIB_ELIGIBLE, true)
                 // A Char has no runtime identity in either target, so `c.code` read `undefined` in JS
                 // and, on a Char LITERAL, emitted lua that does not even LOAD. The emitters have no
                 // resolution; this is the only place the receiver's Char-ness is known (#235).
-                KtoxStringSurface.classifyCharProperty(e, propName, receiverExpr)
+                KtoxTiming.count("lower.rewriteReadAccessor.charProperty") { KtoxStringSurface.classifyCharProperty(e, propName, receiverExpr) }
             }
             return null
         }
         val name = access.name
         if (name.any { !it.isLetterOrDigit() && it != '_' } || !name.first().let { it.isLetter() || it == '_' }) return null
         // Resolve the property's type NOW (the source name won't exist after the rewrite) and stamp it.
-        val propertyTypeFqn = resolution.getReceiverFqn(e, owner)
+        val propertyTypeFqn = KtoxTiming.count("lower.rewriteReadAccessor.propertyType") { resolution.getReceiverFqn(e, owner) }
         propertyTypeFqn?.let { e.putUserData(RETURN_TYPE_FQN, it) }
         // AST-level child replacement: PsiElement.replace() runs reference-name reconstruction that
         // rejects swapping a name reference for a call expression in some tree shapes.
@@ -15192,6 +15194,20 @@ class KtoxLoweringPass(
     private val nameNodes = HashMap<String, org.jetbrains.kotlin.psi.KtSimpleNameExpression>()
 
     /**
+     * Respells the identifier token of [reference] in place: the reference node stays - its stamps, its place in the
+     * file's census - and only the token's text changes, through the same tree-change event a replacement fires.
+     * Replacing the whole reference with a parsed copy ran the PSI's subtree replacement fourteen thousand times a
+     * module (pocket2's field renames) for a one-token change.
+     */
+    private fun respellLeaf(
+        reference: org.jetbrains.kotlin.psi.KtSimpleNameExpression,
+        spelling: String,
+    ) {
+        val leaf = reference.getReferencedNameElement().node as? org.jetbrains.kotlin.com.intellij.psi.impl.source.tree.LeafElement
+        if (leaf != null) leaf.replaceWithText(spelling) else reference.replace(nameNode(spelling))
+    }
+
+    /**
      * A name node to replace a selector with, made once per spelling in this file: `replace` inserts a COPY, and parsing
      * a fresh one for each of a module's fourteen thousand field renames was most of the rename's time.
      */
@@ -15206,10 +15222,10 @@ class KtoxLoweringPass(
     ): PsiElement? {
         return KtoxTiming.count("lower.rewriteFieldRename") {
             // Resolve the property's type NOW (the source name won't exist after the rewrite).
-            val typeFqn = resolution.getReceiverFqn(e, owner)
+            val typeFqn = KtoxTiming.count("lower.rewriteFieldRename.type") { resolution.getReceiverFqn(e, owner) }
             typeFqn?.let { e.putUserData(RETURN_TYPE_FQN, it) }
             if (isCleanIdentifier(final)) {
-                selector.replace(nameNode(final))
+                KtoxTiming.count("lower.rewriteFieldRename.replace") { respellLeaf(selector, final) }
                 return@count null
             }
             if (final.contains('.')) {
@@ -15217,7 +15233,7 @@ class KtoxLoweringPass(
             }
             if (final.none { it == '(' || it == ')' || it == '`' }) {
                 // Backtick-quoted identifier for hostile-but-legal names (e.g. `$`-names).
-                selector.replace(nameNode("`$final`"))
+                respellLeaf(selector, "`$final`")
                 return@count null
             }
             return@count null
