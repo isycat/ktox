@@ -51,6 +51,10 @@ class KtoxResolution(
         private val ARRAY_ACCESS_LOCAL_NAMES: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Set<String>> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.arrayAccessLocalNames")
 
+        /** On a receiver node the frontend typed nothing for: [getReceiverFqn]'s answer by the tree's shape. */
+        private val RECEIVER_FQN_BY_SHAPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.receiverFqnByShape")
+
         /**
          * True when the call's arguments PROVE it targets a KClass overload: a `::class`
          * literal, or any argument whose RESOLVED type is kotlin.reflect.KClass — a
@@ -967,7 +971,20 @@ class KtoxResolution(
         // `Outer.Inner` too) has no type and IS the classifier: its qualified name, which the walk below reached last.
         classifierReference(receiver)?.let { ref -> KtoxAnalysis.classifierFqnOfReference(ref)?.let { return it } }
         if (KtoxTiming.enabled) KtoxTiming.add("grf.k1miss." + receiver.javaClass.simpleName, 0)
+        // The answer by shape is asked of ONE receiver node by every pass and every emitter question - hundreds of
+        // thousands of times a module for a data file, whose bodies the frontend never types - and is the node's own:
+        // memoized on it. A `this` is left out: its answer is the class the caller names.
+        if (receiver !is KtThisExpression) receiver.getUserData(RECEIVER_FQN_BY_SHAPE)?.let { return it }
+        val byShape = receiverFqnByShape(receiver, ownerClass)
+        if (byShape != null && receiver !is KtThisExpression) receiver.putUserData(RECEIVER_FQN_BY_SHAPE, byShape)
+        return byShape
+    }
 
+    /** [getReceiverFqn]'s answer by the tree's shape, for a receiver the frontend typed nothing for. */
+    private fun receiverFqnByShape(
+        receiver: KtExpression,
+        ownerClass: KtClassOrObject?,
+    ): String? {
         // Strip !! (not-null assertion) — it does not change the receiver type.
         if (receiver is KtPostfixExpression && receiver.operationReference.text == "!!") {
             return getReceiverFqn(receiver.baseExpression, ownerClass)
