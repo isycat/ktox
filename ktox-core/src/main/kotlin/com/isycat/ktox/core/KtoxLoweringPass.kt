@@ -1868,6 +1868,94 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.runtimeClassStatic")
 
         /**
+         * Whether [file] is a data file (`@file:KtoxDataFile`), whose bodies the frontend never analyzes (KotlinParser's
+         * body exclusion, by the same annotation): a pass that only stamps what the frontend answers has nothing to
+         * stamp there, and asked it per node regardless.
+         */
+        fun isDataFile(file: KtFile): Boolean =
+            file.fileAnnotationList?.annotationEntries?.any { it.shortName?.asString() == "KtoxDataFile" } == true
+
+        /**
+         * The passes a DECLARATIVE data file takes ([isDeclarativeData]): the ones that act on the tree's SHAPE. Every
+         * other pass stamps or rewrites what the frontend answered about a node, and the frontend answers nothing about
+         * a data file's bodies (KotlinParser's body exclusion), so on one it walked a hundred thousand nodes to do
+         * nothing, a hundred and twenty times over: pocket2's eight generated tables were half its lowering. Verified by
+         * the byte-identical output of those tables with the full list and with this one; a shape outside the contract
+         * ([DATA_NODE_CLASSES]) takes the full list.
+         */
+        private val DATA_PASSES: Set<String> =
+            setOf(
+                "prime",
+                "lowerChildren",
+                "stampFloatPrecision",
+                // A top-level value named with a word its target reserves (`val table`) renames here.
+                "renameSelfCollisions",
+                "lowerOutOfOrderNamedArguments",
+                "orderStandardLibraryArguments",
+                "lowerNamedPlusAndTo",
+                "flattenPackageQualifiers",
+                "flattenNestedTypeQualifiers",
+                "renameLocalsDeclaredAfterAUseOfTheirName",
+                "KtoxLoadOrder.stamp",
+                "refuseEqualityOverHostClasses",
+                "refuseUnredirectedStandardNames",
+                "lowerStringCompanionFormat",
+                "lowerMathConstants",
+                "lowerThrowingStandardCalls",
+            )
+
+        /**
+         * The nodes a declarative data file is made of (KtoxDataFile's contract: object construction, property
+         * assignment and literal collection building, in functions and top-level values, a builder's final `return`): a
+         * file holding any other node - a class, a lambda, a branch, a loop, a safe call, a callable reference, an operator
+         * beyond `=`, `to` and a sign - is more than data and takes the full lowering. A binary and a prefix expression
+         * are checked by their operator.
+         */
+        private val DATA_NODE_CLASSES: Set<Class<*>> =
+            setOf(
+                KtFile::class.java,
+                org.jetbrains.kotlin.psi.KtPackageDirective::class.java,
+                org.jetbrains.kotlin.psi.KtImportList::class.java,
+                org.jetbrains.kotlin.psi.KtImportDirective::class.java,
+                org.jetbrains.kotlin.psi.KtFileAnnotationList::class.java,
+                org.jetbrains.kotlin.psi.KtAnnotationEntry::class.java,
+                org.jetbrains.kotlin.psi.KtAnnotationUseSiteTarget::class.java,
+                org.jetbrains.kotlin.psi.KtConstructorCalleeExpression::class.java,
+                org.jetbrains.kotlin.psi.KtModifierList::class.java,
+                org.jetbrains.kotlin.psi.KtDeclarationModifierList::class.java,
+                org.jetbrains.kotlin.psi.KtValueArgumentList::class.java,
+                org.jetbrains.kotlin.psi.KtValueArgument::class.java,
+                org.jetbrains.kotlin.psi.KtValueArgumentName::class.java,
+                KtNamedFunction::class.java,
+                org.jetbrains.kotlin.psi.KtParameterList::class.java,
+                org.jetbrains.kotlin.psi.KtParameter::class.java,
+                org.jetbrains.kotlin.psi.KtTypeReference::class.java,
+                org.jetbrains.kotlin.psi.KtUserType::class.java,
+                org.jetbrains.kotlin.psi.KtTypeArgumentList::class.java,
+                org.jetbrains.kotlin.psi.KtTypeProjection::class.java,
+                org.jetbrains.kotlin.psi.KtNullableType::class.java,
+                KtBlockExpression::class.java,
+                // A builder's `return m`: with no branch or loop in the file, a return is its function's last statement.
+                org.jetbrains.kotlin.psi.KtReturnExpression::class.java,
+                KtProperty::class.java,
+                KtCallExpression::class.java,
+                KtNameReferenceExpression::class.java,
+                KtDotQualifiedExpression::class.java,
+                org.jetbrains.kotlin.psi.KtArrayAccessExpression::class.java,
+                org.jetbrains.kotlin.psi.KtContainerNode::class.java,
+                org.jetbrains.kotlin.psi.KtOperationReferenceExpression::class.java,
+                org.jetbrains.kotlin.psi.KtConstantExpression::class.java,
+                org.jetbrains.kotlin.psi.KtStringTemplateExpression::class.java,
+                org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry::class.java,
+                org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry::class.java,
+                org.jetbrains.kotlin.psi.KtParenthesizedExpression::class.java,
+                org.jetbrains.kotlin.psi.KtCollectionLiteralExpression::class.java,
+                // A documentation comment's `[Name]` link: a comment never makes a file more than data.
+                org.jetbrains.kotlin.kdoc.psi.impl.KDocLink::class.java,
+                org.jetbrains.kotlin.kdoc.psi.impl.KDocName::class.java,
+            )
+
+        /**
          * The receiver of a stdlib member call is a SET - on the receiver expression. A target whose set is an array
          * table at run time (lua) cannot tell a set from a list by the value, and Kotlin's set semantics (a hash that
          * is the sum of the members, an add that keeps one of each) are the type's, which the frontend names.
@@ -2267,9 +2355,40 @@ class KtoxLoweringPass(
     private inline fun pass(
         name: String,
         block: () -> Unit,
-    ) = KtoxTiming.count("pass.$name", block)
+    ) {
+        if (declarativeData && name !in DATA_PASSES) return
+        // `-Dktox.timing.file=<name>` counts one file's passes beside the module's (`passFile.<pass>`).
+        if (timedFile) KtoxTiming.count("passFile.$name") { KtoxTiming.count("pass.$name", block) } else KtoxTiming.count("pass.$name", block)
+    }
+
+    private var timedFile: Boolean = false
+
+    /** Whether the file being lowered is declarative data ([isDataFile] and [isDeclarativeData]): [DATA_PASSES] alone. */
+    private var declarativeData: Boolean = false
+
+    /** Whether every node of [file] is one a declarative data file is made of ([DATA_NODE_CLASSES]). */
+    private fun isDeclarativeData(file: KtFile): Boolean =
+        KtoxTiming.count("lower.isDeclarativeData") {
+            fun declarative(element: org.jetbrains.kotlin.psi.KtElement): Boolean =
+                when (element) {
+                    is KtBinaryExpression ->
+                        element.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ ||
+                            (element.operationToken == org.jetbrains.kotlin.lexer.KtTokens.IDENTIFIER && element.operationReference.getReferencedName() == "to")
+                    is org.jetbrains.kotlin.psi.KtPrefixExpression ->
+                        element.operationToken == org.jetbrains.kotlin.lexer.KtTokens.MINUS || element.operationToken == org.jetbrains.kotlin.lexer.KtTokens.PLUS
+                    else -> element.javaClass in DATA_NODE_CLASSES
+                }
+            val offending = PsiWalks.ofType(file, org.jetbrains.kotlin.psi.KtElement::class.java).firstOrNull { !declarative(it) }
+            // With the timing on, a data file the full lowering takes names the node that made it more than data.
+            if (offending != null && KtoxTiming.enabled) {
+                KtoxTiming.add("lower.notDeclarativeData." + offending.javaClass.simpleName + " `" + offending.text.take(40).replace('\n', ' ') + "` in " + file.name, 0)
+            }
+            offending == null
+        }
 
     fun lower(file: KtFile) {
+        timedFile = KtoxTiming.enabled && System.getProperty("ktox.timing.file")?.let { file.name.contains(it) } == true
+        declarativeData = isDataFile(file) && isDeclarativeData(file)
         // Per-declaration oracle priming: each top-level declaration's K1 analysis must run
         // BEFORE this pass mutates it (analysis of half-rewritten Kotlin sees broken code).
         // Priming here — not whole-module up front — keeps analysis cost proportional to the
@@ -11896,7 +12015,17 @@ class KtoxLoweringPass(
                                 // Bound by the frontend to something with no source - a library symbol, Kotlin's own
                                 // `error()` beside a local named `error` - is not a local, whatever is in scope.
                                 KtoxAnalysis.resolvedCallableFqn(ref) != null -> false
-                                else -> isReserved(name) && bindsARenamableLocal(ref, name)
+                                // A reference the frontend never saw (a data file's body, a node a pass wrote): a local
+                                // that renames, or, where no local binds it, this file's own top-level declaration of
+                                // the name, which renames - and left every such reference pointing at the target's
+                                // global (`val table` in a data file read lua's table library).
+                                else ->
+                                    if (isReserved(name) && bindsARenamableLocal(ref, name)) {
+                                        true
+                                    } else {
+                                        isReservedAtTopLevel(name) && !bindsARenamableLocal(ref, name) &&
+                                            file.declarations.any { it is KtNamedDeclaration && it.name == name && renames(it, name) }
+                                    }
                             }
                         }
                 }

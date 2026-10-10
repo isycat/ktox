@@ -11,6 +11,8 @@ repositories {
 }
 
 dependencies {
+    // A program may be a data file (`@file:KtoxDataFile`): the annotation compiles on the JVM as it does in a program.
+    implementation(project(":ktox-annotations"))
     testImplementation(kotlin("test"))
 }
 

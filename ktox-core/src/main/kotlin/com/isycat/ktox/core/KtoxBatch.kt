@@ -241,7 +241,7 @@ object KtoxBatch {
         val slowest =
             costs.entries
                 .sortedByDescending { it.value }
-                .take(3)
+                .take(15)
                 .joinToString(", ") { "${it.key}=${it.value / 1_000_000}ms" }
         if (slowest.isNotEmpty()) System.err.println("[ktox-timing] $phase slowest: $slowest")
     }
