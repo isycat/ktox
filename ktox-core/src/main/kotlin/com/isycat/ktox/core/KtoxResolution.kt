@@ -189,8 +189,37 @@ class KtoxResolution(
         ownerClass: KtClassOrObject?,
     ): Boolean {
         val fqn = getReceiverFqn(receiver, ownerClass) ?: return false
-        return sourceClassByFqn(fqn)?.declaresPlainProperty(name) == true
+        return declaresPlainProperty(fqn, name)
     }
+
+    private val plainPropertyMemo = HashMap<Pair<String, String>, Boolean>()
+
+    private val programEnumEntryMemo = HashMap<Pair<String, String>, Boolean>()
+
+    /**
+     * Whether [name] is an entry of the program's (not the host's) enum [fqn], asked once per (enum, name) in this file:
+     * two classpath reflections that opened every property access of the module.
+     */
+    private fun isProgramEnumEntry(
+        fqn: String,
+        name: String,
+    ): Boolean =
+        programEnumEntryMemo.getOrPut(fqn to name) {
+            KtoxTiming.count("resolution.isProgramEnumEntry.miss") { !isHostDeclaredEnum(fqn) && enumEntryNames(fqn).contains(name) }
+        }
+
+    /**
+     * Whether the source class [fqn] names declares [name] as a plain property, asked once per (class, property) in this
+     * file: the class's declarations were scanned for every qualified read of the module (pocket2: 33k reads, a few
+     * hundred distinct pairs).
+     */
+    private fun declaresPlainProperty(
+        fqn: String,
+        name: String,
+    ): Boolean =
+        plainPropertyMemo.getOrPut(fqn to name) {
+            KtoxTiming.count("resolution.declaresPlainProperty.miss") { sourceClassByFqn(fqn)?.declaresPlainProperty(name) == true }
+        }
 
     /**
      * Whether this class itself declares [name] as a PLAIN property: a constructor `val`/`var` or a member property
@@ -2009,7 +2038,7 @@ class KtoxResolution(
         // `Type.RESERVE_UNIT` for the same enum in source, against a table that only ever had the latter. The HOST's
         // enums keep their own spelling, which is what [isHostDeclaredEnum] asks.
         getReceiverFqn(receiverExpr, ownerClass)?.let { fqn ->
-            if (!isHostDeclaredEnum(fqn) && enumEntryNames(fqn).contains(propName)) {
+            if (isProgramEnumEntry(fqn, propName)) {
                 return PropertyAccessInfo(propName, isFunctionCall = false)
             }
         }
@@ -2127,7 +2156,7 @@ class KtoxResolution(
         var effectiveOut: String? = null
         val answer: PropertyAccessInfo? =
             run {
-            if (receiverFqn != null && sourceClassByFqn(receiverFqn)?.declaresPlainProperty(propName) == true) {
+            if (receiverFqn != null && declaresPlainProperty(receiverFqn, propName)) {
                 return@run PropertyAccessInfo(propName, isFunctionCall = false)
             }
             val resolved = resolveSymbolForReceiver(propName, receiverFqn)?.takeUnless { bindsMember && it.isExtensionCallable() }
