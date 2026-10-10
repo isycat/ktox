@@ -2057,130 +2057,193 @@ class KtoxResolution(
         // body, no delegate and no @NativeName - is a FIELD, whatever another class declares under the name: with
         // `H(var hp: Int)` beside a `Tank` whose `hp` has a setter body, `h.hp += 10` on an H reached Tank's `setHp`,
         // a method H has not got, once the receiver was a lowered `let`'s parameter carrying only the type.
-        if (receiverFqn != null && sourceClassByFqn(receiverFqn)?.declaresPlainProperty(propName) == true) {
-            return PropertyAccessInfo(propName, isFunctionCall = false)
-        }
-        val resolved = resolveSymbolForReceiver(propName, receiverFqn)?.takeUnless { bindsMember && it.isExtensionCallable() }
-        // An UNATTRIBUTABLE receiver with no resolved symbol falls back to a bare-name
-        // classpath accessor rename — a guess. When SOME source class declares this name as
-        // a PLAIN property (no annotations, no accessor bodies), the guess is wrong more
-        // often than right: `score.streak` on the shared PlayerScore wire class converted
-        // to `GetStreak` reads AND writes while the object's real key stayed `streak`
-        // (pocket2 KTOX-ISSUES #49). Engine-only names (no source declaration) keep the
-        // classpath rename.
-        if (receiverFqn == null && resolved == null && sourceDeclaresPlainProperty(propName)) {
-            return PropertyAccessInfo(propName, false)
-        }
-        // Same reachability rule for SOURCE-member claims: with an unattributable receiver,
-        // a member of a class OUTSIDE the owner chain cannot be confirmed as the target —
-        // converting the read to ITS accessor is a guess (pocket2: `a.order` on a plain
-        // graph-node wire object borrowed PlayerFrame's `val order get() = …` and emitted a
-        // nonexistent `a.getOrder()` call).
-        if (receiverFqn == null && resolved != null &&
-            resolved.getUserData(CLASSPATH_ORIGIN) == null
-        ) {
-            val container = resolved.containingClassOrObject
-            // An @NativeName-annotated member is an explicit binding declaration — it keeps
-            // the historic by-name resolution. Only UNANNOTATED accessor conversions (a
-            // plain `val order get() = …` on some unrelated class) are guesses.
-            val unannotated =
-                resolved.annotationEntries.none { it.shortName?.asString() == "NativeName" }
-            if (container != null && unannotated && !ownerChainContains(ownerClass, container.name)) {
-                return PropertyAccessInfo(propName, false)
-            }
-        }
-        // A SOURCE receiver type that declares no such member inherits it from its CLASSPATH
-        // supertype root — resolve the accessor there (`ability.level` on a source interface
-        // extending BaseAbility → `SetLevel` from the engine type).
-        val effectiveFqn =
-            if (resolved == null && receiverFqn != null && forNameOrPropertyType(receiverFqn) == null) {
-                classpathSupertypeRoot(receiverFqn) ?: receiverFqn
-            } else {
-                receiverFqn
-            }
-        // An EXTENSION PROPERTY reads as a FREE getter call — `<Prefix>_<name>(recv)`. A member
-        // face needs the receiver to carry the class's dispatch, and an extension's receivers may
-        // not: a native class table may never exist as a global in the running VM (#86), and a
-        // …the AMBIGUOUS name first: several extension properties share it, so the ONE the
-        // receiver's type selects has to be chosen before any single-candidate branch guesses.
-        if (!isSetter && !bindsMember) {
-            val srcResolverForAmbiguous: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
-                resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
-            }
-            extensionPropertyFreeName(propName, receiverFqn, srcResolverForAmbiguous)?.let { freeName ->
-                return PropertyAccessInfo(freeName, isFunctionCall = true, isFreeFunction = true)
-            }
-        }
-        // networked snapshot never went through a constructor at all (#247). Source-declared first
-        // (recomputed from the declaration — the index tree carries no lowering stamps):
-        if (!isSetter && resolved is KtProperty && resolved.receiverTypeReference != null &&
-            // POSITIVE receiver-type match required (#163): a same-named plain FIELD read on
-            // an unattributable or UNRELATED receiver must never ride the extension's free
-            // face — `cfg.types` on a CONFIG object hijacked `val PocketUnit.types` and
-            // called FindAllModifiers on a plain data table at runtime.
-            receiverMatchesExtensionReceiver(receiverFqn, resolved)
-        ) {
-            val srcResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
-                resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
-            }
-            resolved.extensionFreeReceiverPrefix(srcResolver)?.let { prefix ->
-                // The property's own @NativeName renames the free function's suffix, matching
-                // the declaration emission.
-                val emittedName = resolved.declaredNativeName() ?: propName
-                return PropertyAccessInfo("${prefix}_$emittedName", isFunctionCall = true, isFreeFunction = true)
-            }
-        }
-        // The SETTER half of the source extension face. An extension property has no storage, so
-        // a `var` one emits a getter/setter PAIR of free functions and the assignment has to reach
-        // the second — the guarded fallback below writes a FIELD instead, which is nil forever.
-        //
-        // Selected by the RECEIVER, not by the by-name symbol: `level` is declared on PocketUnit
-        // (a val) and on PocketMove (a var), and the name alone picked the first — so a write
-        // through a move fell straight through this branch.
-        if (isSetter && !bindsMember && !memberClaimsName(resolved, receiverFqn)) {
-            selectExtensionPropertySetter(propName, receiverFqn)?.let { winner ->
-                val srcResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
-                    resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
-                }
-                winner.extensionFreeReceiverPrefix(srcResolver)?.let { prefix ->
-                    val emittedName = winner.declaredNativeName() ?: propName
-                    return PropertyAccessInfo(
-                        extensionFreeSetterName(prefix, emittedName),
-                        isFunctionCall = true,
-                        isFreeFunction = true,
-                    )
-                }
-            }
-        }
-        // …then the IMPORTED classpath face (compiled `val R.name get() = …`, e.g.
-        // ktox-dota-lib's `BaseNPC.valid`). Members and source symbols keep first claim; a
-        // plain field read of the name would be nil.
-        //
-        // A source extension of the SAME NAME on an UNRELATED receiver is not a claim on this
-        // read — it was already declined above by the positive receiver match. Letting it block
-        // the classpath face is how `parent.valid` (the lib's `<T : BaseNPC> T.valid`) became a
-        // field read wherever a project also declared `<T : PocketUnit> T.valid`: nil at runtime,
-        // silently, at every one of pocket2's ten teardown guards.
-        val sourceExtensionDeclined =
-            resolved is KtProperty && resolved.receiverTypeReference != null &&
-                !receiverMatchesExtensionReceiver(receiverFqn, resolved)
-        if ((resolved == null || sourceExtensionDeclined) && !isSetter && !bindsMember && effectiveFqn != null) {
-            resolveImportedExtensionPropertyGetterInfo(file, propName, effectiveFqn)?.let { (_, freeName) ->
-                return PropertyAccessInfo(freeName, isFunctionCall = true, isFreeFunction = true)
-            }
-        }
+        val half = memberPropertyAccessByType(receiverFqn, propName, isSetter, bindsMember, ownerClass)
+        half.answer?.let { return it }
         // …then a member the receiver's own extern interface leaves UNBOUND and an extern
-        // SUB-interface binds to an engine name (the split pure/engine face).
+        // SUB-interface binds to an engine name (the split pure/engine face): the one step that reads the node.
         if (!isSetter && receiverExpr != null) {
-            externSubInterfaceBoundProperty(receiverFqn, resolved, propName, receiverExpr)
+            externSubInterfaceBoundProperty(receiverFqn, half.resolved, propName, receiverExpr)
                 ?.let { return it }
         }
         // …then the EXTERN-INTERFACE default, whose receiver is an engine handle that may carry
         // nothing at all (see [externInterfaceDefaultFreeName]).
         if (!isSetter) {
-            externInterfaceDefaultAccess(receiverFqn, resolved, propName)?.let { return it }
+            externInterfaceDefaultAccess(receiverFqn, half.resolved, propName)?.let { return it }
         }
-        return resolvePropertyAccess(resolved, propName, effectiveFqn, isSetter, file)
+        return resolvePropertyAccess(half.resolved, propName, half.effectiveFqn, isSetter, file)
+    }
+
+    /** What [memberPropertyAccessByType] was asked, per file: the receiver's type, the property, the access and the asker. */
+    private data class MemberPropertyAccessKey(
+        val receiverFqn: String?,
+        val propName: String,
+        val isSetter: Boolean,
+        val bindsMember: Boolean,
+        val ownerClass: KtClassOrObject?,
+    )
+
+    /**
+     * The receiver-type half of a property access: its answer, or, where the chain reached the one step that reads the
+     * receiver NODE (an extern sub-interface's binding) without one, the declaration it resolved and the type it settled on,
+     * for the caller to finish with.
+     */
+    private class TypeHalf(
+        val answer: PropertyAccessInfo?,
+        val resolved: KtNamedDeclaration?,
+        val effectiveFqn: String?,
+    )
+
+    private val memberPropertyAccessByTypeMemo = HashMap<MemberPropertyAccessKey, TypeHalf>()
+
+    /**
+     * [resolveMemberPropertyAccess]'s answer once the receiver's TYPE is known: a function of that type, the property, the
+     * access and the asking class alone - asked once per (type, property) for this file, where a generated table's
+     * fifteen thousand `kv.x = v` asked it fifteen thousand times, each a walk of the class's members, the symbol index
+     * and the classpath.
+     */
+    private fun memberPropertyAccessByType(
+        receiverFqn: String?,
+        propName: String,
+        isSetter: Boolean,
+        bindsMember: Boolean,
+        ownerClass: KtClassOrObject?,
+    ): TypeHalf =
+        KtoxTiming.count("resolution.memberPropertyAccessByType") {
+            memberPropertyAccessByTypeMemo.getOrPut(MemberPropertyAccessKey(receiverFqn, propName, isSetter, bindsMember, ownerClass)) {
+                KtoxTiming.count("resolution.memberPropertyAccessByType.miss") {
+                    memberPropertyAccessByTypeUncached(receiverFqn, propName, isSetter, bindsMember, ownerClass)
+                }
+            }
+        }
+
+    private fun memberPropertyAccessByTypeUncached(
+        receiverFqn: String?,
+        propName: String,
+        isSetter: Boolean,
+        bindsMember: Boolean,
+        ownerClass: KtClassOrObject?,
+    ): TypeHalf {
+        var resolvedOut: KtNamedDeclaration? = null
+        var effectiveOut: String? = null
+        val answer: PropertyAccessInfo? =
+            run {
+            if (receiverFqn != null && sourceClassByFqn(receiverFqn)?.declaresPlainProperty(propName) == true) {
+                return@run PropertyAccessInfo(propName, isFunctionCall = false)
+            }
+            val resolved = resolveSymbolForReceiver(propName, receiverFqn)?.takeUnless { bindsMember && it.isExtensionCallable() }
+            // An UNATTRIBUTABLE receiver with no resolved symbol falls back to a bare-name
+            // classpath accessor rename — a guess. When SOME source class declares this name as
+            // a PLAIN property (no annotations, no accessor bodies), the guess is wrong more
+            // often than right: `score.streak` on the shared PlayerScore wire class converted
+            // to `GetStreak` reads AND writes while the object's real key stayed `streak`
+            // (pocket2 KTOX-ISSUES #49). Engine-only names (no source declaration) keep the
+            // classpath rename.
+            if (receiverFqn == null && resolved == null && sourceDeclaresPlainProperty(propName)) {
+                return@run PropertyAccessInfo(propName, false)
+            }
+            // Same reachability rule for SOURCE-member claims: with an unattributable receiver,
+            // a member of a class OUTSIDE the owner chain cannot be confirmed as the target —
+            // converting the read to ITS accessor is a guess (pocket2: `a.order` on a plain
+            // graph-node wire object borrowed PlayerFrame's `val order get() = …` and emitted a
+            // nonexistent `a.getOrder()` call).
+            if (receiverFqn == null && resolved != null &&
+                resolved.getUserData(CLASSPATH_ORIGIN) == null
+            ) {
+                val container = resolved.containingClassOrObject
+                // An @NativeName-annotated member is an explicit binding declaration — it keeps
+                // the historic by-name resolution. Only UNANNOTATED accessor conversions (a
+                // plain `val order get() = …` on some unrelated class) are guesses.
+                val unannotated =
+                    resolved.annotationEntries.none { it.shortName?.asString() == "NativeName" }
+                if (container != null && unannotated && !ownerChainContains(ownerClass, container.name)) {
+                    return@run PropertyAccessInfo(propName, false)
+                }
+            }
+            // A SOURCE receiver type that declares no such member inherits it from its CLASSPATH
+            // supertype root — resolve the accessor there (`ability.level` on a source interface
+            // extending BaseAbility → `SetLevel` from the engine type).
+            val effectiveFqn =
+                if (resolved == null && receiverFqn != null && forNameOrPropertyType(receiverFqn) == null) {
+                    classpathSupertypeRoot(receiverFqn) ?: receiverFqn
+                } else {
+                    receiverFqn
+                }
+            resolvedOut = resolved
+            effectiveOut = effectiveFqn
+            // An EXTENSION PROPERTY reads as a FREE getter call — `<Prefix>_<name>(recv)`. A member
+            // face needs the receiver to carry the class's dispatch, and an extension's receivers may
+            // not: a native class table may never exist as a global in the running VM (#86), and a
+            // …the AMBIGUOUS name first: several extension properties share it, so the ONE the
+            // receiver's type selects has to be chosen before any single-candidate branch guesses.
+            if (!isSetter && !bindsMember) {
+                val srcResolverForAmbiguous: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
+                    resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
+                }
+                extensionPropertyFreeName(propName, receiverFqn, srcResolverForAmbiguous)?.let { freeName ->
+                    return@run PropertyAccessInfo(freeName, isFunctionCall = true, isFreeFunction = true)
+                }
+            }
+            // networked snapshot never went through a constructor at all (#247). Source-declared first
+            // (recomputed from the declaration — the index tree carries no lowering stamps):
+            if (!isSetter && resolved is KtProperty && resolved.receiverTypeReference != null &&
+                // POSITIVE receiver-type match required (#163): a same-named plain FIELD read on
+                // an unattributable or UNRELATED receiver must never ride the extension's free
+                // face — `cfg.types` on a CONFIG object hijacked `val PocketUnit.types` and
+                // called FindAllModifiers on a plain data table at runtime.
+                receiverMatchesExtensionReceiver(receiverFqn, resolved)
+            ) {
+                val srcResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
+                    resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
+                }
+                resolved.extensionFreeReceiverPrefix(srcResolver)?.let { prefix ->
+                    // The property's own @NativeName renames the free function's suffix, matching
+                    // the declaration emission.
+                    val emittedName = resolved.declaredNativeName() ?: propName
+                    return@run PropertyAccessInfo("${prefix}_$emittedName", isFunctionCall = true, isFreeFunction = true)
+                }
+            }
+            // The SETTER half of the source extension face. An extension property has no storage, so
+            // a `var` one emits a getter/setter PAIR of free functions and the assignment has to reach
+            // the second — the guarded fallback below writes a FIELD instead, which is nil forever.
+            //
+            // Selected by the RECEIVER, not by the by-name symbol: `level` is declared on PocketUnit
+            // (a val) and on PocketMove (a var), and the name alone picked the first — so a write
+            // through a move fell straight through this branch.
+            if (isSetter && !bindsMember && !memberClaimsName(resolved, receiverFqn)) {
+                selectExtensionPropertySetter(propName, receiverFqn)?.let { winner ->
+                    val srcResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
+                        resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
+                    }
+                    winner.extensionFreeReceiverPrefix(srcResolver)?.let { prefix ->
+                        val emittedName = winner.declaredNativeName() ?: propName
+                        return@run PropertyAccessInfo(
+                            extensionFreeSetterName(prefix, emittedName),
+                            isFunctionCall = true,
+                            isFreeFunction = true,
+                        )
+                    }
+                }
+            }
+            // …then the IMPORTED classpath face (compiled `val R.name get() = …`, e.g.
+            // ktox-dota-lib's `BaseNPC.valid`). Members and source symbols keep first claim; a
+            // plain field read of the name would be nil.
+            //
+            // A source extension of the SAME NAME on an UNRELATED receiver is not a claim on this
+            // read — it was already declined above by the positive receiver match. Letting it block
+            // the classpath face is how `parent.valid` (the lib's `<T : BaseNPC> T.valid`) became a
+            // field read wherever a project also declared `<T : PocketUnit> T.valid`: nil at runtime,
+            // silently, at every one of pocket2's ten teardown guards.
+            val sourceExtensionDeclined =
+                resolved is KtProperty && resolved.receiverTypeReference != null &&
+                    !receiverMatchesExtensionReceiver(receiverFqn, resolved)
+            if ((resolved == null || sourceExtensionDeclined) && !isSetter && !bindsMember && effectiveFqn != null) {
+                resolveImportedExtensionPropertyGetterInfo(file, propName, effectiveFqn)?.let { (_, freeName) ->
+                    return@run PropertyAccessInfo(freeName, isFunctionCall = true, isFreeFunction = true)
+                }
+            }
+            return@run null
+            }
+        return TypeHalf(answer, resolvedOut, effectiveOut)
     }
 
     /**
