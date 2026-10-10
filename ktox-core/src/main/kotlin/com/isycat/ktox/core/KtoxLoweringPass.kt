@@ -14938,6 +14938,49 @@ class KtoxLoweringPass(
             name.all { it.isLetterOrDigit() || it == '_' }
 
     /**
+     * What the read-accessor rewrite decides from the receiver's TYPE and the property alone, before any member lookup:
+     * an entry literal (@ReplaceReferencesWithLiteral), a host enum's entry, a value class's underlying property, a bare
+     * global enum's `.value`, or nothing. Each is a classpath question (a class by name, a field, an annotation) that
+     * was asked again for every one of a file's thirty thousand reads; it is asked once per (type, property) per file.
+     */
+    private sealed class ReadHead {
+        class EnumLiteral(
+            val literal: String,
+        ) : ReadHead()
+
+        class HostEnumEntry(
+            val enumNativeName: String?,
+            val entryNativeName: String,
+        ) : ReadHead()
+
+        object ValueClassIdentity : ReadHead()
+
+        object BareGlobalEnumValue : ReadHead()
+
+        object None : ReadHead()
+    }
+
+    private val readHeadMemo = HashMap<Pair<String, String>, ReadHead>()
+
+    private fun readHead(
+        receiverFqn: String,
+        propName: String,
+    ): ReadHead =
+        readHeadMemo.getOrPut(receiverFqn to propName) {
+            KtoxTiming.count("lower.rewriteReadAccessor.head.miss") {
+                enumEntryReplacementLiteral(receiverFqn, propName)?.let { return@count ReadHead.EnumLiteral(it) }
+                if (isHostDeclaredEnum(receiverFqn)) {
+                    resolveEnumEntryNativeName(receiverFqn, propName)?.let { entryNative ->
+                        return@count ReadHead.HostEnumEntry(resolveEnumClassNativeName(receiverFqn), entryNative)
+                    }
+                }
+                if (resolution.resolveValueClassUnderlyingProperty(receiverFqn) == propName) return@count ReadHead.ValueClassIdentity
+                if (propName == "value" && isBareGlobalEnum(receiverFqn)) return@count ReadHead.BareGlobalEnumValue
+                ReadHead.None
+            }
+        }
+
+    /**
      * Rewrites a plain-dot property READ whose accessor is a function call (`recv.health` →
      * `recv.GetHealth()` in the KOTLIN tree; each language then renders its own call syntax). The
      * property's resolved TYPE is stamped as [RETURN_TYPE_FQN] on the qualified node BEFORE the rewrite,
@@ -14960,52 +15003,53 @@ class KtoxLoweringPass(
         if (receiverExpr is KtSuperExpression) return null
         // Identity / constant accesses: CLASSIFY here (once) — emission reads the tag and formats.
         // Ordered FIRST: an enum-entry read must never be treated as a field rename below.
-        val receiverFqn = resolution.getReceiverFqn(receiverExpr, owner)
+        val receiverFqn = KtoxTiming.count("lower.rewriteReadAccessor.receiverFqn") { resolution.getReceiverFqn(receiverExpr, owner) }
         if (receiverFqn != null) {
-            // An entry-level @ReplaceReferencesWithLiteral wins over the native-name global:
-            // the enum declared that no VM global exists for its entries.
-            enumEntryReplacementLiteral(receiverFqn, propName)?.let { literal ->
-                e.putUserData(ENUM_VALUE, literal)
-                return null
-            }
-            // Only the HOST's enum spells its entries its own way. A program's enum reached through a JAR renames
-            // the entry's VALUE, not the member anything reads it by - the emitted table's members are the Kotlin
-            // entry names - and reading the rename here made the same Kotlin emit `Type.reserveUnit` from a jar
-            // where it emits `Type.RESERVE_UNIT` from source, against a table that only ever had the latter.
-            if (isHostDeclaredEnum(receiverFqn)) {
-                resolveEnumEntryNativeName(receiverFqn, propName)?.let { entryNative ->
-                    e.putUserData(ENUM_ENTRY, resolveEnumClassNativeName(receiverFqn) to entryNative)
+            when (val head = KtoxTiming.count("lower.rewriteReadAccessor.head") { readHead(receiverFqn, propName) }) {
+                // An entry-level @ReplaceReferencesWithLiteral wins over the native-name global:
+                // the enum declared that no VM global exists for its entries.
+                is ReadHead.EnumLiteral -> {
+                    e.putUserData(ENUM_VALUE, head.literal)
                     return null
                 }
-            }
-            if (resolution.resolveValueClassUnderlyingProperty(receiverFqn) == propName) {
+                // Only the HOST's enum spells its entries its own way. A program's enum reached through a JAR renames
+                // the entry's VALUE, not the member anything reads it by - the emitted table's members are the Kotlin
+                // entry names - and reading the rename here made the same Kotlin emit `Type.reserveUnit` from a jar
+                // where it emits `Type.RESERVE_UNIT` from source, against a table that only ever had the latter.
+                is ReadHead.HostEnumEntry -> {
+                    e.putUserData(ENUM_ENTRY, head.enumNativeName to head.entryNativeName)
+                    return null
+                }
                 // A SAFE read of the underlying property drops the SELECTOR entirely in the
                 // tree: `x?.value` IS `x` for an erased value class (nil propagates
                 // unchanged), and rewriting here makes every emitter path — including the
                 // temp-chain renderers that would index the raw primitive — correct by
                 // construction (#146). Plain-dot reads keep the IDENTITY tag for the hooks.
-                if (e is org.jetbrains.kotlin.psi.KtSafeQualifiedExpression) {
-                    val receiverNode = e.receiverExpression.node
-                    e.node.removeChild(receiverNode)
-                    e.parent.node.replaceChild(e.node, receiverNode)
-                    return receiverNode.psi
-                }
-                e.putUserData(IDENTITY, true)
-                return null
-            }
-            if (propName == "value" && isBareGlobalEnum(receiverFqn)) {
-                // `.value` means the NUMBER. The entry's own native-name global is only
-                // equal to it in VMs that define the global; the literal is always right.
-                val entryName =
-                    (receiverExpr as? org.jetbrains.kotlin.psi.KtQualifiedExpression)
-                        ?.selectorExpression
-                        ?.text
-                enumEntryNumericValue(receiverFqn, entryName ?: "")?.let { literal ->
-                    e.putUserData(ENUM_VALUE, literal)
+                ReadHead.ValueClassIdentity -> {
+                    if (e is org.jetbrains.kotlin.psi.KtSafeQualifiedExpression) {
+                        val receiverNode = e.receiverExpression.node
+                        e.node.removeChild(receiverNode)
+                        e.parent.node.replaceChild(e.node, receiverNode)
+                        return receiverNode.psi
+                    }
+                    e.putUserData(IDENTITY, true)
                     return null
                 }
-                e.putUserData(IDENTITY, true)
-                return null
+                // `.value` means the NUMBER. The entry's own native-name global is only
+                // equal to it in VMs that define the global; the literal is always right.
+                ReadHead.BareGlobalEnumValue -> {
+                    val entryName =
+                        (receiverExpr as? org.jetbrains.kotlin.psi.KtQualifiedExpression)
+                            ?.selectorExpression
+                            ?.text
+                    enumEntryNumericValue(receiverFqn, entryName ?: "")?.let { literal ->
+                        e.putUserData(ENUM_VALUE, literal)
+                        return null
+                    }
+                    e.putUserData(IDENTITY, true)
+                    return null
+                }
+                ReadHead.None -> Unit
             }
         }
         // A receiver the STANDARD LIBRARY owns has no member a program declares: its `size` is the list's, whatever
@@ -15013,10 +15057,12 @@ class KtoxLoweringPass(
         // `val size get() = items.size` for the `items.size` inside it and rewrote the read to that getter - a call
         // on a list that has no such member, in every target.
         val access =
-            if (receiverExpr != null && KtoxAnalysis.isStandardLibraryOwnedReceiver(receiverExpr)) {
-                PropertyAccessInfo(propName, isFunctionCall = false)
-            } else {
-                resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
+            KtoxTiming.count("lower.rewriteReadAccessor.access") {
+                if (receiverExpr != null && KtoxAnalysis.isStandardLibraryOwnedReceiver(receiverExpr)) {
+                    PropertyAccessInfo(propName, isFunctionCall = false)
+                } else {
+                    resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
+                }
             }
         // PLAIN-FIELD RENAME (a bare `@NativeName` on a property): position-AGNOSTIC — a read, an
         // assignment LHS, a compound LHS and statement `++/--` all use the same renamed field, so it
@@ -15084,7 +15130,7 @@ class KtoxLoweringPass(
         propertyTypeFqn?.let { e.putUserData(RETURN_TYPE_FQN, it) }
         // AST-level child replacement: PsiElement.replace() runs reference-name reconstruction that
         // rejects swapping a name reference for a call expression in some tree shapes.
-        val newCall = factory.createExpression("$name()")
+        val newCall = KtoxTiming.count("lower.rewriteReadAccessor.createCall") { factory.createExpression("$name()") }
         e.node.replaceChild(selector.node, newCall.node)
         // The SOURCE name, kept on the rewritten call: a read renamed onto an extension's free face
         // (`m.moveId` → `PocketMove_moveId(m)`) is otherwise unrecognisable afterwards, and the
@@ -15117,28 +15163,39 @@ class KtoxLoweringPass(
      * intermediate object faithfully (an object-typed property whose members carry the leaf names),
      * and then plain member-access chains need no rewriting at all.
      */
+    private val nameNodes = HashMap<String, org.jetbrains.kotlin.psi.KtSimpleNameExpression>()
+
+    /**
+     * A name node to replace a selector with, made once per spelling in this file: `replace` inserts a COPY, and parsing
+     * a fresh one for each of a module's fourteen thousand field renames was most of the rename's time.
+     */
+    private fun nameNode(spelling: String): org.jetbrains.kotlin.psi.KtSimpleNameExpression =
+        nameNodes.getOrPut(spelling) { factory.createSimpleName(spelling) }
+
     private fun rewriteFieldRename(
         e: KtQualifiedExpression,
         selector: KtNameReferenceExpression,
         final: String,
         owner: KtClassOrObject?,
     ): PsiElement? {
-        // Resolve the property's type NOW (the source name won't exist after the rewrite).
-        val typeFqn = resolution.getReceiverFqn(e, owner)
-        typeFqn?.let { e.putUserData(RETURN_TYPE_FQN, it) }
-        if (isCleanIdentifier(final)) {
-            selector.replace(factory.createSimpleName(final))
-            return null
+        return KtoxTiming.count("lower.rewriteFieldRename") {
+            // Resolve the property's type NOW (the source name won't exist after the rewrite).
+            val typeFqn = resolution.getReceiverFqn(e, owner)
+            typeFqn?.let { e.putUserData(RETURN_TYPE_FQN, it) }
+            if (isCleanIdentifier(final)) {
+                selector.replace(nameNode(final))
+                return@count null
+            }
+            if (final.contains('.')) {
+                throw KtoxUnsupportedException.forDottedNativeName(e, final)
+            }
+            if (final.none { it == '(' || it == ')' || it == '`' }) {
+                // Backtick-quoted identifier for hostile-but-legal names (e.g. `$`-names).
+                selector.replace(nameNode("`$final`"))
+                return@count null
+            }
+            return@count null
         }
-        if (final.contains('.')) {
-            throw KtoxUnsupportedException.forDottedNativeName(e, final)
-        }
-        if (final.none { it == '(' || it == ')' || it == '`' }) {
-            // Backtick-quoted identifier for hostile-but-legal names (e.g. `$`-names).
-            selector.replace(factory.createSimpleName("`$final`"))
-            return null
-        }
-        return null
     }
 
     /**
