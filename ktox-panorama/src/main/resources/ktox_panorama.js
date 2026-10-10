@@ -258,7 +258,35 @@ function ktoxViewObjectProxy(cls, defaultId, methodNames, propNames) {
             },
         });
     });
-    return proxy;
+    // Everything else Kotlin says the object has - the Panel's own members, RemoveClass, AddClass, style, visible -
+    // reaches the bound panel: a view object IS the panel it binds, from outside itself as from within. A read of a name
+    // the proxy does not define reads it off the panel (a function bound to the panel), a write writes the panel.
+    // Forwarding the declared members alone left `listOf<Panel>(label, Button).forEach { it.removeClass("x") }` with
+    // `Button.RemoveClass` undefined (pocket2 SelectedUnitPanel.flickerIn).
+    if (typeof Proxy !== "function") return proxy;
+    return new Proxy(proxy, {
+        get: function(target, name) {
+            if (typeof name !== "string" || name in target) return target[name];
+            var p = target.__resolvePanel();
+            if (p == null) return undefined;
+            var v = p[name];
+            return typeof v === "function" ? v.bind(p) : v;
+        },
+        set: function(target, name, value) {
+            if (typeof name !== "string" || name in target) {
+                target[name] = value;
+                return true;
+            }
+            var p = target.__resolvePanel();
+            if (p != null) p[name] = value;
+            return true;
+        },
+        has: function(target, name) {
+            if (name in target) return true;
+            var p = target.__ktoxPanelCache;
+            return p != null && name in p;
+        },
+    });
 }
 
 function ktox_wireBool(v) {
