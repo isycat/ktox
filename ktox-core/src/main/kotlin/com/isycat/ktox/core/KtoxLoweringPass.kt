@@ -2361,6 +2361,8 @@ class KtoxLoweringPass(
         block: () -> Unit,
     ) {
         if (declarativeData && name !in DATA_PASSES) return
+        // A pass may respell a declaration the by-name index answers for: the by-name call answers start over.
+        resolution.clearCallNativeNameMemo()
         // `-Dktox.timing.file=<name>` counts one file's passes beside the module's (`passFile.<pass>`).
         if (timedFile) KtoxTiming.count("passFile.$name") { KtoxTiming.count("pass.$name", block) } else KtoxTiming.count("pass.$name", block)
     }
@@ -15300,7 +15302,7 @@ class KtoxLoweringPass(
             BareCallReceiver.ENCLOSING_THIS, BareCallReceiver.NONE -> Unit
             BareCallReceiver.UNSPELLED -> {
                 if (binding?.owner != null && callee != null) refuseUnspelledReceiver(call, source, binding)
-                qualifyBareCallByName(call, source, owner)?.let { return it }
+                KtoxTiming.count("lower.rewriteBareCallee.qualifyByName") { qualifyBareCallByName(call, source, owner) }?.let { return it }
             }
         }
         // A call THROUGH A VALUE the frontend bound to a program declaration's `invoke` — a
@@ -15322,10 +15324,10 @@ class KtoxLoweringPass(
             valueBinding.valueNativeName?.let { renameBoundCallee(call, calleeRef, source, it) }
             return null
         }
-        classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
-        classifyExternalDataConstruction(call, source)
+        KtoxTiming.count("lower.rewriteBareCallee.classifyScope") { classifyScopeFunction(call, source, receiverExpr = null, owner = owner) }
+        KtoxTiming.count("lower.rewriteBareCallee.externalData") { classifyExternalDataConstruction(call, source) }
         // The implicit-`this` face of the #231 lowering — same rewrite the qualified path runs.
-        rewriteNativeKClassLiteralArgs(call, source, receiverExpr = null, owner = owner)
+        KtoxTiming.count("lower.rewriteBareCallee.kclassArgs") { rewriteNativeKClassLiteralArgs(call, source, receiverExpr = null, owner = owner) }
         // A bound MEMBER's route is its descriptor's and nothing else: the receiver the frontend
         // dispatched on (the emitters spell it, `self:` / `Object:` / `this.`) and the name its
         // emission carries, renamed here when it is not the Kotlin name. None of the by-name
@@ -15354,18 +15356,30 @@ class KtoxLoweringPass(
         val frontendFinal =
             callee?.topLevelEmission
                 ?: source.takeIf { callee?.owner == CalleeOwner.LOCAL }
+        if (frontendFinal == null) {
+            KtoxTiming.count(
+                when {
+                    call.getUserData(STANDARD_LIBRARY_CALLEE) == true -> "lower.rewriteBareCallee.rcnn.stdlibBound"
+                    callee == null -> "lower.rewriteBareCallee.rcnn.unbound"
+                    callee.declaration == null -> "lower.rewriteBareCallee.rcnn.boundNoDeclaration"
+                    else -> "lower.rewriteBareCallee.rcnn.bound"
+                },
+            ) { }
+        }
         val final =
             when (frontendFinal) {
                 null ->
-                    resolution.resolveCallNativeName(
-                        source,
-                        null,
-                        call.valueArguments,
-                        owner,
-                        // Same rule on the implicit-`this` face: a bare call the frontend bound to a
-                        // member of the runtime's own is not up for grabs by a same-named extension in scope.
-                        frontendResolvedToMember = callee?.isExtension == false,
-                    )
+                    KtoxTiming.count("lower.rewriteBareCallee.resolveCallNativeName") {
+                        resolution.resolveCallNativeName(
+                            source,
+                            null,
+                            call.valueArguments,
+                            owner,
+                            // Same rule on the implicit-`this` face: a bare call the frontend bound to a
+                            // member of the runtime's own is not up for grabs by a same-named extension in scope.
+                            frontendResolvedToMember = callee?.isExtension == false,
+                        )
+                    }
                 // The bound callee keeps its Kotlin name: nothing to rename.
                 source -> null
                 else -> frontendFinal
@@ -15376,19 +15390,19 @@ class KtoxLoweringPass(
             // member, the stdlib lowering of the name, an extern binding the rename never reached —
             // are for a call it did not bind.
             if (callee?.isFree == true) return null
-            companionCalleeTarget(call, source, owner)?.let { dotted ->
+            KtoxTiming.count("lower.rewriteBareCallee.companionTarget") { companionCalleeTarget(call, source, owner) }?.let { dotted ->
                 call.putUserData(SOURCE_CALLEE_NAME, source)
                 call.putUserData(DOTTED_NATIVE_CALLEE, dotted)
                 return null
             }
-            memberImportCalleeTarget(call, source, owner)?.let { dotted ->
+            KtoxTiming.count("lower.rewriteBareCallee.memberImportTarget") { memberImportCalleeTarget(call, source, owner) }?.let { dotted ->
                 call.putUserData(SOURCE_CALLEE_NAME, source)
                 call.putUserData(DOTTED_NATIVE_CALLEE, dotted)
                 return null
             }
-            classifyStdlibBareCall(call, source, owner)
-            classifyLocalInvoke(call, source)
-            if (call.getUserData(STDLIB_ELIGIBLE) != true) enforceBareExternCall(call, source, owner)
+            KtoxTiming.count("lower.rewriteBareCallee.classifyStdlib") { classifyStdlibBareCall(call, source, owner) }
+            KtoxTiming.count("lower.rewriteBareCallee.classifyLocalInvoke") { classifyLocalInvoke(call, source) }
+            if (call.getUserData(STDLIB_ELIGIBLE) != true) KtoxTiming.count("lower.rewriteBareCallee.enforceExtern") { enforceBareExternCall(call, source, owner) }
             return null
         }
         if (final == source) return null
@@ -15409,7 +15423,7 @@ class KtoxLoweringPass(
             } else {
                 "`$final`"
             }
-        calleeRef.replace(factory.createSimpleName(identifier))
+        KtoxTiming.count("lower.rewriteBareCallee.replace") { calleeRef.replace(factory.createSimpleName(identifier)) }
         return null
     }
 

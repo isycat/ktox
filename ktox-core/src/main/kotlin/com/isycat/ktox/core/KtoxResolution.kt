@@ -1589,10 +1589,59 @@ class KtoxResolution(
         // previous local-variable shortcut here saw only DECLARED types, so a narrowed receiver
         // (`entIndexToHScript(...)` narrowed to PocketUnit) resolved member calls against the
         // base type and left inherited engine methods UNRENAMED (`unit:addNoDraw()` nil).
-        var receiverFqn = KtoxTiming.count("rcnn.getReceiverFqn") { getReceiverFqn(receiverExpr, ownerClass) }
+        val receiverFqn = KtoxTiming.count("rcnn.getReceiverFqn") { getReceiverFqn(receiverExpr, ownerClass) }
         // Argument types let resolveNativeName pick the OVERLOAD matching the call site (only consulted
         // when several methods share the name); null when the caller didn't supply the arguments.
         val argTypeFqns = KtoxTiming.count("rcnn.argumentTypeFqns") { args?.let { argumentTypeFqns(it, ownerClass) } }
+        // Everything past the call's own typing is a question of the name, the types and the file: asked once per
+        // key per pass. A data file spells a handful of names over the same argument shapes thirty thousand times,
+        // and each walked the symbol index, the classpath and the overload matcher again (pocket2: 65k calls).
+        val key =
+            CallNativeNameKey(
+                funcName,
+                receiverExpr == null,
+                receiverFqn,
+                argTypeFqns,
+                args?.size,
+                callProvesKClassArgument(args),
+                ownerClass,
+                frontendResolvedToMember,
+            )
+        callNativeNameMemo[key]?.let { return it.orElse(null) }
+        val answer =
+            KtoxTiming.count("rcnn.miss") {
+                resolveCallNativeNameUncached(key)
+            }
+        callNativeNameMemo[key] = java.util.Optional.ofNullable(answer)
+        return answer
+    }
+
+    /** What [resolveCallNativeName]'s answer depends on besides the file: see [callNativeNameMemo]. */
+    private data class CallNativeNameKey(
+        val funcName: String,
+        val bare: Boolean,
+        val receiverFqn: String?,
+        val argTypeFqns: List<String?>?,
+        val argCount: Int?,
+        val hasKClassArg: Boolean,
+        val ownerClass: KtClassOrObject?,
+        val frontendResolvedToMember: Boolean,
+    )
+
+    /**
+     * [resolveCallNativeName]'s answers in this file, by [CallNativeNameKey]. The lowering clears it at every pass
+     * boundary ([clearCallNativeNameMemo]): a pass may respell a declaration the by-name index answers for.
+     */
+    private val callNativeNameMemo = HashMap<CallNativeNameKey, java.util.Optional<String>>()
+
+    fun clearCallNativeNameMemo() = callNativeNameMemo.clear()
+
+    private fun resolveCallNativeNameUncached(key: CallNativeNameKey): String? {
+        val funcName = key.funcName
+        val ownerClass = key.ownerClass
+        val argTypeFqns = key.argTypeFqns
+        val frontendResolvedToMember = key.frontendResolvedToMember
+        var receiverFqn = key.receiverFqn
         // A BARE call inside a class binds Kotlin's implicit `this`, so there is no receiver
         // expression to type — and a member the class INHERITS from its classpath (extern) supertype
         // root has no source symbol either, so every other route below resolves nothing and the
@@ -1601,8 +1650,8 @@ class KtoxResolution(
         // same-named top-level or imported function, so that member's rename is the correct one.
         // A MISS falls through untouched — the rule only ever ADDS the rename it alone can find
         // (pocket2 KTOX-ISSUES #182).
-        if (receiverExpr == null && receiverFqn == null && ownerClass != null) {
-            implicitThisExternRoot(ownerClass, funcName, args?.size ?: 0)?.let { root ->
+        if (key.bare && receiverFqn == null && ownerClass != null) {
+            implicitThisExternRoot(ownerClass, funcName, key.argCount ?: 0)?.let { root ->
                 resolveNativeName(null, funcName, root, null, file, argTypeFqns)?.let { return it }
             }
         }
@@ -1612,7 +1661,7 @@ class KtoxResolution(
         // resolution must run (@NativeName-disambiguated pairs). Anything narrower keeps the
         // historic paths: a single member/override still renames through them, and a bare call
         // to a top-level/extern name is never hijacked by owner scoping.
-        if (receiverExpr == null && receiverFqn == null && ownerClass != null) {
+        if (key.bare && receiverFqn == null && ownerClass != null) {
             val closure = sourceSupertypeClosureNames(ownerClass)
             val ownerOverloads =
                 resolveSymbols(funcName).count {
@@ -1698,7 +1747,7 @@ class KtoxResolution(
             if (memberWins ||
                 (
                     gateApplies &&
-                        args != null && !callProvesKClassArgument(args) &&
+                        key.argCount != null && !key.hasKClassArg &&
                         receiverFqn != null &&
                         classpathDeclaresMemberFunction(receiverFqn, funcName)
                 )
@@ -1716,7 +1765,7 @@ class KtoxResolution(
         // classpath type declares the member and the call proves no KClass argument, the
         // member's rename wins — the facade-metadata matcher is too lenient to be trusted
         // with the discrimination (#100, widened to resolved KClass types in #126).
-        val hasKClassArg = callProvesKClassArgument(args)
+        val hasKClassArg = key.hasKClassArg
         if (resolved == null && argTypeFqns != null && receiverFqn != null &&
             (hasKClassArg || !classpathDeclaresMemberFunction(receiverFqn, funcName))
         ) {
