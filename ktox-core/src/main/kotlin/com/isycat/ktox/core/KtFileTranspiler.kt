@@ -769,6 +769,9 @@ abstract class KtFileTranspiler(
                 .filter { (it is KtNamedFunction || it is KtProperty) && it.receiverTypeReference != null }
 
         val result = ArrayList<KtCallableDeclaration>(extensionsIn(file))
+        // Every file's top-level extensions, read once per batch: each file transpiled re-read every file's declarations.
+        val extensionsByFile =
+            KtoxBatch.sharedEmissionFact("topLevelExtensionsByFile", allFiles) { allFiles.associateWith { extensionsIn(it) } }
 
         val ownPath = file.name
         val ownPackage = file.packageFqName.asString()
@@ -783,7 +786,7 @@ abstract class KtFileTranspiler(
             if (f.name == ownPath) continue
             val pkg = f.packageFqName.asString()
             val wholeFileVisible = pkg == ownPackage || pkg in wildcardPackages
-            for (decl in extensionsIn(f)) {
+            for (decl in extensionsByFile[f] ?: extensionsIn(f)) {
                 // `private` top-level declarations are file-scoped in Kotlin.
                 if (decl.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD)) continue
                 if (!wholeFileVisible) {
@@ -833,22 +836,29 @@ abstract class KtFileTranspiler(
      * - External dependency JAR (including Maven Central)
      */
     fun collectObjectSingletonNames(includeInstanceLike: Boolean = true): Set<String> {
-        val result = mutableSetOf<String>()
+        // The program's own objects, read once per batch (per emitting thread): the scan ran per file transpiled.
+        val declared =
+            KtoxBatch.sharedEmissionFact("objectSingletonNames:$includeInstanceLike", allFiles) {
+                val names = mutableSetOf<String>()
 
-        // Pass 1: PSI scan of every file in the compilation unit.
-        for (f in allFiles) {
-            for (decl in f.declarations) {
-                if (decl is KtObjectDeclaration && !decl.isCompanion()) {
-                    // An object WITH supertypes is INSTANCE-LIKE (#152): it participates in
-                    // interface/base dispatch, so its members define and dispatch COLON like
-                    // any class instance — dot-static routing would shift arguments.
-                    if (!includeInstanceLike && decl.superTypeListEntries.isNotEmpty()) continue
-                    decl.name?.let { result.add(it) }
+                // Pass 1: PSI scan of every file in the compilation unit.
+                for (f in allFiles) {
+                    for (decl in f.declarations) {
+                        if (decl is KtObjectDeclaration && !decl.isCompanion()) {
+                            // An object WITH supertypes is INSTANCE-LIKE (#152): it participates in
+                            // interface/base dispatch, so its members define and dispatch COLON like
+                            // any class instance — dot-static routing would shift arguments.
+                            if (!includeInstanceLike && decl.superTypeListEntries.isNotEmpty()) continue
+                            decl.name?.let { names.add(it) }
+                        }
+                    }
                 }
-            }
-        }
 
-        // Pass 2: Classpath check for imported names that are Kotlin objects.
+                // Pass 2: Classpath check for imported names that are Kotlin objects.
+                names
+            }
+        val result = declared.toMutableSet()
+
         for (import in file.writtenImportDirectives()) {
             if (import.isAllUnder) continue
             val fqn = import.importedFqName?.asString() ?: continue
@@ -914,23 +924,30 @@ abstract class KtFileTranspiler(
         }
 
     fun collectClassesWithCompanions(): Set<String> {
-        val result = mutableSetOf<String>()
+        // The program's own classes with a companion, read once per batch (per emitting thread).
+        val declared =
+            KtoxBatch.sharedEmissionFact("classesWithCompanions", allFiles) {
+                val names = mutableSetOf<String>()
 
-        // Pass 1: PSI scan.
-        for (f in allFiles) {
-            for (decl in f.declarations) {
-                if (decl is KtClass) {
-                    val hasCompanion =
-                        decl.body
-                            ?.declarations
-                            ?.filterIsInstance<KtObjectDeclaration>()
-                            ?.any { it.isCompanion() } == true
-                    if (hasCompanion) decl.name?.let { result.add(it) }
+                // Pass 1: PSI scan.
+                for (f in allFiles) {
+                    for (decl in f.declarations) {
+                        if (decl is KtClass) {
+                            val hasCompanion =
+                                decl.body
+                                    ?.declarations
+                                    ?.filterIsInstance<KtObjectDeclaration>()
+                                    ?.any { it.isCompanion() } == true
+                            if (hasCompanion) decl.name?.let { names.add(it) }
+                        }
+                    }
                 }
-            }
-        }
 
-        // Pass 2: Classpath check for imported names whose class has a Companion field.
+                // Pass 2: Classpath check for imported names whose class has a Companion field.
+                names
+            }
+        val result = declared.toMutableSet()
+
         for (import in file.writtenImportDirectives()) {
             if (import.isAllUnder) continue
             val fqn = import.importedFqName?.asString() ?: continue
