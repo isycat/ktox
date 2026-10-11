@@ -2466,9 +2466,16 @@ object KtoxAnalysis {
         project: Project,
     ): Boolean {
         if (KotlinBuiltIns.isBuiltIn(descriptor)) return true
-        val archive = binaryArchiveOf(descriptor) ?: return false
-        return archive == standardLibraryArchiveOf(project, descriptor.module)
+        // Once per declaration (weakly; the value is a Boolean): the archive walk ran for every call of a standard-library
+        // function, from three askers (the native verdict, the stdlib verdict, the sequence check).
+        return standardLibraryByDeclaration.getOrPut(descriptor.original) {
+            val archive = binaryArchiveOf(descriptor) ?: return@getOrPut false
+            archive == standardLibraryArchiveOf(project, descriptor.module)
+        }
     }
+
+    private val standardLibraryByDeclaration: MutableMap<DeclarationDescriptor, Boolean> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
 
     /**
      * A class ktox emits no definition for, whose members keep the runtime's names whatever their
@@ -3275,14 +3282,20 @@ object KtoxAnalysis {
     private fun namesItself(
         descriptor: CallableMemberDescriptor,
         project: Project,
-    ): Boolean {
-        if (descriptor.isExternal) return false
-        if (isLiteralReplaced(descriptor)) return false
-        val owner = descriptor.containingDeclaration as? ClassDescriptor
-        if (owner != null && (isRuntimeOwned(owner, project) || isDefinitionSuppressedClass(owner))) return false
-        if (nativeNameOf(descriptor) == null) return true
-        return hasNormalBehavior(descriptor)
-    }
+    ): Boolean =
+        // Once per declaration (weakly; the value is a Boolean): asked for every slot of every class's slot space and
+        // for every native call, and each ask read the annotations again.
+        namesItselfByDeclaration.getOrPut(descriptor.original) {
+            if (descriptor.isExternal) return@getOrPut false
+            if (isLiteralReplaced(descriptor)) return@getOrPut false
+            val owner = descriptor.containingDeclaration as? ClassDescriptor
+            if (owner != null && (isRuntimeOwned(owner, project) || isDefinitionSuppressedClass(owner))) return@getOrPut false
+            if (nativeNameOf(descriptor) == null) return@getOrPut true
+            hasNormalBehavior(descriptor)
+        }
+
+    private val namesItselfByDeclaration: MutableMap<CallableMemberDescriptor, Boolean> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
 
     /**
      * The SOURCE declaration [descriptor] was resolved from, when it is one — its annotations are
