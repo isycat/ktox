@@ -11875,8 +11875,7 @@ class KtoxLoweringPass(
      */
     private fun renameLocalsDeclaredAfterAUseOfTheirName(file: KtFile) {
         val locals =
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .findChildrenOfType(file, KtProperty::class.java)
+            file.collectDescendantsOfType<KtProperty>()
                 .filter { it.isLocal && it.parent is KtBlockExpression }
         if (locals.isEmpty()) return
         var used: HashSet<String>? = null
@@ -11906,12 +11905,8 @@ class KtoxLoweringPass(
             if (!readsAnother) continue
             val names =
                 used ?: HashSet<String>().also { all ->
-                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                        .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
-                        .mapNotNullTo(all) { it.name }
-                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                        .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtSimpleNameExpression::class.java)
-                        .mapTo(all) { it.getReferencedName() }
+                    file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtNamedDeclaration>().mapNotNullTo(all) { it.name }
+                    file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtSimpleNameExpression>().mapTo(all) { it.getReferencedName() }
                     used = all
                 }
             val respelled = respelling(name, names)
@@ -12013,8 +12008,7 @@ class KtoxLoweringPass(
         // bound it to renames. A name test alone took a bare member read `then` inside a method for a local, because
         // a constructor `val then` of the same name was in view, and renamed the read but not the property.
         val references =
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .findChildrenOfType(file, KtNameReferenceExpression::class.java)
+            file.collectDescendantsOfType<KtNameReferenceExpression>()
                 .filter { ref ->
                     val name = ref.getReferencedName()
                     isReservedAnywhere(name) &&
@@ -12045,8 +12039,7 @@ class KtoxLoweringPass(
         // A named INFIX use of a renamed function (`true or false` bound to `infix fun Any.or`): its operation reference
         // names the function as a bare reference does, and follows it.
         val infixReferences =
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtOperationReferenceExpression::class.java)
+            file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtOperationReferenceExpression>()
                 .filter { op ->
                     val name = op.getReferencedName()
                     // The frontend's target, asked directly: the callee stamp is written after this pass.
@@ -12054,20 +12047,16 @@ class KtoxLoweringPass(
                         (KtoxAnalysis.declarationOfReference(op) as? KtNamedDeclaration)?.let { renames(it, name) } == true
                 }
         val declarations =
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
+            file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtNamedDeclaration>()
                 .filter { decl -> decl.name?.let { isReservedAnywhere(it) && renames(decl, it) } == true }
         renameReservedMembers(file)
         if (references.isEmpty() && infixReferences.isEmpty() && declarations.isEmpty()) return
         // Every name the file spells, before anything is renamed: a declaration's, and a reference's to a declaration
         // in any file.
+        // The census as the tree stands after the members' rename above (a new stamp, walked once more).
         val used = HashSet<String>()
-        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-            .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
-            .mapNotNullTo(used) { it.name }
-        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-            .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtSimpleNameExpression::class.java)
-            .mapTo(used) { it.getReferencedName() }
+        file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtNamedDeclaration>().mapNotNullTo(used) { it.name }
+        file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtSimpleNameExpression>().mapTo(used) { it.getReferencedName() }
         val spellings = HashMap<String, String>()
         fun respelled(name: String): String = spellings.getOrPut(name) { respelling(name, used) }
         for (ref in references) {
