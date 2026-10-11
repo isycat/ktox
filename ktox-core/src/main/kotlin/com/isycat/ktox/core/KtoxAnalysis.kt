@@ -785,7 +785,7 @@ object KtoxAnalysis {
         KtoxTiming.count("KtoxAnalysis.resolvedCallee") {
             val context = providers[call.project]?.get()?.invoke(call) ?: return@count null
             val resolved = call.resolvedCallMemo(context) ?: return@count null
-            calleeOf(resolved.resultingDescriptor, call.project, implicitReceiverClassOf(resolved))
+            calleeOf(resolved.resultingDescriptor, call, implicitReceiverClassOf(resolved))
         }
 
     /**
@@ -1547,7 +1547,7 @@ object KtoxAnalysis {
                 if (!function.isOperator || function.extensionReceiverParameter == null) return@count null
                 if (function.containingDeclaration !is PackageFragmentDescriptor) return@count null
                 if (!isEmittedByKtox(function, element.project)) return@count null
-                return@count calleeOf(descriptor, element.project)
+                return@count calleeOf(descriptor, element)
             }
             // An ENUM's member operator is a function taking the entry, as an extension is: an entry is a bare value.
             if (!isProgramEnumMember(declaration) &&
@@ -1556,7 +1556,7 @@ object KtoxAnalysis {
                 return@count null
             }
             if (!declaration.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD)) return@count null
-            calleeOf(descriptor, element.project)
+            calleeOf(descriptor, element)
         }
 
     /** Whether [declaration] is a member function of an enum the program declares and ktox emits. */
@@ -1577,7 +1577,7 @@ object KtoxAnalysis {
             val descriptor = binary.operationReference.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null
             val declaration = sourceOf(descriptor) as? org.jetbrains.kotlin.psi.KtNamedFunction ?: return@count null
             if (!isProgramEnumMember(declaration)) return@count null
-            calleeOf(descriptor, binary.project)
+            calleeOf(descriptor, binary)
         }
 
     /**
@@ -1607,7 +1607,7 @@ object KtoxAnalysis {
                 return@count null
             }
             if (declaration.nativeName() != null || owner.nativeName() != null) return@count null
-            calleeOf(descriptor, access.project)
+            calleeOf(descriptor, access)
         }
 
     /**
@@ -1661,7 +1661,7 @@ object KtoxAnalysis {
             val context = contextOf(binary) ?: return@count null
             calleeOf(
                 binary.operationReference.resolvedCallMemo(context)?.resultingDescriptor ?: return@count null,
-                binary.project,
+                binary,
             )
         }
 
@@ -2117,11 +2117,18 @@ object KtoxAnalysis {
             val resolved = call.resolvedCallMemo(context) ?: return@count false
             if (resolved is org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall) return@count false
             val descriptor = resolved.resultingDescriptor
-            descriptor is CallableMemberDescriptor &&
-                descriptor !is org.jetbrains.kotlin.descriptors.ConstructorDescriptor &&
-                !isStandardLibrary(descriptor, call.project) &&
-                !namesItself(descriptor.original as CallableMemberDescriptor, call.project)
+            // The verdict is the declaration's, asked once per declaration: a module's thirty thousand native calls
+            // reach a few hundred of them.
+            callsNativeByDeclaration.getOrPut(descriptor.original) {
+                descriptor is CallableMemberDescriptor &&
+                    descriptor !is org.jetbrains.kotlin.descriptors.ConstructorDescriptor &&
+                    !isStandardLibrary(descriptor, call.project) &&
+                    !namesItself(descriptor.original as CallableMemberDescriptor, call.project)
+            }
         }
+
+    private val callsNativeByDeclaration: MutableMap<CallableDescriptor, Boolean> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
 
     /** The `fun interface` [type] names, or null for any other type. */
     private fun funInterfaceOf(type: KotlinType): ClassDescriptor? =
@@ -2214,8 +2221,46 @@ object KtoxAnalysis {
      */
     private fun calleeOf(
         callee: CallableDescriptor,
-        project: Project,
+        at: org.jetbrains.kotlin.psi.KtElement,
         implicitReceiverClass: KtClassOrObject? = null,
+    ): ResolvedCallee? {
+        val project = at.project
+        // Once per descriptor and implicit receiver class: a resolved callee is ten facts read off the declaration,
+        // and a module's calls reach the same few thousand declarations (pocket2: 17.5k asks a module). The memo is
+        // the asking FILE's (its user data), not this object's or the project's: a resolved callee holds PSI, which
+        // reaches the descriptor it is keyed by, so a weak-keyed map here never let go of a session, and the project
+        // outlives every test of a suite that keeps one analysis environment (ktox.keepAnalysisEnvironment) - each
+        // ran a module's suite out of heap. The file dies with its batch.
+        val file = at.containingKtFile
+        val memo =
+            file.getUserData(RESOLVED_CALLEE_MEMO)
+                ?: synchronized(file) {
+                    file.getUserData(RESOLVED_CALLEE_MEMO)
+                        ?: java.util.concurrent.ConcurrentHashMap<CallableDescriptor, java.util.concurrent.ConcurrentHashMap<Any, java.util.Optional<ResolvedCallee>>>()
+                            .also { file.putUserData(RESOLVED_CALLEE_MEMO, it) }
+                }
+        val byReceiver = memo.getOrPut(callee) { java.util.concurrent.ConcurrentHashMap() }
+        return byReceiver
+            .getOrPut(implicitReceiverClass ?: NO_IMPLICIT_RECEIVER_CLASS) {
+                KtoxTiming.count("KtoxAnalysis.calleeOf.miss") {
+                    java.util.Optional.ofNullable(calleeOfUncached(callee, project, implicitReceiverClass))
+                }
+            }
+            .orElse(null)
+    }
+
+    /** On the asking file: [calleeOf]'s answers by descriptor and implicit receiver class. */
+    private val RESOLVED_CALLEE_MEMO: org.jetbrains.kotlin.com.intellij.openapi.util.Key<
+        java.util.concurrent.ConcurrentHashMap<CallableDescriptor, java.util.concurrent.ConcurrentHashMap<Any, java.util.Optional<ResolvedCallee>>>,
+    > =
+        org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.analysis.resolvedCalleeMemo")
+
+    private val NO_IMPLICIT_RECEIVER_CLASS = Any()
+
+    private fun calleeOfUncached(
+        callee: CallableDescriptor,
+        project: Project,
+        implicitReceiverClass: KtClassOrObject?,
     ): ResolvedCallee? {
         val descriptor = unwrapImportedFromObject(callee)
         if (isStandardLibrary(descriptor, project)) return null
@@ -2610,7 +2655,7 @@ object KtoxAnalysis {
                         as? org.jetbrains.kotlin.descriptors.FunctionDescriptor
                     ?: return@count null
             if (descriptor !is FunctionDescriptor) return@count null
-            calleeOf(descriptor, e.project)
+            calleeOf(descriptor, e)
         }
 
     /**
@@ -2722,6 +2767,25 @@ object KtoxAnalysis {
         project: Project,
     ): MemberEmission? =
         KtoxTiming.count("KtoxAnalysis.memberEmissionOf") {
+            // Once per declaration: the emission is the declaration's, and the lowering asks it for every call and
+            // every reference of a member (pocket2: 76k asks). A member EXTENSION's name reads its receiver type as
+            // substituted at the call, so it is kept per descriptor instance; every other member's answer is read
+            // off its original, and a call's substituted copy shares it.
+            val descriptor = unwrapImportedFromObject(callee) as? FunctionDescriptor ?: return@count null
+            val key = if (descriptor.extensionReceiverParameter != null) descriptor else descriptor.original
+            memberEmissionByDescriptor
+                .getOrPut(key) { java.util.Optional.ofNullable(memberEmissionOfUncached(descriptor, project)) }
+                .orElse(null)
+        }
+
+    private val memberEmissionByDescriptor: MutableMap<FunctionDescriptor, java.util.Optional<MemberEmission>> =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+
+    private fun memberEmissionOfUncached(
+        callee: FunctionDescriptor,
+        project: Project,
+    ): MemberEmission? =
+        KtoxTiming.count("KtoxAnalysis.memberEmissionOf.miss") {
             val descriptor = unwrapImportedFromObject(callee) as? FunctionDescriptor ?: return@count null
             if (descriptor is org.jetbrains.kotlin.descriptors.ConstructorDescriptor) return@count null
             if (descriptor.extensionReceiverParameter != null) {
