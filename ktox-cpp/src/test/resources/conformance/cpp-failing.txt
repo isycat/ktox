@@ -4,7 +4,6 @@ charsequencevalues/ACharSequenceSeesItsBuildersLaterAppends  # answers 3|c|[2, 3
 classsimplename/APlainClassAndItsSubclassEachAnswerTheirOwnName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: ktox: the class literal 'this::class' names no class C++ declares - a value's runtime class (`x::class`) has no C++ face; test it with `is` i
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
-collectionkind/G001SetOfToSetOfNotNullNull  # refused: `sortedSetOf` has no C++ rendering - a sorted set keeps its elements sorted on every insert
 collectionkind/G009ListOfAsReversedToListOfNotNullNull  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (a reversed view)
 collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (xs.asReversed(), ms.asReversed().also { ms.add(9) }: a reversed VIEW of the list, not a copy)
 emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordIsThe  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordisthe::Handler') do
@@ -24,7 +23,6 @@ funinterfaceshapes/Probe  # refused: fun interface conversion: C++ builds a conf
 languageshapes7/AnEnumOverridingAnInterfaceSMemberAnswersThroughTheInterface  # refused: ktox: 'labelled' is the receiver of a member call and may hold an entry of the enum Suit, which implements its type. This target does not reach an enum's members through a supertype yet
 languageshapes7/DeclarationSiteVarianceAProducerReadAsAWiderTypeAConsumerGiv  # does not compile: no viable conversion from 'shared_ptr<conformance::languageshapes7::declarationsitevarianceaproducerreadasawidertypeaconsumergiv::Co
 languageshapes9/CompanionExtensionsAnExtensionOnACompanionObjectIsRefusedInC  # refused: ktox-cpp: 'bump' extends a companion object (Counter.Companion, ). A C++ companion is its class's static members, and there is no companion v
-mapkeysfromone/G012BuildMapPutPutToMutableMapOfApplyThis  # does not compile: use of undeclared identifier 'SortedMap'
 mapnotnullchain/AKeyTheTableDoesNotCarryIsDroppedNotAssertedOn  # does not compile: type 'std::pair<std::string, std::shared_ptr<conformance::mapnotnullchain::akeythetabledoesnotcarryisdroppednotassertedon::Move>>' d
 nonascii/ATextOutsideAsciiCountsInUtf16Units  # does not compile: character too large for enclosing character literal type - a Char outside ASCII in a char literal, and a String is UTF-8 bytes
 objectexpression/AMemberBodyWritesItsEnclosingInstance  # refused: ktox-cpp: an object literal that reads an enclosing class through a labelled this cannot emit - the local struct has no such receiver
@@ -46,10 +44,6 @@ sequencecoverage/TheLesserSequenceFunctionsAnswerKotlins  # does not compile: me
 sequencefunctions/ASequenceAnswersWhatItsFunctionsAnswer  # does not compile: no matching function for call to 'Sequence_requireNoNulls' - a Sequence<T?> receiver does not deduce from a Sequence<int>
 sequencenulls/ASequenceHoldsANullAsAnElement  # refused: the `sequence { }` builder runs its block a step at a time, and C++ has no suspension to run it with yet
 slotsharing/AFileScopedPropertyRespellsBesideAnOverrideOfItsName  # refused: an object literal with a function member ('hasNext')
-sortedcollections/ASortedMapHoldsOneKeyOfWhatItsComparatorCannotTellApart  # does not compile: use of undeclared identifier 'SortedMap'
-sortedcollections/ASortedMapStaysSortedAsItGrows  # does not compile: no template named 'SortedMap'
-sortedcollections/ASortedSetStaysSortedAsItGrows  # refused: ktox-cpp: `sortedSetOf` has no C++ rendering: a sorted set keeps its elements sorted on every insert, which the insertion-ordered set does not (ktox-cp
-sortedcollections/ATreeMapOrTreeSetIsBuiltByTheConstructorItCalls  # does not compile: use of undeclared identifier 'TreeMap'
 standardinterfaces/AnIsCheckAgainstAStandardInterfaceAnswersKotlins  # does not compile: invalid operands to binary expression ('std::ostringstream' and 'const ktox::KtoxSequence<int>') (a sequence held as Any)
 timemarks/ATimeMarkMeasuresForward  # does not compile: `TimeSource` is undeclared - the C++ runtime has no kotlin.time
 toplevel/AFunctionNamedLikeAClassIsCalled  # does not compile: use of undeclared identifier 'Sequencektox' (Sequence { } and Iterable { })

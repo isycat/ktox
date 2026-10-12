@@ -612,6 +612,11 @@ class CppFileTranspiler(
                 return mapType(simple + t.substring(t.indexOf('<')), wrapPointer)
             }
         }
+        // A JDK collection written with its package (`java.util.TreeMap<String, Int>`, as the frontend spells the type
+        // of a `TreeMap()`): the type its simple name is.
+        if (t.startsWith("java.util.") && t.substringBefore('<').substringAfterLast('.').trim() in KOTLIN_COLLECTION_TO_CPP) {
+            return mapType(t.removePrefix("java.util."), wrapPointer)
+        }
         flattenedNestedTypeName(t)?.let { return mapType(it, wrapPointer) }
         // A value class is its underlying value: the type it erases to, in every position.
         typeModel.valueClassUnderlying(t)?.let { return mapType(it, wrapPointer) }
@@ -1085,11 +1090,19 @@ class CppFileTranspiler(
                 "MutableSet" to "ktox::LinkedSet",
                 "HashSet" to "ktox::LinkedSet",
                 "LinkedHashSet" to "ktox::LinkedSet",
+                // Kotlin's sortedSetOf and the JDK's TreeSet: a LinkedSet kept in its comparer's order (ktox-lib.hpp's
+                // sortedSet factories).
+                "SortedSet" to "ktox::LinkedSet",
+                "TreeSet" to "ktox::LinkedSet",
                 // A Kotlin map is a reference whose entries iterate in insertion order: ktox::LinkedMap (ktox-lib.hpp).
                 "Map" to "ktox::LinkedMap",
                 "MutableMap" to "ktox::LinkedMap",
                 "HashMap" to "ktox::LinkedMap",
                 "LinkedHashMap" to "ktox::LinkedMap",
+                // Kotlin's sortedMapOf and the JDK's TreeMap: a LinkedMap whose keys stay in its comparer's order
+                // (ktox-lib.hpp's sortedMap factories).
+                "SortedMap" to "ktox::LinkedMap",
+                "TreeMap" to "ktox::LinkedMap",
                 "Array" to "ktox::List",
                 "Pair" to "std::pair",
                 "Triple" to "ktox::Triple",

@@ -2783,6 +2783,13 @@ class CppExpressionTranspiler(
             "toMap" -> {
                 "ktox::toMap($receiver)"
             }
+            // Kotlin's toSortedSet / toSortedMap: the runtime's sorted copy, in the order of the comparator the call was
+            // given (the argument core stamped COMPARATOR_ARGUMENT) or natural order.
+            "toSortedSet", "toSortedMap" -> {
+                val comparator =
+                    regularArgs.mapNotNull { it.getArgumentExpression() }.firstOrNull { it.getUserData(KtoxLoweringPass.COMPARATOR_ARGUMENT) == true }
+                if (comparator == null) "ktox::$funcName($receiver)" else "ktox::${funcName}With($receiver, ${asExpression(comparator, context)})"
+            }
 
             "size" -> {
                 "static_cast<int32_t>($receiver.size())"
@@ -3843,12 +3850,7 @@ class CppExpressionTranspiler(
             return if (typeArgs != null) "ktox::$callee<$typeArgs>($args)" else "ktox::$callee($args)"
         }
         if (callee in KotlinMetadata.SET_CONSTRUCTORS && stdlibFactory) {
-            if (callee in KotlinMetadata.SORTED_SET_CONSTRUCTORS) {
-                throw KtoxUnsupportedException(
-                    "ktox-cpp: `$callee` has no C++ rendering: a sorted set keeps its elements sorted on every insert, " +
-                        "which the insertion-ordered set does not (${e.containingKtFile.name} line ${e.kotlinLine()}).",
-                )
-            }
+            if (callee in KotlinMetadata.SORTED_SET_CONSTRUCTORS) return sortedFactory(map = false, e, context)
             val setTypeArgs = buildTypeArgString(e)
             if (setTypeArgs.isNotEmpty()) return "ktox::LinkedSet<$setTypeArgs>{$args}"
             val elements =
@@ -3896,6 +3898,7 @@ class CppExpressionTranspiler(
             return "$listType{${boxedIfAny(listType, nonLambdaArgExprs, args, context)}}"
         }
         if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && stdlibFactory) {
+            if (callee in KotlinMetadata.SORTED_MAP_CONSTRUCTORS) return sortedFactory(map = true, e, context)
             val typeArgs = buildTypeArgString(e)
             // `mapOf("z" to 0, *pairs)`: a spread's entries cannot be braced either; the runtime builds the entries in
             // order and the map of them, typed by the call's type arguments or by what analysis names for the literal.
@@ -4343,6 +4346,43 @@ class CppExpressionTranspiler(
         return "ktox::spreadArgs$typeArg($parts)"
     }
 
+    /**
+     * A sorted set's or map's factory (`sortedSetOf`, `sortedMapOf`): the runtime's sorted LinkedSet / LinkedMap of the
+     * call's element or key and value types (its type arguments, else the type analysis names, else the elements'
+     * shape), ordered by the argument core stamped COMPARATOR_ARGUMENT where there is one, holding the other arguments.
+     * lua and JS render the same stamp.
+     */
+    private fun sortedFactory(
+        map: Boolean,
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val arguments = e.valueArguments.mapNotNull { it.getArgumentExpression() }
+        val comparator = arguments.firstOrNull { it.getUserData(KtoxLoweringPass.COMPARATOR_ARGUMENT) == true }
+        val elements = arguments.filter { it !== comparator }
+        val kind = if (map) "Map" else "Set"
+        val typeArgs =
+            buildTypeArgString(e).takeIf { it.isNotEmpty() }
+                ?: literalCppType(e)?.let { collectionTypeArguments(it) }
+                ?: if (!map && elements.all { it is KtStringTemplateExpression }) "std::string" else null
+        val items = elements.joinToString(", ") { asExpression(it, context) }
+        val cmp = comparator?.let { asExpression(it, context) }
+        val typed = typeArgs?.let { "<$it>" } ?: ""
+        return when {
+            cmp == null && items.isEmpty() -> "ktox::sorted$kind$typed()"
+            cmp == null -> "ktox::sorted${kind}Of$typed({$items})"
+            items.isEmpty() -> "ktox::sorted$kind$typed($cmp)"
+            else -> "ktox::sorted${kind}Of$typed($cmp, {$items})"
+        }
+    }
+
+    /** The arguments inside a mapped collection type's angle brackets (`ktox::LinkedMap<K, V>` -> `K, V`), or null. */
+    private fun collectionTypeArguments(cppType: String): String? {
+        val open = cppType.indexOf('<')
+        if (open < 0 || !cppType.endsWith('>')) return null
+        return cppType.substring(open + 1, cppType.length - 1).takeIf { it.isNotBlank() }
+    }
+
     internal fun literalCppType(e: KtExpression): String? =
         KtoxAnalysis.expressionTypeText(e)
             ?.takeIf { it.contains('<') || it in KotlinMetadata.PRIMITIVE_ARRAY_ELEMENT_TYPES }
@@ -4438,6 +4478,25 @@ class CppExpressionTranspiler(
                     ?.takeUnless { it is org.jetbrains.kotlin.psi.KtConstantExpression }
                     ?.let { asExpression(it, context) } ?: ""
             return "ktox::StringBuilder($initial)"
+        }
+        // A TreeMap / TreeSet construction (core's SORTED_CONSTRUCTION): the runtime's sorted map or set of the type
+        // analysis names, ordered by the comparator it was given, or a copy of the collection it was given - keeping a
+        // sorted source's comparer (SORTED_COPY), in natural order otherwise.
+        e.getUserData(KtoxLoweringPass.SORTED_CONSTRUCTION)?.let { built ->
+            val map = built.kind == com.isycat.ktox.core.SortedConstruction.Kind.MAP
+            val kind = if (map) "Map" else "Set"
+            val typeArgs =
+                analyzedType?.let { fileTranspiler.mapType(it, wrapPointer = false) }?.let { collectionTypeArguments(it) }
+                    ?: throw KtoxUnsupportedException(
+                        "ktox-cpp: `$callee(…)` has no key or element type to build (${e.containingKtFile.name} line ${e.kotlinLine()}).",
+                    )
+            val argument = e.valueArguments.singleOrNull()?.getArgumentExpression()?.let { asExpression(it, context) }
+            return when (built.argument) {
+                com.isycat.ktox.core.SortedConstruction.Argument.NONE -> "ktox::sorted$kind<$typeArgs>()"
+                com.isycat.ktox.core.SortedConstruction.Argument.COMPARATOR -> "ktox::sorted$kind<$typeArgs>($argument)"
+                com.isycat.ktox.core.SortedConstruction.Argument.COPY -> "ktox::toSorted$kind($argument)"
+                com.isycat.ktox.core.SortedConstruction.Argument.SORTED_COPY -> "ktox::sortedCopyOf$kind($argument)"
+            }
         }
         // A standard library collection CLASS (`ArrayList<Int>()`, `ArrayDeque<Int>()`, `HashSet(xs)`) is the runtime
         // container its factory builds, which no header declares under the Kotlin name: a capacity is dropped, another

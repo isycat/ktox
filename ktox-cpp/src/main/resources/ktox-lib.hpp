@@ -1232,7 +1232,7 @@ public:
     }
 
     LinkedSet(const LinkedSet&) = default;
-    LinkedSet(LinkedSet&& other) noexcept : items_(other.items_) {}
+    LinkedSet(LinkedSet&& other) noexcept : items_(other.items_), order_(other.order_) {}
     // Kotlin's Set is covariant (`Set<out E>`): a Set of a subtype's references, or of the non-null elements, stands
     // where a Set of the supertype's or of the nullable ones is declared, as a copy (as a List does).
     template<typename U>
@@ -1243,6 +1243,7 @@ public:
     LinkedSet& operator=(const LinkedSet&) = default;
     LinkedSet& operator=(LinkedSet&& other) noexcept {
         items_ = other.items_;
+        order_ = other.order_;
         return *this;
     }
 
@@ -1258,14 +1259,22 @@ public:
     }
 
     bool push_back(const T& element) const {
-        if (contains(element)) return false;
-        items_->push_back(element);
+        if (!order_) {
+            if (contains(element)) return false;
+            items_->push_back(element);
+            return true;
+        }
+        // A SORTED set: the element goes after every element its comparer puts below it, and one the comparer
+        // cannot tell from it is already there (Kotlin's TreeSet holds one of what its comparator calls equal).
+        auto at = std::lower_bound(items_->begin(), items_->end(), element, [&](const T& a, const T& b) { return (*order_)(a, b) < 0; });
+        if (at != items_->end() && (*order_)(*at, element) == 0) return false;
+        items_->insert(at, element);
         return true;
     }
 
     bool remove(const T& element) const {
         for (auto it = items_->begin(); it != items_->end(); ++it) {
-            if (eq(*it, element)) {
+            if (same(*it, element)) {
                 items_->erase(it);
                 return true;
             }
@@ -1300,7 +1309,7 @@ public:
 
     bool contains(const T& element) const {
         for (const auto& item : *items_) {
-            if (eq(item, element)) return true;
+            if (same(item, element)) return true;
         }
         return false;
     }
@@ -1331,13 +1340,91 @@ public:
     // The elements themselves, for a read-only Collection's view of the set (List's constructor from a set).
     const std::shared_ptr<std::vector<T>>& sharedStore() const { return items_; }
 
+    // Kotlin's SortedSet / TreeSet (sortedSetOf, toSortedSet, TreeSet(...)): this set, kept in the order [comparator]
+    // gives its elements - on every add, for the set's whole life, as lua's and JS's runtimes keep theirs. It is the
+    // same type as every other set, so every helper takes it; a copy made of it (`+`, `-`, toSet, toMutableSet) starts
+    // a store of its own with no ordering: Kotlin's LinkedHashSet copy, in the sorted order of the moment. Ordered when
+    // empty, by the factories below.
+    template<typename F>
+    LinkedSet& orderBy(F comparator) {
+        order_ = std::make_shared<const std::function<int32_t(const T&, const T&)>>(std::move(comparator));
+        return *this;
+    }
+
+    /** Whether this set is sorted, and by what: the comparer on its shared store, or none. */
+    const std::shared_ptr<const std::function<int32_t(const T&, const T&)>>& order() const { return order_; }
+
 private:
+    /** Membership's equality: the comparer's 0 in a sorted set, Kotlin's `==` otherwise. */
+    bool same(const T& a, const T& b) const { return order_ ? (*order_)(a, b) == 0 : eq(a, b); }
+
     // Every constructor but a copy or a move starts a new, empty set.
     std::shared_ptr<std::vector<T>> items_ = std::make_shared<std::vector<T>>();
+    // A sorted set's ordering, shared with its copies as the elements are; none for an insertion-ordered set.
+    std::shared_ptr<const std::function<int32_t(const T&, const T&)>> order_;
 };
 
 template<typename It>
 LinkedSet(It, It) -> LinkedSet<std::remove_cvref_t<decltype(*std::declval<It>())>>;
+
+// compareValues (defined with the comparator factories, below): natural order, which a sorted set or map made with no
+// comparer of its own keeps its elements in. Declared ahead for the factories here; the call in them is resolved where
+// they are instantiated.
+template<typename T>
+int32_t compareValues(const T& a, const T& b);
+
+// Kotlin's sortedSetOf / toSortedSet / TreeSet(...): a LinkedSet ordered by the comparator given, or naturally.
+template<typename T>
+LinkedSet<T> sortedSet() {
+    return LinkedSet<T>().orderBy([](const T& a, const T& b) -> int32_t { return compareValues(a, b); });
+}
+
+template<typename T, typename F>
+LinkedSet<T> sortedSet(F comparator) {
+    return LinkedSet<T>().orderBy(std::move(comparator));
+}
+
+template<typename T>
+LinkedSet<T> sortedSetOf(std::initializer_list<T> elements) {
+    LinkedSet<T> set = sortedSet<T>();
+    for (const auto& element : elements) set.add(element);
+    return set;
+}
+
+template<typename T, typename F>
+LinkedSet<T> sortedSetOf(F comparator, std::initializer_list<T> elements) {
+    LinkedSet<T> set = sortedSet<T>(std::move(comparator));
+    for (const auto& element : elements) set.add(element);
+    return set;
+}
+
+template<typename C>
+auto toSortedSet(const C& elements) {
+    using T = std::remove_cvref_t<decltype(*elements.begin())>;
+    LinkedSet<T> set = sortedSet<T>();
+    for (const auto& element : elements) set.add(element);
+    return set;
+}
+
+template<typename C, typename F>
+auto toSortedSetWith(const C& elements, F comparator) {
+    using T = std::remove_cvref_t<decltype(*elements.begin())>;
+    LinkedSet<T> set = sortedSet<T>(std::move(comparator));
+    for (const auto& element : elements) set.add(element);
+    return set;
+}
+
+// `TreeSet(sortedSource)`: the copy keeps the source's comparer; of a set that has none, natural order.
+template<typename T>
+LinkedSet<T> sortedCopyOfSet(const LinkedSet<T>& source) {
+    LinkedSet<T> set = sortedSet<T>();
+    if (source.order()) {
+        auto order = source.order();
+        set.orderBy([order](const T& a, const T& b) -> int32_t { return (*order)(a, b); });
+    }
+    for (const auto& element : source) set.add(element);
+    return set;
+}
 
 template<typename T, typename U>
 bool contains(const LinkedSet<T>& set, const U& element) {
@@ -1408,7 +1495,7 @@ public:
     }
 
     LinkedMap(const LinkedMap&) = default;
-    LinkedMap(LinkedMap&& other) noexcept : entries_(other.entries_) {}
+    LinkedMap(LinkedMap&& other) noexcept : entries_(other.entries_), order_(other.order_) {}
     LinkedMap& operator=(const LinkedMap&) = default;
     LinkedMap& operator=(LinkedMap&& other) noexcept {
         entries_ = other.entries_;
@@ -1434,7 +1521,7 @@ public:
     template<typename Key>
     iterator find(const Key& key) const {
         for (auto it = entries_->begin(); it != entries_->end(); ++it) {
-            if (eq(it->first, key)) return it;
+            if (same(it->first, key)) return it;
         }
         return entries_->end();
     }
@@ -1447,8 +1534,8 @@ public:
     V& operator[](const Key& key) const {
         auto it = find(key);
         if (it != end()) return it->second;
-        entries_->emplace_back(K(key), V{});
-        return entries_->back().second;
+        auto at = entries_->emplace(place(K(key)), K(key), V{});
+        return at->second;
     }
 
     // Puts each entry whose key is new and keeps the value of a key already there, as std::unordered_map's insert
@@ -1457,7 +1544,7 @@ public:
     void insert(It first, It last) const {
         std::vector<value_type> incoming(first, last);
         for (const auto& entry : incoming) {
-            if (find(entry.first) == end()) entries_->push_back(entry);
+            if (find(entry.first) == end()) entries_->insert(place(entry.first), entry);
         }
     }
 
@@ -1480,7 +1567,7 @@ public:
             it->second = value;
             return previous;
         }
-        entries_->emplace_back(K(key), V(value));
+        entries_->emplace(place(K(key)), K(key), V(value));
         return std::nullopt;
     }
 
@@ -1490,7 +1577,7 @@ public:
         if (it != end()) {
             it->second = entry.second;
         } else {
-            entries_->push_back(entry);
+            entries_->insert(place(entry.first), entry);
         }
     }
 
@@ -1512,13 +1599,93 @@ public:
         return true;
     }
 
+    // Kotlin's SortedMap / TreeMap (sortedMapOf, toSortedMap, TreeMap(...)): this map, its keys kept in the order
+    // [comparator] gives them on every put, and a key the comparer cannot tell from one held is that key. The same type
+    // as every other map, so every helper takes it; a copy of it (`+`, `-`, toMap, toMutableMap) starts a store with
+    // no ordering: Kotlin's LinkedHashMap copy, in the sorted order of the moment. Ordered when empty, by the factories.
+    template<typename F>
+    LinkedMap& orderBy(F comparator) {
+        order_ = std::make_shared<const std::function<int32_t(const K&, const K&)>>(std::move(comparator));
+        return *this;
+    }
+
+    /** Whether this map is sorted, and by what: the comparer over keys on its shared store, or none. */
+    const std::shared_ptr<const std::function<int32_t(const K&, const K&)>>& order() const { return order_; }
+
 private:
+    /** A key lookup's equality: the comparer's 0 in a sorted map, Kotlin's `==` otherwise. */
+    template<typename Key>
+    bool same(const K& held, const Key& key) const { return order_ ? (*order_)(held, K(key)) == 0 : eq(held, key); }
+
+    /** Where a NEW key's entry goes: after every key the comparer puts below it in a sorted map, last otherwise. */
+    iterator place(const K& key) const {
+        if (!order_) return entries_->end();
+        return std::lower_bound(entries_->begin(), entries_->end(), key, [&](const value_type& entry, const K& k) { return (*order_)(entry.first, k) < 0; });
+    }
+
     // Every constructor but a copy or a move starts a new, empty map.
     std::shared_ptr<std::vector<value_type>> entries_ = std::make_shared<std::vector<value_type>>();
+    // A sorted map's ordering over its keys, shared with its copies as the entries are; none for an insertion-ordered map.
+    std::shared_ptr<const std::function<int32_t(const K&, const K&)>> order_;
 };
 
 template<typename K, typename V>
 LinkedMap(std::initializer_list<std::pair<K, V>>) -> LinkedMap<K, V>;
+
+// Kotlin's sortedMapOf / toSortedMap / TreeMap(...): a LinkedMap ordered over its keys by the comparator given, or naturally.
+template<typename K, typename V>
+LinkedMap<K, V> sortedMap() {
+    return LinkedMap<K, V>().orderBy([](const K& a, const K& b) -> int32_t { return compareValues(a, b); });
+}
+
+template<typename K, typename V, typename F>
+LinkedMap<K, V> sortedMap(F comparator) {
+    return LinkedMap<K, V>().orderBy(std::move(comparator));
+}
+
+template<typename K, typename V>
+LinkedMap<K, V> sortedMapOf(std::initializer_list<std::pair<K, V>> entries) {
+    LinkedMap<K, V> map = sortedMap<K, V>();
+    for (const auto& entry : entries) map.push_back(entry);
+    return map;
+}
+
+template<typename K, typename V, typename F>
+LinkedMap<K, V> sortedMapOf(F comparator, std::initializer_list<std::pair<K, V>> entries) {
+    LinkedMap<K, V> map = sortedMap<K, V>(std::move(comparator));
+    for (const auto& entry : entries) map.push_back(entry);
+    return map;
+}
+
+template<typename M>
+auto toSortedMap(const M& source) {
+    using K = std::remove_cvref_t<decltype(source.begin()->first)>;
+    using V = std::remove_cvref_t<decltype(source.begin()->second)>;
+    LinkedMap<K, V> map = sortedMap<K, V>();
+    for (const auto& entry : source) map.push_back(entry);
+    return map;
+}
+
+template<typename M, typename F>
+auto toSortedMapWith(const M& source, F comparator) {
+    using K = std::remove_cvref_t<decltype(source.begin()->first)>;
+    using V = std::remove_cvref_t<decltype(source.begin()->second)>;
+    LinkedMap<K, V> map = sortedMap<K, V>(std::move(comparator));
+    for (const auto& entry : source) map.push_back(entry);
+    return map;
+}
+
+// `TreeMap(sortedSource)`: the copy keeps the source's comparer; of a map that has none, natural order.
+template<typename K, typename V>
+LinkedMap<K, V> sortedCopyOfMap(const LinkedMap<K, V>& source) {
+    LinkedMap<K, V> map = sortedMap<K, V>();
+    if (source.order()) {
+        auto order = source.order();
+        map.orderBy([order](const K& a, const K& b) -> int32_t { return (*order)(a, b); });
+    }
+    for (const auto& entry : source) map.push_back(entry);
+    return map;
+}
 
 // Kotlin's `m[k]` and `m.get(k)`: the value under the key, or null when the map does not hold it. operator[] PUTS a
 // default under a missing key and answers that (std::unordered_map's does the same), which is a read that changes
