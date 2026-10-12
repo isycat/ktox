@@ -123,8 +123,11 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val funcIsOpen = element.hasModifier(KtTokens.OPEN_KEYWORD)
         val funcIsAbstract = element.hasModifier(KtTokens.ABSTRACT_KEYWORD)
         val funcIsOverride = element.hasModifier(KtTokens.OVERRIDE_KEYWORD)
+        // An object literal's member overrides its supertype's as a class's does: virtual, with its return type spelled
+        // (`auto` cannot be virtual, and an override's type must match the base's - a Unit override went out as `auto`).
+        val literalOwner = (element.parent?.parent as? KtObjectDeclaration)?.takeIf { it.isObjectLiteral() }
         val needsVirtual =
-            ownerClass != null &&
+            (ownerClass != null || literalOwner != null) &&
                 (ownerIsAbstract || ownerIsOpen || funcIsOpen || funcIsAbstract || funcIsOverride)
         val isAbstractMethod =
             ownerClass != null &&

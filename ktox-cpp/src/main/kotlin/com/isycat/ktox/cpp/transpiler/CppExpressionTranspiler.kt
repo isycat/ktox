@@ -174,6 +174,9 @@ class CppExpressionTranspiler(
     ): String =
         when {
             receiverStr == "this" -> "->"
+            // A `this@Outer` inside an object literal's member: the enclosing instance the struct captured, a shared
+            // reference ([transpileThis]).
+            receiverExpr is KtThisExpression && receiverExpr.getUserData(KtoxLoweringPass.THIS_TARGET)?.let { it !== ownerClass } == true -> "->"
             receiverAlias != null && receiverStr == receiverAlias && receiverAliasIsPointer -> "->"
             exprIsPointer(receiverExpr) -> "->"
             // A local holding an object literal: every one with members this target builds as a shared object, whose
@@ -1011,6 +1014,14 @@ class CppExpressionTranspiler(
         receiverAlias?.let { alias ->
             return if (e.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) "ktox::unwrap($alias)" else alias
         }
+        // A `this@Outer` core spelled (or the program wrote) inside an object literal's member, for a declaration the
+        // struct being emitted is not: the enclosing instance the struct captured under core's alias (a shared
+        // reference, which the receiver position reaches through the arrow).
+        e.getUserData(KtoxLoweringPass.THIS_TARGET)?.let { target ->
+            if (target !== ownerClass && ownerClass is org.jetbrains.kotlin.psi.KtObjectDeclaration && ownerClass.isObjectLiteral()) {
+                return "this->${com.isycat.ktox.core.KtExpressionTranspiler.outerThisAlias(target)}"
+            }
+        }
         // Receiver position (`this.member`) stays the raw pointer — the arrow is chosen there.
         val parent = e.parent
         if (parent is KtQualifiedExpression && parent.receiverExpression === e) return "this"
@@ -1184,17 +1195,16 @@ class CppExpressionTranspiler(
                     "('${it.name}', ${e.containingKtFile.name}) — declare a named class instead.",
             )
         }
-        objectLiteralCapturedName(e)?.let { captured ->
-            throw KtoxUnsupportedException(
-                "ktox-cpp: an object literal that reads an enclosing class through a labelled this " +
-                    "('$captured', ${e.containingKtFile.name}) cannot emit - the local struct has no such receiver. " +
-                    "Read the value into a local first.",
-            )
-        }
         // The enclosing locals the literal READS (core's OBJECT_LITERAL_CAPTURES) are its members: a val by value, a var
         // as the shared box the enclosing function keeps it in (core's BOXED_LOCAL), so both see one variable. The
         // literal used to be refused for reading any.
         val captures = e.getUserData(KtoxLoweringPass.OBJECT_LITERAL_CAPTURES).orEmpty()
+        // The enclosing INSTANCES its members reach (core's CAPTURED_OUTER_THIS: every `this@Outer` core spelled for a
+        // member read, call or write bound through an outer class, and the ones written) are members too, under the
+        // alias every target reads them by (KtExpressionTranspiler.outerThisAlias): a struct's methods have a `this` of
+        // their own, as lua's and JS's have their self. Each is taken where the literal is made: the enclosing method's
+        // own instance, or - a literal inside a literal - the enclosing struct's member of the same name.
+        val outers = e.getUserData(KtoxLoweringPass.CAPTURED_OUTER_THIS).orEmpty().filter { it.name != null }
         val superName = superTypeText?.let { fileTranspiler.mapType(it, wrapPointer = false) } ?: "ktox::KtObject"
         val structName = "__ktox_obj_${fileTranspiler.nextObjectLiteralId()}"
         val innerWriter = writer.createInnerWriter()
@@ -1210,6 +1220,7 @@ class CppExpressionTranspiler(
             val type = fileTranspiler.mapType(capture.type)
             innerWriter.line(if (capture.isVar) "std::shared_ptr<$type> ${capture.name};" else "$type ${capture.name};")
         }
+        for (outer in outers) innerWriter.line("std::shared_ptr<${outer.name}> ${com.isycat.ktox.core.KtExpressionTranspiler.outerThisAlias(outer)};")
         for (prop in decl.body?.properties.orEmpty()) {
             val name = objectLiteralPropertyKey(prop, e)
             // Declared, else the type the frontend inferred (core's INFERRED_PROPERTY_TYPE).
@@ -1246,13 +1257,16 @@ class CppExpressionTranspiler(
                 ?.let { innerExpr.buildCallElementArgList(it, innerCtx) }
                 .orEmpty()
         val captureParams =
-            captures.joinToString(", ") { capture ->
-                val type = fileTranspiler.mapType(capture.type)
-                "${if (capture.isVar) "std::shared_ptr<$type>" else type} ${capture.name}_"
-            }
+            (
+                captures.map { capture ->
+                    val type = fileTranspiler.mapType(capture.type)
+                    "${if (capture.isVar) "std::shared_ptr<$type>" else type} ${capture.name}_"
+                } + outers.map { "std::shared_ptr<${it.name}> ${com.isycat.ktox.core.KtExpressionTranspiler.outerThisAlias(it)}_" }
+            ).joinToString(", ")
         val initializers =
             listOfNotNull(superArgs.takeIf { it.isNotEmpty() }?.let { "$superName($it)" }) +
-                captures.map { "${it.name}(${it.name}_)" }
+                captures.map { "${it.name}(${it.name}_)" } +
+                outers.map { com.isycat.ktox.core.KtExpressionTranspiler.outerThisAlias(it).let { alias -> "$alias(${alias}_)" } }
         if (inOrder) {
             val initList = if (initializers.isNotEmpty()) " : ${initializers.joinToString(", ")}" else ""
             innerWriter.beginBlock("$structName($captureParams)$initList")
@@ -1282,35 +1296,53 @@ class CppExpressionTranspiler(
         val fnTranspiler =
             context.getTranspiler(com.isycat.ktox.core.KtFunctionTranspiler::class)
                 ?: CppFunctionTranspiler
-        for (fn in decl.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>()) {
-            val fnName = fn.declaredNativeName() ?: fn.name ?: continue
-            fnTranspiler.transpileNamedFunction(fn, fnName, innerCtx)
+        // The struct's functions are defined in it: a literal inside an INNER class's member is emitted while that class
+        // declares its members in its body and defines them after the outer (outOfLineOwner), a mode the struct's
+        // own functions must not inherit (`Inner::read` named no declaration of Inner's).
+        val outOfLineOwner = fileTranspiler.outOfLineOwner
+        val outOfLineAfter = fileTranspiler.outOfLineAfter
+        fileTranspiler.outOfLineOwner = null
+        fileTranspiler.outOfLineAfter = null
+        try {
+            for (fn in decl.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>()) {
+                val fnName = fn.declaredNativeName() ?: fn.name ?: continue
+                fnTranspiler.transpileNamedFunction(fn, fnName, innerCtx)
+            }
+        } finally {
+            fileTranspiler.outOfLineOwner = outOfLineOwner
+            fileTranspiler.outOfLineAfter = outOfLineAfter
         }
         innerWriter.endBlock(";")
         // A literal a local holds without a declared type keeps its own type (core's OBJECT_LITERAL_OWN_TYPE), as
         // Kotlin types it: the local reads the literal's own members (`counter.calls`), which the supertype does not
         // have, and `counter->calls` did not compile through the supertype. Anything else is handed out as the
         // supertype, so an `if` or a list that has one of each agrees on one type.
-        val made = "std::make_shared<$structName>(${captures.joinToString(", ") { it.name }})"
+        val made = "std::make_shared<$structName>(${(captures.map { it.name } + outers.map { outerInstanceHere(it, e) }).joinToString(", ")})"
         val ownType = e.getUserData(KtoxLoweringPass.OBJECT_LITERAL_OWN_TYPE) == true
         innerWriter.line(if (ownType) "return $made;" else "return std::static_pointer_cast<$superName>($made);")
-        return "(${if (captures.isEmpty()) "[]" else "[&]"}() {\n$innerWriter})()"
+        return "(${if (captures.isEmpty() && outers.isEmpty()) "[]" else "[&]"}() {\n$innerWriter})()"
     }
 
     /**
-     * The first enclosing local/parameter name (or labeled `this`) the literal's body reads, or
-     * null when it reads only its own members and file-scope symbols. Conservative: a bare name
-     * that binds any local visible AT the literal's position counts as a capture even if an
-     * inner declaration shadows it.
+     * How the code making object literal [at] reaches the instance of [outer] (core's CAPTURED_OUTER_THIS): its own
+     * `this` as the shared reference every value of the class is, where the literal is made in a member of [outer]
+     * itself; else the member the enclosing object literal's struct captured it under, which core stamped on that
+     * literal too.
      */
-    private fun objectLiteralCapturedName(e: KtObjectLiteralExpression): String? {
-        val decl = e.objectDeclaration
-        val labeledThis =
-            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                .findChildrenOfType(decl, KtThisExpression::class.java)
-                .firstOrNull { it.getTargetLabel() != null }
-        if (labeledThis != null) return labeledThis.text
-        return null
+    private fun outerInstanceHere(
+        outer: KtClassOrObject,
+        at: KtObjectLiteralExpression,
+    ): String {
+        val alias = com.isycat.ktox.core.KtExpressionTranspiler.outerThisAlias(outer)
+        if (ownerClass !== outer) return "this->$alias"
+        if (outer is KtClass && isInsideConstructionContext(at, outer)) {
+            throw KtoxUnsupportedException(
+                "ktox-cpp: an object literal made inside a constructor/init block of '${outer.name}' (${at.containingKtFile.name}) " +
+                    "reaches the instance under construction, which no shared_ptr owns yet (bad_weak_ptr at runtime). " +
+                    "Make the object in a method or a factory instead.",
+            )
+        }
+        return "std::static_pointer_cast<${outer.name}>(this->shared_from_this())"
     }
 
     override fun transpileReturn(
