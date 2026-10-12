@@ -134,7 +134,8 @@ abstract class CppConformanceTest(
             return results
         }
 
-        private fun namespaceOf(program: ConformanceProgram): String = program.packageName.replace(".", "::")
+        private fun namespaceOf(program: ConformanceProgram): String =
+            com.isycat.ktox.cpp.transpiler.CppFileTranspiler.cppNamespace(program.packageName)
 
         /** Compiles [batch] into one executable and runs it; a batch that fails runs each of its programs alone. */
         private fun runBatch(

@@ -71,7 +71,7 @@ object CppExecutionHarness {
                 probes.forEachIndexed { i, probe ->
                     val own = PACKAGE_LINE.find(probe.source)?.groupValues?.get(1)
                     val source = if (own == null) "package ktoxprobe$i" + System.lineSeparator() + System.lineSeparator() + probe.source else probe.source
-                    val namespace = (own ?: "ktoxprobe$i").replace(".", "::")
+                    val namespace = com.isycat.ktox.cpp.transpiler.CppFileTranspiler.cppNamespace(own ?: "ktoxprobe$i")
                     val kt = File(dir, "Probe$i.kt").apply { writeText(source) }
                     val cpp =
                         try {

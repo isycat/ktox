@@ -795,7 +795,7 @@ class CppExpressionTranspiler(
         val callee = e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE) ?: return null
         if (callee.owner != com.isycat.ktox.core.CalleeOwner.PACKAGE || callee.isExtension || callee.declaration == null) return null
         val name = e.callableReference.getReferencedName()
-        val namespace = e.containingKtFile.packageFqName.asString().replace(".", "::")
+        val namespace = CppFileTranspiler.cppNamespace(e.containingKtFile.packageFqName.asString())
         return "[](auto&&... args){ return ${if (namespace.isEmpty()) "" else "$namespace::"}$name(std::forward<decltype(args)>(args)...); }"
     }
 

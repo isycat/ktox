@@ -375,12 +375,12 @@ class CppFileTranspiler(
             writer.line("// package: $pkg")
             writer.line()
             for (ns in pkg.split(".")) {
-                writer.line("namespace $ns {")
+                writer.line("namespace ${cppNamespaceSegment(ns)} {")
                 writer.indent()
             }
             writer.line()
             // Emit using-namespace directives for imported packages and the ktox runtime.
-            val ownCppPkg = pkg.replace(".", "::")
+            val ownCppPkg = cppNamespace(pkg)
             val usings = (importNamespaces + setOf("ktox")).filter { it != ownCppPkg }.sorted()
             for (using in usings) {
                 writer.line("using namespace $using;")
@@ -527,9 +527,9 @@ class CppFileTranspiler(
             if (importPkg.isNotEmpty()) {
                 val adjustedPkg =
                     if (rootNamespace.isNotEmpty() && importPkg.startsWith(rootNamespace)) {
-                        importPkg.removePrefix("$rootNamespace.").replace(".", "::")
+                        cppNamespace(importPkg.removePrefix("$rootNamespace."))
                     } else {
-                        importPkg.replace(".", "::")
+                        cppNamespace(importPkg)
                     }
                 if (adjustedPkg.isNotEmpty()) namespaces.add(adjustedPkg)
             }
@@ -929,6 +929,19 @@ class CppFileTranspiler(
     }
 
     companion object {
+        /**
+         * The C++ namespaces the emitted code names unqualified beside a program's own: a package segment spelled like
+         * one would capture every `ktox::List` or `std::string` written inside the package's namespace (the runtime
+         * library's own package, `com.isycat.ktox.runtime`, did: `ktox::Collection` resolved to `com::isycat::ktox`).
+         */
+        private val RESERVED_NAMESPACE_SEGMENTS: Set<String> = setOf("ktox", "std")
+
+        /** A package segment as a C++ namespace: itself, or respelled with a trailing underscore where it is reserved. */
+        fun cppNamespaceSegment(segment: String): String = if (segment in RESERVED_NAMESPACE_SEGMENTS) segment + "_" else segment
+
+        /** A package as a C++ namespace path (`a::b::c`), each segment through [cppNamespaceSegment]. */
+        fun cppNamespace(pkg: String): String = pkg.split(".").filter { it.isNotEmpty() }.joinToString("::") { cppNamespaceSegment(it) }
+
         val DEFAULT_SKIP_INCLUDE_PACKAGES: Set<String> =
             setOf(
                 "kotlin.",
