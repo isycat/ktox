@@ -103,6 +103,10 @@ internal class KtoxNativeEnumLowering(
     /** The PROGRAM enum, and its own `toString`, each `<subject>.toString()` this pass writes calls — see [stampNameReads]. */
     private val pendingPrinters = LinkedHashMap<String, Pair<TypeShape, org.jetbrains.kotlin.psi.KtNamedFunction>>()
 
+    /** On a qualified expression this pass wrote ([build]): a string form, converted once. */
+    private val WRITTEN_FORM: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+        org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.nativeEnum.writtenForm")
+
     /** The FLOATING subjects this pass writes a conversion of, by subject text — see [stampNameReads]. */
     private val pendingFloats = LinkedHashMap<String, TypeShape>()
 
@@ -361,6 +365,7 @@ internal class KtoxNativeEnumLowering(
             // Any `toString()`: a type that overrides it (Pair, a collection) declares its own, and every one of them
             // prints what it holds — which is the conversion this rewrites.
             if (callee.getReferencedName() != "toString") continue
+            if (qualified.getUserData(WRITTEN_FORM) == true) continue
             val receiver = qualified.receiverExpression
             if (nativeEnumOfExpression(receiver) != null) continue
             val text = stringFormTextOf(receiver, "__ktox_v0") ?: continue
@@ -777,6 +782,9 @@ internal class KtoxNativeEnumLowering(
     ): KtExpression {
         val expression = factory.createExpression(text)
         stampSetViews(expression)
+        // What this pass writes is the conversion: a later loop of it converts nothing in it again (a nullable entry's
+        // `?.toString() ?: "null"`, written for a template, was wrapped once more by the `toString()` loop).
+        for (written in expression.collectDescendantsOfType<KtQualifiedExpression>()) written.putUserData(WRITTEN_FORM, true)
         for ((index, node) in moved.withIndex()) {
             val slot =
                 expression

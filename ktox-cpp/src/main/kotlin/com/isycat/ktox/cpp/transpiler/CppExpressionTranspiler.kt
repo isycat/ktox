@@ -1419,6 +1419,16 @@ class CppExpressionTranspiler(
         if (typeText?.trimEnd('?') == "Any") {
             return if (typeText.endsWith("?")) "ktox::toAnyOrNull($left)" else "ktox::toAny($left)"
         }
+        // Against an ENUM (core's ENUM_TYPE_CHECK), by its emitted name, whatever the operand is (as the check above): the
+        // entry, or null (`as?`) / Kotlin's exception.
+        e.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { enumName ->
+            val target = fileTranspiler.mapType(enumName, wrapPointer = false)
+            return when (op) {
+                "as" -> "ktox::asEnumValue<$target>($left)"
+                "as?" -> "ktox::asEnumValueOrNull<$target>($left)"
+                else -> left
+            }
+        }
         // An `Any` value (core's ANY_VALUE) is the runtime's box: the cast takes the value out of it, or answers
         // nullopt (`as?`). A static_cast of the box did not compile.
         if (typeText != null && e.left.getUserData(KtoxLoweringPass.ANY_VALUE) == true) {
@@ -1437,18 +1447,6 @@ class CppExpressionTranspiler(
                 "as" -> "ktox::anyAs<$target>(ktox::toAnyOrNull($left))"
                 "as?" -> "ktox::anyAsOrNull<$target>(ktox::toAnyOrNull($left))"
                 else -> left
-            }
-        }
-        // A cast to an ENUM (core's ENUM_TYPE_CHECK) of a REFERENCE - a value typed by an interface the enum implements:
-        // the entry the reference's face holds, or null / Kotlin's exception.
-        e.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { enumName ->
-            if (exprIsPointerish(e.left)) {
-                val target = fileTranspiler.mapType(enumName, wrapPointer = false)
-                return when (op) {
-                    "as" -> "ktox::enumHeld<$target>($left)"
-                    "as?" -> "ktox::enumHeldOrNull<$target>($left)"
-                    else -> left
-                }
             }
         }
         if (typeText != null &&
@@ -1521,6 +1519,13 @@ class CppExpressionTranspiler(
         val neg = if (e.isNegated) "!" else ""
         // Against Any (core's NON_NULL_CHECK): whether the value is there.
         if (e.getUserData(KtoxLoweringPass.NON_NULL_CHECK) == true) return "${neg}ktox::isPresent(${asExpression(e.leftHandSide, context)})"
+        // Against an ENUM (core's ENUM_TYPE_CHECK), by its emitted name - the type written may be a placeholder of core's
+        // own (`__ktox_E0` in the function that reads an entry through `Enum<*>`): the runtime asks whatever the operand
+        // is - a reference (the entry's face, CppEnumFaceTranspiler), an Any holding an entry bare or as its face, a
+        // value of the enum, a nullable one.
+        e.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { enumName ->
+            return "${neg}ktox::isEnumValue<${fileTranspiler.mapType(enumName, wrapPointer = false)}>(${asExpression(e.leftHandSide, context)})"
+        }
         val typeText = e.typeReference?.text
         // An `Any` operand (core's ANY_VALUE) is the runtime's box: it is asked what it holds. A dynamic_cast on the
         // box answered `is Int` with a compile error and `is Money` with false.
@@ -1533,13 +1538,6 @@ class CppExpressionTranspiler(
         if (e.leftHandSide.getUserData(KtoxLoweringPass.TYPE_PARAMETER_VALUE) == true && typeText != null) {
             val target = fileTranspiler.checkTargetType(typeText)
             return "${neg}ktox::isA<$target>(ktox::toAnyOrNull(${asExpression(e.leftHandSide, context)}))"
-        }
-        // A check against an ENUM (core's ENUM_TYPE_CHECK) of a REFERENCE - a value typed by an interface the enum
-        // implements: whether the reference is the face of one of the enum's entries.
-        e.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { enumName ->
-            if (exprIsPointerish(e.leftHandSide)) {
-                return "${neg}ktox::holdsEnum<${fileTranspiler.mapType(enumName, wrapPointer = false)}>(${asExpression(e.leftHandSide, context)})"
-            }
         }
         // Reference operand: the shared_ptr itself carries the object — is-check through
         // dynamic_pointer_cast (null is never an instance, matching Kotlin).

@@ -7276,6 +7276,11 @@ auto anyAs(const Any& any) {
             if (!any.value.has_value() || any.value.type() != typeid(T)) throw ClassCastException("the value is not of the requested type");
             return std::make_shared<T>(std::any_cast<T>(any.value));
         }
+    } else if constexpr (std::is_enum_v<T>) {
+        // An entry held bare, or as its face (a reference to an interface its enum implements).
+        if (any.object) return enumHeld<T>(any.object);
+        if (!any.value.has_value() || any.value.type() != typeid(T)) throw ClassCastException("the value is not of the requested type");
+        return std::any_cast<T>(any.value);
     } else {
         if (!any.value.has_value() || any.value.type() != typeid(T)) throw ClassCastException("the value is not of the requested type");
         return std::any_cast<T>(any.value);
@@ -7286,6 +7291,54 @@ template <typename T>
 auto anyAs(const std::optional<Any>& any) {
     if (!any.has_value()) throw NullPointerException("null cannot be cast to non-null type");
     return anyAs<T>(*any);
+}
+
+// Kotlin's `x is E`, `x as E` and `x as? E` against an ENUM E, whatever x is: a reference (an entry's face, EnumBox, or
+// another object), an Any (holding an entry bare or as its face), a value of E, a nullable one, anything else never.
+template <typename V> struct IsReferenceOrNullableReference : std::false_type {};
+template <typename T> struct IsReferenceOrNullableReference<std::shared_ptr<T>> : std::true_type {};
+template <typename T> struct IsReferenceOrNullableReference<std::optional<std::shared_ptr<T>>> : std::true_type {};
+template <typename E, typename V>
+bool isEnumValue(const V& v) {
+    if constexpr (std::is_same_v<V, Any> || std::is_same_v<V, std::optional<Any>>) {
+        return isA<E>(v);
+    } else if constexpr (std::is_same_v<V, E>) {
+        return true;
+    } else if constexpr (std::is_same_v<V, std::optional<E>>) {
+        return v.has_value();
+    } else if constexpr (IsReferenceOrNullableReference<V>::value) {
+        return holdsEnum<E>(v);
+    } else {
+        return false;
+    }
+}
+template <typename E, typename V>
+E asEnumValue(const V& v) {
+    if constexpr (std::is_same_v<V, Any> || std::is_same_v<V, std::optional<Any>>) {
+        return anyAs<E>(v);
+    } else if constexpr (std::is_same_v<V, E>) {
+        return v;
+    } else if constexpr (std::is_same_v<V, std::optional<E>>) {
+        if (!v.has_value()) throw NullPointerException("null cannot be cast to non-null type");
+        return *v;
+    } else if constexpr (IsReferenceOrNullableReference<V>::value) {
+        return enumHeld<E>(v);
+    } else {
+        throw ClassCastException("the value is not of the requested type");
+    }
+}
+template <typename E, typename V>
+std::optional<E> asEnumValueOrNull(const V& v) {
+    if constexpr (std::is_same_v<V, Any> || std::is_same_v<V, std::optional<Any>>) {
+        if (!isA<E>(v)) return std::nullopt;
+        return anyAs<E>(v);
+    } else if constexpr (std::is_same_v<V, E> || std::is_same_v<V, std::optional<E>>) {
+        return v;
+    } else if constexpr (IsReferenceOrNullableReference<V>::value) {
+        return enumHeldOrNull<E>(v);
+    } else {
+        return std::nullopt;
+    }
 }
 
 // filterIsInstance over BOXED values (a List<Any>, a List<Any?>): the elements each box proves are a T, unboxed. The

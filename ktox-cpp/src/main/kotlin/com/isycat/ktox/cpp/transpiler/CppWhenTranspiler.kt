@@ -125,18 +125,19 @@ object CppWhenTranspiler : KtWhenTranspiler {
                                 // Against Any (core's NON_NULL_CHECK): whether the subject is there.
                                 cond.getUserData(KtoxLoweringPass.NON_NULL_CHECK) == true -> "${neg}ktox::isPresent($subject)"
 
+                                // Against an ENUM (core's ENUM_TYPE_CHECK), by its emitted name, whatever the subject is: the
+                                // runtime asks a reference for the entry's face, an Any for the entry, a value for itself.
+                                fileTranspiler != null && cond.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK) != null -> {
+                                    val target = fileTranspiler.mapType(cond.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)!!, wrapPointer = false)
+                                    "${neg}ktox::isEnumValue<$target>($subject)"
+                                }
+
                                 subjectIsAny && fileTranspiler != null -> {
                                     "$neg${expr.anyIsA(fileTranspiler.checkTargetType(type), cond.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS), subject)}"
                                 }
 
                                 subjectIsTypeParameter && fileTranspiler != null -> {
                                     "${neg}ktox::isA<${fileTranspiler.checkTargetType(type)}>(ktox::toAnyOrNull($subject))"
-                                }
-
-                                // Against an ENUM (core's ENUM_TYPE_CHECK) on a reference: the face of one of its entries.
-                                subjectIsRef && fileTranspiler != null && cond.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK) != null -> {
-                                    val target = fileTranspiler.mapType(cond.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)!!, wrapPointer = false)
-                                    "${neg}ktox::holdsEnum<$target>($subject)"
                                 }
 
                                 subjectIsRef && fileTranspiler?.typeModel?.isPointer(type) == true -> {

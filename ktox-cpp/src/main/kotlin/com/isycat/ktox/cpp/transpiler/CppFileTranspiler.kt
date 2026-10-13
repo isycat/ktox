@@ -142,6 +142,17 @@ class CppFileTranspiler(
             org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
                 .collectElementsOfType(declaration, org.jetbrains.kotlin.psi.KtUserType::class.java)
                 .forEach { type -> type.referencedName?.let { names += it } }
+            // A check or a cast against an ENUM, or against an interface enums implement, reads the enum core stamped
+            // (ENUM_TYPE_CHECK, ENUM_IMPLEMENTORS): the type written may be a placeholder of core's own (`__ktox_E0` in
+            // the function that reads an entry through `Enum<*>`, which core puts first in the file).
+            val checks =
+                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.collectElementsOfType(declaration, org.jetbrains.kotlin.psi.KtIsExpression::class.java) +
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.collectElementsOfType(declaration, org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS::class.java) +
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.collectElementsOfType(declaration, org.jetbrains.kotlin.psi.KtWhenConditionIsPattern::class.java)
+            for (check in checks) {
+                check.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { names += it }
+                check.getUserData(com.isycat.ktox.core.KtoxLoweringPass.ENUM_IMPLEMENTORS)?.let { names += it }
+            }
             // An inner class precedes its outer, which is forward-declared for it and whose members that reach the
             // inner are defined after both (the emission loop's arrangement): the outer is no dependency of the inner.
             names.removeAll(outersOf(declaration))
@@ -1183,8 +1194,11 @@ class CppFileTranspiler(
         /** Kotlin's generic types the runtime answers with ONE type, whatever the arguments (a class literal's KClass). */
         // A star-projected Comparable - what Kotlin infers for a list of numbers, Strings and a program's Comparable class
         // together - is the runtime's Any, which holds each and compares and prints it as itself: C++ has no interface
-        // every comparable value implements. `Comparable<X>` with an X named is the X ([mapType]).
-        val ERASED_RUNTIME_TYPES: Map<String, String> = mapOf("KClass" to "ktox::KClass", "Comparable" to "ktox::Any")
+        // every comparable value implements. `Comparable<X>` with an X named is the X ([mapType]). An `Enum<*>` / `Enum<E>`
+        // is the box too: an entry is a bare enumerator of its own enum, and every read through `Enum` is the function
+        // core writes over an `Any?` (its erased reads).
+        val ERASED_RUNTIME_TYPES: Map<String, String> =
+            mapOf("KClass" to "ktox::KClass", "Comparable" to "ktox::Any", "Enum" to "ktox::Any")
 
         /**
          * The index of the parenthesis that closes the one at [open], or -1 when nothing does.

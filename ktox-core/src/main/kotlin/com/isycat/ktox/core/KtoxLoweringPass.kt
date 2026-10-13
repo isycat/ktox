@@ -4605,6 +4605,7 @@ class KtoxLoweringPass(
             for (check in function.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtIsExpression> { it.typeReference?.text == "__ktox_E$index" }) {
                 check.putUserData(ENUM_TYPE_CHECK, emitted)
                 check.putUserData(ENUM_MAY_BE_ABSENT, true)
+                check.leftHandSide.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Any?")
                 val read = (check.parent.parent as org.jetbrains.kotlin.psi.KtIfExpression).then!!.collectDescendantsOfType<KtDotQualifiedExpression>().single()
                 read.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, if (member == "ordinal") "kotlin.Int" else "kotlin.String")
                 val printer = printers[index]
@@ -4623,11 +4624,15 @@ class KtoxLoweringPass(
                 } else {
                     read.putUserData(ENUM_IDENTITY_READ, enum.name)
                 }
-                // The cast is the value: only its type was ever the question.
-                val cast = read.receiverExpression
-                val value = factory.createExpression("entry")
-                value.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, fqn)
-                cast.node.treeParent.replaceChild(cast.node, value.node)
+                // The cast is the value, typed by the enum: a target whose Any is a box takes the entry out of it, one
+                // whose values are bare keeps the value, as a cast against the enum does (ENUM_TYPE_CHECK).
+                val parenthesized = read.receiverExpression
+                val cast =
+                    org.jetbrains.kotlin.psi.KtPsiUtil.safeDeparenthesize(parenthesized) as org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
+                cast.putUserData(ENUM_TYPE_CHECK, emitted)
+                cast.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, fqn)
+                parenthesized.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, fqn)
+                cast.left.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, "kotlin.Any?")
             }
         }
         val anchor = file.declarations.firstOrNull()
