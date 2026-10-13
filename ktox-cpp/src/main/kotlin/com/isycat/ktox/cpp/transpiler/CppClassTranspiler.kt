@@ -960,8 +960,17 @@ object CppClassTranspiler : KtClassTranspiler {
         for (decl in functions) {
             val returnType = ctx.fileTranspiler.resolvedReturnType(decl)
             val params = ctx.fileTranspiler.buildParamList(decl)
-            // The name its implementors and its calls name it by (core's member emission).
-            val funcName = decl.memberEmission()?.name ?: decl.declaredNativeName() ?: decl.name ?: "unknown"
+            // The name its implementors and its calls name it by (core's member emission). An `operator fun invoke` is
+            // the call operator, as it is on a class (CppFunctionTranspiler): `h(4)` on a Handler reference did not
+            // compile against a member named `invoke`; the name answers too, as a class's does.
+            val emittedName = decl.memberEmission()?.name ?: decl.declaredNativeName() ?: decl.name ?: "unknown"
+            val callOperator = emittedName == "invoke" && decl.isMemberOperatorInvoke()
+            val funcName = if (callOperator) "operator()" else emittedName
+            if (callOperator && functions.firstOrNull { it.isMemberOperatorInvoke() } == decl) {
+                writer.line("template <typename... A> auto invoke(A&&... a) -> decltype((*this)(std::forward<A>(a)...)) {")
+                writer.line("    return (*this)(std::forward<A>(a)...);")
+                writer.line("}")
+            }
             val body = decl.bodyExpression
             if (body != null && iface.typeParameters.isEmpty() && decl.typeParameters.isEmpty() &&
                 decl.name !in INTERFACE_ANY_MEMBERS

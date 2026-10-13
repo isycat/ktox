@@ -6,8 +6,6 @@ classsimplename/ThisAndAClassLiteralBothAnswerTheRuntimeClassName  # refused: kt
 collectioninterfaces/AnExtensionOfAStandardType  # does not compile: no template named 'Sequence'
 collectionkind/G009ListOfAsReversedToListOfNotNullNull  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (a reversed view)
 collectionsurface/G004EmptyListIntAnyToAssociateToMutableMapOfZ  # does not compile: no member named 'asReversed' in 'ktox::List<int>' (xs.asReversed(), ms.asReversed().also { ms.add(9) }: a reversed VIEW of the list, not a copy)
-emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordIsThe  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordisthe::Handler') do
-emittercalleerule/AnOverrideOfAnInterfaceSOperatorInvokeWithoutTheKeywordRides  # does not compile: type 'element_type' (aka 'conformance::emittercalleerule::anoverrideofaninterfacesoperatorinvokewithoutthekeywordrides::Handler') do
 exceptiontyping/AnIsCheckTellsAKotlinExceptionByItsType  # does not compile: invalid operands to binary expression ('std::ostringstream' and 'const ktox::Throwable') - a Throwable held as Any has no string form, and is held by value as its base class
 extensionthisvalue/AWhenOnThisInAClassExtensionSExpressionBody2  # does not compile: no member named 'side' in 'conformance::extensionthisvalue::awhenonthisinaclassextensionsexpressionbody2::Shape'
 funinterfaceshapes/AConversionToAFunInterfaceWithDefaultMembersIsRefused  # refused: fun interface conversion: C++ builds a conformance.funinterfaceshapes.aconversiontoafuninterfacewithdefaultmembersisrefused.Greeter object on

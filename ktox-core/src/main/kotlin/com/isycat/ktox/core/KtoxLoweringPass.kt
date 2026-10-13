@@ -1546,6 +1546,14 @@ class KtoxLoweringPass(
          * it with a `__call` metamethod and needs nothing; a language without one has to become the
          * method call at the site, which is what Kotlin defines the shape to be.
          */
+        /**
+         * On a member function that is an OPERATOR: declared `operator`, or overriding one without the keyword, which
+         * Kotlin allows (the modifier is inherited) - the frontend says which. A target that spells an operator member
+         * differently from a named one (C++'s `operator()` for `invoke`) spells the override the same.
+         */
+        val OPERATOR_MEMBER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.operatorMember")
+
         val OPERATOR_INVOKE_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.operatorInvokeCall")
 
@@ -3674,6 +3682,10 @@ class KtoxLoweringPass(
         }
         for (binary in file.collectDescendantsOfType<KtBinaryExpression>()) {
             if (!binary.isValid) continue
+            // A PROGRAM's own operator answering an Int (`Num(1) + 2` through `operator fun plus(other: Int): Int`) is
+            // its call, not Kotlin's arithmetic: the operands are what it takes (C++ added a reference to a number).
+            val bound = KtoxAnalysis.resolvedCallableFqn(binary.operationReference)
+            if (bound != null && !bound.startsWith("kotlin.")) continue
             val kind =
                 INT_WRAPPING_OPERATORS[binary.operationToken]?.takeIf { isInt(binary) }
                     // An assignment answers Unit; the value it STORES is what has to be an Int.
@@ -14337,6 +14349,7 @@ class KtoxLoweringPass(
                 }
                 if (function.parent !is org.jetbrains.kotlin.psi.KtClassBody) continue
                 function.putUserData(OVERRIDES_ANY_MEMBER, KtoxAnalysis.overridesAnyMember(function))
+                if (KtoxAnalysis.isOperator(function) == true) function.putUserData(OPERATOR_MEMBER, true)
                 val emission = respelledMemberEmission(KtoxAnalysis.memberEmission(function) ?: continue, function)
                 function.putUserData(DECLARED_MEMBER_EMISSION, emission)
                 if (emission.suffix.isEmpty()) continue

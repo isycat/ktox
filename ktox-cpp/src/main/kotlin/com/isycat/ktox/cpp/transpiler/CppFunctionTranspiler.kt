@@ -266,9 +266,12 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
     }
 }
 
-/** A member `operator fun invoke` C++ declares as its `operator()`: not an extension's, nor a companion's static. */
-private fun KtNamedFunction.isMemberOperatorInvoke(): Boolean =
+/**
+ * A member `operator fun invoke` C++ declares as its `operator()`: not an extension's, nor a companion's static. An
+ * override without the keyword is one too (core's OPERATOR_MEMBER: the modifier is inherited).
+ */
+internal fun KtNamedFunction.isMemberOperatorInvoke(): Boolean =
     name == "invoke" &&
         receiverTypeReference == null &&
-        hasModifier(KtTokens.OPERATOR_KEYWORD) &&
+        (hasModifier(KtTokens.OPERATOR_KEYWORD) || getUserData(KtoxLoweringPass.OPERATOR_MEMBER) == true) &&
         (containingClassOrObject as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() != true
