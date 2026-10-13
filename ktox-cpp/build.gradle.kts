@@ -52,7 +52,12 @@ tasks.named<Test>("test") {
     // header is compiled, so the classes run in parallel JVMs.
     systemProperty("ktox.verifyEmission", "true")
     // The conformance corpus (ktox-conformance): its programs are this suite's ConformanceTest, and its classes answer them.
-    systemProperty("ktox.conformance.dir", project(":ktox-conformance").file("src/main/kotlin/conformance").absolutePath)
+    // The corpus the conformance tests read: ktox-conformance's, or the directory `-Dktox.conformance.corpus=<dir>` names
+    // (a few programs copied there run alone; their JVM answers are still ktox-conformance's compiled classes).
+    systemProperty(
+        "ktox.conformance.dir",
+        System.getProperty("ktox.conformance.corpus") ?: project(":ktox-conformance").file("src/main/kotlin/conformance").absolutePath,
+    )
     inputs.dir(project(":ktox-conformance").file("src/main/kotlin/conformance")).withPropertyName("conformanceCorpus")
     maxParallelForks = (findProperty("ktox.testForks") as String?)?.toInt() ?: 4
     // How many C++ compiles the conformance shards run at once (CppConformanceTest): two by default, so a shared

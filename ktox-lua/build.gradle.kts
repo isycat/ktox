@@ -94,7 +94,12 @@ tasks.named<Test>("test") {
     // module's test source set's): a test pinning text its target cannot load fails.
     systemProperty("ktox.verifyEmission", "true")
     // The conformance corpus (ktox-conformance): its programs are this suite's ConformanceTest, and its classes answer them.
-    systemProperty("ktox.conformance.dir", project(":ktox-conformance").file("src/main/kotlin/conformance").absolutePath)
+    // The corpus the conformance tests read: ktox-conformance's, or the directory `-Dktox.conformance.corpus=<dir>` names
+    // (a few programs copied there run alone; their JVM answers are still ktox-conformance's compiled classes).
+    systemProperty(
+        "ktox.conformance.dir",
+        System.getProperty("ktox.conformance.corpus") ?: project(":ktox-conformance").file("src/main/kotlin/conformance").absolutePath,
+    )
     inputs.dir(project(":ktox-conformance").file("src/main/kotlin/conformance")).withPropertyName("conformanceCorpus")
     // Forward the ktox tuning/diagnostic knobs into the test JVM (throughput guard runs).
     for (knob in listOf("ktox.timing", "ktox.parallel", "ktox.parallelAnalysis")) {
