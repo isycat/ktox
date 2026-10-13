@@ -405,6 +405,17 @@ class CppFileTranspiler(
                 val type = construction.storedTypes[stored]?.let { mapType(it) } ?: continue
                 writer.line("inline $type& ${enumName}_$stored($enumName value);")
             }
+            // And the functions the entries' constructors became, which the construction calls: the construction is
+            // defined with the enum, and they stand after it (a function reading the enum is placed after it).
+            for (initializer in construction.entries.map { it.initializer }.distinct()) {
+                if (isPrototyped(initializer)) continue
+                prototypeMode = true
+                try {
+                    transpileElement(initializer)
+                } finally {
+                    prototypeMode = false
+                }
+            }
             writer.line()
         }
 
@@ -446,6 +457,12 @@ class CppFileTranspiler(
             val answer = own?.let { "${it.declaredExtensionFreeName() ?: "${enumName}_toString"}(value)" } ?: "${enumName}_name(value)"
             writer.line("inline std::string ktox_enum_string($enumName value) { return $answer; }")
             writer.line()
+        }
+
+        // Each enum's FACE for the interfaces it implements (core's ENUM_INTERFACES), after everything it forwards to.
+        for (enum in emittedDeclarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>().filter { it.isEnum() }) {
+            val enumName = enum.name ?: continue
+            CppEnumFaceTranspiler.definitions(enum, enumName, writer, this)
         }
 
         if (pkg.isNotEmpty()) {
@@ -860,22 +877,71 @@ class CppFileTranspiler(
         }
     }
 
+    /** The top-level extension PROPERTIES a prototype can be written for: a getter body is a free function taking the receiver. */
+    private val prototypePropertyCandidates: List<Pair<Int, org.jetbrains.kotlin.psi.KtProperty>> by lazy {
+        emittedDeclarations.withIndex().mapNotNull { (index, declaration) ->
+            (declaration as? org.jetbrains.kotlin.psi.KtProperty)
+                ?.takeIf { it.receiverTypeReference != null && it.getter?.bodyExpression != null }
+                ?.let { index to it }
+        }
+    }
+
+    private val prototypedProperties: MutableSet<org.jetbrains.kotlin.psi.KtProperty> =
+        java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+
+    /** Whether [property]'s getter was declared ahead of its definition, which then spells the same signature. */
+    fun isPrototyped(property: org.jetbrains.kotlin.psi.KtProperty): Boolean = property in prototypedProperties
+
+    /**
+     * Whether [declaration]'s signature names a classifier this file defines LATER than position [index], and not ahead
+     * of everything (a constructed enum): a prototype written here would name an undeclared type. The declaration is
+     * declared at a later point that reaches it, or stands where it is.
+     */
+    private fun signatureNamesALaterClassifier(
+        declaration: org.jetbrains.kotlin.psi.KtCallableDeclaration,
+        index: Int,
+    ): Boolean {
+        val types =
+            listOfNotNull(declaration.receiverTypeReference, declaration.typeReference) +
+                declaration.valueParameters.mapNotNull { it.typeReference }
+        val named =
+            types
+                .flatMap { type ->
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                        .collectElementsOfType(type, org.jetbrains.kotlin.psi.KtUserType::class.java)
+                        .mapNotNull { it.referencedName }
+                }.toSet()
+        if (named.isEmpty()) return false
+        return emittedDeclarations.withIndex().any { (at, later) ->
+            at > index && later is KtClassOrObject && later.name in named && later.name !in enumsDefinedAhead
+        }
+    }
+
     /**
      * Kotlin resolves a top-level function from anywhere in its file; a C++ translation unit is read in order, and a
      * function is callable only once declared. Every top-level function [declaration] (at [index]) names that is
      * DEFINED later - `isEven` calling `isOdd`, a class's member calling a helper below it, an extension declared under
-     * the code that calls it - is declared here first.
+     * the code that calls it - is declared here first. So is an extension property's getter, a free function too.
      */
     private fun emitPrototypesFor(
         declaration: org.jetbrains.kotlin.psi.KtDeclaration,
         index: Int,
     ) {
         val later = prototypeCandidates.filter { (at, function) -> at > index && !isPrototyped(function) }
-        if (later.isEmpty()) return
+        val laterProperties = prototypePropertyCandidates.filter { (at, property) -> at > index && !isPrototyped(property) }
+        if (later.isEmpty() && laterProperties.isEmpty()) return
         val referenced =
             org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
                 .collectElementsOfType(declaration, org.jetbrains.kotlin.psi.KtNameReferenceExpression::class.java)
                 .mapTo(HashSet()) { it.getReferencedName() }
+        for ((_, property) in laterProperties) {
+            if (listOfNotNull(property.name, property.declaredNativeName()).none { it in referenced }) continue
+            if (signatureNamesALaterClassifier(property, index)) continue
+            val signature = CppPropertyTranspiler.extensionPropertyGetterSignature(property, this) ?: continue
+            writer.line("$signature;")
+            writer.line()
+            prototypedProperties += property
+        }
         for ((_, function) in later) {
             // A call to an extension on a standard type is written with the free name core stamped on it
             // (`Iterable_collectIndexed`), not the Kotlin one; a file-private function another file's declaration of the
@@ -887,6 +953,7 @@ class CppFileTranspiler(
                     function.getUserData(com.isycat.ktox.core.KtoxLoweringPass.EXTENSION_FREE_NAME),
                 )
             if (names.none { it in referenced }) continue
+            if (signatureNamesALaterClassifier(function, index)) continue
             prototypeMode = true
             try {
                 transpileElement(function)

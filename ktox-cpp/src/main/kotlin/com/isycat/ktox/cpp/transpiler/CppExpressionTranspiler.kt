@@ -1101,6 +1101,32 @@ class CppExpressionTranspiler(
     }
 
     /** An object with nothing but its identity (core's PLAIN_OBJECT): a root object, boxed as the Any it is. */
+    /**
+     * An enum's value entering a slot typed by an interface the enum implements (core's ENUM_INTO_SUPERTYPE): its FACE
+     * for that interface, the shared reference the slot holds (CppEnumFaceTranspiler); a nullable value's through its
+     * optional.
+     */
+    override fun enumIntoSupertype(
+        rendered: String,
+        into: com.isycat.ktox.core.EnumIntoSupertype,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String {
+        val boxed = CppEnumFaceTranspiler.asFunction(into.enum, into.supertype)
+        return if (into.nullable) "ktox::safe_get($rendered, [&](auto&& __it) { return $boxed(__it); })" else "$boxed($rendered)"
+    }
+
+    /**
+     * An interface-typed receiver that may hold an enum's entry (core's ENUM_ENTRY_RECEIVER) is the reference it is: an
+     * entry entered the slot as its face, which answers the interface's members for it.
+     */
+    override fun enumEntrySelf(
+        rendered: String,
+        enums: List<String>,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = rendered
+
     override fun transpilePlainObject(
         e: KtExpression,
         context: TranspilerContext,
@@ -1413,6 +1439,18 @@ class CppExpressionTranspiler(
                 else -> left
             }
         }
+        // A cast to an ENUM (core's ENUM_TYPE_CHECK) of a REFERENCE - a value typed by an interface the enum implements:
+        // the entry the reference's face holds, or null / Kotlin's exception.
+        e.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { enumName ->
+            if (exprIsPointerish(e.left)) {
+                val target = fileTranspiler.mapType(enumName, wrapPointer = false)
+                return when (op) {
+                    "as" -> "ktox::enumHeld<$target>($left)"
+                    "as?" -> "ktox::enumHeldOrNull<$target>($left)"
+                    else -> left
+                }
+            }
+        }
         if (typeText != null &&
             exprIsPointerish(e.left) &&
             fileTranspiler.typeModel.isPointer(typeText)
@@ -1460,6 +1498,22 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String = e.baseExpression?.let { asExpression(it, context) } ?: ""
 
+    /**
+     * Whether the Any [value] holds a [target]: a class by the runtime's check, and - a check against an INTERFACE that
+     * program enums implement (core's ENUM_IMPLEMENTORS, [enums]) - an entry of one of them too, which the box holds
+     * bare.
+     */
+    internal fun anyIsA(
+        target: String,
+        enums: List<String>?,
+        value: String,
+    ): String {
+        val checks =
+            listOf("ktox::isA<$target>($value)") +
+                enums.orEmpty().map { "ktox::isA<${fileTranspiler.mapType(it, wrapPointer = false)}>($value)" }
+        return if (checks.size == 1) checks.single() else "(${checks.joinToString(" || ")})"
+    }
+
     override fun transpileIs(
         e: KtIsExpression,
         context: TranspilerContext,
@@ -1472,13 +1526,20 @@ class CppExpressionTranspiler(
         // box answered `is Int` with a compile error and `is Money` with false.
         if (e.leftHandSide.getUserData(KtoxLoweringPass.ANY_VALUE) == true && typeText != null) {
             val target = fileTranspiler.checkTargetType(typeText)
-            return "${neg}ktox::isA<$target>(${asExpression(e.leftHandSide, context)})"
+            return "${neg}${anyIsA(target, e.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS), asExpression(e.leftHandSide, context))}"
         }
         // A value typed by a TYPE PARAMETER (core's TYPE_PARAMETER_VALUE) is whatever T was instantiated with: boxed, and
         // the box asked. A dynamic_cast of the value itself did not compile (`mine is Array<*>` on a List element).
         if (e.leftHandSide.getUserData(KtoxLoweringPass.TYPE_PARAMETER_VALUE) == true && typeText != null) {
             val target = fileTranspiler.checkTargetType(typeText)
             return "${neg}ktox::isA<$target>(ktox::toAnyOrNull(${asExpression(e.leftHandSide, context)}))"
+        }
+        // A check against an ENUM (core's ENUM_TYPE_CHECK) of a REFERENCE - a value typed by an interface the enum
+        // implements: whether the reference is the face of one of the enum's entries.
+        e.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)?.let { enumName ->
+            if (exprIsPointerish(e.leftHandSide)) {
+                return "${neg}ktox::holdsEnum<${fileTranspiler.mapType(enumName, wrapPointer = false)}>(${asExpression(e.leftHandSide, context)})"
+            }
         }
         // Reference operand: the shared_ptr itself carries the object — is-check through
         // dynamic_pointer_cast (null is never an instance, matching Kotlin).
@@ -2216,6 +2277,11 @@ class CppExpressionTranspiler(
         }
         val unwrapped = if (e.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) "ktox::unwrap($rendered)" else rendered
         if (narrowed == null) return unwrapped
+        // Narrowed to an ENUM from an interface it implements (core's SMART_CAST_VIA_INTERFACE): the entry out of the face
+        // the reference is (CppEnumFaceTranspiler). The reference's own members are the enum's free functions over it.
+        if (e.getUserData(KtoxLoweringPass.SMART_CAST_VIA_INTERFACE) == true && fileTranspiler.typeModel.kindOf(narrowed) == CppClassKind.ENUM) {
+            return "ktox::enumHeld<${fileTranspiler.mapType(narrowed, wrapPointer = false)}>($unwrapped)"
+        }
         if (!fileTranspiler.typeModel.isPointer(narrowed)) return unwrapped
         // From an INTERFACE (core's SMART_CAST_VIA_INTERFACE), a virtual base here: only a dynamic cast goes down from one.
         if (e.getUserData(KtoxLoweringPass.SMART_CAST_VIA_INTERFACE) == true) {

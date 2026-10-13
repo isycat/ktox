@@ -67,6 +67,40 @@ struct KtRoot {
 // VALUE can rejoin the shared_ptr family.
 struct KtObject : public virtual KtRoot, std::enable_shared_from_this<KtObject> {};
 
+// An enum's FACE (ktox-cpp's CppEnumFaceTranspiler): the object that answers the interfaces an enum implements for one
+// of its entries, deriving them and this. An entry is a bare enumerator and a value of an interface's type a reference,
+// so an entry entering a slot typed by its interface becomes its face, and a check or a cast against the enum on an
+// interface-typed reference asks for the box the face is: Kotlin's `scored is Rank` and `scored as? Rank`.
+template <typename E>
+struct EnumBox {
+    E value;
+    explicit EnumBox(E v) : value(v) {}
+    virtual ~EnumBox() = default;
+    // Kotlin's `==` on an entry held as its interface: the same entry of the same enum (defined after Any).
+    bool holdsSame(const std::optional<Any>& other) const;
+};
+
+// Kotlin `x is E` on a reference, E an enum: whether the object is the face of one of E's entries.
+template <typename E, typename U>
+bool holdsEnum(const std::shared_ptr<U>& p) {
+    return p && std::dynamic_pointer_cast<EnumBox<E>>(p) != nullptr;
+}
+template <typename E, typename U>
+bool holdsEnum(const std::optional<std::shared_ptr<U>>& p) { return p.has_value() && holdsEnum<E>(*p); }
+
+// Kotlin `x as? E` on a reference, E an enum: the entry the face holds, or null.
+template <typename E, typename U>
+std::optional<E> enumHeldOrNull(const std::shared_ptr<U>& p) {
+    auto box = p ? std::dynamic_pointer_cast<EnumBox<E>>(p) : nullptr;
+    if (!box) return std::nullopt;
+    return box->value;
+}
+template <typename E, typename U>
+std::optional<E> enumHeldOrNull(const std::optional<std::shared_ptr<U>>& p) {
+    return p.has_value() ? enumHeldOrNull<E>(*p) : std::nullopt;
+}
+
+
 // RAII scope guard for Kotlin finally blocks.
 // Runs the cleanup function when the guard goes out of scope (normal exit or exception).
 struct ScopeGuard {
@@ -923,6 +957,18 @@ bool eq(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
     }
 }
 
+// An entry beside a reference typed by an interface its enum implements (`labelled == Suit.HEARTS`): the reference is
+// the entry's face (EnumBox), or another object. The generic overload found no == and answered false.
+template<typename A, typename E>
+    requires std::is_enum_v<E>
+bool eq(const std::shared_ptr<A>& a, E e) {
+    auto held = enumHeldOrNull<E>(a);
+    return held.has_value() && *held == e;
+}
+template<typename E, typename B>
+    requires std::is_enum_v<E>
+bool eq(E e, const std::shared_ptr<B>& b) { return eq(b, e); }
+
 template<typename A, typename B>
 bool eq(const std::optional<A>& a, const std::optional<B>& b) {
     if (!a.has_value() || !b.has_value()) return a.has_value() == b.has_value();
@@ -1020,6 +1066,14 @@ public:
     template<typename U>
         requires(!std::is_same_v<U, T> && std::is_convertible_v<const U&, T>)
     List(const List<U>& other) : items_(std::make_shared<Store>(other.begin(), other.end())) {}
+    // And a List of an ENUM's entries where a List of an interface the enum implements is declared (the frontend types
+    // `listOf(Suit.HEARTS, Suit.SPADES)` as the entries' own list): each entry as its face for the interface
+    // (ktox_enum_face, which the enum's emission defines per interface, found by ADL).
+    template<typename U>
+        requires(std::is_enum_v<U> && IsSharedPtr<T>::value && requires(U u) { { ktox_enum_face(u, static_cast<typename T::element_type*>(nullptr)) } -> std::convertible_to<T>; })
+    List(const List<U>& other) : items_(std::make_shared<Store>()) {
+        for (const auto& entry : other) items_->push_back(ktox_enum_face(entry, static_cast<typename T::element_type*>(nullptr)));
+    }
 
     List(const List&) = default;
     List(List&& other) noexcept : items_(other.items_) {}
@@ -1239,6 +1293,13 @@ public:
         requires(!std::is_same_v<U, T> && std::is_convertible_v<const U&, T>)
     LinkedSet(const LinkedSet<U>& other) {
         for (const auto& element : other) add(element);
+    }
+    // And a Set of an enum's entries where one of an interface the enum implements is declared: each as its face (as a
+    // List does).
+    template<typename U>
+        requires(std::is_enum_v<U> && IsSharedPtr<T>::value && requires(U u) { { ktox_enum_face(u, static_cast<typename T::element_type*>(nullptr)) } -> std::convertible_to<T>; })
+    LinkedSet(const LinkedSet<U>& other) {
+        for (const auto& entry : other) add(ktox_enum_face(entry, static_cast<typename T::element_type*>(nullptr)));
     }
     LinkedSet& operator=(const LinkedSet&) = default;
     LinkedSet& operator=(LinkedSet&& other) noexcept {
@@ -1854,6 +1915,20 @@ std::optional<std::shared_ptr<T>> safeCast(const std::shared_ptr<U>& p) {
     return std::optional<std::shared_ptr<T>>{std::move(r)};
 }
 
+// Kotlin `x as E` on a reference, E an enum: the entry, or Kotlin's exception (the box: EnumBox, declared with the roots).
+template <typename E, typename U>
+E enumHeld(const std::shared_ptr<U>& p) {
+    if (!p) throw NullPointerException("null cannot be cast to a non-null type");
+    auto box = std::dynamic_pointer_cast<EnumBox<E>>(p);
+    if (!box) throw ClassCastException("the value is not of the requested type");
+    return box->value;
+}
+template <typename E, typename U>
+E enumHeld(const std::optional<std::shared_ptr<U>>& p) {
+    if (!p.has_value()) throw NullPointerException("null cannot be cast to a non-null type");
+    return enumHeld<E>(*p);
+}
+
 struct NumberCheck;  // the Number check's tag, declared with the boxes below
 
 // `filterIsInstance<T>()`: the elements that ARE a T. A reference element by dynamic cast (a null is none); a value
@@ -1862,11 +1937,20 @@ template<typename T, typename C>
 auto filterIsInstance(const C& container) {
     using E = std::decay_t<decltype(*container.begin())>;
     if constexpr (IsSharedPtr<E>::value) {
-        List<std::shared_ptr<T>> result;
-        for (const auto& element : container) {
-            if (auto cast = std::dynamic_pointer_cast<T>(element)) result.push_back(cast);
+        if constexpr (std::is_enum_v<T>) {
+            // The entries of the enum T among references typed by an interface the enum implements: each by its face.
+            List<T> result;
+            for (const auto& element : container) {
+                if (auto held = enumHeldOrNull<T>(element)) result.push_back(*held);
+            }
+            return result;
+        } else {
+            List<std::shared_ptr<T>> result;
+            for (const auto& element : container) {
+                if (auto cast = std::dynamic_pointer_cast<T>(element)) result.push_back(cast);
+            }
+            return result;
         }
-        return result;
     } else {
         if constexpr ((std::is_same_v<E, Any> || std::is_same_v<E, std::optional<Any>>) && std::is_same_v<T, NumberCheck>) {
             // The boxed elements that hold a Number, kept as the boxes they are (a `List<Number>` holds Any here).
@@ -7119,6 +7203,10 @@ bool isA(const Any& any) {
         return any.asTriple != nullptr;
     } else if constexpr (std::is_base_of_v<KtRoot, T>) {
         return any.object != nullptr && std::dynamic_pointer_cast<T>(any.object) != nullptr;
+    } else if constexpr (std::is_enum_v<T>) {
+        // An entry held as a reference to an interface its enum implements sits in the box as its face.
+        if (any.object != nullptr) return holdsEnum<T>(any.object);
+        return any.value.has_value() && any.value.type() == typeid(T);
     } else {
         // An INTERFACE derives no root, but every implementor does: a reference answers by a cross-cast.
         if constexpr (std::is_class_v<T> && !std::is_same_v<T, std::string>) {
@@ -7131,6 +7219,13 @@ bool isA(const Any& any) {
 
 template <typename T>
 bool isA(const std::optional<Any>& any) { return any.has_value() && isA<T>(*any); }
+
+template <typename E>
+bool EnumBox<E>::holdsSame(const std::optional<Any>& other) const {
+    if (!other.has_value() || other->object == nullptr) return false;
+    auto box = std::dynamic_pointer_cast<EnumBox<E>>(other->object);
+    return box != nullptr && box->value == value;
+}
 
 // `x as T` / a smart cast on an Any: the value out of the box, or Kotlin's ClassCastException.
 template <typename T>

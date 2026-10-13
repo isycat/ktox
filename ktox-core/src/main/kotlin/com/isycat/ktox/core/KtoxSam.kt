@@ -57,10 +57,10 @@ data class SamHandoff(
  * [rendered], the language's rendering of [e], as the value core decided it is: a native call's one value
  * ([KtoxLoweringPass.NATIVE_CALL_VALUE]), rounded to a Float ([KtoxLoweringPass.FLOAT_PRECISION]), converted to a
  * `fun interface` object ([KtoxLoweringPass.SAM_CONVERSION]), handed to a native as a function
- * ([KtoxLoweringPass.SAM_HANDOFF]), read out of a lateinit property checked ([KtoxLoweringPass.LATEINIT_READ]), put
- * into or taken out of a container slot that can hold a null ([KtoxLoweringPass.NULL_SLOT_WRITE],
- * [KtoxLoweringPass.NULL_SLOT_READ]), and asked for a member where it may be an enum's entry
- * ([KtoxLoweringPass.ENUM_ENTRY_RECEIVER]).
+ * ([KtoxLoweringPass.SAM_HANDOFF]), read out of a lateinit property checked ([KtoxLoweringPass.LATEINIT_READ]),
+ * entering a slot typed by a supertype of its enum ([KtoxLoweringPass.ENUM_INTO_SUPERTYPE]), put into or taken out of
+ * a container slot that can hold a null ([KtoxLoweringPass.NULL_SLOT_WRITE], [KtoxLoweringPass.NULL_SLOT_READ]), and
+ * asked for a member where it may be an enum's entry ([KtoxLoweringPass.ENUM_ENTRY_RECEIVER]).
  *
  * Every expression-position rendering goes through this: [KtExpressionTranspiler.asExpression] does, and a language
  * that overrides it must too (LanguageModulesApplyCoreStampsTest holds them to it).
@@ -99,8 +99,10 @@ fun KtExpressionTranspiler.withValueStamps(
         }
     val converted = e.getUserData(KtoxLoweringPass.SAM_CONVERSION)?.let { samConversion(rounded, it, e, context) } ?: rounded
     val handed = e.getUserData(KtoxLoweringPass.SAM_HANDOFF)?.let { samHandoff(converted, it, e, context) } ?: converted
+    // An enum's value entering a slot typed by a supertype of the enum is what answers that supertype for the entry.
+    val entered = e.getUserData(KtoxLoweringPass.ENUM_INTO_SUPERTYPE)?.let { enumIntoSupertype(handed, it, e, context) } ?: handed
     // A slot is the LAST thing a value passes through on its way in, and the first on its way out.
-    val opened = if (e.getUserData(KtoxLoweringPass.NULL_SLOT_READ) == true) readFromASlot(handed, e, context) else handed
+    val opened = if (e.getUserData(KtoxLoweringPass.NULL_SLOT_READ) == true) readFromASlot(entered, e, context) else entered
     val held = if (e.getUserData(KtoxLoweringPass.NULL_SLOT_WRITE) == true) heldInASlot(opened, e, context) else opened
     // And a member's receiver that may be an enum's entry is what answers for the entry.
     val answering = e.getUserData(KtoxLoweringPass.ENUM_ENTRY_RECEIVER)?.let { enumEntrySelf(held, it, e, context) } ?: held

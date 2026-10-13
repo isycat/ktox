@@ -279,6 +279,26 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         }
     }
 
+    /**
+     * The free function an extension property's getter is, SPELLED: `int32_t Medal_score(Medal self)`, with the type the
+     * property declares or the frontend inferred (core's INFERRED_PROPERTY_TYPE). Null where no type can be spelled, or
+     * the property is generic: a prototype cannot deduce.
+     */
+    fun extensionPropertyGetterSignature(
+        element: KtProperty,
+        fileTranspiler: CppFileTranspiler,
+    ): String? {
+        val receiverTypeRef = element.receiverTypeReference ?: return null
+        if (element.typeParameters.isNotEmpty()) return null
+        val type =
+            element.typeReference?.text?.let { fileTranspiler.mapType(it) }
+                ?: element.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INFERRED_PROPERTY_TYPE)?.let { fileTranspiler.mapType(it) }
+                ?: return null
+        val prefix = element.declaredExtensionReceiverPrefix() ?: fileTranspiler.stdlibExtensionPrefix(element)
+        val emittedName = element.declaredNativeName() ?: element.name ?: return null
+        return "$type ${prefix}_$emittedName(${fileTranspiler.mapType(receiverTypeRef.text)} self)"
+    }
+
     private fun transpileExtensionPropertyGetter(
         element: KtProperty,
         type: String,
@@ -311,7 +331,14 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         val bodyCtx = context.makeInner(writer, bodyExpr)
         // A GENERIC extension property (`val <T> List<T>.second: T`) is a template over its type parameters.
         fileTranspiler.buildTemplateParams(element.typeParameters)?.let { writer.line(it) }
-        writer.beginBlock("$type ${prefix}_$emittedName($receiverType self)")
+        // One declared ahead of its definition (CppFileTranspiler.emitPrototypesFor) spells the same signature.
+        val signature =
+            if (fileTranspiler.isPrototyped(element)) {
+                extensionPropertyGetterSignature(element, fileTranspiler) ?: "$type ${prefix}_$emittedName($receiverType self)"
+            } else {
+                "$type ${prefix}_$emittedName($receiverType self)"
+            }
+        writer.beginBlock(signature)
         if (body is KtBlockExpression) {
             bodyExpr.transpileBlock(body, bodyCtx)
         } else {

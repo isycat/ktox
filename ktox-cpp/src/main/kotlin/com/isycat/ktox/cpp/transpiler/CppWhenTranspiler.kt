@@ -126,11 +126,17 @@ object CppWhenTranspiler : KtWhenTranspiler {
                                 cond.getUserData(KtoxLoweringPass.NON_NULL_CHECK) == true -> "${neg}ktox::isPresent($subject)"
 
                                 subjectIsAny && fileTranspiler != null -> {
-                                    "${neg}ktox::isA<${fileTranspiler.checkTargetType(type)}>($subject)"
+                                    "$neg${expr.anyIsA(fileTranspiler.checkTargetType(type), cond.getUserData(KtoxLoweringPass.ENUM_IMPLEMENTORS), subject)}"
                                 }
 
                                 subjectIsTypeParameter && fileTranspiler != null -> {
                                     "${neg}ktox::isA<${fileTranspiler.checkTargetType(type)}>(ktox::toAnyOrNull($subject))"
+                                }
+
+                                // Against an ENUM (core's ENUM_TYPE_CHECK) on a reference: the face of one of its entries.
+                                subjectIsRef && fileTranspiler != null && cond.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK) != null -> {
+                                    val target = fileTranspiler.mapType(cond.getUserData(KtoxLoweringPass.ENUM_TYPE_CHECK)!!, wrapPointer = false)
+                                    "${neg}ktox::holdsEnum<$target>($subject)"
                                 }
 
                                 subjectIsRef && fileTranspiler?.typeModel?.isPointer(type) == true -> {

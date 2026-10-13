@@ -1201,6 +1201,9 @@ object CppClassTranspiler : KtClassTranspiler {
                 }
             }
         }
+        // The enum's FACE for the interfaces it implements (core's ENUM_INTERFACES): declared here, defined at the end of
+        // the file (CppEnumFaceTranspiler).
+        (context as? CppFileTranspiler.CppTranspilerContext)?.fileTranspiler?.let { CppEnumFaceTranspiler.prototypes(enum, name, writer, it) }
         // The COMPANION's members (core's ENUM_COMPANION_MEMBER) are free faces beside the enum - `Color_byHex(h)`,
         // `Color_DEFAULT` - since an enum class has no statics; lua and JS keep them on the enum's table.
         for (companion in enum.companionObjects) {

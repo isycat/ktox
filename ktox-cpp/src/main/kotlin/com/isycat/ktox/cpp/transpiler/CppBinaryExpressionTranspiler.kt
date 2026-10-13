@@ -353,6 +353,12 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 if (e.getUserData(KtoxLoweringPass.ELVIS_LAZY_FALLBACK) == true) {
                     return "[&]() { auto&& __ktox_e = $left; return __ktox_e.has_value() ? *__ktox_e : $right; }()"
                 }
+                // A right side that is an enum's entry entering the elvis's type, an interface the enum implements
+                // (core's ENUM_INTO_SUPERTYPE): the entry's face, a reference WIDER than the left's (`card ?: Suit.HEARTS`
+                // is a Labelled), which value_or cannot narrow to the left's. The conditional takes both to the wider.
+                if (e.right?.getUserData(KtoxLoweringPass.ENUM_INTO_SUPERTYPE) != null) {
+                    return "[&]() { auto&& __ktox_e = $left; return __ktox_e.has_value() ? *__ktox_e : $right; }()"
+                }
                 // Elvis operator: a ?: b → value_or() for std::optional (the C++ representation
                 // of Kotlin nullable types). Non-optional pointer handling is not implemented.
                 "$left.value_or($right)"

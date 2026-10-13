@@ -260,6 +260,19 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     }
 
     /**
+     * Hook for an enum's value standing where a SUPERTYPE of the enum is expected
+     * ([KtoxLoweringPass.ENUM_INTO_SUPERTYPE]): [rendered] as a value of [into]'s interface. The default is unchanged: a
+     * target that calls a member on whatever a slot holds has nothing to do here, and decides what answers for an entry
+     * at the call ([enumEntrySelf]).
+     */
+    fun enumIntoSupertype(
+        rendered: String,
+        into: EnumIntoSupertype,
+        element: KtExpression,
+        context: TranspilerContext,
+    ): String = rendered
+
+    /**
      * Hook for a member's receiver that may hold an enum's ENTRY ([KtoxLoweringPass.ENUM_ENTRY_RECEIVER]): [rendered] as
      * what answers a member call for it - an instance of a class as it is, and an entry of one of [enums] as that
      * enum's own answer for the entry, which its declaration wrote ([KtoxLoweringPass.ENUM_ENTRY_MEMBERS]). The default

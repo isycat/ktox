@@ -3705,6 +3705,64 @@ object KtoxAnalysis {
      * after the dot - reaches a MEMBER the receiver's type declares. An extension takes its receiver as an argument and
      * dispatches on nothing, and answers none.
      */
+    /**
+     * The expressions under [declaration] whose value is an entry of one of [enums] and that stand where the frontend
+     * expects an INTERFACE the enum implements ([KtoxLoweringPass.ENUM_INTO_SUPERTYPE]), each with the enum's and the
+     * interface's emitted names and whether the value may be null. The frontend records an expected type for a value
+     * entering a typed slot - an argument, an initializer, a return, an assignment, a branch, a lambda's result - and
+     * none for a receiver. Empty without analysis.
+     */
+    fun enumValuesEnteringSupertypes(
+        declaration: org.jetbrains.kotlin.psi.KtDeclaration,
+        enums: List<org.jetbrains.kotlin.psi.KtClass>,
+    ): List<Pair<KtExpression, EnumIntoSupertype>> =
+        KtoxTiming.count("KtoxAnalysis.enumValuesEnteringSupertypes") {
+            if (enums.isEmpty()) return@count emptyList()
+            val context = contextOf(declaration) ?: return@count emptyList()
+            val byDescriptor = HashMap<ClassDescriptor, org.jetbrains.kotlin.psi.KtClass>()
+            for (enum in enums) classDescriptorOfDeclaration(enum)?.let { byDescriptor[it] = enum }
+            if (byDescriptor.isEmpty()) return@count emptyList()
+            val found = ArrayList<Pair<KtExpression, EnumIntoSupertype>>()
+            for (expression in declaration.collectDescendantsOfType<KtExpression>()) {
+                val type = context.getType(expression) ?: continue
+                val enumDescriptor = type.constructor.declarationDescriptor as? ClassDescriptor ?: continue
+                val enum = byDescriptor[enumDescriptor] ?: continue
+                val expected = context[BindingContext.EXPECTED_EXPRESSION_TYPE, expression] ?: continue
+                if (org.jetbrains.kotlin.types.TypeUtils.noExpectedType(expected)) continue
+                val face = expected.constructor.declarationDescriptor as? ClassDescriptor ?: continue
+                if (face.kind != ClassKind.INTERFACE || isRuntimeOwned(face, declaration.project)) continue
+                if (!org.jetbrains.kotlin.resolve.DescriptorUtils.isSubclass(enumDescriptor, face)) continue
+                val faceName = emittedNameOfClassifier(face) ?: continue
+                val enumName = enum.nativeName() ?: enum.name ?: continue
+                found += expression to EnumIntoSupertype(enumName, faceName, type.isMarkedNullable)
+            }
+            found
+        }
+
+    /**
+     * The emitted names of every INTERFACE [enum] implements that ktox emits - the ones it names, then theirs - and
+     * none of the standard library's (`Comparable`, which every enum is). Empty without analysis.
+     */
+    fun emittedInterfacesOfEnum(enum: org.jetbrains.kotlin.psi.KtClass): List<String> =
+        KtoxTiming.count("KtoxAnalysis.emittedInterfacesOfEnum") {
+            val descriptor = classDescriptorOfDeclaration(enum) ?: return@count emptyList()
+            val out = LinkedHashSet<String>()
+            val queue = ArrayDeque(descriptor.typeConstructor.supertypes.toList())
+            while (queue.isNotEmpty()) {
+                val face = queue.removeFirst().constructor.declarationDescriptor as? ClassDescriptor ?: continue
+                if (face.kind != ClassKind.INTERFACE || isRuntimeOwned(face, enum.project)) continue
+                if (out.add(emittedNameOfClassifier(face) ?: continue)) queue.addAll(face.typeConstructor.supertypes)
+            }
+            out.toList()
+        }
+
+    /** The name a classifier ktox declares is emitted under: its `@NativeName`, else its own. */
+    private fun emittedNameOfClassifier(classifier: ClassDescriptor): String? {
+        val declaration =
+            org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(classifier) as? KtClassOrObject
+        return declaration?.let { it.nativeName() ?: it.name } ?: classifier.name.asString()
+    }
+
     fun enumsAMemberReceiverCanBe(
         receiver: KtExpression,
         selector: KtExpression,

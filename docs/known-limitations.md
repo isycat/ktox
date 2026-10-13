@@ -409,15 +409,6 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   transpile time (conservatively: a lambda declared in an init block counts). Move the escape
   into a method or factory.
 
-- **C++: an enum's member reached through a supertype (`val l: Labelled = Suit.SPADES; l.label()`)**
-  — an entry is a bare wire value in every target (a string in lua and panorama, an enumerator in C++),
-  so a member becomes a free function taking the entry, and every call bound to the enum is rewritten
-  to it. lua and panorama answer a call through the INTERFACE as well: the receiver asks the enums that
-  implement its type which entry it holds. C++ has no value that is both an enumerator and a `Labelled`
-  until the entry is boxed where it is upcast, and refuses the call. An enum's body properties, its
-  `init`, its entries' bodies, its operators and its member extensions are lua's and panorama's too
-  (`ktox-cpp/src/test/resources/conformance/cpp-failing.txt` names what stops each in C++).
-
 - **panorama: a `yield` inside a lambda within a `sequence { }` / `iterator { }` builder that is no loop** — a
   builder's block is a JS generator, and a generator yields only from its own body. Kotlin inlines a `forEach`, a
   `forEachIndexed` and a `repeat`, and core writes a yielding one as the loop it is; a yield in any other lambda

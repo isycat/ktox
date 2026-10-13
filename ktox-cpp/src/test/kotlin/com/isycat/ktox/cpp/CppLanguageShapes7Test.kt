@@ -1210,42 +1210,36 @@ class CppLanguageShapes7Test {
     }
 
     @Test
-    fun `an enum's member called through an interface is refused in C++, as documented - nothing boxes the entry yet`() {
-        // docs/known-limitations.md, "C++: an enum's member reached through a supertype". lua and panorama answer it
-        // (conformance/enumdispatch); C++ says so rather than calling a member on an enumerator.
-        val dir = java.nio.file.Files.createTempDirectory("ktox-cpp-shapes7").toFile()
-        val file = java.io.File(dir, "Test.kt").apply {
-            writeText(
-                """
-                interface Labelled {
-                    fun label(): String
-                }
+    fun `an enum's member called through an interface answers through the entry's face`() {
+        // An entry is a bare enumerator; where it enters a slot typed by an interface it implements (core's
+        // ENUM_INTO_SUPERTYPE) C++ boxes it into the enum's face (CppEnumFaceTranspiler), which answers the interface's
+        // members for it. The call used to be refused ("does not reach an enum's members through a supertype yet").
+        CppExecutionHarness.assertProgram(
+            mapOf(
+                "Test.kt" to
+                    """
+                    package shapes7.enumface
 
-                enum class Suit(val symbol: String) : Labelled {
-                    HEARTS("h"),
-                    SPADES("s"),
-                    ;
+                    interface Labelled {
+                        fun label(): String
+                    }
 
-                    override fun label(): String = name.lowercase() + symbol
-                }
+                    enum class Suit(val symbol: String) : Labelled {
+                        HEARTS("h"),
+                        SPADES("s"),
+                        ;
 
-                fun probe(): String {
-                    val labelled: Labelled = Suit.SPADES
-                    return labelled.label()
-                }
-                """.trimIndent(),
-            )
-        }
-        val thrown =
-            kotlin.test.assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
-                val transpiler = KotlinToCppTranspiler()
-                try {
-                    transpiler.transpile(file, allSourceFiles = listOf(file))
-                } finally {
-                    transpiler.close()
-                }
-            }
-        dir.deleteRecursively()
-        kotlin.test.assertContains(thrown.message.orEmpty(), "does not reach an enum's members through a supertype yet")
+                        override fun label(): String = name.lowercase() + symbol
+                    }
+
+                    fun probe(): String {
+                        val labelled: Labelled = Suit.SPADES
+                        return labelled.label() + (labelled is Suit) + (labelled == Suit.SPADES)
+                    }
+                    """,
+            ),
+            "shapes7::enumface::probe()",
+            "spadesstruetrue",
+        )
     }
 }

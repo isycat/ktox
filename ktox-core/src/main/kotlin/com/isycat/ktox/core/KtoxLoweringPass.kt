@@ -113,6 +113,17 @@ class EnumInheritedDefault(
     val isGetter: Boolean,
 )
 
+/**
+ * An ENUM's value standing where a SUPERTYPE of the enum is expected ([KtoxLoweringPass.ENUM_INTO_SUPERTYPE]): the
+ * emitted names of the [enum] and of the [supertype] - an interface the enum implements, which the slot is typed by -
+ * and whether the value may be [nullable].
+ */
+class EnumIntoSupertype(
+    val enum: String,
+    val supertype: String,
+    val nullable: Boolean,
+)
+
 /** An enclosing local or parameter an object literal reads: its name, whether it is a `var`, and its type's Kotlin spelling. */
 data class CapturedLocal(
     val name: String,
@@ -873,6 +884,25 @@ class KtoxLoweringPass(
          */
         val ENUM_ENTRY_MEMBERS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<EnumEntryMember>> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumEntryMembers")
+
+        /**
+         * On an expression whose value is an entry of an enum ktox declares, standing where the frontend expects a
+         * SUPERTYPE of the enum - an interface it implements: an argument of that type, a declared property's
+         * initializer, a return, an assignment, a branch of an `if` or a `when` typed by it, a lambda's result
+         * ([EnumIntoSupertype]). An entry is a bare value: a target whose values of an interface's type are objects
+         * renders what answers the interface for the entry here ([KtExpressionTranspiler.enumIntoSupertype]); a
+         * target that calls a member on whatever a slot holds leaves the value as it is. A slot typed `Any` is none
+         * of these, and neither is a member call's receiver, which [ENUM_ENTRY_RECEIVER] covers.
+         */
+        val ENUM_INTO_SUPERTYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<EnumIntoSupertype> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumIntoSupertype")
+
+        /**
+         * On an ENUM that implements interfaces ktox emits: their emitted names, the ones the enum names first and
+         * theirs after them. What a target declares the enum's answer for an interface against.
+         */
+        val ENUM_INTERFACES: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumInterfaces")
 
         /**
          * On an enum whose entries are CONSTRUCTED ([lowerEnumConstruction]): what it stores for them, and the function
@@ -2493,6 +2523,7 @@ class KtoxLoweringPass(
         // And the checks against an enum, and the receivers that may hold an entry of one.
         pass("stampEnumTypeChecks") { stampEnumTypeChecks(file) }
         pass("stampEnumEntryReceivers") { stampEnumEntryReceivers(file) }
+        pass("stampEnumValuesEnteringSupertypes") { stampEnumValuesEnteringSupertypes(file) }
         pass("stampEitherCollections") { stampEitherCollections(file) }
         pass("stampSetsAnswered") { stampSetsAnswered(file) }
         pass("stampComparatorArguments") { stampComparatorArguments(file) }
@@ -5824,6 +5855,27 @@ class KtoxLoweringPass(
      * Stamps the receiver of each member call or read that may hold an enum's ENTRY ([ENUM_ENTRY_RECEIVER]): one typed
      * as an interface that program enums implement. Nothing is stamped in a program whose enums implement nothing.
      */
+    /**
+     * Stamps each expression whose value is an entry of an enum that implements interfaces, standing where the
+     * frontend expects one of them ([ENUM_INTO_SUPERTYPE]), and each such enum with the interfaces it implements
+     * ([ENUM_INTERFACES]). The frontend's expected type says where: it records one for an argument (a vararg's too,
+     * once the call is inferred), a declared initializer, a return, an assignment, each branch of an `if` or a `when`,
+     * an elvis's right side and a lambda's result; none for a receiver, and `Any` where the slot is `Any`.
+     */
+    private fun stampEnumValuesEnteringSupertypes(file: KtFile) {
+        val implementing = resolution.enumsWithSupertypes
+        if (implementing.isEmpty()) return
+        for (enum in file.collectDescendantsOfType<KtClass> { it.isEnum() && implementing.any { e -> e === it } }) {
+            val faces = KtoxAnalysis.emittedInterfacesOfEnum(enum)
+            if (faces.isNotEmpty()) enum.putUserData(ENUM_INTERFACES, faces)
+        }
+        for (declaration in file.declarations) {
+            for ((expression, into) in KtoxAnalysis.enumValuesEnteringSupertypes(declaration, implementing)) {
+                expression.putUserData(ENUM_INTO_SUPERTYPE, into)
+            }
+        }
+    }
+
     private fun stampEnumEntryReceivers(file: KtFile) {
         val implementing = resolution.enumsWithSupertypes
         if (implementing.isEmpty()) return
