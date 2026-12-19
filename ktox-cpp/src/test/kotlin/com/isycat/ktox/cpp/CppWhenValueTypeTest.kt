@@ -41,7 +41,7 @@ class CppWhenValueTypeTest {
         CppExecutionHarness.assertProbe(
             """
             fun probe(): String {
-                val name = "ella"
+                val name = "alice"
                 val n = 3
                 val answer = when (n) {
                     1 -> "one"
@@ -50,7 +50,7 @@ class CppWhenValueTypeTest {
                 return answer + "." + answer.length
             }
             """,
-            "ella!" + "." + "ella!".length,
+            "alice!" + "." + "alice!".length,
         )
     }
 
