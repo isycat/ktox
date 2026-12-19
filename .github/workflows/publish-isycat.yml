@@ -1,0 +1,69 @@
+name: Publish to repo.isycat.com
+
+# Publishes the suite (ktox-core, ktox-runtime, ktox-lua, ktox-js, ktox-cpp, ktox-panorama and their Gradle plugin
+# markers) to https://repo.isycat.com, where CI builds that need it (ktox-dota's) download it. Releases still go to
+# Maven Central through the publish-<module>.yml workflows. ktox-annotations is versioned on its own (1.0.1) and is on
+# Maven Central, so it is not published here.
+#
+# Run it with a version (e.g. 0.4.4-SNAPSHOT), optionally a commit, and public or private.
+
+on:
+    workflow_dispatch:
+        inputs:
+            version:
+                description: 'Version to publish (e.g. 0.4.4-SNAPSHOT)'
+                required: true
+                type: string
+            commit:
+                description: 'Commit SHA to publish from (optional, defaults to the branch the workflow runs on)'
+                required: false
+                type: string
+            visibility:
+                description: 'public: repo.isycat.com; private: repo.isycat.com/private (token needed to read)'
+                required: false
+                type: choice
+                default: public
+                options:
+                    - public
+                    - private
+
+jobs:
+    publish:
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+              with:
+                  ref: ${{ inputs.commit || github.ref_name }}
+
+            - name: Set up JDK 21
+              uses: actions/setup-java@v4
+              with:
+                  java-version: '21'
+                  distribution: 'temurin'
+
+            - name: Setup Gradle (with caching)
+              uses: gradle/actions/setup-gradle@v4
+
+            - name: Build and test workspace
+              run: ./gradlew build --parallel "-Pversion=${{ inputs.version }}"
+
+            - name: Publish
+              env:
+                  VERSION: ${{ inputs.version }}
+                  VISIBILITY: ${{ inputs.visibility }}
+                  ISYCAT_REPO_MASTER_TOKEN: ${{ secrets.ISYCAT_REPO_MASTER_TOKEN }}
+              run: |
+                  if [ -z "$ISYCAT_REPO_MASTER_TOKEN" ]; then
+                    echo "::error::The ISYCAT_REPO_MASTER_TOKEN secret is not set for this repository"
+                    exit 1
+                  fi
+                  if [ "$VISIBILITY" = "private" ]; then REPO=IsycatPrivate; else REPO=Isycat; fi
+                  echo "Publishing $VERSION to $REPO"
+                  TASKS=""
+                  for m in ktox-core ktox-runtime ktox-lua ktox-js ktox-cpp ktox-panorama; do
+                    TASKS="$TASKS :$m:publishAllPublicationsTo${REPO}Repository"
+                  done
+                  ./gradlew "-Pversion=$VERSION" $TASKS

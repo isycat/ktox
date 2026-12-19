@@ -25,6 +25,30 @@ subprojects {
     }
 }
 
+// repo.isycat.com, where CI builds that need the suite (ktox-dota's) download it, beside Maven Central for releases:
+// .github/workflows/publish-isycat.yml publishes there. Authenticated with ISYCAT_REPO_MASTER_TOKEN as a bearer header,
+// like the other com.isycat libraries. `isycat` is the public endpoint, `isycatPrivate` the one only the token reads.
+subprojects {
+    plugins.withId("maven-publish") {
+        configure<PublishingExtension> {
+            repositories {
+                fun isycat(id: String, address: String) =
+                    maven {
+                        name = id
+                        url = uri(address)
+                        credentials(HttpHeaderCredentials::class) {
+                            name = "Authorization"
+                            value = "Bearer " + (System.getenv("ISYCAT_REPO_MASTER_TOKEN") ?: "")
+                        }
+                        authentication { create<HttpHeaderAuthentication>("header") }
+                    }
+                isycat("isycat", "https://repo.isycat.com")
+                isycat("isycatPrivate", "https://repo.isycat.com/private")
+            }
+        }
+    }
+}
+
 allprojects {
     group = "com.isycat"
     // No -Pversion → a SNAPSHOT, never a release-looking version. The core suite releases as 0.4.EVEN
