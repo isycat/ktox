@@ -28,9 +28,33 @@ concurrency:
 
 jobs:
   build:
+    # One job per module group, side by side, each on its own runner: in one job every backend's tests shared four
+    # CPUs and Build took 19-28 minutes. A backend's tests depend on ktox-core's, which the core job runs, so the
+    # backend jobs skip them (-x :ktox-core:test) rather than run them four times.
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core
+            run: >-
+              ./gradlew :ktox-annotations:build :ktox-runtime:build :ktox-core:build :ktox-conformance:build
+              :ktox-panorama:build --parallel
+          - name: lua
+            run: ./gradlew :ktox-lua:build -x :ktox-core:test --parallel
+          - name: js
+            run: ./gradlew :ktox-js:build -x :ktox-core:test --parallel
+          - name: cpp
+            run: ./gradlew :ktox-cpp:build -x :ktox-core:test --parallel
+          # The examples include ktox as a composite build without its gradle.properties, so --build-cache takes ktox's
+          # compiled classes from the cache instead of compiling all of ktox again.
+          - name: example
+            run: ./gradlew --project-dir example build --build-cache --parallel
+          - name: cpp-example
+            run: ./gradlew --project-dir cpp-example build runCpp --build-cache --parallel
     steps:
       - uses: actions/checkout@v4
 
@@ -43,11 +67,5 @@ jobs:
       - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build and test workspace
-        run: ./gradlew build --parallel
-
-      - name: Build and test example
-        run: ./gradlew --project-dir example build --parallel
-
-      - name: Build and run cpp-example
-        run: ./gradlew --project-dir cpp-example build runCpp --parallel
+      - name: Build and test
+        run: ${{ matrix.run }}

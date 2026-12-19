@@ -64,9 +64,19 @@ val transpileKtoxRuntimeLibrary by tasks.registering(JavaExec::class) {
     mainClass.set("com.isycat.ktox.js.JsRuntimeLibraryBuild")
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
     maxHeapSize = "2g"
+    // From the build cache when its sources, the transpiler's classpath and the JVM are ones built before: a CI job or
+    // a scratch worktree takes the library instead of transpiling it again. JavaExec caches only when asked, and Gradle
+    // cannot fingerprint a lambda among a task's inputs, so the paths come from an object (they are no inputs: the
+    // sources and the library are declared above, the scratch directory is the task's own).
+    outputs.cacheIf("the runtime library is a function of its declared inputs") { true }
     argumentProviders.add(
-        CommandLineArgumentProvider {
-            listOf(sources.absolutePath, ktoxRuntimeLibrary.get().asFile.absolutePath, scratch.get().asFile.absolutePath)
+        object : CommandLineArgumentProvider {
+            override fun asArguments() =
+                listOf(
+                    sources.absolutePath,
+                    ktoxRuntimeLibrary.get().asFile.absolutePath,
+                    scratch.get().asFile.absolutePath,
+                )
         },
     )
 }
