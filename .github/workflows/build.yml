@@ -28,7 +28,9 @@ concurrency:
 
 # ubuntu-slim gives a job one CPU, 5 GB of memory and 15 minutes; one CPU takes over 35 minutes for the whole suite. So
 # Build is parallel jobs of a few minutes each: the core modules, each backend's conformance corpus, each backend's other
-# test classes in two slices (ktox.testGroup and ktox.testSlice, build.gradle.kts), and the two examples.
+# test classes in two slices (ktox.testGroup and ktox.testSlice, build.gradle.kts), and the two examples. They start
+# once one compile job a backend has compiled what they test and handed it to them through the build cache: a change to
+# core is compiled three times, not twelve, and no test job spends its 15 minutes compiling.
 env:
   # ubuntu-slim sets no locale, so the JVM writes file names in ASCII, and the HTML report of a test whose name holds a
   # non-ASCII character (an em dash) fails the test task.
@@ -39,8 +41,65 @@ env:
   TEST_JVM: -Pktox.testJvmArgs=-XX:TieredStopAtLevel=1
 
 jobs:
+  compile:
+    name: compile ${{ matrix.backend }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: lua
+            run: ./gradlew :ktox-lua:testClasses
+          - backend: js
+            run: ./gradlew :ktox-js:testClasses :ktox-panorama:testClasses :ktox-core:testClasses :ktox-conformance:testClasses
+          - backend: cpp
+            run: ./gradlew :ktox-cpp:testClasses
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle (with caching)
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Size Gradle for the runner
+        run: |
+          mkdir -p "$GRADLE_USER_HOME"
+          cat >> "$GRADLE_USER_HOME/gradle.properties" <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g
+          kotlin.compiler.execution.strategy=in-process
+          EOF
+
+      - name: Compile
+        run: |
+          touch "$RUNNER_TEMP/start"
+          ${{ matrix.run }}
+
+      - name: Collect what the compile added to the build cache
+        run: |
+          mkdir -p "$RUNNER_TEMP/compiled"
+          find "$GRADLE_USER_HOME/caches/build-cache-1" -maxdepth 1 -type f -newer "$RUNNER_TEMP/start" -exec cp {} "$RUNNER_TEMP/compiled/" \;
+          ls "$RUNNER_TEMP/compiled" > "$RUNNER_TEMP/compiled/entries.txt"
+          echo "$(($(wc -l < "$RUNNER_TEMP/compiled/entries.txt") - 1)) new build cache entries"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: compiled-${{ matrix.backend }}
+          path: ${{ runner.temp }}/compiled/
+          retention-days: 1
+          # Build cache entries are compressed already.
+          compression-level: 0
+
   test:
     name: ${{ matrix.name }}
+    needs: compile
     runs-on: ubuntu-slim
     timeout-minutes: 15
     permissions:
@@ -92,11 +151,22 @@ jobs:
         # The daemon compiles Kotlin in process, with no second JVM holding its own copy of the compiler, and is sized
         # to share 5 GB with one test JVM of 3 GB (Gradle runs one test JVM at a time on one CPU).
         run: |
-          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
-          cat >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<'EOF'
+          mkdir -p "$GRADLE_USER_HOME"
+          cat >> "$GRADLE_USER_HOME/gradle.properties" <<'EOF'
           org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g
           kotlin.compiler.execution.strategy=in-process
           EOF
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: compiled-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/compiled
+
+      - name: Add the compiled modules to the build cache
+        run: |
+          mkdir -p "$GRADLE_USER_HOME/caches/build-cache-1"
+          find "$RUNNER_TEMP/compiled" -type f -regextype posix-extended -regex '.*/[0-9a-f]{32,}' -exec cp -n {} "$GRADLE_USER_HOME/caches/build-cache-1/" \;
 
       - name: Build and test
         run: ${{ matrix.run }}
