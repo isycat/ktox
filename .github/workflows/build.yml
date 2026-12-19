@@ -29,10 +29,10 @@ concurrency:
 # ubuntu-slim gives a job one CPU, 5 GB of memory and 15 minutes; one CPU takes over 35 minutes for the whole suite. So
 # Build is parallel jobs of a few minutes each: the core modules, each backend's conformance corpus, each backend's other
 # test classes in slices (ktox.testGroup and ktox.testSlice, build.gradle.kts; three for lua and cpp, whose other classes
-# take longest, two for js), and the two examples. Slim runners differ by up to twice in speed, so a job is sized to
-# take under half the limit. They start
-# once one compile job a backend has compiled what they test and handed it to them through the build cache: a change to
-# core is compiled three times, not fourteen, and no test job spends its 15 minutes compiling.
+# take longest, two for js), and the two examples. Slim runners differ by up to twice in speed, so each job is sized to
+# take under half the limit. The test jobs start once a compile job per backend has compiled what they test and handed
+# it to them through the build cache: a change to core is compiled three times, not fourteen, and no test job spends
+# its 15 minutes compiling.
 env:
   # ubuntu-slim sets no locale, so the JVM writes file names in ASCII, and the HTML report of a test whose name holds a
   # non-ASCII character (an em dash) fails the test task.
