@@ -1,9 +1,9 @@
 name: Publish to repo.isycat.com
 
-# Publishes the suite (ktox-core, ktox-runtime, ktox-lua, ktox-js, ktox-cpp, ktox-panorama and their Gradle plugin
-# markers) to https://repo.isycat.com, where CI builds that need it (ktox-dota's) download it. Releases still go to
-# Maven Central through the publish-<module>.yml workflows. ktox-annotations is versioned on its own (1.0.1) and is on
-# Maven Central, so it is not published here.
+# Publishes every ktox package (ktox-annotations, ktox-core, ktox-runtime, ktox-lua, ktox-js, ktox-cpp,
+# ktox-panorama and their Gradle plugin markers) to https://repo.isycat.com, where CI builds that need them (ktox-dota's)
+# download them. ktox-annotations keeps its own version (ktox-annotations/build.gradle.kts); the rest take the version
+# given here. Releases also go to Maven Central through the publish-<module>.yml workflows.
 #
 # Run it with a version (e.g. 0.4.4-SNAPSHOT), optionally a commit, and public or private.
 
@@ -63,7 +63,7 @@ jobs:
                   if [ "$VISIBILITY" = "private" ]; then REPO=IsycatPrivate; else REPO=Isycat; fi
                   echo "Publishing $VERSION to $REPO"
                   TASKS=""
-                  for m in ktox-core ktox-runtime ktox-lua ktox-js ktox-cpp ktox-panorama; do
+                  for m in ktox-annotations ktox-core ktox-runtime ktox-lua ktox-js ktox-cpp ktox-panorama; do
                     TASKS="$TASKS :$m:publishAllPublicationsTo${REPO}Repository"
                   done
                   ./gradlew "-Pversion=$VERSION" $TASKS

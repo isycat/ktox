@@ -25,7 +25,8 @@ subprojects {
     }
 }
 
-// repo.isycat.com, where CI builds that need the suite (ktox-dota's) download it, beside Maven Central for releases:
+// repo.isycat.com, home of every ktox package (CI builds that need them, ktox-dota's, download them there), beside
+// Maven Central for releases:
 // .github/workflows/publish-isycat.yml publishes there. Authenticated with ISYCAT_REPO_MASTER_TOKEN as a bearer header,
 // like the other com.isycat libraries. `isycat` is the public endpoint, `isycatPrivate` the one only the token reads.
 subprojects {
