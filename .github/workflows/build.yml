@@ -26,9 +26,93 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
+# ubuntu-slim gives a job one CPU, 5 GB of memory and 15 minutes. The suite is far more than one CPU can run in 15
+# minutes, so it runs as parallel jobs, each one module group's build and tests.
+
+env:
+  # ubuntu-slim sets no locale, so the JVM writes file names in ASCII and the test report of a test whose name holds
+  # a non-ASCII character (an em dash) fails the test task.
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core
+            tasks: :ktox-annotations:build :ktox-runtime:build :ktox-core:build :ktox-conformance:build :ktox-panorama:build
+          - name: lua
+            tasks: :ktox-lua:build -x :ktox-core:test
+          - name: js
+            tasks: :ktox-js:build -x :ktox-core:test
+          - name: cpp
+            tasks: :ktox-cpp:build -x :ktox-core:test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle (with caching)
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Size Gradle for the runner
+        # The daemon compiles Kotlin in process (no second JVM holding its own copy of the compiler) and is sized to
+        # share 5 GB with one test JVM of 3 GB.
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          cat >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g
+          kotlin.compiler.execution.strategy=in-process
+          EOF
+
+      - name: Machine
+        run: |
+          nproc; free -m; df -h . | tail -1
+          nohup bash -c 'while true; do echo "$(date +%T) $(free -m | awk "NR==2{print \$3}") $(cat /proc/loadavg | cut -d" " -f1)"; sleep 5; done' > "$RUNNER_TEMP/mem.log" 2>&1 &
+
+      - name: Build and test
+        timeout-minutes: 13
+        run: ./gradlew ${{ matrix.tasks }} --profile
+
+      - name: Memory peak
+        if: always()
+        run: sort -k2 -n "$RUNNER_TEMP/mem.log" | tail -n 3; cp "$RUNNER_TEMP/mem.log" build/mem.log 2>/dev/null || true
+
+      - name: Test class times
+        if: always()
+        run: |
+          for f in */build/test-results/test/*.xml; do
+            [ -f "$f" ] || continue
+            awk -v m="${f%%/*}" 'match($0, /<testsuite name="[^"]*"/) { n = substr($0, RSTART + 18, RLENGTH - 19); if (match($0, / time="[0-9.]+"/)) { print substr($0, RSTART + 7, RLENGTH - 8), m, n; exit } }' "$f"
+          done | sort -rn > "$RUNNER_TEMP/times.txt"
+          awk '{ t[$2] += $1; c[$2]++ } END { for (m in t) printf "%s: %d classes, %.0fs\n", m, c[m], t[m] }' "$RUNNER_TEMP/times.txt"
+          awk '$3 ~ /ConformanceTest[0-9]/ { t[$2] += $1 } END { for (m in t) printf "%s conformance shards: %.0fs\n", m, t[m] }' "$RUNNER_TEMP/times.txt"
+          head -n 60 "$RUNNER_TEMP/times.txt"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports-${{ matrix.name }}
+          path: |
+            build/reports/profile/
+            build/mem.log
+            */build/test-results/test/*.xml
+          retention-days: 7
+
+  example:
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -43,11 +127,19 @@ jobs:
       - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build and test workspace
-        run: ./gradlew build --parallel
+      - name: Size Gradle for the runner
+        # The daemon compiles Kotlin in process (no second JVM holding its own copy of the compiler) and is sized to
+        # share 5 GB with one test JVM of 3 GB.
+        run: |
+          mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
+          cat >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties" <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g
+          kotlin.compiler.execution.strategy=in-process
+          EOF
 
       - name: Build and test example
-        run: ./gradlew --project-dir example build --parallel
+        run: ./gradlew --project-dir example build --profile --build-cache
 
       - name: Build and run cpp-example
-        run: ./gradlew --project-dir cpp-example build runCpp --parallel
+        if: always()
+        run: ./gradlew --project-dir cpp-example build runCpp --profile --build-cache
