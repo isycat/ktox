@@ -71,6 +71,8 @@ jobs:
 
       - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: false
 
       - name: Size Gradle for the runner
         run: |
@@ -152,6 +154,8 @@ jobs:
 
       - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: false
 
       - name: Size Gradle for the runner
         # The daemon compiles Kotlin in process, with no second JVM holding its own copy of the compiler, and is sized
