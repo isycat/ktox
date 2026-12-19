@@ -22,10 +22,14 @@ subprojects {
             scratch.mkdirs()
         }
         doLast { scratch.deleteRecursively() }
-        // CI (build.yml) runs a language module's suite as two jobs, since one ubuntu-slim CPU runs the whole of it in
-        // little under the job's 15 minutes: -Pktox.testGroup=conformance runs only the conformance corpus's shard
+        // -Pktox.testJvmArgs="<arguments>" adds JVM arguments to every test JVM. CI's one-CPU runners pass
+        // -XX:TieredStopAtLevel=1: a test JVM lives a few minutes there, too short for C2's code to pay back the one CPU
+        // its compiler threads take from the tests (a slice of the lua suite took 271 s with it, 350-380 s without).
+        (findProperty("ktox.testJvmArgs") as String?)?.let { args -> jvmArgs(args.split(' ').filter { it.isNotBlank() }) }
+        // CI (build.yml) runs a language module's suite as three jobs, since one ubuntu-slim CPU takes 10-13 of the job's
+        // 15 minutes over the whole of it: -Pktox.testGroup=conformance runs only the conformance corpus's shard
         // classes, all of them, so their ledger check (gradle/ktox-conformance-ledger.gradle.kts) still sees every
-        // shard; -Pktox.testGroup=others runs every other class. Unset, the task runs every class.
+        // shard; -Pktox.testGroup=others runs every other class, in two slices. Unset, the task runs every class.
         when (val group = findProperty("ktox.testGroup")) {
             null -> {}
             "conformance" -> filter.includeTestsMatching("*ConformanceTest*")
@@ -34,7 +38,7 @@ subprojects {
         }
         // -Pktox.testSlice=<i>/<n> runs slice i of n of the task's test classes, each class (with its nested classes)
         // in one slice by its name's hash, the same slice on every machine. CI splits a module's other classes over two
-        // jobs with it; slicing the conformance shards would leave their ledger check no run that saw them all.
+        // jobs with it; it never slices the conformance shards, whose ledger check needs one run that saw them all.
         (findProperty("ktox.testSlice") as String?)?.let { slice ->
             val (index, count) =
                 slice.split('/').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 && it[0] in 1..it[1] }

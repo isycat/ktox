@@ -26,14 +26,17 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
 
-# ubuntu-slim gives a job one CPU, 5 GB of memory and 15 minutes. One CPU takes about 35 minutes over the whole suite,
-# so Build runs it as parallel jobs of a few minutes each: the core modules, each backend's conformance corpus, each
-# backend's other test classes in two slices (ktox.testGroup and ktox.testSlice, build.gradle.kts), and the two examples.
+# ubuntu-slim gives a job one CPU, 5 GB of memory and 15 minutes; one CPU takes over 35 minutes for the whole suite. So
+# Build is parallel jobs of a few minutes each: the core modules, each backend's conformance corpus, each backend's other
+# test classes in two slices (ktox.testGroup and ktox.testSlice, build.gradle.kts), and the two examples.
 env:
   # ubuntu-slim sets no locale, so the JVM writes file names in ASCII, and the HTML report of a test whose name holds a
   # non-ASCII character (an em dash) fails the test task.
   LANG: C.UTF-8
   LC_ALL: C.UTF-8
+  # Test JVMs compile with C1 alone: on one CPU C2's compiler threads take the CPU from tests that end before its code
+  # pays back (ktox.testJvmArgs, build.gradle.kts).
+  TEST_JVM: -Pktox.testJvmArgs=-XX:TieredStopAtLevel=1
 
 jobs:
   test:
@@ -47,34 +50,26 @@ jobs:
       matrix:
         include:
           - name: core
-            run: ./gradlew :ktox-annotations:build :ktox-runtime:build :ktox-core:build :ktox-conformance:build :ktox-panorama:build
+            run: ./gradlew :ktox-annotations:build :ktox-runtime:build :ktox-core:build :ktox-conformance:build :ktox-panorama:build $TEST_JVM
           # The backends' test tasks run core's tests first; the core job runs those.
           - name: lua conformance
-            run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=conformance
+            run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=conformance $TEST_JVM
           - name: lua 1/2
-            run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=1/2
+            run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=1/2 $TEST_JVM
           - name: lua 2/2
-            run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2
-          - name: lua 2/2 again
-            run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2
-          - name: lua 2/2 c1
-            jvm: -XX:TieredStopAtLevel=1
-            run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2
-          - name: js conformance c1
-            jvm: -XX:TieredStopAtLevel=1
-            run: ./gradlew :ktox-js:build -x :ktox-core:test -Pktox.testGroup=conformance
+            run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2 $TEST_JVM
           - name: js conformance
-            run: ./gradlew :ktox-js:build -x :ktox-core:test -Pktox.testGroup=conformance
+            run: ./gradlew :ktox-js:build -x :ktox-core:test -Pktox.testGroup=conformance $TEST_JVM
           - name: js 1/2
-            run: ./gradlew :ktox-js:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=1/2
+            run: ./gradlew :ktox-js:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=1/2 $TEST_JVM
           - name: js 2/2
-            run: ./gradlew :ktox-js:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2
+            run: ./gradlew :ktox-js:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2 $TEST_JVM
           - name: cpp conformance
-            run: ./gradlew :ktox-cpp:build -x :ktox-core:test -Pktox.testGroup=conformance
+            run: ./gradlew :ktox-cpp:build -x :ktox-core:test -Pktox.testGroup=conformance $TEST_JVM
           - name: cpp 1/2
-            run: ./gradlew :ktox-cpp:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=1/2
+            run: ./gradlew :ktox-cpp:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=1/2 $TEST_JVM
           - name: cpp 2/2
-            run: ./gradlew :ktox-cpp:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2
+            run: ./gradlew :ktox-cpp:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2 $TEST_JVM
           # The examples include the ktox build, which leaves the build cache to them: --build-cache takes ktox's
           # compiled modules from it instead of compiling them again.
           - name: example
@@ -92,8 +87,6 @@ jobs:
 
       - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v5
-        with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/ci/slim-fast-build' }}
 
       - name: Size Gradle for the runner
         # The daemon compiles Kotlin in process, with no second JVM holding its own copy of the compiler, and is sized
@@ -106,12 +99,11 @@ jobs:
           EOF
 
       - name: Build and test
-        env:
-          JAVA_TOOL_OPTIONS: ${{ matrix.jvm }}
-        run: ${{ matrix.run }} --profile
+        run: ${{ matrix.run }}
 
-      - name: Test class times
-        # The slowest test classes, in the job summary, to balance the jobs by when one grows.
+      - name: Test times
+        # The job's slowest test classes, in its summary, to rebalance the jobs by when one grows; and the share of the
+        # job's CPU time the host took for other machines (steal), which is what makes the same job slower on one run.
         if: always()
         run: |
           for f in */build/test-results/test/*.xml; do
@@ -122,13 +114,6 @@ jobs:
             echo '```'
             awk '{ t[$2] += $1; c[$2]++ } END { for (m in t) printf "%s: %d test classes, %.0fs\n", m, c[m], t[m] }' "$RUNNER_TEMP/times.txt"
             head -n 15 "$RUNNER_TEMP/times.txt"
+            awk '/^cpu / { total = 0; for (i = 2; i <= NF; i++) total += $i; printf "CPU steal: %.0f%%\n", 100 * $9 / total }' /proc/stat
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          for f in */build/test-results/test/*.xml; do grep -m1 -o '<testsuite name="[^"]*".*timestamp="[^"]*"' "$f" | sed -E 's/.*name="([^"]*)".*timestamp="([^"]*)".*/\2 \1/'; done 2>/dev/null | sort | head -n 5
-          cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu.stat /proc/pressure/cpu /proc/loadavg 2>&1 || true
-
-      - name: Task times
-        if: always()
-        run: |
-          f=$(ls build/reports/profile/*.html example/build/reports/profile/*.html cpp-example/build/reports/profile/*.html 2>/dev/null | head -n 1)
-          [ -n "$f" ] && tr -d '\n' < "$f" | grep -oE '<td>:[^<]+</td><td class="numeric">[^<]+</td>' | sed -E 's#<td>([^<]+)</td><td class="numeric">([^<]+)</td>#\2 \1#' | head -n 25 || true
