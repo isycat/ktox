@@ -55,6 +55,14 @@ jobs:
             run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=1/2
           - name: lua 2/2
             run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2
+          - name: lua 2/2 again
+            run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2
+          - name: lua 2/2 c1
+            jvm: -XX:TieredStopAtLevel=1
+            run: ./gradlew :ktox-lua:build -x :ktox-core:test -Pktox.testGroup=others -Pktox.testSlice=2/2
+          - name: js conformance c1
+            jvm: -XX:TieredStopAtLevel=1
+            run: ./gradlew :ktox-js:build -x :ktox-core:test -Pktox.testGroup=conformance
           - name: js conformance
             run: ./gradlew :ktox-js:build -x :ktox-core:test -Pktox.testGroup=conformance
           - name: js 1/2
@@ -84,6 +92,8 @@ jobs:
 
       - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/ci/slim-fast-build' }}
 
       - name: Size Gradle for the runner
         # The daemon compiles Kotlin in process, with no second JVM holding its own copy of the compiler, and is sized
@@ -96,6 +106,8 @@ jobs:
           EOF
 
       - name: Build and test
+        env:
+          JAVA_TOOL_OPTIONS: ${{ matrix.jvm }}
         run: ${{ matrix.run }} --profile
 
       - name: Test class times
@@ -112,6 +124,8 @@ jobs:
             head -n 15 "$RUNNER_TEMP/times.txt"
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+          for f in */build/test-results/test/*.xml; do grep -m1 -o '<testsuite name="[^"]*".*timestamp="[^"]*"' "$f" | sed -E 's/.*name="([^"]*)".*timestamp="([^"]*)".*/\2 \1/'; done 2>/dev/null | sort | head -n 5
+          cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/cpu.stat /proc/pressure/cpu /proc/loadavg 2>&1 || true
 
       - name: Task times
         if: always()
