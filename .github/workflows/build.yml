@@ -32,7 +32,7 @@ concurrency:
 # take longest, two for js), and the two examples. Slim runners differ by up to twice in speed, so a job is sized to
 # take under half the limit. They start
 # once one compile job a backend has compiled what they test and handed it to them through the build cache: a change to
-# core is compiled three times, not twelve, and no test job spends its 15 minutes compiling.
+# core is compiled three times, not fourteen, and no test job spends its 15 minutes compiling.
 env:
   # ubuntu-slim sets no locale, so the JVM writes file names in ASCII, and the HTML report of a test whose name holds a
   # non-ASCII character (an em dash) fails the test task.
@@ -80,16 +80,15 @@ jobs:
           EOF
 
       - name: Compile
-        run: |
-          touch "$RUNNER_TEMP/start"
-          ${{ matrix.run }}
+        run: ${{ matrix.run }}
 
-      - name: Collect what the compile added to the build cache
+      - name: Collect the build cache
+        # Every entry, not only what this compile stored: a test job's own cache may lack what this one loaded. The
+        # caches setup-gradle restores hold only what their job used (cache-cleanup), so this stays a few megabytes.
         run: |
           mkdir -p "$RUNNER_TEMP/compiled"
-          find "$GRADLE_USER_HOME/caches/build-cache-1" -maxdepth 1 -type f -newer "$RUNNER_TEMP/start" -exec cp {} "$RUNNER_TEMP/compiled/" \;
-          ls "$RUNNER_TEMP/compiled" > "$RUNNER_TEMP/compiled/entries.txt"
-          echo "$(($(wc -l < "$RUNNER_TEMP/compiled/entries.txt") - 1)) new build cache entries"
+          find "$GRADLE_USER_HOME/caches/build-cache-1" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[0-9a-f]{32,}' -exec cp {} "$RUNNER_TEMP/compiled/" \;
+          echo "$(ls "$RUNNER_TEMP/compiled" | wc -l) build cache entries, $(du -sh "$RUNNER_TEMP/compiled" | cut -f1)"
 
       - uses: actions/upload-artifact@v6
         with:
