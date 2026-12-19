@@ -15,7 +15,7 @@ mavenCentralPublishing {
     url = "https://github.com/isycat/ktox"
     developerId = "isycat"
     license {
-        name = "Apache-2.0"
+        name = "AGPL-3.0-only"
         url = "https://github.com/isycat/ktox/blob/main/ktox-annotations/LICENSE"
     }
 }
