@@ -5,6 +5,10 @@ name: Publish to repo.isycat.com
 # download them. ktox-annotations keeps its own version (ktox-annotations/build.gradle.kts); the rest take the version
 # given here. Releases also go to Maven Central through the publish-<module>.yml workflows.
 #
+# The tests are Build's (build.yml), which runs them one module group per job on every push to main: publish a commit
+# whose Build passed. Running every module's tests at once in this one job raced CppToolchainCacheTest against the
+# other C++ tests filling a cold zig cache.
+#
 # Run it with a version (e.g. 0.4.4-SNAPSHOT), optionally a commit, and public or private.
 
 on:
@@ -46,9 +50,6 @@ jobs:
 
             - name: Setup Gradle (with caching)
               uses: gradle/actions/setup-gradle@v4
-
-            - name: Build and test workspace
-              run: ./gradlew build --parallel "-Pversion=${{ inputs.version }}"
 
             - name: Publish
               env:
