@@ -19,7 +19,7 @@ on:
                 required: true
                 type: string
             commit:
-                description: 'Commit SHA to publish from (optional, defaults to the branch the workflow runs on)'
+                description: 'Full 40-character commit SHA to publish from (optional, defaults to the branch the workflow runs on; checkout reads a short SHA as a branch name)'
                 required: false
                 type: string
             visibility:
