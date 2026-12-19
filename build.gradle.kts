@@ -22,6 +22,28 @@ subprojects {
             scratch.mkdirs()
         }
         doLast { scratch.deleteRecursively() }
+        // CI (build.yml) runs a language module's suite as two jobs, since one ubuntu-slim CPU runs the whole of it in
+        // little under the job's 15 minutes: -Pktox.testGroup=conformance runs only the conformance corpus's shard
+        // classes, all of them, so their ledger check (gradle/ktox-conformance-ledger.gradle.kts) still sees every
+        // shard; -Pktox.testGroup=others runs every other class. Unset, the task runs every class.
+        when (val group = findProperty("ktox.testGroup")) {
+            null -> {}
+            "conformance" -> filter.includeTestsMatching("*ConformanceTest*")
+            "others" -> filter.excludeTestsMatching("*ConformanceTest*")
+            else -> throw GradleException("ktox.testGroup is conformance or others, not $group")
+        }
+        // -Pktox.testSlice=<i>/<n> runs slice i of n of the task's test classes, each class (with its nested classes)
+        // in one slice by its name's hash, the same slice on every machine. CI splits a module's other classes over two
+        // jobs with it; slicing the conformance shards would leave their ledger check no run that saw them all.
+        (findProperty("ktox.testSlice") as String?)?.let { slice ->
+            val (index, count) =
+                slice.split('/').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 2 && it[0] in 1..it[1] }
+                    ?: throw GradleException("ktox.testSlice is <i>/<n> with 1 <= i <= n, not $slice")
+            exclude { element ->
+                val className = element.relativePath.pathString.substringBefore('$').removeSuffix(".class")
+                !element.isDirectory && Math.floorMod(className.hashCode(), count) != index - 1
+            }
+        }
     }
 }
 
