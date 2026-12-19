@@ -32,7 +32,7 @@ fun caseDefaultChain(): String = defD(5)
 
 fun caseDefaultChainPartial(): String = defD(5, 20)
 
-fun caseDefaultStringTemplate(): String = defE("Ella")
+fun caseDefaultStringTemplate(): String = defE("Alice")
 
 fun caseDefaultExplicitNull(): String = defF(1) + "|" + defF(1, 2)
 
