@@ -24,8 +24,8 @@ subprojects {
         doLast { scratch.deleteRecursively() }
         // -Pktox.testJvmArgs="<arguments>" adds JVM arguments to every test JVM. CI's one-CPU runners pass
         // -XX:TieredStopAtLevel=1: a test JVM lives a few minutes there, too short for C2's code to pay back the one
-        // CPU its compiler threads take from the tests (a slice of the lua suite took 271 s with it, 350-380 s
-        // without).
+        // CPU its compiler threads take from the tests (js's conformance shards took 142-151 s with it, 217 s
+        // without). Not to lua's, whose TranspileThroughputGuardTest measures throughput against a budget.
         (findProperty("ktox.testJvmArgs") as String?)?.let { args ->
             jvmArgs(args.split(' ').filter { it.isNotBlank() })
         }
