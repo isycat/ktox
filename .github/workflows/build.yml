@@ -28,9 +28,33 @@ concurrency:
 
 jobs:
   build:
+    # One job per module group, side by side, each on its own runner: in one job every backend's tests shared four
+    # CPUs and Build took 19-28 minutes. A backend's tests depend on ktox-core's, which the core job runs, so the
+    # backend jobs skip them (-x :ktox-core:test) rather than run them four times.
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core
+            run: >-
+              ./gradlew :ktox-annotations:build :ktox-runtime:build :ktox-core:build :ktox-conformance:build
+              :ktox-panorama:build --parallel
+          - name: lua
+            run: ./gradlew :ktox-lua:build -x :ktox-core:test --parallel
+          - name: js
+            run: ./gradlew :ktox-js:build -x :ktox-core:test --parallel
+          - name: cpp
+            run: ./gradlew :ktox-cpp:build -x :ktox-core:test --parallel
+          # The examples include ktox as a composite build without its gradle.properties, so --build-cache takes ktox's
+          # compiled classes from the cache instead of compiling all of ktox again.
+          - name: example
+            run: ./gradlew --project-dir example build --build-cache --parallel
+          - name: cpp-example
+            run: ./gradlew --project-dir cpp-example build runCpp --build-cache --parallel
     steps:
       - uses: actions/checkout@v4
 
@@ -43,11 +67,20 @@ jobs:
       - name: Setup Gradle (with caching)
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build and test workspace
-        run: ./gradlew build --parallel
+      - name: Build and test
+        run: ${{ matrix.run }}
 
-      - name: Build and test example
-        run: ./gradlew --project-dir example build --parallel
-
-      - name: Build and run cpp-example
-        run: ./gradlew --project-dir cpp-example build runCpp --parallel
+      - name: Test times
+        if: always()
+        run: |
+          for f in */build/test-results/test/*.xml; do
+            [ -f "$f" ] || continue
+            awk -v m="${f%%/*}" 'match($0, /<testsuite name="[^"]*"/) { n = substr($0, RSTART + 17, RLENGTH - 18); if (match($0, / time="[0-9.]+"/)) { print substr($0, RSTART + 7, RLENGTH - 8), m, n; exit } }' "$f"
+          done | sort -rn > "$RUNNER_TEMP/times.txt"
+          {
+            echo '```'
+            awk '{ t[$2] += $1; c[$2]++ } END { for (m in t) printf "%s: %d test classes, %.0fs\n", m, c[m], t[m] }' "$RUNNER_TEMP/times.txt"
+            head -n 10 "$RUNNER_TEMP/times.txt"
+            cat */build/test-results/test/*.xml 2>/dev/null | grep -ho '^\[throughput\] [a-z]*: [0-9]*ms' || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
