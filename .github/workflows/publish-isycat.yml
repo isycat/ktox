@@ -63,8 +63,20 @@ jobs:
                   fi
                   if [ "$VISIBILITY" = "private" ]; then REPO=IsycatPrivate; else REPO=Isycat; fi
                   echo "Publishing $VERSION to $REPO"
+                  # ktox-annotations keeps its own release version, and the repository refuses to replace a release: publish it
+                  # only when that version is not there yet. A change to it needs a new version in its build.gradle.kts.
+                  ANNOTATIONS=$(sed -n 's/^version = "\([^"]*\)".*/\1/p' ktox-annotations/build.gradle.kts)
+                  BASE=https://repo.isycat.com
+                  if [ "$VISIBILITY" = "private" ]; then BASE=$BASE/private; fi
+                  STATUS=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ISYCAT_REPO_MASTER_TOKEN" \
+                    "$BASE/com/isycat/ktox-annotations/$ANNOTATIONS/ktox-annotations-$ANNOTATIONS.pom")
+                  case "$STATUS" in
+                    200) echo "ktox-annotations $ANNOTATIONS is already published"; MODULES="" ;;
+                    404) MODULES="ktox-annotations" ;;
+                    *) echo "::error::Looking up ktox-annotations $ANNOTATIONS answered $STATUS"; exit 1 ;;
+                  esac
                   TASKS=""
-                  for m in ktox-annotations ktox-core ktox-runtime ktox-lua ktox-js ktox-cpp ktox-panorama; do
+                  for m in $MODULES ktox-core ktox-runtime ktox-lua ktox-js ktox-cpp ktox-panorama; do
                     TASKS="$TASKS :$m:publishAllPublicationsTo${REPO}Repository"
                   done
                   ./gradlew "-Pversion=$VERSION" $TASKS
