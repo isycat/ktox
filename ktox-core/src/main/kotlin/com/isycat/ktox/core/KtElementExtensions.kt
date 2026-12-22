@@ -4538,6 +4538,12 @@ private fun KtClassOrObject.declaredLocalNames(): Set<String> {
     return names
 }
 
+/** Whether this declares a local value: a local `val` or `var`, a destructured one, or a parameter that is no property. */
+internal fun KtNamedDeclaration.isLocalValue(): Boolean =
+    (this is KtProperty && isLocal) ||
+        (this is KtParameter && !hasValOrVar()) ||
+        this is org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry
+
 /**
  * The first BARE reference in [scope] whose name is in [flagged] — one with no explicit receiver
  * and outside type position — or null. Bare, because a qualified read (`Config.max`) names its own
@@ -4569,7 +4575,9 @@ private fun findBareReference(
                                 parent.calleeExpression == expression &&
                                 (parent.parent as? KtQualifiedExpression)?.selectorExpression == parent
                         )
-                if (!hasReceiver) found = expression
+                // A local or a parameter of that name is no member, whatever its name: the frontend's binding.
+                val local = (KtoxAnalysis.declarationOfReference(expression) as? KtNamedDeclaration)?.isLocalValue() == true
+                if (!hasReceiver && !local) found = expression
             }
         },
     )

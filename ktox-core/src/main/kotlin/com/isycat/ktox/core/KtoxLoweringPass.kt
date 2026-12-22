@@ -2525,6 +2525,7 @@ class KtoxLoweringPass(
         pass("renameSelfCollisions") { renameSelfCollisions(file) }
         // And a local its own block reads something else by, before the local is declared.
         pass("renameLocalsDeclaredAfterAUseOfTheirName") { renameLocalsDeclaredAfterAUseOfTheirName(file) }
+        pass("renameLocalsNamedAsALiteralsMember") { renameLocalsNamedAsALiteralsMember(file) }
         // `String.format(f, a)` is `f.format(a)`: one spelling for the member every target renders.
         pass("lowerStringCompanionFormat") { lowerStringCompanionFormat(file) }
         // And a String member's IntRange overload its two-Int one: `s.substring(1..2)` is `s.substring(1, 3)`.
@@ -4359,8 +4360,9 @@ class KtoxLoweringPass(
         for (literal in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtObjectLiteralExpression>()) {
             for (property in literal.objectDeclaration.body?.properties.orEmpty()) {
                 if (!property.isValid || property.typeReference != null) continue
-                val initializer = property.initializer ?: continue
-                KtoxAnalysis.expressionTypeText(initializer)?.let { property.putUserData(INFERRED_PROPERTY_TYPE, it) }
+                // `val tag get() = "x"` is typed by its getter's expression, as `val tag = "x"` is by its initializer.
+                val value = property.initializer ?: property.getter?.takeIf { !it.hasBlockBody() }?.bodyExpression ?: continue
+                KtoxAnalysis.expressionTypeText(value)?.let { property.putUserData(INFERRED_PROPERTY_TYPE, it) }
             }
         }
         for (property in file.collectDescendantsOfType<KtProperty>()) {
@@ -12199,6 +12201,41 @@ class KtoxLoweringPass(
                     element.replace(factory.createNameIdentifier(respelled))
                 }
             }
+            local.nameIdentifier?.replace(factory.createNameIdentifier(respelled))
+        }
+    }
+
+    /**
+     * A local or parameter an object expression reads, named as one of the object's own members, takes a name of its
+     * own: `fun made(style: String) = object : Styled { override val style = style }` reads the PARAMETER, as the
+     * frontend says. By its name it is the member - pocket2's `{ style: this.style }` - and C++, which holds what an
+     * object reads as fields of it, had two fields of the name.
+     */
+    private fun renameLocalsNamedAsALiteralsMember(file: KtFile) {
+        val shadowing = LinkedHashSet<org.jetbrains.kotlin.psi.KtNamedDeclaration>()
+        for (literal in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtObjectLiteralExpression>()) {
+            for (ref in literal.collectDescendantsOfType<KtNameReferenceExpression>()) {
+                val local = KtoxAnalysis.declarationOfReference(ref) as? org.jetbrains.kotlin.psi.KtNamedDeclaration ?: continue
+                if (local in shadowing || !local.isLocalValue()) continue
+                if (org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(literal, local, false)) continue
+                if (KtoxAnalysis.objectLiteralHasMember(literal, ref.getReferencedName())) shadowing.add(local)
+            }
+        }
+        if (shadowing.isEmpty()) return
+        val used = HashSet<String>()
+        file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtNamedDeclaration>().mapNotNullTo(used) { it.name }
+        val references = file.collectDescendantsOfType<KtNameReferenceExpression>()
+        references.mapTo(used) { it.getReferencedName() }
+        // Bound before any of them is respelled: the frontend answers for the pristine nodes. An argument's name is the
+        // parameter's Kotlin name at every call, and stays it.
+        val bound =
+            references
+                .filter { it.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName }
+                .groupBy { KtoxAnalysis.declarationOfReference(it) }
+        for (local in shadowing) {
+            val respelled = respelling(local.name ?: continue, used)
+            used.add(respelled)
+            for (ref in bound[local].orEmpty()) ref.getReferencedNameElement().replace(factory.createNameIdentifier(respelled))
             local.nameIdentifier?.replace(factory.createNameIdentifier(respelled))
         }
     }

@@ -925,6 +925,19 @@ object KtoxAnalysis {
             owner to (owner === innermostThisOwnerOf(expression, context))
         }
 
+    /** Whether the object [literal] makes has a property or a function named [name], its own or inherited. */
+    fun objectLiteralHasMember(
+        literal: org.jetbrains.kotlin.psi.KtObjectLiteralExpression,
+        name: String,
+    ): Boolean =
+        KtoxTiming.count("KtoxAnalysis.objectLiteralHasMember") {
+            val made = contextOf(literal)?.get(BindingContext.CLASS, literal.objectDeclaration) ?: return@count false
+            val identifier = org.jetbrains.kotlin.name.Name.identifier(name)
+            val from = org.jetbrains.kotlin.incremental.components.NoLookupLocation.FROM_BACKEND
+            made.unsubstitutedMemberScope.getContributedVariables(identifier, from).isNotEmpty() ||
+                made.unsubstitutedMemberScope.getContributedFunctions(identifier, from).isNotEmpty()
+        }
+
     /** The `this` a bare read or call takes implicitly, or a `this` written with a label names - see [receiverReachedBy]. */
     data class ReceiverReach(
         /** The declaration whose `this` it is: a class or object, a receiver lambda's literal, an extension function or property. */
