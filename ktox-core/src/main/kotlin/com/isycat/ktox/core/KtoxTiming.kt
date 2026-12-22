@@ -46,6 +46,7 @@ object KtoxTiming {
         label: String,
         nanos: Long,
     ) {
+        if (!enabled) return
         counters.computeIfAbsent(label) { java.util.concurrent.atomic.AtomicLong() }.addAndGet(nanos)
         callCounts.computeIfAbsent(label) { java.util.concurrent.atomic.AtomicLong() }.incrementAndGet()
     }

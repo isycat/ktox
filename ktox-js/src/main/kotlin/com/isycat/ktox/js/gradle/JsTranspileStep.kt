@@ -14,7 +14,7 @@ import java.io.File
  * + dependency-jar libraries), the two-phase batch (serial lowering, parallel emission), and the
  * output writes.
  *
- * ONE implementation for the build's [TranspileJsWorkAction] and the `dev` watch session
+ * ONE implementation for the build's [TranspileJsWork] and the `dev` watch session
  * ([com.isycat.ktox.js.KotlinToJsWatchSession]): what a batch emits is decided here and nowhere
  * else, so the two cannot drift.
  */

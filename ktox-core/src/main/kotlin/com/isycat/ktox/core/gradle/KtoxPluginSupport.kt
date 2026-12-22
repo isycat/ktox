@@ -15,9 +15,9 @@ import org.gradle.api.tasks.SourceSetContainer
  *
  * ## Overview of the Worker API pattern
  *
- * ktox uses Gradle's [org.gradle.workers.WorkerExecutor] with
- * [org.gradle.workers.ClassLoaderWorkerSpec.classpath] isolation to keep
- * `kotlin-compiler-embeddable` (KCE) off the plugin's own build classpath.
+ * ktox runs its transpiles on Gradle's [org.gradle.workers.WorkerExecutor], in class
+ * loaders of its own ([KtoxResidentWorkers]), to keep `kotlin-compiler-embeddable` (KCE)
+ * off the plugin's own build classpath.
  *
  * **Why does KCE need to be off the build classpath?**
  * When the Kotlin Gradle Plugin (KGP) detects KCE on the same classpath it
@@ -33,8 +33,7 @@ import org.gradle.api.tasks.SourceSetContainer
  * `NoClassDefFoundError`.
  *
  * **The correct fix:**
- * All PSI-based transpilation is submitted to a
- * [org.gradle.workers.WorkerExecutor.classLoaderIsolation] worker.  The worker
+ * All PSI-based transpilation runs in a worker's own class loader.  The worker
  * classpath is assembled at plugin-apply time (see [wireWorkerClasspath]) and
  * contains both the ktox plugin JARs and KCE.  The plugin's own build classpath
  * never sees KCE, so KGP's warning is gone; the worker's isolated classloader

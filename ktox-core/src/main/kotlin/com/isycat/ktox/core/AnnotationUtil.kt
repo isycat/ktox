@@ -37,27 +37,27 @@ private const val KTOX_LIBRARY_SOURCE = "KtoxLibrarySource"
  * Global negative cache for [forName]: class names whose [Class.forName] call has already
  * been attempted and failed.  Keyed by raw class name string.
  *
- * Because the compile classpath is fixed for the lifetime of a Gradle daemon, a name that
+ * Because the compile classpath is fixed for a run, a name that
  * fails once will always fail, so it is safe to cache failures globally.  This eliminates
  * repeated [ClassNotFoundException] / [NoClassDefFoundError] catches for every annotation
  * encountered on every element during transpilation.
  */
-private val forNameNegativeCache: MutableSet<String> = ConcurrentHashMap.newKeySet()
+private val forNameNegativeCache: MutableSet<String> = KtoxRunState.classpathMemo<String, Boolean>().keySet(true)
 
 /** Loader-scoped names [forName] has loaded at least once — skips the resource probe. */
-private val forNameKnownLoadable: MutableSet<String> = ConcurrentHashMap.newKeySet()
+private val forNameKnownLoadable: MutableSet<String> = KtoxRunState.classpathMemo<String, Boolean>().keySet(true)
 
 /**
  * The classes [forName] loaded, by the same loader-scoped key, held WEAKLY: a quarter of a million loads by name a
  * module (pocket2) were the loader's map lookups of names loaded before. A weak reference pins no classloader.
  */
-private val forNameLoaded: ConcurrentHashMap<String, java.lang.ref.WeakReference<Class<*>>> = ConcurrentHashMap()
+private val forNameLoaded: ConcurrentHashMap<String, java.lang.ref.WeakReference<Class<*>>> = KtoxRunState.classpathMemo()
 
 /**
  * Memo for [resolveNativeName]'s imported-package extension scan, keyed by
  * (loader, imported packages, receiver FQN, member name, use-site target) — hit AND miss.
  */
-private val extensionScanCache: ConcurrentHashMap<String, Optional<String>> = ConcurrentHashMap()
+private val extensionScanCache: ConcurrentHashMap<String, Optional<String>> = KtoxRunState.classpathMemo()
 
 /**
  * Global cache mapping `"<jar absolute path>#<package/slash/>"` to the list of
@@ -70,38 +70,37 @@ private val extensionScanCache: ConcurrentHashMap<String, Optional<String>> = Co
  * number of distinct packages referenced (typically very small), and zero opens for any
  * (jar, package) pair after the first pass.
  */
-private val jarPackageContentsCache: ConcurrentHashMap<String, List<String>> = ConcurrentHashMap()
+private val jarPackageContentsCache: ConcurrentHashMap<String, List<String>> = KtoxRunState.classpathMemo()
 
 /**
  * jar path → (package-slash prefix → simple class names): the WHOLE jar indexed in one entries()
  * pass, so any number of distinct package probes against it are map lookups. See
  * [classpathClassesForPackage].
  */
-private val jarPackageIndexCache: ConcurrentHashMap<String, Map<String, List<String>>> = ConcurrentHashMap()
+private val jarPackageIndexCache: ConcurrentHashMap<String, Map<String, List<String>>> = KtoxRunState.classpathMemo()
 
 /**
  * Global cache for [resolveNativeNameFromClasspath] results.
  *
  * The (className, memberName, useSiteTarget) → nativeName mapping is entirely
- * determined by the compile classpath, which is fixed for the lifetime of a Gradle
- * daemon.  Without this cache, every dot-expression receiver in the source causes a
+ * determined by the compile classpath, which is fixed for a run.  Without this
+ * cache, every dot-expression receiver in the source causes a
  * [Class.getMethods] scan plus annotation inspection on every single transpile call.
  *
  * Uses [java.util.Optional] as the value type so that a cached `null` (no @NativeName)
  * can be distinguished from an absent cache entry.
  */
 private val resolveNativeNameFromClasspathCache:
-    ConcurrentHashMap<String, java.util.Optional<String>> = ConcurrentHashMap()
+    ConcurrentHashMap<String, java.util.Optional<String>> = KtoxRunState.classpathMemo()
 
 /**
  * Global cache for [resolveTopLevelPropertyReplaceReferencesWithLiteral] results.
  *
  * Keyed by FQN string; uses [java.util.Optional] to distinguish a cached `null`
- * (no annotation) from an absent entry.  The classpath is fixed for the lifetime
- * of a Gradle daemon, so caching is safe.
+ * (no annotation) from an absent entry.  The classpath is fixed for a run, so caching is safe.
  */
 private val resolveTopLevelPropertyReplaceReferencesCache:
-    ConcurrentHashMap<String, java.util.Optional<String>> = ConcurrentHashMap()
+    ConcurrentHashMap<String, java.util.Optional<String>> = KtoxRunState.classpathMemo()
 
 /**
  * Global cache for [resolveMethodReturnTypeFromClasspath] results.
@@ -111,7 +110,7 @@ private val resolveTopLevelPropertyReplaceReferencesCache:
  * eliminates repeated [Class.getMethods] scans for the same (class, method) pair.
  */
 private val resolveMethodReturnTypeCache:
-    ConcurrentHashMap<String, java.util.Optional<String>> = ConcurrentHashMap()
+    ConcurrentHashMap<String, java.util.Optional<String>> = KtoxRunState.classpathMemo()
 
 /**
  * Global cache for [existsOnClasspath] results (classpath-stable).
@@ -119,7 +118,7 @@ private val resolveMethodReturnTypeCache:
  * [existsOnClasspath] is called by [resolveFqn] on every import in the file for every
  * star-import package resolution.  Caching eliminates repeated JAR scans for the same FQN.
  */
-private val existsOnClasspathCache: ConcurrentHashMap<String, Boolean> = ConcurrentHashMap()
+private val existsOnClasspathCache: ConcurrentHashMap<String, Boolean> = KtoxRunState.classpathMemo()
 
 /**
  * Global cache for the per-FQN value-class / typealias check in [isValueClassOrTypealias].
@@ -127,7 +126,7 @@ private val existsOnClasspathCache: ConcurrentHashMap<String, Boolean> = Concurr
  * The class structure (whether a class has `constructor-impl`) is fixed by the classpath.
  * Caching avoids re-loading and re-scanning the class on every constructor call site.
  */
-private val isValueClassByFqnCache: ConcurrentHashMap<String, Boolean> = ConcurrentHashMap()
+private val isValueClassByFqnCache: ConcurrentHashMap<String, Boolean> = KtoxRunState.classpathMemo()
 
 /**
  * Full-result cache for [classpathClassesForPackage], keyed by classloader identity + package.
@@ -136,7 +135,7 @@ private val isValueClassByFqnCache: ConcurrentHashMap<String, Boolean> = Concurr
  * `toURI()` + `isFile` stat per URL. Symbol resolution probes packages millions of times on a
  * large project, so those stat syscalls (especially on Windows) dominated transpile time.
  */
-private val classesForPackageCache: ConcurrentHashMap<String, List<String>> = ConcurrentHashMap()
+private val classesForPackageCache: ConcurrentHashMap<String, List<String>> = KtoxRunState.classpathMemo()
 
 /**
  * Per-FQN cache for [findTopLevelPropertyGetter] (and thus [resolveTopLevelPropertyClass]).
@@ -151,14 +150,14 @@ private val classesForPackageCache: ConcurrentHashMap<String, List<String>> = Co
  * classpath churn). Re-reflecting on a hit is two cached JVM lookups.
  */
 private val topLevelPropertyGetterCache:
-    ConcurrentHashMap<String, java.util.Optional<Pair<String, String>>> = ConcurrentHashMap()
+    ConcurrentHashMap<String, java.util.Optional<Pair<String, String>>> = KtoxRunState.classpathMemo()
 
 /**
  * Per-FQN cache for [resolveTopLevelPropertyNativeName] — same package-wide reflection scan
  * shape as [topLevelPropertyGetterCache], called per reference from name resolution.
  */
 private val topLevelPropertyNativeNameCache:
-    ConcurrentHashMap<String, java.util.Optional<String>> = ConcurrentHashMap()
+    ConcurrentHashMap<String, java.util.Optional<String>> = KtoxRunState.classpathMemo()
 
 /**
  * Cache for [resolveTopLevelFunctionReturnType], keyed by the candidate-package list + function
@@ -166,7 +165,7 @@ private val topLevelPropertyNativeNameCache:
  * Uncached, every bare call site scanned every `*Kt` facade class in every star-imported package.
  */
 private val topLevelFunctionReturnTypeCache:
-    ConcurrentHashMap<String, java.util.Optional<String>> = ConcurrentHashMap()
+    ConcurrentHashMap<String, java.util.Optional<String>> = KtoxRunState.classpathMemo()
 
 /**
  * Thread-local [ClassLoader] used by [resolveNativeNameFromClasspath],
@@ -597,7 +596,7 @@ fun forNameOrPropertyType(fqn: String): Class<*>? =
         ?: expandTypeAlias(fqn)?.let { forName(it) }
 
 /** Cache for [expandTypeAlias], keyed by the typealias FQN. */
-private val typeAliasExpansionCache: ConcurrentHashMap<String, Optional<String>> = ConcurrentHashMap()
+private val typeAliasExpansionCache: ConcurrentHashMap<String, Optional<String>> = KtoxRunState.classpathMemo()
 
 /**
  * Expands a Kotlin **typealias** [fqn] to the fully-qualified name of its underlying class by reading
@@ -1690,7 +1689,7 @@ private fun Class<*>.hasValueClassConstructorImpl(): Boolean =
 
 /** Cache for [valueClassUnderlyingProperty], keyed by FQN. */
 private val valueClassUnderlyingPropertyCache: ConcurrentHashMap<String, Optional<String>> =
-    ConcurrentHashMap()
+    KtoxRunState.classpathMemo()
 
 /**
  * If [fqn] is a compiled Kotlin `@JvmInline value class`, returns the name of its single underlying
@@ -1902,7 +1901,7 @@ fun resolveFieldTypeFromClasspath(
 }
 
 /** Cache for [resolvePropertyTypeFromClasspath], keyed by "class|property". */
-private val resolvePropertyTypeCache: ConcurrentHashMap<String, Optional<String>> = ConcurrentHashMap()
+private val resolvePropertyTypeCache: ConcurrentHashMap<String, Optional<String>> = KtoxRunState.classpathMemo()
 
 /**
  * The declared Kotlin type FQN of property [propName] on the compiled class [className], from
@@ -2092,7 +2091,7 @@ private fun candidatePackagesFor(
     }.distinct()
 
 /** Cache for [resolveTopLevelMethodsFromClasspath], keyed by packages#name. Empty = negative. */
-private val topLevelMethodsCache: ConcurrentHashMap<String, List<Method>> = ConcurrentHashMap()
+private val topLevelMethodsCache: ConcurrentHashMap<String, List<Method>> = KtoxRunState.classpathMemo()
 
 /**
  * ALL compiled static METHODS of top-level function [functionName] visible from [file] — found
@@ -2273,7 +2272,7 @@ fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
 
 /** Cache for [classpathExtensionFunctions], keyed by classloader + the file's import signature. */
 private val classpathExtensionFunctionsCache: ConcurrentHashMap<String, List<Pair<String, String>>> =
-    ConcurrentHashMap()
+    KtoxRunState.classpathMemo()
 
 /** The archive [cl] loads the standard library's own classes from — `kotlin.Unit`'s — or null. */
 private fun standardLibraryArchiveOf(cl: ClassLoader): java.net.URL? =

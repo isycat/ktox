@@ -313,7 +313,7 @@ class KotlinToLuaTranspiler(
 
         /**
          * Like [KotlinToLuaTranspiler.detectStdlibLibs] but callable without a transpiler
-         * instance.  Used by [com.isycat.ktox.lua.gradle.TranspileLuaWorkAction] to pass a
+         * instance.  Used by [com.isycat.ktox.lua.gradle.TranspileLuaWork] to pass a
          * detection lambda to [com.isycat.ktox.core.gradle.KtoxTranspileRunner].
          */
         fun detectStdlibLibs(parsedFiles: Collection<KtFile>): Set<String> {

@@ -26,12 +26,12 @@ import javax.inject.Inject
  * Abstract base class for all ktox transpilation tasks.
  *
  * Each concrete language task (Lua, JS, C++) overrides [submitWork] to enqueue
- * its language-specific [org.gradle.workers.WorkAction] on the supplied
- * [WorkQueue].  All PSI-based transpilation runs inside that work action, which
- * executes in a Gradle classloader-isolated worker whose classpath includes
- * both the ktox plugin JARs and `kotlin-compiler-embeddable`.  This keeps KCE
- * off the plugin's own build classpath and silences the KGP duplicate-artifact
- * warning.
+ * its language-specific [KtoxTranspileWorkAction] on the supplied [WorkQueue].
+ * All PSI-based transpilation runs inside that work action, in a class loader
+ * whose classpath includes both the ktox plugin JARs and
+ * `kotlin-compiler-embeddable`, and which the daemon keeps for the next
+ * transpile ([KtoxResidentWorkers]).  This keeps KCE off the plugin's own build
+ * classpath and silences the KGP duplicate-artifact warning.
  */
 abstract class KtoxTranspileTask : DefaultTask() {
     @get:Incremental
@@ -166,8 +166,8 @@ abstract class KtoxTranspileTask : DefaultTask() {
     abstract val outputFileExtension: String
 
     /**
-     * Classpath used by the classloader-isolated worker.  Must contain the
-     * plugin's own JARs (to load the [WorkAction][org.gradle.workers.WorkAction] class) plus
+     * Classpath of the loader the transpile runs in.  Must contain the
+     * plugin's own JARs (to load the [KtoxTranspileWork] class) plus
      * `kotlin-compiler-embeddable` (for PSI at runtime).
      *
      * Populated by each language plugin's [org.gradle.api.Plugin.apply] via
@@ -210,10 +210,7 @@ abstract class KtoxTranspileTask : DefaultTask() {
                 emptySet()
             }
 
-        val workQueue =
-            workerExecutor.classLoaderIsolation { spec ->
-                spec.classpath.from(workerClasspath)
-            }
+        val workQueue = workerExecutor.noIsolation()
 
         submitWork(workQueue, allSourceFiles, changedFiles, removedFiles, inputChanges.isIncremental)
 
@@ -221,7 +218,7 @@ abstract class KtoxTranspileTask : DefaultTask() {
     }
 
     /**
-     * Language-specific hook: enqueue the concrete [org.gradle.workers.WorkAction] on [workQueue].
+     * Language-specific hook: enqueue the concrete [KtoxTranspileWorkAction] on [workQueue].
      *
      * Implementations should call `workQueue.submit(ConcreteWorkAction::class.java) { params -> … }`
      * and populate all parameters from the remaining arguments.

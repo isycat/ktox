@@ -27,6 +27,7 @@ abstract class TranspileKotlinToCppTask : KtoxTranspileTask() {
         incremental: Boolean,
     ) {
         workQueue.submit(TranspileCppWorkAction::class.java) { p ->
+            p.workerClasspath.from(workerClasspath)
             p.allSourceFiles.from(allSourceFiles)
             p.changedFiles.from(changedFiles)
             p.removedFiles.from(removedFiles)

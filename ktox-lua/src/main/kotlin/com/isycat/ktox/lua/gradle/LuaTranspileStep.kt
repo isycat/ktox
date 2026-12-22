@@ -14,7 +14,7 @@ import java.io.File
  * + dependency-jar libraries), the two-phase batch (serial lowering, parallel emission), the
  * output writes, and the consolidated source map.
  *
- * ONE implementation for the build's [TranspileLuaWorkAction] and the `dev` watch session
+ * ONE implementation for the build's [TranspileLuaWork] and the `dev` watch session
  * ([com.isycat.ktox.lua.KotlinToLuaWatchSession]): what a batch emits is decided here and nowhere
  * else, so the two cannot drift.
  */

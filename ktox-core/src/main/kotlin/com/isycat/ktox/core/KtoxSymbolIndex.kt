@@ -133,6 +133,13 @@ class KtoxSymbolIndex private constructor(
          */
         private val currentByThread = ThreadLocal<KtoxSymbolIndex?>()
 
+        init {
+            KtoxRunState.onReset {
+                synchronized(this) { indexCache.clear() }
+                currentByThread.remove()
+            }
+        }
+
         fun current(): KtoxSymbolIndex? = currentByThread.get()
 
         /** Public for language modules' PARALLEL emission phases: every worker thread must

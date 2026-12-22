@@ -18,8 +18,6 @@ import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtPropertyDelegate
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtUserType
-import java.util.Collections
-import java.util.WeakHashMap
 
 /**
  * Every name a Kotlin source can be depending on, read off its syntax without resolving anything:
@@ -37,9 +35,9 @@ object KtoxMentions {
         val names: Set<String>,
     )
 
-    private val cache = Collections.synchronizedMap(WeakHashMap<KtFile, Cached>())
+    private val cache = KtoxRunState.programMemo<KtFile, Cached>()
 
-    private val chainCache = Collections.synchronizedMap(WeakHashMap<KtFile, Cached>())
+    private val chainCache = KtoxRunState.programMemo<KtFile, Cached>()
 
     fun of(file: KtFile): Set<String> {
         val stamp = file.modificationStamp

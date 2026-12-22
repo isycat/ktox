@@ -1,7 +1,6 @@
 package com.isycat.ktox.lua.gradle
 
 import com.isycat.ktox.core.gradle.KtoxTranspileWorkParameters
-import com.isycat.ktox.lua.transpiler.LuaVersion
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 
@@ -10,8 +9,8 @@ import org.gradle.api.provider.SetProperty
  * extends the shared base with Lua-specific inputs.
  *
  * All properties are populated by [TranspileKotlinToLuaTask.submitWork] and are
- * available inside the isolated worker classloader that runs
- * [TranspileLuaWorkAction.execute].
+ * available inside the worker's class loader that runs
+ * [TranspileLuaWork.execute].
  */
 interface TranspileLuaWorkParameters : KtoxTranspileWorkParameters {
     /**
@@ -35,8 +34,8 @@ interface TranspileLuaWorkParameters : KtoxTranspileWorkParameters {
 
 
     /**
-     * Target Lua language version, selecting how integer bitwise operators are emitted
-     * ([LuaVersion.LUA_5_1] `bit` library form, [LuaVersion.LUA_5_3] native operators).
+     * Target Lua language version (a [com.isycat.ktox.lua.transpiler.LuaVersion]'s name), selecting how integer bitwise operators are emitted
+     * (`LUA_5_1`, `bit` library form, `LUA_5_3`, native operators).
      */
-    val luaVersion: Property<LuaVersion>
+    val luaVersion: Property<String>
 }

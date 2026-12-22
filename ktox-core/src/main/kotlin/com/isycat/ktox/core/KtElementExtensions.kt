@@ -227,10 +227,7 @@ fun KtExpression.asElvisWithJump(): Pair<KtExpression, KtExpression>? {
  * time and garbage per call — one of the transpiler's hottest paths on large projects. Weak keys: an
  * entry dies with its PSI file.
  */
-private val lineStartsCache =
-    java.util.Collections.synchronizedMap(
-        java.util.WeakHashMap<org.jetbrains.kotlin.com.intellij.psi.PsiFile, LineStarts>(),
-    )
+private val lineStartsCache = KtoxRunState.programMemo<org.jetbrains.kotlin.com.intellij.psi.PsiFile, LineStarts>()
 
 /** A file's line starts and its text's length: what [kotlinLine] needs, read off the file's text ONCE. */
 private class LineStarts(
@@ -367,7 +364,7 @@ fun KtCallExpression.isConstructorCall(): Boolean {
 }
 
 /** Cache for [isKnownConstructorCall], keyed by the resolved FQN (classpath shape is stable). */
-private val knownConstructorCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+private val knownConstructorCache = KtoxRunState.classpathMemo<String, Boolean>()
 
 /**
  * Definitive (non-heuristic) check that the callee resolves on the classpath to a concrete,

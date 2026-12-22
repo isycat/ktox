@@ -13,15 +13,18 @@ import java.io.File
  * Base [WorkParameters] for all ktox transpile tasks.
  *
  * Contains the common inputs shared by every language-specific transpile worker.
- * Language-specific sub-interfaces extend this to add extra parameters.
+ * Language-specific sub-interfaces extend this to add extra parameters, each of a type Gradle or the JDK declares:
+ * they are set in the plugin's class loader and read in another ([KtoxResidentWorkers]).
  *
- * To convert to a [KtoxTranspileRunner.Params] inside a
- * [WorkAction][org.gradle.workers.WorkAction], call [toRunnerParams]:
+ * To convert to a [KtoxTranspileRunner.Params] inside a [KtoxTranspileWork], call [toRunnerParams]:
  * ```kotlin
  * KtoxTranspileRunner.run(parameters.toRunnerParams()) { parsedFiles, filesToProcess -> ... }
  * ```
  */
 interface KtoxTranspileWorkParameters : WorkParameters {
+    /** The classpath of the loader the work runs in: [KtoxTranspileTask.workerClasspath]. */
+    val workerClasspath: ConfigurableFileCollection
+
     /** All Kotlin source files in the source directories. */
     val allSourceFiles: ConfigurableFileCollection
 
@@ -133,11 +136,11 @@ interface KtoxTranspileWorkParameters : WorkParameters {
  * Converts this [KtoxTranspileWorkParameters] to the plain [KtoxTranspileRunner.Params]
  * struct expected by [KtoxTranspileRunner.run].
  *
- * Language-specific [WorkAction][org.gradle.workers.WorkAction] implementations
+ * Language-specific [KtoxTranspileWork] implementations
  * should call this at the start of their `execute()` method rather than
  * manually constructing [KtoxTranspileRunner.Params] field-by-field:
  * ```kotlin
- * override fun execute() {
+ * override fun execute(parameters: P) {
  *     KtoxTranspileRunner.run(parameters.toRunnerParams()) { parsedFiles, filesToProcess ->
  *         // language-specific logic only
  *     }

@@ -925,7 +925,7 @@ private fun namesSpelledIn(file: KtFile): Set<String> =
             }.also { spelledNames[file] = file.modificationStamp to it }
     }
 
-private val spelledNames = java.util.WeakHashMap<KtFile, Pair<Long, Set<String>>>()
+private val spelledNames = com.isycat.ktox.core.KtoxRunState.programMemo<KtFile, Pair<Long, Set<String>>>()
 
 /**
  * `owner.member`, or `owner["member"]` where [member] cannot follow a dot in Lua — a reserved word (`end`, `then`)

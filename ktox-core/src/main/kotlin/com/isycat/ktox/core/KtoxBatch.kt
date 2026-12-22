@@ -226,12 +226,10 @@ object KtoxBatch {
      * its parser, and a retired parser's lock must not pin it).
      */
     private val phaseLocks =
-        java.util.Collections.synchronizedMap(
-            java.util.WeakHashMap<
-                org.jetbrains.kotlin.com.intellij.openapi.project.Project,
-                java.util.concurrent.locks.ReentrantReadWriteLock,
-            >(),
-        )
+        KtoxRunState.programMemo<
+            org.jetbrains.kotlin.com.intellij.openapi.project.Project,
+            java.util.concurrent.locks.ReentrantReadWriteLock,
+        >()
 
     /** Prints the three slowest files of a phase — a batch phase's wall clock is its TAIL. */
     private fun logSlowest(

@@ -8,8 +8,8 @@ import org.gradle.api.provider.SetProperty
  * extends the shared base with C++-specific inputs.
  *
  * All properties are populated by [TranspileKotlinToCppTask.submitWork] and are
- * available inside the isolated worker classloader that runs
- * [TranspileCppWorkAction.execute].
+ * available inside the worker's class loader that runs
+ * [TranspileCppWork.execute].
  */
 interface TranspileCppWorkParameters : KtoxTranspileWorkParameters {
     /**

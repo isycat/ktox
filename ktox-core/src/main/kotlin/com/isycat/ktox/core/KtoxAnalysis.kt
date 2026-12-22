@@ -41,9 +41,7 @@ import org.jetbrains.kotlin.resolve.descriptorUtil.module
 import org.jetbrains.kotlin.serialization.deserialization.descriptors.DeserializedMemberDescriptor
 import org.jetbrains.kotlin.types.KotlinType
 import org.jetbrains.kotlin.types.typeUtil.builtIns
-import java.util.Collections
 import java.util.Optional
-import java.util.WeakHashMap
 
 /**
  * The COMPILER-BACKED type oracle. Types are never ambiguous in successfully compiled
@@ -97,7 +95,7 @@ object KtoxAnalysis {
     // entry (and its recorded analysis) forever. The owning [KotlinParser] keeps the only
     // strong reference to its provider; when the parser goes away, the entry evicts.
     private val providers: MutableMap<Project, java.lang.ref.WeakReference<(KtElement) -> BindingContext?>> =
-        Collections.synchronizedMap(WeakHashMap())
+        KtoxRunState.programMemo()
 
     /**
      * Called by [KotlinParser] to install its lazy analysis for the PSI project it owns.
@@ -129,7 +127,7 @@ object KtoxAnalysis {
     }
 
     private val batchPrimers: MutableMap<Project, java.lang.ref.WeakReference<(Collection<org.jetbrains.kotlin.psi.KtFile>) -> Unit>> =
-        Collections.synchronizedMap(WeakHashMap())
+        KtoxRunState.programMemo()
 
     /** Registered by the parser alongside its provider — see [KotlinParser.primeAllDeclarations]. */
     fun registerBatchPrimer(
@@ -140,7 +138,7 @@ object KtoxAnalysis {
     }
 
     private val emittedClasspathDeclarations: MutableMap<Project, Set<String>> =
-        Collections.synchronizedMap(WeakHashMap())
+        KtoxRunState.programMemo()
 
     /**
      * Registered by [KotlinParser] for the project it owns: every declaration FQN a ktox LIBRARY
@@ -2222,7 +2220,7 @@ object KtoxAnalysis {
         }
 
     private val callsNativeByDeclaration: MutableMap<CallableDescriptor, Boolean> =
-        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+        KtoxRunState.programMemo()
 
     /** The `fun interface` [type] names, or null for any other type. */
     private fun funInterfaceOf(type: KotlinType): ClassDescriptor? =
@@ -2569,7 +2567,7 @@ object KtoxAnalysis {
     }
 
     private val standardLibraryByDeclaration: MutableMap<DeclarationDescriptor, Boolean> =
-        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+        KtoxRunState.programMemo()
 
     /**
      * A class ktox emits no definition for, whose members keep the runtime's names whatever their
@@ -2656,10 +2654,10 @@ object KtoxAnalysis {
      * the jar's path each time. Under the user's profile, where a consumer's mavenLocal is, that was 9 of the lua
      * module's 50 seconds.
      */
-    private val classArchives: MutableMap<ClassDescriptor, Optional<String>> = Collections.synchronizedMap(WeakHashMap())
+    private val classArchives: MutableMap<ClassDescriptor, Optional<String>> = KtoxRunState.programMemo()
 
     private val standardLibraryArchives: MutableMap<Project, Optional<String>> =
-        Collections.synchronizedMap(WeakHashMap())
+        KtoxRunState.programMemo()
 
     /**
      * The archive [project]'s analysis loads the built-ins' class files from — the compiled class
@@ -2880,7 +2878,7 @@ object KtoxAnalysis {
         }
 
     private val memberEmissionByDescriptor: MutableMap<FunctionDescriptor, java.util.Optional<MemberEmission>> =
-        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+        KtoxRunState.programMemo()
 
     private fun memberEmissionOfUncached(
         callee: FunctionDescriptor,
@@ -2937,7 +2935,7 @@ object KtoxAnalysis {
         }
 
     private val overloadedNames: MutableMap<CallableMemberDescriptor, Boolean> =
-        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+        KtoxRunState.programMemo()
 
     /**
      * [memberEmissionOf] for a SOURCE declaration — null for a non-member, a declaration the
@@ -3332,7 +3330,7 @@ object KtoxAnalysis {
     ): Pair<String, String> = rootEmissions.getOrPut(root) { computeRootEmissionOf(root, project) }
 
     private val rootEmissions: MutableMap<CallableMemberDescriptor, Pair<String, String>> =
-        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+        KtoxRunState.programMemo()
 
     private fun computeRootEmissionOf(
         root: CallableMemberDescriptor,
@@ -3409,7 +3407,7 @@ object KtoxAnalysis {
         }
 
     private val namesItselfByDeclaration: MutableMap<CallableMemberDescriptor, Boolean> =
-        java.util.Collections.synchronizedMap(java.util.WeakHashMap())
+        KtoxRunState.programMemo()
 
     /**
      * The SOURCE declaration [descriptor] was resolved from, when it is one — its annotations are

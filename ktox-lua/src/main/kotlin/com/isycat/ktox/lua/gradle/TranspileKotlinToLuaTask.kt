@@ -88,6 +88,7 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
         incremental: Boolean,
     ) {
         workQueue.submit(TranspileLuaWorkAction::class.java) { p ->
+            p.workerClasspath.from(workerClasspath)
             p.allSourceFiles.from(allSourceFiles)
             p.changedFiles.from(changedFiles)
             p.removedFiles.from(removedFiles)
@@ -111,7 +112,7 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
             p.emitLuaLsAnnotations.set(emitLuaLsAnnotations)
             p.excludeFileAnnotations.set(excludeFileAnnotations)
             p.preserveOutputs.set(preserveOutputs)
-            p.luaVersion.set(luaVersion)
+            p.luaVersion.set(luaVersion.map { it.name })
         }
     }
 

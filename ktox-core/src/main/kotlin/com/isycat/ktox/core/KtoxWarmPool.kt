@@ -30,15 +30,11 @@ import java.io.File
  * bounded ([MAX_ENTRIES], LRU).
  *
  * ## Why this is OPT-IN (`-Dktox.warmSession=true`)
- * Under Gradle 9's `classLoaderIsolation`, EVERY work action gets a fresh isolated
- * classloader (verified empirically: four distinct loader identities across the four
- * transpile tasks of one build, and new ones every build) — statics never survive between
- * tasks, so this pool can never hit there and its jar-copy machinery would be pure
- * overhead. The pool becomes effective wherever the hosting classloader IS persistent:
- * process-isolated worker daemons (Gradle reuses those across builds), embedders, watch
- * sessions, and tests. Default OFF keeps the Gradle path zero-cost; the correctness
- * machinery it depends on (content-memoized [KotlinParser.parseFile], the `LOWERED`
- * skip, [KtoxBatch]'s phase lock) is unconditional and shared.
+ * A pooled parser holds a whole program's trees and analysis between runs, and a run it can serve is one whose
+ * sources did not change, which Gradle does not run at all. What makes the next build fast is the transpiler's
+ * own classes staying loaded ([com.isycat.ktox.core.gradle.KtoxResidentWorkers]), and that needs no program kept.
+ * The pool serves embedders and tests. The correctness machinery it depends on (content-memoized
+ * [KotlinParser.parseFile], the `LOWERED` skip, [KtoxBatch]'s phase lock) is unconditional and shared.
  */
 object KtoxWarmPool {
     val enabled: Boolean get() = System.getProperty("ktox.warmSession") == "true"
@@ -164,6 +160,14 @@ object KtoxWarmPool {
         }
     }
 
+    /** Closes every pooled parser: for a caller that knows none is in use. */
+    fun closeAll() {
+        synchronized(this) {
+            entries.values.forEach(::closeQuietly)
+            entries.clear()
+        }
+    }
+
     private fun closeQuietly(entry: Entry) {
         synchronized(this) { byParser.remove(entry.parser) }
         runCatching { entry.parser.close() }
@@ -172,7 +176,7 @@ object KtoxWarmPool {
     /** Signature of a classpath for pool keys: sorted (path, size, lastModified) triples. */
     fun classpathSignature(classpath: Iterable<File>): String =
         classpath
-            .map { "${it.absolutePath}:${it.length()}:${it.lastModified()}" }
+            .map(KtoxStableJars::stamp)
             .sorted()
             .joinToString(";")
 
@@ -191,30 +195,8 @@ object KtoxWarmPool {
         always: Boolean = false,
     ): List<File> {
         if (!enabled && !always) return classpath.toList()
-        return classpath.map { entry ->
-            if (!entry.isFile || !entry.name.endsWith(".jar")) return@map entry
-            val key = "${entry.absolutePath}:${entry.length()}:${entry.lastModified()}"
-            jarCopies[key]?.takeIf { it.isFile && it.length() == entry.length() }?.let { return@map it }
-            synchronized(jarCopies) {
-                jarCopies[key]?.takeIf { it.isFile && it.length() == entry.length() }?.let { return@map it }
-                val dir = File(System.getProperty("java.io.tmpdir"), "ktox-warm-jars").apply { mkdirs() }
-                // <source path>-<version>-<name>: a rebuilt jar gets a new copy, and only earlier
-                // copies of the SAME source jar are pruned — two projects' `shared.jar` never meet.
-                val pathTag = Integer.toHexString(entry.absolutePath.hashCode())
-                val versionTag = Integer.toHexString("${entry.length()}:${entry.lastModified()}".hashCode())
-                val copy = File(dir, "$pathTag-$versionTag-${entry.name}")
-                if (!copy.isFile || copy.length() != entry.length()) entry.copyTo(copy, overwrite = true)
-                // A copy still open elsewhere refuses to delete and simply stays.
-                dir.listFiles()?.forEach { old ->
-                    if (old != copy && old.name.startsWith("$pathTag-") && old.name.endsWith("-${entry.name}")) runCatching { old.delete() }
-                }
-                jarCopies[key] = copy
-                copy
-            }
-        }
+        return classpath.map(KtoxStableJars::of)
     }
-
-    private val jarCopies = java.util.concurrent.ConcurrentHashMap<String, File>()
 
     /** Pool diagnostics under `-Dktox.timing=true` — reuse is invisible without them. */
     private fun log(message: String) {

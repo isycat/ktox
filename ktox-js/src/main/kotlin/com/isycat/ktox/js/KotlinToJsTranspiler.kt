@@ -89,7 +89,7 @@ class KotlinToJsTranspiler(
 
     /**
      * Like [transpileWithMapping] but accepts pre-parsed [KtFile] instances.
-     * Used by [com.isycat.ktox.js.gradle.TranspileJsWorkAction] to avoid reparsing
+     * Used by [com.isycat.ktox.js.gradle.TranspileJsWork] to avoid reparsing
      * files already parsed by [com.isycat.ktox.core.gradle.KtoxTranspileRunner].
      */
     fun transpileWithMapping(

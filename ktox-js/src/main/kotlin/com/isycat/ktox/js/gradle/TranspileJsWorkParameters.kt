@@ -9,8 +9,8 @@ import org.gradle.api.provider.SetProperty
  * extends the shared base with JS-specific inputs.
  *
  * All properties are populated by [TranspileKotlinToJsTask.submitWork] and are
- * available inside the isolated worker classloader that runs
- * [TranspileJsWorkAction.execute].
+ * available inside the worker's class loader that runs
+ * [TranspileJsWork.execute].
  */
 interface TranspileJsWorkParameters : KtoxTranspileWorkParameters {
     /**
