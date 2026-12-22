@@ -471,6 +471,24 @@ abstract class KtFileTranspiler(
             .getOrPut(callee) { java.util.Optional.ofNullable(findClassTranspilerOverrideUncached(callee)) }
             .orElse(null)
 
+    private val objectTranspilerOverrideCache =
+        HashMap<org.jetbrains.kotlin.psi.KtObjectDeclaration, java.util.Optional<KtObjectTranspiler>>()
+
+    /** See [TranspilerContext.findObjectTranspilerOverride]. */
+    fun findObjectTranspilerOverride(declaration: org.jetbrains.kotlin.psi.KtObjectDeclaration): KtObjectTranspiler? =
+        objectTranspilerOverrideCache
+            .getOrPut(declaration) {
+                val transpilerClass = findTranspilerOverride(declaration)?.first
+                java.util.Optional.ofNullable(
+                    if (transpilerClass != null && KtObjectTranspiler::class.java.isAssignableFrom(transpilerClass.java)) {
+                        @Suppress("UNCHECKED_CAST")
+                        getTranspiler(transpilerClass as KClass<out KtObjectTranspiler>)
+                    } else {
+                        null
+                    },
+                )
+            }.orElse(null)
+
     @Suppress("UNCHECKED_CAST")
     private fun findClassTranspilerOverrideUncached(callee: String): KtClassTranspiler? {
         // 1. Search in current project's source files (same-project case) — via the shared

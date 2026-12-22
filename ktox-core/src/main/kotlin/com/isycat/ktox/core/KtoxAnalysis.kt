@@ -307,6 +307,22 @@ object KtoxAnalysis {
         }
 
     /**
+     * The supertype an object EXPRESSION's value is known by, where [expr] is one or answers one (`a.run { object :
+     * Named { } }`): its own type is anonymous, and has no name for [typeFqnOf] to give. Null for any other type, and
+     * for an object expression that extends nothing.
+     */
+    fun anonymousObjectSupertypeFqnOf(expr: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.anonymousObjectSupertypeFqnOf") {
+            val type = typeOf(expr) ?: return@count null
+            val anonymous = type.constructor.declarationDescriptor as? ClassDescriptor ?: return@count null
+            if (!org.jetbrains.kotlin.resolve.DescriptorUtils.isAnonymousObject(anonymous)) return@count null
+            type.constructor.supertypes
+                .firstOrNull { !KotlinBuiltIns.isAnyOrNullableAny(it) }
+                ?.let { fqnOf(it) }
+                ?.let { if (type.isMarkedNullable) "$it?" else it }
+        }
+
+    /**
      * The type [expr] is SMART CAST to here, or null when it is not narrowed at this position.
      *
      * Kotlin narrows a reference for the rest of a branch — `is Box -> shape.side` reads a Box's member off something
@@ -903,6 +919,53 @@ object KtoxAnalysis {
             owner to (owner === innermostThisOwnerOf(expression, context))
         }
 
+    /** The `this` a bare read or call takes implicitly, or a `this` written with a label names - see [receiverReachedBy]. */
+    data class ReceiverReach(
+        /** The declaration whose `this` it is: a class or object, a receiver lambda's literal, an extension function or property. */
+        val owner: org.jetbrains.kotlin.com.intellij.psi.PsiElement,
+        /** Whether a bare `this` written in the same place names it. */
+        val innermost: Boolean,
+        /** Whether it is taken as a receiver the emitters spell for no class's own member: an extension's, a called value's. */
+        val throughExtensionOrValue: Boolean,
+        /** The receiver's type, or null where it has none to name. */
+        val typeFqn: String?,
+        /** That type in type-reference shape, its arguments with it (`MutableList<String>`), where the frontend gave one. */
+        val typeText: String? = null,
+    )
+
+    /**
+     * Whose `this` [expression] reaches: the receiver a bare name or call takes implicitly - the extension receiver it
+     * fills where the callee is an extension, else its dispatch receiver, and for a function value called bare the
+     * receiver the value itself is read through - or the one a `this@label` names. Null where it takes none (a local, a
+     * top-level callee, an explicit receiver), where a receiver function value takes it as its own, and without analysis.
+     */
+    fun receiverReachedBy(expression: KtExpression): ReceiverReach? =
+        KtoxTiming.count("KtoxAnalysis.receiverReachedBy") {
+            val context = contextOf(expression) ?: return@count null
+            if (expression is org.jetbrains.kotlin.psi.KtThisExpression) {
+                val named = context[BindingContext.REFERENCE_TARGET, expression.instanceReference] ?: return@count null
+                val declaration = org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(named) ?: return@count null
+                val owner = (declaration as? org.jetbrains.kotlin.psi.KtPropertyAccessor)?.property ?: declaration
+                return@count ReceiverReach(owner, owner === innermostThisOwnerOf(expression, context), false, typeFqnOf(expression), context.getType(expression)?.let { renderType(it) })
+            }
+            val resolved = expression.resolvedCallMemo(context) ?: return@count null
+            val value = resolved as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall
+            if (value?.functionCall?.extensionReceiver is org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver) return@count null
+            val call = value?.variableCall ?: resolved
+            val extension = call.resultingDescriptor.extensionReceiverParameter != null
+            val receiver =
+                (if (extension) call.extensionReceiver else call.dispatchReceiver)
+                    as? org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver ?: return@count null
+            val owner = thisOwnerDeclarationOf(receiver) ?: return@count null
+            ReceiverReach(
+                owner,
+                owner === innermostThisOwnerOf(expression, context),
+                extension || value != null,
+                fqnOf(receiver.type),
+                renderType(receiver.type),
+            )
+        }
+
     /**
      * The declaration whose `this` [receiver] is, as the node [innermostThisOwnerOf] answers with:
      * a class or object, a receiver lambda's function literal, an extension function, an extension
@@ -1118,7 +1181,8 @@ object KtoxAnalysis {
      */
     fun isStandardLibraryOwnedReceiver(expr: KtExpression): Boolean =
         KtoxTiming.count("KtoxAnalysis.isStandardLibraryOwnedReceiver") {
-            val type = typeOf(expr) ?: return@count false
+            // A node a lowering wrote has the type it was stamped with, and no other.
+            val type = typeOf(expr) ?: return@count expr.getUserData(SYNTHESIZED_TYPE)?.let { namesStandardLibraryOwned(it) } == true
             if (KotlinBuiltIns.isPrimitiveTypeOrNullablePrimitiveType(type) ||
                 KotlinBuiltIns.isStringOrNullableString(type) ||
                 KotlinBuiltIns.isCharSequenceOrNullableCharSequence(type)
@@ -1133,6 +1197,15 @@ object KtoxAnalysis {
                 (classifier.containingDeclaration as? PackageFragmentDescriptor)?.fqName ==
                 org.jetbrains.kotlin.name.StandardClassIds.BASE_SEQUENCES_PACKAGE
         }
+
+    /** [isStandardLibraryOwnedReceiver] for a type known by its name alone: a scalar, a text, a collection or a sequence. */
+    private fun namesStandardLibraryOwned(fqn: String): Boolean {
+        val name = org.jetbrains.kotlin.name.FqName(fqn.removeSuffix("?").substringBefore('<'))
+        return name.toUnsafe() in org.jetbrains.kotlin.builtins.StandardNames.FqNames.fqNameToPrimitiveType ||
+            name.asString() == "kotlin.String" || name.asString() == "kotlin.CharSequence" ||
+            name.parent() == org.jetbrains.kotlin.name.StandardClassIds.BASE_COLLECTIONS_PACKAGE ||
+            name.parent() == org.jetbrains.kotlin.name.StandardClassIds.BASE_SEQUENCES_PACKAGE
+    }
 
     /** Whether [loop] walks a value whose `iterator()` the PROGRAM declares (a class's operator, or an extension). */
     fun loopIteratesProgramIterator(loop: org.jetbrains.kotlin.psi.KtForExpression): Boolean =
@@ -3031,6 +3104,26 @@ object KtoxAnalysis {
         }
 
     /**
+     * The free getter's facts of a CLASSPATH extension property a ktox library emitted on a BUILT-IN receiver (`val
+     * String.quoted`), as [extensionEmissionOf] gives a function's: each language names that receiver's prefix itself.
+     * Null for any other property [ref] reads - a class receiver's getter is composed by the resolution's own route.
+     */
+    fun classpathExtensionPropertyOf(ref: org.jetbrains.kotlin.psi.KtNameReferenceExpression): ExtensionEmission? =
+        KtoxTiming.count("KtoxAnalysis.classpathExtensionPropertyOf") {
+            val context = contextOf(ref) ?: return@count null
+            val target =
+                context[BindingContext.REFERENCE_TARGET, ref] as? org.jetbrains.kotlin.descriptors.PropertyDescriptor
+                    ?: return@count null
+            val receiver = target.original.extensionReceiverParameter ?: return@count null
+            if (sourceOf(target) != null || target.containingDeclaration !is PackageFragmentDescriptor) return@count null
+            if (!isEmittedByKtox(target, ref.project)) return@count null
+            if (nativeNameOf(target) != null || target.getter?.let { nativeNameOf(it) } != null) return@count null
+            val base = receiverBaseNameOf(receiver.type) ?: return@count null
+            if (receiverPrefixOf(receiver.type, base) != null) return@count null
+            ExtensionEmission(target.name.asString(), base, receiverClassifierNameOf(receiver.type) ?: base, null, "")
+        }
+
+    /**
      * Whether [call] spells a class name and the frontend bound it to the class's COMPANION `operator fun invoke`
      * (`Money(3)` beside a private constructor): the class name is the companion there, not a construction.
      */
@@ -3737,6 +3830,71 @@ object KtoxAnalysis {
                 found += expression to EnumIntoSupertype(enumName, faceName, type.isMarkedNullable)
             }
             found
+        }
+
+    /**
+     * The places under [declaration] where a named OBJECT declared in source is read as a VALUE
+     * ([KtoxLoweringPass.OBJECT_VALUE]), each with the object's declaration: its name (or a qualified `a.b.Name`) as an
+     * argument, an initializer, an operand, a branch, a return, an extension's receiver. The receiver of a member of its
+     * own is not one - the object answers its members itself - unless the member is one `Any` declares (`equals`,
+     * `hashCode`, `toString`), which is asked of the value; nor is a type, the qualifier of a nested name, `Name::class`
+     * or a callable reference. Empty without analysis.
+     */
+    fun objectValuesIn(
+        declaration: org.jetbrains.kotlin.psi.KtDeclaration,
+    ): List<Pair<KtExpression, org.jetbrains.kotlin.psi.KtObjectDeclaration>> =
+        KtoxTiming.count("KtoxAnalysis.objectValuesIn") {
+            val context = contextOf(declaration) ?: return@count emptyList()
+            val found = ArrayList<Pair<KtExpression, org.jetbrains.kotlin.psi.KtObjectDeclaration>>()
+            for (ref in declaration.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtNameReferenceExpression>()) {
+                val target = context[BindingContext.REFERENCE_TARGET, ref] as? ClassDescriptor ?: continue
+                if (target.kind != ClassKind.OBJECT || target.isCompanionObject) continue
+                val objectDeclaration =
+                    org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(target)
+                        as? org.jetbrains.kotlin.psi.KtObjectDeclaration ?: continue
+                if (objectDeclaration.isCompanion() || objectDeclaration.isObjectLiteral()) continue
+                if (org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(
+                        ref,
+                        org.jetbrains.kotlin.psi.KtTypeReference::class.java,
+                        org.jetbrains.kotlin.psi.KtImportDirective::class.java,
+                        org.jetbrains.kotlin.psi.KtPackageDirective::class.java,
+                    ) != null
+                ) {
+                    continue
+                }
+                val parent = ref.parent
+                val value: KtExpression =
+                    if (parent is org.jetbrains.kotlin.psi.KtQualifiedExpression && parent.selectorExpression === ref) parent else ref
+                if (isObjectValuePosition(value, context)) found += value to objectDeclaration
+            }
+            found
+        }
+
+    private fun isObjectValuePosition(
+        value: KtExpression,
+        context: BindingContext,
+    ): Boolean =
+        when (val parent = value.parent) {
+            is org.jetbrains.kotlin.psi.KtDoubleColonExpression -> parent.receiverExpression !== value
+            is KtCallExpression -> parent.calleeExpression !== value
+            is org.jetbrains.kotlin.psi.KtQualifiedExpression ->
+                if (parent.receiverExpression !== value) {
+                    true
+                } else {
+                    val call = parent.selectorExpression?.getResolvedCall(context)
+                    when (call?.explicitReceiverKind) {
+                        org.jetbrains.kotlin.resolve.calls.tasks.ExplicitReceiverKind.EXTENSION_RECEIVER,
+                        org.jetbrains.kotlin.resolve.calls.tasks.ExplicitReceiverKind.BOTH_RECEIVERS,
+                        -> true
+                        org.jetbrains.kotlin.resolve.calls.tasks.ExplicitReceiverKind.DISPATCH_RECEIVER -> {
+                            val member = call.resultingDescriptor as? org.jetbrains.kotlin.descriptors.CallableMemberDescriptor
+                            val owner = member?.let { primaryRootOf(it).containingDeclaration as? ClassDescriptor }
+                            owner != null && KotlinBuiltIns.isAny(owner)
+                        }
+                        else -> false
+                    }
+                }
+            else -> true
         }
 
     /**

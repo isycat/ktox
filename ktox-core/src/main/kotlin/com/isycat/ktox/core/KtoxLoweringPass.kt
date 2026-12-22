@@ -898,6 +898,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.enumIntoSupertype")
 
         /**
+         * On a named object's name (or qualified name) read as a VALUE, with the object's declaration: an argument, an
+         * initializer, an operand, a branch, a return, an extension's receiver - not the receiver of a member of its own
+         * ([KtoxAnalysis.objectValuesIn]). An object's name is its instance on every target; a declaration transpiler
+         * that gives the object another face renders the instance here ([KtObjectTranspiler.transpileObjectValue]).
+         */
+        val OBJECT_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<KtObjectDeclaration> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.objectValue")
+
+        /**
          * On an ENUM that implements interfaces ktox emits: their emitted names, the ones the enum names first and
          * theirs after them. What a target declares the enum's answer for an interface against.
          */
@@ -1431,6 +1440,13 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.instanceFilter.kind")
 
         /**
+         * On a read of the local that holds an outer receiver ([captureOuterReceivers]): the receiver's type, in
+         * type-reference shape. No binding names the local, which an object literal reading it captures like any other.
+         */
+        val HELD_RECEIVER_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.heldReceiverType")
+
+        /**
          * The enclosing locals and parameters an object literal READS ([CapturedLocal] each), on the literal. A target
          * whose object literal is a class of its own (C++) takes them as members; a captured `var` is a BOXED local
          * ([BOXED_LOCAL], its type's simple Kotlin spelling, on the declaration; [BOXED_LOCAL_REF] on every reference),
@@ -1442,6 +1458,10 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.boxedLocal")
         val BOXED_LOCAL_REF: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.boxedLocalRef")
+
+        /** On a read of a library's extension property on a built-in receiver ([KtoxAnalysis.classpathExtensionPropertyOf]): its getter's facts. */
+        val CLASSPATH_EXTENSION_PROPERTY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<ExtensionEmission> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.classpathExtensionProperty")
 
         /**
          * A read the frontend bound to the PROGRAM's extension property (`"education".vowels`, `list.second`), on the
@@ -2373,6 +2393,7 @@ class KtoxLoweringPass(
         val property = factory.createProperty("val $name = __ktox_e")
         val init = property.initializer ?: return null
         val nameRef = factory.createExpression(name)
+        KtoxAnalysis.typeFqnOf(receiverExpr)?.let { nameRef.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it) }
         val receiverNode = receiverExpr.node
         receiverExpr.parent.node.replaceChild(receiverNode, nameRef.node)
         init.parent.node.replaceChild(init.node, receiverNode)
@@ -2458,6 +2479,8 @@ class KtoxLoweringPass(
         pass("readCharSequencesAsText") { readCharSequencesAsText(file) }
         // and a container that is no list is read by the receiver it shows.
         pass("writeImplicitContainerReceivers") { writeImplicitContainerReceivers(file) }
+        // An outer block's or an enclosing extension's receiver, reached from where `this` is another, is held by name.
+        pass("captureOuterReceivers") { captureOuterReceivers(file) }
         pass("loopMapsByTheirEntries") { loopMapsByTheirEntries(file) }
         // A member extension is the member taking its extension receiver as its first argument.
         pass("lowerMemberExtensions") { lowerMemberExtensions(file) }
@@ -2532,6 +2555,7 @@ class KtoxLoweringPass(
         pass("stampEnumTypeChecks") { stampEnumTypeChecks(file) }
         pass("stampEnumEntryReceivers") { stampEnumEntryReceivers(file) }
         pass("stampEnumValuesEnteringSupertypes") { stampEnumValuesEnteringSupertypes(file) }
+        pass("stampObjectValues") { stampObjectValues(file) }
         pass("stampEitherCollections") { stampEitherCollections(file) }
         pass("stampSetsAnswered") { stampSetsAnswered(file) }
         pass("stampComparatorArguments") { stampComparatorArguments(file) }
@@ -3829,6 +3853,13 @@ class KtoxLoweringPass(
             val captures = linkedMapOf<String, CapturedLocal>()
             for (reference in literal.collectDescendantsOfType<KtNameReferenceExpression>()) {
                 if ((reference.parent as? KtQualifiedExpression)?.selectorExpression === reference) continue
+                // An outer receiver core holds by name ([captureOuterReceivers]) is a local no binding names. One held
+                // inside the literal, by a block of its own, is no capture.
+                reference.getUserData(HELD_RECEIVER_TYPE)?.let { type ->
+                    val name = reference.getReferencedName()
+                    val heldWithin = literal.collectDescendantsOfType<KtProperty> { it.isLocal && it.name == name }.isNotEmpty()
+                    if (!heldWithin) captures.putIfAbsent(name, CapturedLocal(name, false, type))
+                }
                 val target = KtoxAnalysis.declarationOfReference(reference) ?: continue
                 val local: org.jetbrains.kotlin.psi.KtNamedDeclaration =
                     (target as? KtProperty)?.takeIf { it.isLocal }
@@ -5796,6 +5827,145 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Holds an outer receiver by name where a block, an object expression or a local function inside it reaches it.
+     *
+     * `a.run { b.run { hello(1) } }` calls `a`'s `hello`: Kotlin looks through every receiver in scope, innermost first.
+     * A target spells the innermost alone, its `self` or `this`, so the outer one is taken where it IS the innermost, at
+     * the head of the declaration that binds it - `val __ktox_outer0 = this` - and what reaches it reads that local, a
+     * closure's like any other: a bare member or extension (`label`, `hello(1)`, `count += 1`) becomes
+     * `__ktox_outer0.label`, and so does a `this@run.label`. A bare name went out as a global (nil in lua, a
+     * ReferenceError in JS, undeclared in C++), and `this@run` as the inner block's own receiver.
+     *
+     * An enclosing CLASS's `this` needs no local: the emitters keep it under the class's own name, `this@Name` carrying
+     * the class ([THIS_TARGET]). A member of the class is theirs to spell bare; an extension on it, and a function value
+     * it holds called bare, are written on it here, as is the program's own `this@Name`. From inside an object
+     * expression it is the captured instance ([outerInstanceAt]).
+     */
+    private fun captureOuterReceivers(file: KtFile) {
+        val reaching =
+            file.collectDescendantsOfType<KtExpression> { expression ->
+                when (expression) {
+                    is KtThisExpression -> true
+                    is KtCallExpression -> (expression.parent as? KtQualifiedExpression)?.selectorExpression !== expression
+                    is KtNameReferenceExpression -> {
+                        val parent = expression.parent
+                        (parent as? KtQualifiedExpression)?.selectorExpression !== expression &&
+                            (parent as? KtCallExpression)?.calleeExpression !== expression &&
+                            parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
+                            parent !is org.jetbrains.kotlin.psi.KtUserType &&
+                            parent !is org.jetbrains.kotlin.psi.KtCallableReferenceExpression &&
+                            parent !is org.jetbrains.kotlin.psi.KtInstanceExpressionWithLabel
+                    }
+                    else -> false
+                }
+            }
+        val held = HashMap<PsiElement, String>()
+        for (expression in reaching) {
+            if (!expression.isValid) continue
+            val reach = KtoxAnalysis.receiverReachedBy(expression) ?: writtenOuterReceiver(expression) ?: continue
+            val owner = reach.owner
+            if (owner is KtClassOrObject) {
+                writeEnclosingInstance(expression, owner, reach)
+                continue
+            }
+            if (reach.innermost && !insideLocalFunctionOf(expression, owner)) continue
+            // A builder's `yield` is the suspension its target writes, on no receiver ([stampSequenceBuilders]).
+            if (reach.typeFqn == "kotlin.sequences.SequenceScope") continue
+            val body = receiverBodyAt(expression, owner) ?: continue
+            val name =
+                held.getOrPut(body) {
+                    val name = "__ktox_outer${held.size}"
+                    val holder = factory.createProperty("val $name = this")
+                    reach.typeFqn?.let { type ->
+                        holder.initializer?.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, type)
+                    }
+                    val first = body.statements.firstOrNull()?.node
+                    body.node.addChild(holder.node, first ?: body.rBrace?.node)
+                    body.node.addChild(factory.createNewLine().node, first ?: body.rBrace?.node)
+                    name
+                }
+            val receiver = factory.createExpression(name)
+            (expression.getUserData(KtoxAnalysis.SYNTHESIZED_TYPE) ?: reach.typeFqn)?.let {
+                receiver.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, it)
+            }
+            receiver.putUserData(HELD_RECEIVER_TYPE, reach.typeText ?: reach.typeFqn?.substringAfterLast('.'))
+            if (expression.getUserData(SMART_CAST_DROPS_NULL) == true) receiver.putUserData(SMART_CAST_DROPS_NULL, true)
+            if (expression is KtThisExpression) {
+                expression.node.treeParent.replaceChild(expression.node, receiver.node)
+            } else {
+                qualifyMovedOn(expression, receiver)
+            }
+        }
+    }
+
+    /**
+     * The receiver a `this@name` an earlier pass WROTE stands for ([writeNullDroppingReceivers],
+     * [readCharSequencesAsText]): the enclosing extension of that name, which no binding answers for.
+     */
+    private fun writtenOuterReceiver(expression: KtExpression): KtoxAnalysis.ReceiverReach? {
+        val label = (expression as? KtThisExpression)?.getLabelName() ?: return null
+        val owner =
+            generateSequence(expression.parent) { it.parent }.firstOrNull {
+                it is org.jetbrains.kotlin.psi.KtCallableDeclaration && it.name == label && it.receiverTypeReference != null
+            } ?: return null
+        return KtoxAnalysis.ReceiverReach(owner, false, false, expression.getUserData(KtoxAnalysis.SYNTHESIZED_TYPE))
+    }
+
+    /**
+     * Whether a function with no receiver of its own stands between [expression] and the lambda [owner] whose receiver
+     * it reaches: a local function, whose `this` the emitters take for its declaration's and not the block's around it.
+     */
+    private fun insideLocalFunctionOf(
+        expression: KtExpression,
+        owner: PsiElement,
+    ): Boolean =
+        owner is org.jetbrains.kotlin.psi.KtFunctionLiteral &&
+            generateSequence(expression.parent) { it.parent }.takeWhile { it !== owner }.any { it is KtNamedFunction }
+
+    /** The block [owner] runs around [expression] with its receiver as `this`: its body, a property's accessor's, as a block. */
+    private fun receiverBodyAt(
+        expression: KtExpression,
+        owner: PsiElement,
+    ): KtBlockExpression? =
+        when (owner) {
+            is org.jetbrains.kotlin.psi.KtFunctionLiteral -> owner.bodyExpression
+            is KtNamedFunction -> owner.bodyBlockExpression ?: blockBodyFor(owner)
+            is KtProperty ->
+                owner.accessors
+                    .firstOrNull { org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.isAncestor(it, expression, true) }
+                    ?.let { it.bodyBlockExpression ?: blockBodyFor(it) }
+            else -> null
+        }
+
+    /** Writes the instance of the enclosing class [owner] that [expression] reaches from where `this` is another ([captureOuterReceivers]). */
+    private fun writeEnclosingInstance(
+        expression: KtExpression,
+        owner: KtClassOrObject,
+        reach: KtoxAnalysis.ReceiverReach,
+    ) {
+        if (reach.innermost || owner.name == null) return
+        if (expression !is KtThisExpression && !reach.throughExtensionOrValue) return
+        val nearest = org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(expression, KtClassOrObject::class.java)
+        val receiver =
+            if (nearest === owner) {
+                factory.createExpression("this@${owner.name}").also {
+                    it.putUserData(THIS_TARGET, owner)
+                    owner.fqName?.asString()?.let { fqn -> it.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, fqn) }
+                }
+            } else if (nearest is KtObjectDeclaration && nearest.isObjectLiteral() && expression !is KtThisExpression) {
+                // A `this@Outer` written there is lowerObjectExpressionOuterReads's.
+                outerInstanceAt(expression, owner) ?: return
+            } else {
+                return
+            }
+        if (expression is KtThisExpression) {
+            expression.node.treeParent.replaceChild(expression.node, receiver.node)
+        } else {
+            qualifyMovedOn(expression, receiver)
+        }
+    }
+
+    /**
      * Writes the `entries` a `for` over a map walks: `for (e in m)` is `for (e in m.entries)`. Kotlin's
      * `Map.iterator()` is its entries' iterator, and a target's own walk of its map is not one - JS hands the loop a
      * `[key, value]` array, on which `e.key` is undefined. A destructuring loop takes the two components a target's walk
@@ -5889,6 +6059,15 @@ class KtoxLoweringPass(
         for (declaration in file.declarations) {
             for ((expression, into) in KtoxAnalysis.enumValuesEnteringSupertypes(declaration, implementing)) {
                 expression.putUserData(ENUM_INTO_SUPERTYPE, into)
+            }
+        }
+    }
+
+    /** Stamps each named object's name read as a value with the object's declaration ([OBJECT_VALUE]). */
+    private fun stampObjectValues(file: KtFile) {
+        for (declaration in file.declarations) {
+            for ((expression, objectDeclaration) in KtoxAnalysis.objectValuesIn(declaration)) {
+                expression.putUserData(OBJECT_VALUE, objectDeclaration)
             }
         }
     }
@@ -9738,6 +9917,7 @@ class KtoxLoweringPass(
             nameNode.treeParent.removeChild(nameNode)
             nameSlot.node.treeParent.replaceChild(nameSlot.node, nameNode)
             if (readSite === nameSlot) nameNode.psi.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, read.typeFqn)
+            if (holds && ref.parent is org.jetbrains.kotlin.psi.KtValueArgument) rewritten.putUserData(FUNCTION_TYPED_ARGUMENT, true)
             ref.node.treeParent.replaceChild(ref.node, rewritten.node)
         }
     }
@@ -9760,6 +9940,8 @@ class KtoxLoweringPass(
         val referenceSlot = rewritten.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == "__ktox_f" }.single()
         val held = factory.createExpression(name)
         held.putUserData(KtoxAnalysis.SYNTHESIZED_TYPE, receiverType)
+        // It stands where the reference did, a function argument as it was.
+        if (ref.parent is org.jetbrains.kotlin.psi.KtValueArgument && KtoxAnalysis.isFunctionTyped(ref)) rewritten.putUserData(FUNCTION_TYPED_ARGUMENT, true)
         ref.node.treeParent.replaceChild(ref.node, rewritten.node)
         val receiverNode = receiver.node
         ref.node.replaceChild(receiverNode, held.node)
@@ -15199,6 +15381,10 @@ class KtoxLoweringPass(
                 e.putUserData(EXTENSION_PROPERTY_READ, boundDeclaration)
                 return null
             }
+            (selector as? KtNameReferenceExpression)?.let { KtoxAnalysis.classpathExtensionPropertyOf(it) }?.let { emission ->
+                e.putUserData(CLASSPATH_EXTENSION_PROPERTY, emission)
+                return null
+            }
             if (KtoxTiming.count("lower.rewriteReadAccessor.stdlibEligible") {
                     (receiverExpr != null && KtoxAnalysis.isStandardLibraryOwnedReceiver(receiverExpr)) ||
                         !claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))
@@ -16902,6 +17088,9 @@ class KtoxLoweringPass(
         classifyScopeFunction(call, source, e.receiverExpression, owner)
         classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)
         classifyExplicitInvoke(call, source, e.receiverExpression)
+        // A function type's own `invoke` is no declaration's: by name, `h.cb.invoke(6)` beside the program's `operator
+        // fun Voice.invoke` was renamed onto that extension's face.
+        if (call.getUserData(FUNCTION_VALUE_INVOKE) == true) return
         // The by-name resolution, for a call the frontend did not bind or bound to a member of
         // the runtime's own: a JDK member's `@NativeName`-less name stands, an extern surface's
         // rename is looked up on the compiled class.

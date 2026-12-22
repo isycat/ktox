@@ -263,6 +263,9 @@ object LuaClassTranspiler : KtClassTranspiler {
             }
         }
 
+        // The instance is built: what follows, property initializers and `init` blocks, may call its members.
+        if (ctorContext !== context) (ctorContext.expressionTranspiler as? LuaExpressionTranspiler)?.constructorSelfExists = true
+
         // Property backing fields from constructor parameters
         transpileConstructorParamInits(cls, context)
 

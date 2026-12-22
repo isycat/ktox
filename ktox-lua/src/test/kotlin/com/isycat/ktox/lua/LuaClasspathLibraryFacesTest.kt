@@ -319,4 +319,36 @@ class LuaClasspathLibraryFacesTest {
             )
         assertEquals("reads:3:true", got)
     }
+
+    /**
+     * The shapes a jar's consumer meets beside the plain calls: an extension PROPERTY, a callable reference to an
+     * overloaded extension, an extension `invoke` through a dotted property, a function-typed property called dotted,
+     * and an extension on a generic receiver.
+     */
+    @Test
+    fun `the remaining library shapes run from the jar as they run from the sources`() {
+        val cases =
+            listOf(
+                Triple("extension property", "SpeakerRef(\"w\").shout + \"b\".quoted", "w!<b>"),
+                Triple("callable reference", "listOf(\"a\", \"b\").map(SpeakerRef(\"w\")::says).joinToString { it.text }", "a, b"),
+                Triple("dotted extension invoke", "Booth(Voice2(\"v\")).voice(5)", "voice:v:5"),
+                Triple("function-typed properties", "Buttons({ \"p\" + it }).let { it.onPress(3) + it.label(\"x\") + it.onPress.invoke(4) }", "p3label:xp4"),
+                Triple("generic receiver", "Crate(5).opened() + (Crate(\"a\") with2 \"b\")", "open:5with:ab"),
+            )
+        val failures =
+            cases.mapNotNull { (what, expression, expected) ->
+                runCatching {
+                    assertShapes(
+                        """
+                        import overloadlib2.*
+
+                        fun probe(): String = $expression
+                        """,
+                        expected = expected,
+                        emitted = emptyList(),
+                    )
+                }.exceptionOrNull()?.let { "$what: ${it.message}" }
+            }
+        assertEquals(emptyList(), failures, failures.joinToString("\n\n"))
+    }
 }

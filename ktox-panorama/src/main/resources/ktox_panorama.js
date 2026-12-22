@@ -222,6 +222,9 @@ function ktoxViewObjectProxy(cls, defaultId, methodNames, propNames) {
             if (proxy.__ktoxPanelCache !== panel) {
                 proxy.__ktoxPanelCache = panel;
                 cls.bootstrap(panel);
+                // The panel is what the object's name reads as a value (ktoxViewPanel), so `bindTo` on a held value
+                // binds the object, as it did on the proxy.
+                Object.defineProperty(panel, "bootstrap", { value: proxy.bootstrap, enumerable: false, writable: true, configurable: true });
             }
             return panel;
         },
@@ -287,6 +290,20 @@ function ktoxViewObjectProxy(cls, defaultId, methodNames, propNames) {
             return p != null && name in p;
         },
     });
+}
+
+/**
+ * A `@PanoramaView object` read as a VALUE - handed to a slot, compared, held: the panel it binds, which IS the object
+ * (its class is grafted onto it), so the engine takes it where it takes a panel (`$.CreatePanel(type, Layer, id)`) and
+ * it is identical to that panel wherever the program meets it. The view binds on the read if it has not yet; one with
+ * no panel in this context yet stays its proxy, which binds on first touch and says so while it cannot.
+ *
+ * @param {Object} view  The object global, a ktoxViewObjectProxy.
+ * @returns {Panel|Object}
+ */
+function ktoxViewPanel(view) {
+    var panel = view.__resolvePanel();
+    return panel != null ? panel : view;
 }
 
 function ktox_wireBool(v) {

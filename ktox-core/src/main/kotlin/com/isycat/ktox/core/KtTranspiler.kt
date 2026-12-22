@@ -191,6 +191,17 @@ interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration>, KtClass
     )
 
     /**
+     * The instance of [element], an object this transpiler declares, where the program reads it as a VALUE
+     * ([KtoxLoweringPass.OBJECT_VALUE]): handed to a slot, compared, held. [rendered] is the object's name as the
+     * language writes it. The default is unchanged: an object's name is its instance.
+     */
+    fun transpileObjectValue(
+        rendered: String,
+        element: KtObjectDeclaration,
+        context: TranspilerContext,
+    ): String = rendered
+
+    /**
      * Traverse and transpile all body declarations of [element] using the registry.
      *
      * This is a core traversal utility: the decision that body members *need* to be

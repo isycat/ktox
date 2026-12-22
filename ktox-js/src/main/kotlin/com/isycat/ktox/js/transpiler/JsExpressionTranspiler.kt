@@ -1332,7 +1332,11 @@ class JsExpressionTranspiler(
         name: String,
     ): String? {
         val receiverFqn = e.referenceExtensionReceiverFqn() ?: return null
-        fileTranspiler.extensionFunctions[name]?.let { return it }
+        // A library's extension is its descriptor's free face, with the suffix of the overload the frontend bound.
+        classpathExtensionFace(e)?.let { return it }
+        val suffix =
+            e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.declaration?.let { fileTranspiler.resolution.extensionOverloadSuffix(it) }.orEmpty()
+        fileTranspiler.extensionFunctions[name]?.let { return it + suffix }
         val candidates = fileTranspiler.ambiguousExtensionFunctions[name] ?: return null
         val receiverSimple = receiverFqn.substringAfterLast('.')
         return candidates
@@ -1340,6 +1344,7 @@ class JsExpressionTranspiler(
             .distinct()
             .singleOrNull()
             ?.second
+            ?.let { it + suffix }
     }
 
     override fun transpileConstant(
@@ -5435,6 +5440,11 @@ class JsExpressionTranspiler(
                     return "$enumName.__ktox_prop_$propName[$receiver]"
             }
         }
+        // A library's extension property on a built-in receiver: the free getter the library emitted for it.
+        (receiverExpr?.parent as? KtQualifiedExpression)
+            ?.takeIf { it.receiverExpression === receiverExpr }
+            ?.getUserData(KtoxLoweringPass.CLASSPATH_EXTENSION_PROPERTY)
+            ?.let { return "${JsFileTranspiler.scopedExtensionFunctionName(it.receiverClassifier, it.name)}($receiver)" }
         // An extension property on a Kotlin builtin receiver reads through its free getter
         // (`String_N_ext_shout(s)`), the way a builtin-receiver extension FUNCTION calls do —
         // the bare field read was `undefined` on every string. The receiver's type is the
@@ -5694,7 +5704,7 @@ class JsExpressionTranspiler(
                     val entries =
                         e.valueArguments.joinToString(", ") { arg ->
                             val argExpr = arg.getArgumentExpression()
-                            if (argExpr is KtBinaryExpression && argExpr.operationReference.text == "to") {
+                            if (argExpr is KtBinaryExpression && argExpr.isStandardPair()) {
                                 "[${asExpression(argExpr.left, context)}, ${asExpression(argExpr.right, context)}]"
                             } else {
                                 val rendered = argExpr?.let { asExpression(it, context) } ?: "undefined"
@@ -6349,7 +6359,7 @@ class JsExpressionTranspiler(
                     val expression = argument.getArgumentExpression()
                     val rendered =
                         when {
-                            expression is KtBinaryExpression && expression.operationReference.text == "to" ->
+                            expression is KtBinaryExpression && expression.isStandardPair() ->
                                 "[${asExpression(expression.left, context)}, ${asExpression(expression.right, context)}]"
                             expression == null -> "undefined"
                             else -> asExpression(expression, context)
@@ -6359,6 +6369,10 @@ class JsExpressionTranspiler(
         val cmp = comparator?.let { asExpression(it, context) } ?: "undefined"
         return "new $runtimeClass($cmp, [$elements])"
     }
+
+    /** Whether this is Kotlin's own `k to v`, the pair of its operands; a program's infix `to` answers what it makes. */
+    private fun KtBinaryExpression.isStandardPair(): Boolean =
+        operationReference.text == "to" && getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isProgramDeclaration != true
 
     /**
      * Kotlin's SIZED collection factory — `List(n) { init }`, `Array(n) { … }`, `IntArray(n)` — or null

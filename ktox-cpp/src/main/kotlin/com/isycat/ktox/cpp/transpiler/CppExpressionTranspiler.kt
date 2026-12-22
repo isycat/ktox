@@ -129,6 +129,7 @@ class CppExpressionTranspiler(
                 ?.let { return objectLiteralSuperName(it) }
         }
         com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(expr)?.let { return it }
+        com.isycat.ktox.core.KtoxAnalysis.anonymousObjectSupertypeFqnOf(expr)?.let { return it }
         if (expr is KtNameReferenceExpression) {
             expr.resolveLocalVariableType(expr.getReferencedName())?.let { return it }
         }
@@ -148,13 +149,13 @@ class CppExpressionTranspiler(
     internal fun exprIsPointer(expr: KtExpression?): Boolean {
         if (expr == null) return false
         val raw = typeNameOf(expr) ?: return false
-        return !raw.trim().endsWith("?") && fileTranspiler.typeModel.isPointer(raw)
+        return !raw.trim().endsWith("?") && fileTranspiler.isReferenceType(raw)
     }
 
     /** True when [expr] is a reference, nullable or not (shared_ptr, possibly optional-wrapped). */
     internal fun exprIsPointerish(expr: KtExpression?): Boolean {
         if (expr == null) return false
-        return fileTranspiler.typeModel.isPointer(typeNameOf(expr))
+        return fileTranspiler.isReferenceType(typeNameOf(expr))
     }
 
     /** True when analysis PROVES [expr] non-nullable (unknown types answer false). */
@@ -1010,8 +1011,11 @@ class CppExpressionTranspiler(
         e: KtThisExpression,
         context: TranspilerContext,
     ): String {
+        // A `this@Name` core wrote for the class being emitted, from inside a block whose own receiver is the alias: the
+        // instance itself, below, whatever the block's receiver is.
+        val namesOwnClass = ownerClass != null && e.getUserData(KtoxLoweringPass.THIS_TARGET) === ownerClass
         // A nullable receiver Kotlin knows is there (core's SMART_CAST_DROPS_NULL): the value out of its optional.
-        receiverAlias?.let { alias ->
+        receiverAlias?.takeUnless { namesOwnClass }?.let { alias ->
             return if (e.getUserData(KtoxLoweringPass.SMART_CAST_DROPS_NULL) == true) "ktox::unwrap($alias)" else alias
         }
         // A `this@Outer` core spelled (or the program wrote) inside an object literal's member, for a declaration the
@@ -1025,6 +1029,17 @@ class CppExpressionTranspiler(
         // Receiver position (`this.member`) stays the raw pointer — the arrow is chosen there.
         val parent = e.parent
         if (parent is KtQualifiedExpression && parent.receiverExpression === e) return "this"
+        return thisAsValue(e)
+    }
+
+    /** What [receiver], rendered as [rendered], is where a FREE function takes it as its argument: a `this`, as a value. */
+    private fun receiverAsArgument(
+        receiver: KtExpression,
+        rendered: String,
+    ): String = if (receiver is KtThisExpression && rendered == "this") thisAsValue(receiver) else rendered
+
+    /** The class's own instance, [e], as a value: a shared reference, as every slot of the class's type holds. */
+    private fun thisAsValue(e: KtThisExpression): String {
         val owner = ownerClass as? KtClass
         val ownerName = owner?.name
         if (ownerName == null || fileTranspiler.typeModel.kindOf(owner) != CppClassKind.POINTER) {
@@ -1451,7 +1466,7 @@ class CppExpressionTranspiler(
         }
         if (typeText != null &&
             exprIsPointerish(e.left) &&
-            fileTranspiler.typeModel.isPointer(typeText)
+            fileTranspiler.isReferenceType(typeText)
         ) {
             val target = fileTranspiler.mapType(typeText, wrapPointer = false)
             return when (op) {
@@ -1470,7 +1485,7 @@ class CppExpressionTranspiler(
         // ClassCastException, ktox::safeCast answers the nullable reference's optional). `dynamic_cast<std::shared_ptr<
         // Effect>*>(&x)` cast between two unrelated class types (never an instance) and took the address of a temporary
         // (`Reflect::instance()`).
-        if (typeText != null && fileTranspiler.typeModel.isPointer(typeText.substringBefore('<').trimEnd('?').trim())) {
+        if (typeText != null && fileTranspiler.isReferenceType(typeText.substringBefore('<').trimEnd('?').trim())) {
             val pointee = fileTranspiler.mapType(typeText.trimEnd('?'), wrapPointer = false)
             return when (op) {
                 "as" -> "ktox::cast<$pointee>($left)"
@@ -1543,7 +1558,7 @@ class CppExpressionTranspiler(
         // dynamic_pointer_cast (null is never an instance, matching Kotlin).
         if (typeText != null &&
             exprIsPointerish(e.leftHandSide) &&
-            fileTranspiler.typeModel.isPointer(typeText)
+            fileTranspiler.isReferenceType(typeText)
         ) {
             val target = fileTranspiler.mapType(typeText, wrapPointer = false)
             return "${neg}ktox::isInstance<$target>(${asExpression(e.leftHandSide, context)})"
@@ -1790,7 +1805,7 @@ class CppExpressionTranspiler(
         val innerWriter = writer.createInnerWriter()
         val innerExpr =
             if (receiverType != null) {
-                CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias = "self", receiverAliasIsPointer = fileTranspiler.typeModel.isPointer(receiverType))
+                CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias = "self", receiverAliasIsPointer = fileTranspiler.isReferenceType(receiverType))
             } else {
                 CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
             }
@@ -2031,8 +2046,13 @@ class CppExpressionTranspiler(
                 // the struct does not have (#247).
                 // An OBJECT named as the receiver of a free function (an extension on it, `Clock.noon()`) is its instance,
                 // the value the function takes; as a qualifier the name was rendered bare, and `Clock_noon(Clock)` named a type.
-                val receiverValue =
-                    if (receiverExpr is KtNameReferenceExpression && receiver in fileTranspiler.objectSingletonNames) "$receiver::instance()" else receiver
+                val receiverValue by lazy {
+                    if (receiverExpr is KtNameReferenceExpression && receiver in fileTranspiler.objectSingletonNames) {
+                        "$receiver::instance()"
+                    } else {
+                        receiverAsArgument(receiverExpr, receiver)
+                    }
+                }
                 if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
                     val freeArgs = buildArgList(selector, context)
                     // With the type arguments Kotlin inferred: C++ cannot deduce `T` of `fun <T> T?.orDefault(d: T)` from an
@@ -2110,7 +2130,7 @@ class CppExpressionTranspiler(
                 // The program's extension property on a receiver the standard library owns (core's EXTENSION_PROPERTY_READ):
                 // the free getter this target declares for it, `<Receiver>_<name>(receiver)` (CppPropertyTranspiler).
                 e.getUserData(KtoxLoweringPass.EXTENSION_PROPERTY_READ)?.takeIf { it.declaredExtensionReceiverPrefix() == null }?.let { extension ->
-                    return "${fileTranspiler.stdlibExtensionPrefix(extension)}_${extension.declaredNativeName() ?: propName}($receiver)"
+                    return "${fileTranspiler.stdlibExtensionPrefix(extension)}_${extension.declaredNativeName() ?: propName}(${receiverAsArgument(receiverExpr, receiver)})"
                 }
                 when {
                     // An ENUM's companion property (core's ENUM_COMPANION_MEMBER): the free variable beside the enum.
@@ -2280,7 +2300,7 @@ class CppExpressionTranspiler(
         if (e.getUserData(KtoxLoweringPass.SMART_CAST_VIA_INTERFACE) == true && fileTranspiler.typeModel.kindOf(narrowed) == CppClassKind.ENUM) {
             return "ktox::enumHeld<${fileTranspiler.mapType(narrowed, wrapPointer = false)}>($unwrapped)"
         }
-        if (!fileTranspiler.typeModel.isPointer(narrowed)) return unwrapped
+        if (!fileTranspiler.isReferenceType(narrowed)) return unwrapped
         // From an INTERFACE (core's SMART_CAST_VIA_INTERFACE), a virtual base here: only a dynamic cast goes down from one.
         if (e.getUserData(KtoxLoweringPass.SMART_CAST_VIA_INTERFACE) == true) {
             return "std::dynamic_pointer_cast<${fileTranspiler.mapType(narrowed, wrapPointer = false)}>($unwrapped)"
@@ -2317,7 +2337,7 @@ class CppExpressionTranspiler(
                     "$receiver$resolvedSep$funcName"
                 }
             val invoked = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.receiverFqn?.substringBefore('<')?.substringAfterLast('.')
-            val valueSep = if (invoked != null && fileTranspiler.typeModel.isPointer(invoked)) "->" else "."
+            val valueSep = if (invoked != null && fileTranspiler.isReferenceType(invoked)) "->" else "."
             return "$value${valueSep}invoke(${buildArgList(call, context)})"
         }
         // A Grouping's member (core's GROUPING_MEMBER): the runtime Grouping's own, every argument in its place - a lambda
@@ -3709,7 +3729,7 @@ class CppExpressionTranspiler(
             return if (qualified is KtSafeQualifiedExpression) {
                 "ktox::safe_get($receiver, [&](auto&& __it) { return ${access.name}(__it); })"
             } else {
-                "${access.name}($receiver)"
+                "${access.name}(${receiverAsArgument(receiverExpr, receiver)})"
             }
         }
         val sep =
@@ -3797,7 +3817,7 @@ class CppExpressionTranspiler(
             // The class the invoke is a member of decides the reference model where the callee's own spelling
             // (`const auto v = ...`) names no type: `v()` on a reference did not compile.
             val invokedClass = e.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.receiverFqn?.substringBefore('<')?.substringAfterLast('.')
-            val reference = exprIsPointer(e.calleeExpression) || (invokedClass != null && fileTranspiler.typeModel.isPointer(invokedClass))
+            val reference = exprIsPointer(e.calleeExpression) || (invokedClass != null && fileTranspiler.isReferenceType(invokedClass))
             return if (reference) "(*$callee)($args)" else "$callee($args)"
         }
 
@@ -4290,6 +4310,8 @@ class CppExpressionTranspiler(
     ): String? {
         val name = callee ?: return null
         val negative = KotlinMetadata.NEGATIVE_SIZE_EXCEPTIONS[name] ?: return null
+        // A program's own class named `List` or `Array`: its construction, whatever the name.
+        if (KtoxAnalysis.typeFqnOf(e)?.startsWith("kotlin.") == false) return null
         if (name == KotlinMetadata.ARRAY_OF_NULLS && !e.isStdlibEligibleCall()) return null
         val resultType =
             KtoxAnalysis.expressionTypeText(e)?.removeSuffix("?")?.let { fileTranspiler.mapType(it) }
@@ -4637,7 +4659,7 @@ class CppExpressionTranspiler(
             }
         val typeArgsPart = constructedType.removePrefix(callee)
         // A reference-model class constructs on the heap: the value IS the reference.
-        if (fileTranspiler.typeModel.isPointer(callee)) {
+        if (fileTranspiler.isReferenceType(callee)) {
             return callWithDefaults(e, context, { args }, materializeAllDefaults = true) { "std::make_shared<$constructedType>($it)" }
         }
         // The FINAL class name (its @NativeName when one applies), already resolved by CORE and passed in.

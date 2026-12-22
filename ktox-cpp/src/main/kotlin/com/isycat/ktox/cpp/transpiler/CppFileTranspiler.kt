@@ -216,6 +216,10 @@ class CppFileTranspiler(
             .toSet()
     }
 
+    /** Whether values of the type [name] are shared references: a reference class's, or a [pointerObjectNames] object's. */
+    internal fun isReferenceType(name: String?): Boolean =
+        typeModel.isPointer(name) || name?.trim()?.trimEnd('?')?.substringAfterLast('.') in pointerObjectNames
+
     /**
      * The user-class classifier: WHICH emission kind each visible class takes (reference,
      * value, enum, native, …). Every representation decision — shared_ptr wrapping,
@@ -430,7 +434,6 @@ class CppFileTranspiler(
             writer.line()
         }
 
-        val forwardDeclared = mutableSetOf<String>()
         for ((index, declaration) in emittedDeclarations.withIndex()) {
             emitPrototypesFor(declaration, index)
             // An inner class (core's INNER_CLASS_OUTER) precedes the outer that types its `__ktox_outer`: the outer is
@@ -443,14 +446,7 @@ class CppFileTranspiler(
                     generateSequence(first) { name ->
                         classes.firstOrNull { it.name == name }?.getUserData(com.isycat.ktox.core.KtoxLoweringPass.INNER_CLASS_OUTER)
                     }
-                for (outer in chain) {
-                    if (!forwardDeclared.add(outer)) continue
-                    val outerClass = classes.firstOrNull { it.name == outer }
-                    val typeParams = outerClass?.typeParameters.orEmpty()
-                    if (typeParams.isNotEmpty()) writer.line("template <${typeParams.joinToString(", ") { "typename ${it.name ?: "T"}" }}>")
-                    writer.line("class $outer;")
-                    writer.line()
-                }
+                for (outer in chain) forwardDeclare(outer, classes.firstOrNull { it.name == outer })
             }
             transpileElement(declaration)
             (declaration as? KtClassOrObject)?.name?.let { name -> deferredDefinitions.remove(name)?.forEach { writer.raw(it) } }
@@ -903,6 +899,17 @@ class CppFileTranspiler(
     /** Whether [property]'s getter was declared ahead of its definition, which then spells the same signature. */
     fun isPrototyped(property: org.jetbrains.kotlin.psi.KtProperty): Boolean = property in prototypedProperties
 
+    /** The simple names of the types [declaration]'s signature is written with. */
+    private fun classifiersNamedBy(declaration: org.jetbrains.kotlin.psi.KtCallableDeclaration): Set<String> =
+        (
+            listOfNotNull(declaration.receiverTypeReference, declaration.typeReference) +
+                declaration.valueParameters.mapNotNull { it.typeReference }
+        ).flatMap { type ->
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .collectElementsOfType(type, org.jetbrains.kotlin.psi.KtUserType::class.java)
+                .mapNotNull { it.referencedName }
+        }.toSet()
+
     /**
      * Whether [declaration]'s signature names a classifier this file defines LATER than position [index], and not ahead
      * of everything (a constructed enum): a prototype written here would name an undeclared type. The declaration is
@@ -912,20 +919,38 @@ class CppFileTranspiler(
         declaration: org.jetbrains.kotlin.psi.KtCallableDeclaration,
         index: Int,
     ): Boolean {
-        val types =
-            listOfNotNull(declaration.receiverTypeReference, declaration.typeReference) +
-                declaration.valueParameters.mapNotNull { it.typeReference }
-        val named =
-            types
-                .flatMap { type ->
-                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                        .collectElementsOfType(type, org.jetbrains.kotlin.psi.KtUserType::class.java)
-                        .mapNotNull { it.referencedName }
-                }.toSet()
+        val named = classifiersNamedBy(declaration)
         if (named.isEmpty()) return false
         return emittedDeclarations.withIndex().any { (at, later) ->
             at > index && later is KtClassOrObject && later.name in named && later.name !in enumsDefinedAhead
         }
+    }
+
+    /** The classes named ahead of their definition ([forwardDeclare]). */
+    private val forwardDeclared = mutableSetOf<String>()
+
+    /** Declares the class [name] - [cls], where this file has it - ahead of its definition, once. */
+    private fun forwardDeclare(
+        name: String,
+        cls: org.jetbrains.kotlin.psi.KtClass?,
+    ) {
+        if (!forwardDeclared.add(name)) return
+        buildTemplateParams(cls?.typeParameters.orEmpty())?.let { writer.line(it) }
+        writer.line("class $name;")
+        writer.line()
+    }
+
+    /**
+     * A prototype written ahead of the class [declaration] whose own member calls it (`fun Outer.shout()`, called from
+     * inside `Outer`) names that class before it is defined: it is declared first.
+     */
+    private fun declareOwnerNamedBy(
+        prototyped: org.jetbrains.kotlin.psi.KtCallableDeclaration,
+        declaration: org.jetbrains.kotlin.psi.KtDeclaration,
+    ) {
+        val cls = (declaration as? org.jetbrains.kotlin.psi.KtClass)?.takeUnless { it.isEnum() } ?: return
+        val name = cls.name ?: return
+        if (name in classifiersNamedBy(prototyped)) forwardDeclare(name, cls)
     }
 
     /**
@@ -949,6 +974,7 @@ class CppFileTranspiler(
             if (listOfNotNull(property.name, property.declaredNativeName()).none { it in referenced }) continue
             if (signatureNamesALaterClassifier(property, index)) continue
             val signature = CppPropertyTranspiler.extensionPropertyGetterSignature(property, this) ?: continue
+            declareOwnerNamedBy(property, declaration)
             writer.line("$signature;")
             writer.line()
             prototypedProperties += property
@@ -965,6 +991,7 @@ class CppFileTranspiler(
                 )
             if (names.none { it in referenced }) continue
             if (signatureNamesALaterClassifier(function, index)) continue
+            declareOwnerNamedBy(function, declaration)
             prototypeMode = true
             try {
                 transpileElement(function)
@@ -999,6 +1026,9 @@ class CppFileTranspiler(
 
         override fun findClassTranspilerOverride(callee: String): KtClassTranspiler? =
             fileTranspiler.findClassTranspilerOverride(callee)
+
+        override fun findObjectTranspilerOverride(declaration: org.jetbrains.kotlin.psi.KtObjectDeclaration) =
+            fileTranspiler.findObjectTranspilerOverride(declaration)
 
         override fun makeInner(
             writer: TranspilerWriter,

@@ -89,4 +89,35 @@ class ViewObjectProxyForwardsPanelMembersTest {
             )
         assertEquals("undefined | 1 | 7", output)
     }
+
+    @Test
+    fun `a view object read as a value is the panel it binds`() {
+        val output =
+            run(
+                """
+                class Layer__cls {
+                    open() { return "opened:" + this.id; }
+                    static bootstrap(panel) { ktoxGraftClass(Layer__cls, panel); }
+                }
+                var first = { id: "Layer" };
+                var second = { id: "Second" };
+                var Layer = ktoxViewObjectProxy(Layer__cls, "Layer", ["open"], []);
+                // Before any panel exists the value is the proxy, which binds on its first touch as it always did.
+                var early = ktoxViewPanel(Layer);
+                Layer.bootstrap(first);
+                var value = ktoxViewPanel(Layer);
+                // `bindTo` on a held value binds the object, as it did on the proxy.
+                value.bootstrap(second);
+                console.log([
+                    early === Layer,
+                    value === first,
+                    value.open(),
+                    ktoxViewPanel(Layer) === second,
+                    Layer.open(),
+                    Object.keys(first).indexOf("bootstrap"),
+                ].join(" | "));
+                """.trimIndent(),
+            )
+        assertEquals("true | true | opened:Layer | true | opened:Second | -1", output)
+    }
 }

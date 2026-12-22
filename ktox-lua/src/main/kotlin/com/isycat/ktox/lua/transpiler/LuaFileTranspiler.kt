@@ -781,6 +781,9 @@ class LuaFileTranspiler(
         override fun findClassTranspilerOverride(callee: String): KtClassTranspiler? =
             fileTranspiler.findClassTranspilerOverride(callee)
 
+        override fun findObjectTranspilerOverride(declaration: org.jetbrains.kotlin.psi.KtObjectDeclaration) =
+            fileTranspiler.findObjectTranspilerOverride(declaration)
+
         override fun makeInner(
             writer: TranspilerWriter,
             expressionTranspiler: KtExpressionTranspiler,

@@ -925,33 +925,31 @@ class JsMemberOverloadFacesTest {
     }
 
     /**
-     * A bare member call bound through an OUTER BLOCK's receiver — `v.run { other.run { chooses("x") } }`
-     * where only `v` has the member — has no `this` at the call that spells it and no capture the
-     * emitters make: refused loudly, naming the shape, never a bare global.
+     * A bare member call bound through an OUTER BLOCK's receiver - `v.run { other.run { chooses("x") } }` where only
+     * `v` has the member - is a call on that receiver, held by name at the head of the block that binds it: the overload
+     * the frontend chose, on the instance it chose.
      */
     @Test
-    fun `a bare member call bound through an outer block's receiver is refused loudly`() {
-        val thrown =
-            assertFailsWith<KtoxUnsupportedException> {
-                transpile(
-                    """
-                    import overloadlib.Pair2
-                    import overloadlib.Voice
+    fun `a bare member call bound through an outer block's receiver reaches that receiver`() {
+        val libraryJs = transpile(libraryText, "OverloadLibrary.kt")
+        val consumerJs =
+            transpile(
+                """
+                import overloadlib.Pair2
+                import overloadlib.Voice
 
-                    class Nested {
-                        fun viaBlocks(): String {
-                            val v = Voice()
-                            return v.run { Pair2().run { chooses("x") } }
-                        }
+                class Nested {
+                    fun viaBlocks(): String {
+                        val v = Voice()
+                        return v.run { Pair2().run { chooses("x") + chooses() } }
                     }
+                }
 
-                    fun probe(): String = Nested().viaBlocks()
-                    """,
-                    "Consumer.kt",
-                )
-            }
-        val message = thrown.message.orEmpty()
-        assertTrue("chooses" in message && "outer" in message.lowercase(), "the refusal names the call and the shape: $message")
+                fun probe(): String = Nested().viaBlocks()
+                """,
+                "Consumer.kt",
+            )
+        assertRuns(listOf(libraryJs, consumerJs), "textvararg")
     }
 
     /**

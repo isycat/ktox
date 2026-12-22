@@ -54,7 +54,8 @@ data class SamHandoff(
 )
 
 /**
- * [rendered], the language's rendering of [e], as the value core decided it is: a native call's one value
+ * [rendered], the language's rendering of [e], as the value core decided it is: a named object's instance
+ * ([KtoxLoweringPass.OBJECT_VALUE]), a native call's one value
  * ([KtoxLoweringPass.NATIVE_CALL_VALUE]), rounded to a Float ([KtoxLoweringPass.FLOAT_PRECISION]), converted to a
  * `fun interface` object ([KtoxLoweringPass.SAM_CONVERSION]), handed to a native as a function
  * ([KtoxLoweringPass.SAM_HANDOFF]), read out of a lateinit property checked ([KtoxLoweringPass.LATEINIT_READ]),
@@ -71,8 +72,13 @@ fun KtExpressionTranspiler.withValueStamps(
     context: TranspilerContext,
 ): String {
     e.getUserData(KtoxLoweringPass.NULL_BOUNDARY)?.let { nullBoundary(it, e, context) }
+    // A named object read as a value is its instance, which the transpiler that declares it may give another face.
+    val instance =
+        e.getUserData(KtoxLoweringPass.OBJECT_VALUE)?.let { declaration ->
+            context.findObjectTranspilerOverride(declaration)?.transpileObjectValue(rendered, declaration, context)
+        } ?: rendered
     // Kotlin's Unit, read as a value: the object itself, or what an expression of type Unit answers once evaluated.
-    val unitObject = if (e.getUserData(KtoxLoweringPass.UNIT_OBJECT) == true) unitObject(e, context) else rendered
+    val unitObject = if (e.getUserData(KtoxLoweringPass.UNIT_OBJECT) == true) unitObject(e, context) else instance
     val native = if (e.getUserData(KtoxLoweringPass.NATIVE_CALL_VALUE) == true) nativeCallValue(unitObject, e, context) else unitObject
     val single = if (e.getUserData(KtoxLoweringPass.UNIT_VALUE) == true) unitValue(native, e, context) else native
     // An ASSIGNMENT or a STEP carries the stamp for the value it STORES, which is inside the statement the language

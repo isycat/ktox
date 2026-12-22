@@ -156,3 +156,29 @@ interface Handler {
 }
 
 fun callHandler(h: Handler): String = h(7)
+
+/** An extension PROPERTY, one on a class and one on a String: read through the getter the library emitted. */
+val SpeakerRef.shout: String get() = name + "!"
+
+val String.quoted: String get() = "<" + this + ">"
+
+/** Function-typed properties, a stored one and a constructor's: a call of either is the value's. */
+class Buttons(
+    val onPress: (Int) -> String,
+) {
+    val label: (String) -> String = { "label:" + it }
+}
+
+/** A class whose property is a value with an extension `invoke`. */
+class Booth(
+    val voice: Voice2,
+)
+
+/** A generic class with an extension on it. */
+class Crate<T>(
+    val item: T,
+)
+
+fun <T> Crate<T>.opened(): String = "open:" + item
+
+infix fun <T> Crate<T>.with2(other: T): String = "with:" + item + other

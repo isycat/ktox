@@ -15,19 +15,58 @@ import com.isycat.ktox.core.lazyDelegateBody
 import com.isycat.ktox.core.memberEmission
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.core.usesBackingField
+import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtCallElement
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtDeclaration
+import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtOperationReferenceExpression
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtSuperTypeEntry
+import org.jetbrains.kotlin.psi.KtThisExpression
 
 object CppClassTranspiler : KtClassTranspiler {
+    /**
+     * The init blocks and the property initializers of [cls] its constructor's BODY runs, in the order they stand.
+     *
+     * Kotlin runs the two in declaration order, each reading what stands above it. A default member initializer runs
+     * before the whole body, with no constructor parameter in scope: an initializer that reads a parameter (core stamps
+     * it) is the body's, and so is every one after the first declaration the body runs, or it would read what that one
+     * has yet to write (`val doubled = by * 2; val shown = "$doubled"` showed 0). One that computes nothing - a
+     * constant, a lambda - reads no state, and stays the field's own.
+     */
+    private fun runByTheConstructorBody(cls: KtClass): List<KtDeclaration> {
+        val run = mutableListOf<KtDeclaration>()
+        for (declaration in cls.body?.declarations.orEmpty()) {
+            when (declaration) {
+                is KtAnonymousInitializer -> run += declaration
+                is KtProperty -> {
+                    val initializer = declaration.initializer ?: continue
+                    val readsParameter = declaration.getUserData(KtoxLoweringPass.INITIALIZER_READS_CONSTRUCTOR_PARAMETER) == true
+                    if (readsParameter || (run.isNotEmpty() && computesWhereItStands(initializer))) run += declaration
+                }
+            }
+        }
+        return run
+    }
+
+    /** Whether [initializer] calls or reads anything as it is evaluated, a lambda's own body aside. */
+    private fun computesWhereItStands(initializer: PsiElement): Boolean =
+        initializer !is KtLambdaExpression &&
+            (
+                initializer is KtCallElement || initializer is KtSimpleNameExpression && initializer !is KtOperationReferenceExpression ||
+                    initializer is KtThisExpression || initializer.children.any { computesWhereItStands(it) }
+            )
+
     override fun transpileClassDeclaration(
         cls: KtClass,
         name: String,
@@ -165,6 +204,7 @@ object CppClassTranspiler : KtClassTranspiler {
         // - Properties with explicit getter using `field` keyword: hidden backing field
         // Properties with pure computed getters (no `field`) have no backing field.
         val body = cls.body
+        val constructorRun = runByTheConstructorBody(cls)
         if (body != null) {
             for (decl in body.declarations) {
                 if (decl is KtProperty) {
@@ -206,16 +246,12 @@ object CppClassTranspiler : KtClassTranspiler {
                             // field was declared and never given one — `val name = "bag"` answered the empty string
                             // and `var total = 0` read an indeterminate int.
                             //
-                            // Unless it reads a constructor PARAMETER, which core stamps: a default member
-                            // initializer runs where no parameter is in scope, so that one is assigned in the
-                            // constructor instead, first, before any init block that reads it.
+                            // Unless the constructor's BODY runs it, in its place among the init blocks
+                            // ([runByTheConstructorBody]).
                             val initialValue =
                                 decl.initializer
-                                    ?.takeUnless {
-                                        decl.getUserData(
-                                            KtoxLoweringPass.INITIALIZER_READS_CONSTRUCTOR_PARAMETER,
-                                        ) == true
-                                    }?.let { " = ${expr.asExpression(it, context)}" } ?: ""
+                                    ?.takeUnless { decl in constructorRun }
+                                    ?.let { " = ${expr.asExpression(it, context)}" } ?: ""
                             writer.line("$pType $pName$initialValue;")
                         }
 
@@ -224,11 +260,8 @@ object CppClassTranspiler : KtClassTranspiler {
                             // property's initializer as a plain field would - without it `var y = "a"` read "" first.
                             val initialValue =
                                 decl.initializer
-                                    ?.takeUnless {
-                                        decl.getUserData(
-                                            KtoxLoweringPass.INITIALIZER_READS_CONSTRUCTOR_PARAMETER,
-                                        ) == true
-                                    }?.let { " = ${expr.asExpression(it, context)}" } ?: ""
+                                    ?.takeUnless { decl in constructorRun }
+                                    ?.let { " = ${expr.asExpression(it, context)}" } ?: ""
                             writer.line("$pType __${pName}_field$initialValue;")
                         }
                         // else: pure computed property, no backing field
@@ -237,24 +270,13 @@ object CppClassTranspiler : KtClassTranspiler {
             }
         }
 
-        // init blocks
-        val initBlocks = body?.declarations?.filterIsInstance<KtAnonymousInitializer>() ?: emptyList()
-
         // Constructor initializer list.
         // All ctor params appear in the C++ parameter list; only plain val/var ones appear in the
         // init list. Params with @set:NativeName function-call setters are initialized via body calls.
         // If there is a super-class, its constructor call is prepended to the init list.
         val hasNativeSetterParams = fieldParams.any { !shouldEmitConstructorParamBackingField(it) }
-        // A property whose initializer reads a constructor PARAMETER is assigned in the constructor, since a default
-        // member initializer runs where no parameter is in scope (core stamps which those are).
-        val parameterInitialized =
-            body
-                ?.declarations
-                ?.filterIsInstance<KtProperty>()
-                ?.filter { it.getUserData(KtoxLoweringPass.INITIALIZER_READS_CONSTRUCTOR_PARAMETER) == true }
-                .orEmpty()
         val needsConstructor = ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() ||
-            initBlocks.isNotEmpty() || hasNativeSetterParams || parameterInitialized.isNotEmpty()
+            constructorRun.isNotEmpty() || hasNativeSetterParams
         if (needsConstructor) {
             val paramList =
                 ctorParams.joinToString(", ") { param ->
@@ -280,7 +302,7 @@ object CppClassTranspiler : KtClassTranspiler {
                 listOfNotNull(superInit.takeIf { it.isNotEmpty() }, fieldInitList.takeIf { it.isNotEmpty() })
             val initList = initParts.joinToString(", ")
             writer.line()
-            val needsBody = initBlocks.isNotEmpty() || hasNativeSetterParams || parameterInitialized.isNotEmpty()
+            val needsBody = constructorRun.isNotEmpty() || hasNativeSetterParams
             if (needsBody) {
                 val ctorHeader =
                     if (ctorParams.isNotEmpty()) {
@@ -301,8 +323,12 @@ object CppClassTranspiler : KtClassTranspiler {
                     bodyWriter.beginBlock(ctorHeader)
                 }
                 transpileConstructorParamInits(cls, bodyContext)
-                // FIRST, before any init block: Kotlin runs a property's initializer before the code that reads it.
-                for (property in parameterInitialized) {
+                for (declaration in constructorRun) {
+                    if (declaration is KtAnonymousInitializer) {
+                        (declaration.body as? KtBlockExpression)?.let { bodyExpr.transpileBlock(it, bodyContext) }
+                        continue
+                    }
+                    val property = declaration as? KtProperty ?: continue
                     val fieldName = property.declaredNativeName() ?: property.name ?: continue
                     val initializer = property.initializer ?: continue
                     // The storage: the hidden slot when a bodied getter reads `field`, else the plain field.
@@ -311,10 +337,6 @@ object CppClassTranspiler : KtClassTranspiler {
                             (property.getter.usesBackingField() || property.setter.usesBackingField())
                     val storage = if (hidden) "__${fieldName}_field" else fieldName
                     bodyWriter.line("this->$storage = ${bodyExpr.asExpression(initializer, bodyContext)};")
-                }
-                for (initBlock in initBlocks) {
-                    val blockBody = initBlock.body as? KtBlockExpression ?: continue
-                    bodyExpr.transpileBlock(blockBody, bodyContext)
                 }
                 bodyWriter.endBlock()
                 if (deferredAfter != null) {

@@ -395,7 +395,8 @@ These inputs cannot be lowered correctly and are refused with a located error ra
 - **Lua constructor default / super-call argument that references an instance member** — a
   member-function call or a non-parameter `@get:NativeName` getter. `self` does not exist yet at that
   point, so `self:Foo()` would run on the class table. (A sibling *constructor parameter*, including a
-  `@get:NativeName` one, is fine — it renders as the bare parameter.)
+  `@get:NativeName` one, is fine — it renders as the bare parameter. So is a property's initializer, which
+  runs once the instance is made.)
 
 - **C++ object literal with an accessor-bodied property, or reading its enclosing class through a
   labelled `this`** — a behavior literal (`object : Iface { override fun … }`) over a reference-model

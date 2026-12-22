@@ -56,6 +56,13 @@ interface TranspilerContext {
     fun findClassTranspilerOverride(callee: String): KtClassTranspiler?
 
     /**
+     * The annotation-driven [KtObjectTranspiler] registered on [declaration] (on it or a supertype), or `null` when the
+     * object is the language's own. Used where the program reads the object as a value
+     * ([KtObjectTranspiler.transpileObjectValue]).
+     */
+    fun findObjectTranspilerOverride(declaration: org.jetbrains.kotlin.psi.KtObjectDeclaration): KtObjectTranspiler?
+
+    /**
      * Create a new context that writes to [writer] and uses [expressionTranspiler].
      */
     fun makeInner(

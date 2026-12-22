@@ -158,6 +158,13 @@ class LuaExpressionTranspiler(
      */
     var constructorParamLocals: Set<String> = emptySet()
 
+    /**
+     * Whether the constructor this emitter renders has built its instance: a property initializer and an `init` block run
+     * after the super constructor, where `self` is there to call a member on, with the constructor's parameters still in
+     * scope ([constructorParamLocals]). False for a default value and a super-call argument, which run before it.
+     */
+    var constructorSelfExists: Boolean = false
+
     // ── Core authority hooks ──────────────────────────────────────────────────
     // These let ktox-core's default transpileName implementation handle all
     // language-agnostic decisions (@ReplaceReferencesWithLiteral, @NativeName)
@@ -1712,10 +1719,10 @@ class LuaExpressionTranspiler(
      * or a member-function call): the emitted `self:…` would run on the class table, not the instance,
      * and crash at load. Bare sibling ctor params, companion members, and top-level/global references
      * are all fine. Reject the rest LOUDLY rather than emit self-before-self Lua. No-op in every other
-     * context ([constructorParamLocals] is empty there).
+     * context ([constructorParamLocals] is empty there), and once the instance is built ([constructorSelfExists]).
      */
     private fun rejectSelfBeforeSelf(element: org.jetbrains.kotlin.psi.KtElement) {
-        if (constructorParamLocals.isEmpty()) return
+        if (constructorParamLocals.isEmpty() || constructorSelfExists) return
         throw KtoxUnsupportedException(
             "ktox (Lua): a constructor default value or super-call argument cannot reference an " +
                 "instance member (`self` does not exist yet at that point): `${element.text}`. " +
@@ -2234,6 +2241,8 @@ class LuaExpressionTranspiler(
         name: String,
     ): String? {
         val receiverFqn = e.referenceExtensionReceiverFqn() ?: return null
+        // The one the frontend bound, a source's or a library's, with the suffix of the overload it chose.
+        boundExtensionFreeFace(e)?.let { return it }
         primitiveExtensionFunctions[name]?.let { return it }
         val candidates = fileTranspiler?.ambiguousExtensionFunctions?.get(name) ?: return null
         val receiverSimple = receiverFqn.substringAfterLast('.')
@@ -4163,6 +4172,10 @@ class LuaExpressionTranspiler(
         receiver: String,
     ): String {
         val propName = selector.getReferencedName()
+        // A library's extension property on a built-in receiver: the free getter the library emitted for it.
+        e.getUserData(KtoxLoweringPass.CLASSPATH_EXTENSION_PROPERTY)?.let { property ->
+            LuaFileTranspiler.luaExtensionPrefix(property.receiverBase)?.let { return "${it}_${property.name}($receiver)" }
+        }
         val stdlibEligible = e.isStdlibEligibleMember()
         // A Char has no runtime identity in lua — it is a one-character string — so `c.code` emitted
         // `c.code` (nil) and, on a Char LITERAL, `'a'.code`, which does not even LOAD. Core typed the
@@ -4326,6 +4339,8 @@ class LuaExpressionTranspiler(
         // The frontend already picked (#210's lua half): a MEMBER call never routes to a same-named
         // extension's free face, whatever the receiver's spelling can or cannot say about its type.
         if (selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension == false) return null
+        // A function type's own `invoke` (`h.cb.invoke(6)`) calls the value, whatever extension the program names so.
+        if (selector.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) return null
         // A member's accessor a property read was rewritten to is that member's, whatever extension is spelled like it.
         if (selector.getUserData(KtoxLoweringPass.MEMBER_ACCESSOR_CALL) == true) return null
         // A CLASSPATH extension the frontend bound is its descriptor's free face — the receiver
