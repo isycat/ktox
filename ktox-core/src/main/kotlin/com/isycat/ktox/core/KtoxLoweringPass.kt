@@ -1440,6 +1440,13 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.instanceFilter.kind")
 
         /**
+         * On a bare `::name` bound to an extension through an OUTER receiver: the expression that names that receiver
+         * where the reference stands ([captureOuterReceivers]), for [bindBareExtensionReferences] to bind it to.
+         */
+        private val REFERENCE_OUTER_RECEIVER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<KtExpression> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.reference.outerReceiver")
+
+        /**
          * On a read of the local that holds an outer receiver ([captureOuterReceivers]): the receiver's type, in
          * type-reference shape. No binding names the local, which an object literal reading it captures like any other.
          */
@@ -5838,7 +5845,8 @@ class KtoxLoweringPass(
      *
      * An enclosing CLASS's `this` needs no local: the emitters keep it under the class's own name, `this@Name` carrying
      * the class ([THIS_TARGET]). A member of the class is theirs to spell bare; an extension on it, and a function value
-     * it holds called bare, are written on it here, as is the program's own `this@Name`. From inside an object
+     * it holds called bare, are written on it here, as are a bare `::name` of its member and the program's own `this@Name`.
+     * A named object's `::name` needs no receiver. From inside an object
      * expression it is the captured instance ([outerInstanceAt]).
      */
     private fun captureOuterReceivers(file: KtFile) {
@@ -5846,6 +5854,13 @@ class KtoxLoweringPass(
             file.collectDescendantsOfType<KtExpression> { expression ->
                 when (expression) {
                     is KtThisExpression -> true
+                    // A member property's is the read core writes for it ([lowerPropertyReferences]), a bare name itself.
+                    is org.jetbrains.kotlin.psi.KtCallableReferenceExpression ->
+                        expression.receiverExpression == null &&
+                            (
+                                KtoxAnalysis.bareExtensionReferenceBindsInnermostThis(expression) == false ||
+                                    KtoxAnalysis.propertyReadOfReference(expression) == null
+                            )
                     is KtCallExpression -> (expression.parent as? KtQualifiedExpression)?.selectorExpression !== expression
                     is KtNameReferenceExpression -> {
                         val parent = expression.parent
@@ -5890,11 +5905,22 @@ class KtoxLoweringPass(
             }
             receiver.putUserData(HELD_RECEIVER_TYPE, reach.typeText ?: reach.typeFqn?.substringAfterLast('.'))
             if (expression.getUserData(SMART_CAST_DROPS_NULL) == true) receiver.putUserData(SMART_CAST_DROPS_NULL, true)
-            if (expression is KtThisExpression) {
-                expression.node.treeParent.replaceChild(expression.node, receiver.node)
-            } else {
-                qualifyMovedOn(expression, receiver)
-            }
+            writeReceiver(expression, receiver)
+        }
+    }
+
+    /**
+     * Writes [receiver] as the one [expression] takes: in a `this`'s place, before a bare name or call, and on a bare
+     * `::name` as what [bindBareExtensionReferences] binds it to once the reference is stamped.
+     */
+    private fun writeReceiver(
+        expression: KtExpression,
+        receiver: KtExpression,
+    ) {
+        when (expression) {
+            is KtThisExpression -> expression.node.treeParent.replaceChild(expression.node, receiver.node)
+            is org.jetbrains.kotlin.psi.KtCallableReferenceExpression -> expression.putUserData(REFERENCE_OUTER_RECEIVER, receiver)
+            else -> qualifyMovedOn(expression, receiver)
         }
     }
 
@@ -5944,7 +5970,9 @@ class KtoxLoweringPass(
         reach: KtoxAnalysis.ReceiverReach,
     ) {
         if (reach.innermost || owner.name == null) return
-        if (expression !is KtThisExpression && !reach.throughExtensionOrValue) return
+        val memberReference =
+            expression is org.jetbrains.kotlin.psi.KtCallableReferenceExpression && !(owner is KtObjectDeclaration && !owner.isObjectLiteral())
+        if (expression !is KtThisExpression && !reach.throughExtensionOrValue && !memberReference) return
         val nearest = org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(expression, KtClassOrObject::class.java)
         val receiver =
             if (nearest === owner) {
@@ -5958,11 +5986,7 @@ class KtoxLoweringPass(
             } else {
                 return
             }
-        if (expression is KtThisExpression) {
-            expression.node.treeParent.replaceChild(expression.node, receiver.node)
-        } else {
-            qualifyMovedOn(expression, receiver)
-        }
+        writeReceiver(expression, receiver)
     }
 
     /**
@@ -9832,33 +9856,38 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Spells a bare `::name` the frontend bound to an EXTENSION through the innermost `this` as the
-     * BOUND reference it is — `this::name`, carrying the frontend's stamps — so it expands the way
+     * Spells a bare `::name` the frontend bound to an EXTENSION through a `this` in scope, or to a member through an
+     * outer one, as the BOUND reference it is — `this::name`, carrying the frontend's stamps — so it expands the way
      * a written `recv::name` does: the extension's free face, receiver first (#213's machinery).
      *
      * A PRE-pass, asked of the pristine node. The by-name walk has no answer for the bare form: it
      * would hand the reference to the enclosing class's same-named member (`self:f(...)`) or emit
      * a bare free name (nil) — valid code calling the wrong function. A binding through an OUTER
-     * receiver is left as written and refused at emission
-     * ([KtExpressionTranspiler.CallableReferenceKind.Extension]).
+     * receiver takes the one [captureOuterReceivers] found for it ([REFERENCE_OUTER_RECEIVER]); one it could not
+     * spell is left as written and refused at emission ([KtExpressionTranspiler.CallableReferenceKind.Extension]).
      */
     private fun bindBareExtensionReferences(file: KtFile) {
         KtoxTiming.count("lower.bindBareExtensionReferences") {
             for (ref in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableReferenceExpression>()) {
                 if (ref.receiverExpression != null) continue
                 // An extension FUNCTION's or PROPERTY's receiver: the frontend stamps both.
-                val extensionReceiver = ref.getUserData(REFERENCE_EXTENSION_RECEIVER) ?: continue
-                if (KtoxAnalysis.bareExtensionReferenceBindsInnermostThis(ref) != true) continue
+                val extensionReceiver = ref.getUserData(REFERENCE_EXTENSION_RECEIVER)
+                val outer = ref.getUserData(REFERENCE_OUTER_RECEIVER)
+                if (outer == null && extensionReceiver == null) continue
+                if (outer == null && KtoxAnalysis.bareExtensionReferenceBindsInnermostThis(ref) != true) continue
                 val callee = ref.getUserData(RESOLVED_CALLEE)
                 val extensionProperty = ref.getUserData(REFERENCE_EXTENSION_PROPERTY)
+                val argument = ref.parent is org.jetbrains.kotlin.psi.KtValueArgument && KtoxAnalysis.isFunctionTyped(ref)
                 val bound =
                     factory.createExpression("this::${ref.callableReference.text}")
                         as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression ?: continue
                 // The stamps go on the element the tree holds: a replacement inserts a copy.
                 val inserted = ref.replace(bound) as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression ?: continue
                 callee?.let { inserted.putUserData(RESOLVED_CALLEE, it) }
-                inserted.putUserData(REFERENCE_EXTENSION_RECEIVER, extensionReceiver)
+                extensionReceiver?.let { inserted.putUserData(REFERENCE_EXTENSION_RECEIVER, it) }
+                if (argument) inserted.putUserData(FUNCTION_TYPED_ARGUMENT, true)
                 extensionProperty?.let { inserted.putUserData(REFERENCE_EXTENSION_PROPERTY, it) }
+                outer?.let { receiver -> inserted.receiverExpression?.let { it.node.treeParent.replaceChild(it.node, receiver.node) } }
             }
         }
     }

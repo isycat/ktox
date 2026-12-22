@@ -4560,6 +4560,11 @@ private fun findBareReference(
                 val hasReceiver =
                     (parent is KtQualifiedExpression && parent.selectorExpression == expression) ||
                         (
+                            parent is org.jetbrains.kotlin.psi.KtCallableReferenceExpression &&
+                                parent.receiverExpression != null &&
+                                parent.callableReference == expression
+                        ) ||
+                        (
                             parent is KtCallExpression &&
                                 parent.calleeExpression == expression &&
                                 (parent.parent as? KtQualifiedExpression)?.selectorExpression == parent

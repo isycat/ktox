@@ -942,7 +942,7 @@ object KtoxAnalysis {
     /**
      * Whose `this` [expression] reaches: the receiver a bare name or call takes implicitly - the extension receiver it
      * fills where the callee is an extension, else its dispatch receiver, and for a function value called bare the
-     * receiver the value itself is read through - or the one a `this@label` names. Null where it takes none (a local, a
+     * receiver the value itself is read through, a bare `::name` as a call of what it names - or the one a `this@label` names. Null where it takes none (a local, a
      * top-level callee, an explicit receiver), where a receiver function value takes it as its own, and without analysis.
      */
     fun receiverReachedBy(expression: KtExpression): ReceiverReach? =
@@ -954,7 +954,9 @@ object KtoxAnalysis {
                 val owner = (declaration as? org.jetbrains.kotlin.psi.KtPropertyAccessor)?.property ?: declaration
                 return@count ReceiverReach(owner, owner === innermostThisOwnerOf(expression, context), false, typeFqnOf(expression), context.getType(expression)?.let { renderType(it) })
             }
-            val resolved = expression.resolvedCallMemo(context) ?: return@count null
+            val reference = expression as? org.jetbrains.kotlin.psi.KtCallableReferenceExpression
+            if (reference?.receiverExpression != null) return@count null
+            val resolved = (reference?.callableReference ?: expression).resolvedCallMemo(context) ?: return@count null
             val value = resolved as? org.jetbrains.kotlin.resolve.calls.model.VariableAsFunctionResolvedCall
             if (value?.functionCall?.extensionReceiver is org.jetbrains.kotlin.resolve.scopes.receivers.ImplicitReceiver) return@count null
             val call = value?.variableCall ?: resolved
