@@ -1,6 +1,10 @@
 package com.isycat.ktox.core.gradle
 
 import org.gradle.api.Project
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.attributes.LibraryElements
+import org.gradle.api.attributes.Usage
+import org.gradle.api.file.FileCollection
 import org.gradle.api.file.SourceDirectorySet
 import org.gradle.api.plugins.JavaBasePlugin
 import org.gradle.api.provider.Provider
@@ -283,9 +287,40 @@ object KtoxPluginSupport {
                     task.classpath.from(mainSourceSet.output.classesDirs)
                 }
                 task.classpath.from(mainSourceSet.compileClasspath)
+                task.dependencyResources.from(projectDependencyResources(project, mainSourceSet.compileClasspathConfigurationName))
             }
         }
     }
+
+    /**
+     * The resources directories of the projects [configurationName] resolves, this build's and an included one's, each
+     * with the task that fills it: Gradle's own `resources` variant of the dependency, never a path beside its classes.
+     */
+    private fun projectDependencyResources(
+        project: Project,
+        configurationName: String,
+    ): Provider<FileCollection> =
+        project.configurations.named(configurationName).map { configuration ->
+            configuration.incoming
+                .artifactView { view ->
+                    view.withVariantReselection()
+                    view.isLenient = true
+                    view.componentFilter { it is ProjectComponentIdentifier }
+                    view.attributes { attributes ->
+                        attributes.attribute(
+                            Usage.USAGE_ATTRIBUTE,
+                            project.objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+                        )
+                        attributes.attribute(
+                            LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE,
+                            project.objects.named(
+                                LibraryElements::class.java,
+                                LibraryElements.RESOURCES,
+                            ),
+                        )
+                    }
+                }.files
+        }
 
     /**
      * Wires the `compileKotlin` task as a dependency of [transpileTaskName] when

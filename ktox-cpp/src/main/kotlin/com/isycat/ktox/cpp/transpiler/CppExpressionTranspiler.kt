@@ -30,6 +30,7 @@ import com.isycat.ktox.core.resolveLocalPropertyDeclaration
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.kotlinLine
+import com.isycat.ktox.core.negativeSizeExceptionOf
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
@@ -128,8 +129,7 @@ class CppExpressionTranspiler(
                 ?.let { it as? KtObjectLiteralExpression }
                 ?.let { return objectLiteralSuperName(it) }
         }
-        com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(expr)?.let { return it }
-        com.isycat.ktox.core.KtoxAnalysis.anonymousObjectSupertypeFqnOf(expr)?.let { return it }
+        com.isycat.ktox.core.KtoxAnalysis.nameableTypeOf(expr)?.let { return it }
         if (expr is KtNameReferenceExpression) {
             expr.resolveLocalVariableType(expr.getReferencedName())?.let { return it }
         }
@@ -4298,10 +4298,7 @@ class CppExpressionTranspiler(
      * Kotlin's SIZED factories — core's registry, and `arrayOfNulls` — which look like constructors and are not. With
      * no rendering here, `IntArray(3)` named a C++ function nothing declares, and `IntArray(3) { it }` went out without
      * its size. The result type is the frontend's (an `arrayOfNulls<String>` is an `Array<String?>`), and the exception
-     * a negative size raises is core's to name. Null when [callee] is no sized factory.
-     *
-     * No stdlib-eligibility gate on the capitalized names, as in lua and js: they are Kotlin built-ins, and the
-     * classification a member call gets does not reach a constructor-shaped call.
+     * a negative size raises is core's to name. Null when [callee] is no sized factory, or is the program's own class.
      */
     private fun sizedFactoryCall(
         e: KtCallExpression,
@@ -4309,10 +4306,7 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String? {
         val name = callee ?: return null
-        val negative = KotlinMetadata.NEGATIVE_SIZE_EXCEPTIONS[name] ?: return null
-        // A program's own class named `List` or `Array`: its construction, whatever the name.
-        if (KtoxAnalysis.typeFqnOf(e)?.startsWith("kotlin.") == false) return null
-        if (name == KotlinMetadata.ARRAY_OF_NULLS && !e.isStdlibEligibleCall()) return null
+        val negative = e.negativeSizeExceptionOf(name) ?: return null
         val resultType =
             KtoxAnalysis.expressionTypeText(e)?.removeSuffix("?")?.let { fileTranspiler.mapType(it) }
                 ?: throw KtoxUnsupportedException(

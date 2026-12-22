@@ -3235,6 +3235,19 @@ fun KtCallExpression.isStdlibEligibleCall(): Boolean {
 }
 
 /**
+ * The exception a negative size raises in this call of one of Kotlin's SIZED factories (`IntArray(3)`, `List(n) { }`,
+ * `arrayOfNulls(n)`), named [name] in the output; null where it is none of them. A program's own class named `List` or
+ * `Array` is its construction, whatever the name. The capitalized names ask no [isStdlibEligibleCall]: the
+ * classification a member call gets does not reach a constructor-shaped call.
+ */
+fun KtCallExpression.negativeSizeExceptionOf(name: String): String? {
+    val negative = KotlinMetadata.NEGATIVE_SIZE_EXCEPTIONS[name] ?: return null
+    if (KtoxAnalysis.typeFqnOf(this)?.startsWith("kotlin.") == false) return null
+    if (name == KotlinMetadata.ARRAY_OF_NULLS && !isStdlibEligibleCall()) return null
+    return negative
+}
+
+/**
  * True when the frontend bound this call to the standard library's own function ([boundToStandardLibrary]) and core
  * classified it for no stdlib lowering ([KtoxLoweringPass.STDLIB_ELIGIBLE]). An emitter about to write such a call out
  * verbatim, as a method on the receiver or as a global, reaches nothing in either runtime (#234): `"a.b".replaceAfter(…)`

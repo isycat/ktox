@@ -49,4 +49,39 @@ class JsPluginClasspathWiringTest {
             "transpileKotlinToV8Js classpath must include main source set output classes",
         )
     }
+
+    @Test
+    fun `a project dependency's resources, where its transpiled sources are, are an input of the task and built before it`() {
+        val root = ProjectBuilder.builder().build()
+        val library =
+            ProjectBuilder
+                .builder()
+                .withName("library")
+                .withParent(root)
+                .build()
+        library.pluginManager.apply("java-library")
+        val app =
+            ProjectBuilder
+                .builder()
+                .withName("app")
+                .withParent(root)
+                .build()
+        app.pluginManager.apply("java")
+        app.plugins.apply(KotlinToJsPlugin::class.java)
+        app.dependencies.add("implementation", library)
+
+        val task = app.tasks.getByName("transpileKotlinToJs") as TranspileKotlinToJsTask
+
+        assertTrue(
+            library.layout.buildDirectory
+                .dir("resources/main")
+                .get()
+                .asFile in task.dependencyResources.files,
+            "the library's resources directory must be an input: ${task.dependencyResources.files}",
+        )
+        assertTrue(
+            library.tasks.getByName("processResources") in task.taskDependencies.getDependencies(task),
+            "the task that fills it must run first",
+        )
+    }
 }

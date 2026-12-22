@@ -44,6 +44,16 @@ abstract class KtoxTranspileTask : DefaultTask() {
     abstract val classpath: ConfigurableFileCollection
 
     /**
+     * The resources of the PROJECT dependencies on [classpath], where a library's transpiled output and symbol index
+     * live until a jar carries them. [com.isycat.ktox.core.KtoxLibrarySources] reads them beside the classes directory,
+     * which says nothing of them: declared, a dependency whose transpiled output changed while its classes did not
+     * reruns this task, and is built before it. Read through [classpath], never from here.
+     */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val dependencyResources: ConfigurableFileCollection
+
+    /**
      * Kotlin source directories of LOCAL PROJECT DEPENDENCIES (e.g. a `:shared` module),
      * fed into symbol RESOLUTION only — the files are parsed for receiver typing and
      * @NativeName/accessor decisions but never transpiled or swept by this task. Without

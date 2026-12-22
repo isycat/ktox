@@ -3,7 +3,7 @@
 # <module>/<path under src/main/kotlin>	<count>
 ktox-cpp/com/isycat/ktox/cpp/transpiler/CppBinaryExpressionTranspiler.kt	13
 ktox-cpp/com/isycat/ktox/cpp/transpiler/CppClassTranspiler.kt	1
-ktox-cpp/com/isycat/ktox/cpp/transpiler/CppExpressionTranspiler.kt	25
+ktox-cpp/com/isycat/ktox/cpp/transpiler/CppExpressionTranspiler.kt	23
 ktox-js/com/isycat/ktox/js/transpiler/JsBinaryExpressionTranspiler.kt	21
 ktox-js/com/isycat/ktox/js/transpiler/JsClassTranspiler.kt	1
 ktox-js/com/isycat/ktox/js/transpiler/JsExpressionTranspiler.kt	49

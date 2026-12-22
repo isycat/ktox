@@ -307,11 +307,17 @@ object KtoxAnalysis {
         }
 
     /**
+     * The type a STATICALLY typed target can name for [expr]'s value: its own ([typeFqnOf]), or the supertype an object
+     * expression's value is known by, its own class having no name.
+     */
+    fun nameableTypeOf(expr: KtExpression): String? = typeFqnOf(expr) ?: anonymousObjectSupertypeFqnOf(expr)
+
+    /**
      * The supertype an object EXPRESSION's value is known by, where [expr] is one or answers one (`a.run { object :
      * Named { } }`): its own type is anonymous, and has no name for [typeFqnOf] to give. Null for any other type, and
      * for an object expression that extends nothing.
      */
-    fun anonymousObjectSupertypeFqnOf(expr: KtExpression): String? =
+    private fun anonymousObjectSupertypeFqnOf(expr: KtExpression): String? =
         KtoxTiming.count("KtoxAnalysis.anonymousObjectSupertypeFqnOf") {
             val type = typeOf(expr) ?: return@count null
             val anonymous = type.constructor.declarationDescriptor as? ClassDescriptor ?: return@count null
