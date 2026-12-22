@@ -61,8 +61,12 @@ val checkConformanceLedger =
     }
 
 tasks.named<Test>("test") {
-    // The shards (and every other test class) over four JVMs.
-    maxParallelForks = (findProperty("ktox.testForks") as String?)?.toInt() ?: 4
+    // The shards (and every other test class) over up to four JVMs, one for every two cores: each compiles the transpiler
+    // and the Kotlin frontend for itself, which is two thirds of the CPU it uses. Four on a four-core machine took a
+    // quarter longer than two.
+    maxParallelForks =
+        (findProperty("ktox.testForks") as String?)?.toInt()
+            ?: (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
     systemProperty("ktox.conformance.ledger", ktoxConformanceLedger.absolutePath)
     doFirst {
         ktoxConformanceLedger.deleteRecursively()

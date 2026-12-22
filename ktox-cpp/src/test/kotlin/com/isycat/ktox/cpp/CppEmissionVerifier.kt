@@ -39,6 +39,9 @@ class CppEmissionVerifier : KtoxEmissionVerifier {
                             header.absolutePath, "-o", File(dir, "emission.o").absolutePath,
                         )
                     val (exit, output) = tc.run(command, dir, timeoutSeconds = 600)
+                    // 128 and up is the signal that ended it (a run stopped half way): no verdict on the header, and kept as
+                    // one it failed every later run.
+                    check(exit < 128) { "the compiler was stopped (exit $exit) while it read $headerName" }
                     listOf(exit.toString(), CppRunCache.capped(output))
                 } finally {
                     dir.deleteRecursively()
