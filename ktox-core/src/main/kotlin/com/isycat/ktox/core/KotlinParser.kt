@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.config.CommonConfigurationKeys
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.config.JVMConfigurationKeys
+import org.jetbrains.kotlin.container.get
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtPsiFactory
@@ -278,7 +279,13 @@ open class KotlinParser(
         val analyzer: org.jetbrains.kotlin.resolve.LazyTopDownAnalyzer,
         /** The frontend's analysis without its diagnostic checkers ([KtoxTopDownAnalyzer]); null runs the frontend's own. */
         val ktoxAnalyzer: KtoxTopDownAnalyzer?,
+        private val declarationResolver: org.jetbrains.kotlin.resolve.lazy.LazyDeclarationResolver,
     ) {
+        /** Resolves the signature of [declaration], a top-level declaration of a file this session holds, and no body. */
+        fun describe(declaration: org.jetbrains.kotlin.psi.KtDeclaration) {
+            org.jetbrains.kotlin.resolve.lazy.ForceResolveUtil.forceResolveAllContents(declarationResolver.resolveToDescriptor(declaration))
+        }
+
         /** Resolves [declarations] - every one a top-level declaration of a file this session holds. */
         fun analyze(declarations: List<org.jetbrains.kotlin.psi.KtDeclaration>) {
             if (ktoxAnalyzer != null) {
@@ -399,10 +406,16 @@ open class KotlinParser(
     // Same strong-reference pattern for the batch-prime face (KtoxAnalysis.primeAll).
     private val batchPrimer: (Collection<KtFile>) -> Unit = { files -> primeAllDeclarations(files) }
 
+    // And for the signatures alone (KtoxAnalysis.describe).
+    private val describer: (org.jetbrains.kotlin.psi.KtDeclaration) -> Unit = { declaration ->
+        synchronized(this) { ensureAnalysisSession()?.describe(declaration) }
+    }
+
     init {
         if (KEEP_ENVIRONMENT && !keepingEnvironment) keptEnvironment
         KtoxAnalysis.registerProvider(env.project, analysisProvider)
         KtoxAnalysis.registerBatchPrimer(env.project, batchPrimer)
+        KtoxAnalysis.registerDescriber(env.project, describer)
         // What the libraries on this classpath EMITTED, from the records their archives carry —
         // the one fact that tells a jar class ktox transpiled from one that only types a foreign
         // object. See [KtoxAnalysis.registerEmittedDeclarations].
@@ -637,6 +650,7 @@ open class KotlinParser(
                             trace,
                             container.create(org.jetbrains.kotlin.resolve.LazyTopDownAnalyzer::class.java),
                             if (checkers) null else KtoxTopDownAnalyzer(container, trace),
+                            container.get<org.jetbrains.kotlin.resolve.lazy.LazyDeclarationResolver>(),
                         )
                     }
                 } catch (e: Throwable) {
@@ -715,7 +729,8 @@ open class KotlinParser(
 
     /**
      * Re-parses every memoized file whose tree the lowering has MUTATED (it carries the
-     * `LOWERED` mark) from its current on-disk content, so the parser holds only PRISTINE
+     * `LOWERED` mark), or that was given the runtime functions it called
+     * ([KtoxKotlinRuntime.hasChosenFor]), from its current on-disk content, so the parser holds only PRISTINE
      * trees again — the one state the K1 analysis session may be built over (see the
      * class-level note: a mixed world of lowered and pristine trees can never be re-analyzed
      * safely). A file that no longer exists on disk is forgotten instead.
@@ -728,7 +743,7 @@ open class KotlinParser(
     fun restorePristine(): Int {
         var restored = 0
         for ((path, entry) in parseMemo.entries.toList()) {
-            if (entry.ktFile.getUserData(KtoxLoweringPass.LOWERED) != true) continue
+            if (entry.ktFile.getUserData(KtoxLoweringPass.LOWERED) != true && !KtoxKotlinRuntime.hasChosenFor(entry.ktFile)) continue
             val file = File(path)
             if (!file.isFile) {
                 forgetFile(file)

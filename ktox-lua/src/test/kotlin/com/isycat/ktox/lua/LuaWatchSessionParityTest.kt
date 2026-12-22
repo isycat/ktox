@@ -333,4 +333,50 @@ class LuaWatchSessionParityTest {
         assertEquals(setOf(File(src, "A.kt")), third.processed)
         assertTrue(File(out, "A.lua").isFile)
     }
+
+    /**
+     * A function of the runtime written in Kotlin is declared in every file that spells its name, and taken out where no
+     * call is its. The package's scope lists it either way, and the next file to call the name reads it there.
+     */
+    @Test
+    fun `a file that only spells a runtime function leaves the package's other callers their function`() {
+        val src = File(tempDir, "src").apply { mkdirs() }
+        // Read first, and with it the package: from here on its scope lists what each file declares.
+        File(src, "Odd.kt").writeText("package deck\n\nfun odd(cards: List<Int>): List<Int> = cards.filterTo(ArrayList()) { it % 2 == 1 }\n")
+        File(src, "Bag.kt").writeText("package deck\n\nclass Bag {\n    fun associateTo(): Int = 1\n}\n")
+        File(src, "Deck.kt").writeText("package deck\n\nfun index(cards: List<Int>): Map<Int, Int> = cards.associateTo(HashMap()) { it to 1 }\n")
+        KotlinToLuaTranspiler().use { transpiler ->
+            // In this order: the name is taken out of the first file before the second's call is read.
+            val files = listOf("Odd.kt", "Bag.kt", "Deck.kt").map { transpiler.parseFile(File(src, it)) to it }
+            val lua = transpiler.transpileBatchWithMapping(files, allParsedFiles = files.map { it.first }).associate { it.first to it.second.content }
+            assertFalse("Iterable_associateTo" in lua.getValue("Bag.kt"), lua.getValue("Bag.kt"))
+            assertContains(lua.getValue("Deck.kt"), "function Iterable_associateTo")
+        }
+    }
+
+    /**
+     * What a file reaches of the runtime is remembered between batches, for the files an edit does not reach. An edit to
+     * another file's declaration that moves the call onto the runtime's function, and off it again, is one that does.
+     */
+    @Test
+    fun `an edit that rebinds an untouched file's call to a runtime function emits what a fresh build emits`() {
+        val src = File(tempDir, "src").apply { mkdirs() }
+        val own = "class Bag {\n    fun associateTo(into: HashMap<Int, Int>, pair: (Int) -> Pair<Int, Int>): HashMap<Int, Int> = into\n}\n\nfun pool(): Bag = Bag()\n"
+        val listed = "class Bag\n\nfun pool(): List<Int> = listOf(1, 2)\n"
+        val pool = File(src, "Pool.kt").apply { writeText(own) }
+        val other = File(src, "Other.kt").apply { writeText("fun other(): Int = 1\n") }
+        File(src, "Use.kt").writeText("fun use(): Int = pool().associateTo(HashMap()) { it to 1 }.size\n")
+        val out = File(tempDir, "out")
+        session(src, out).use { session ->
+            session.initialBuild()
+            val use = File(out, "Use.lua")
+            val called = use.readText()
+            for ((file, text) in listOf(other to "fun other(): Int = 2\n", pool to listed, other to "fun other(): Int = 3\n", pool to own)) {
+                file.writeText(text)
+                session.onBatch(changed = setOf(file), deleted = emptySet())
+                assertEquals(freshBuild(src), outputs(out), "after ${file.name} became:\n$text")
+                if (file == pool) assertEquals(text == own, use.readText() == called, use.readText())
+            }
+        }
+    }
 }

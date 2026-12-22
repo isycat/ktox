@@ -137,6 +137,26 @@ object KtoxAnalysis {
         batchPrimers[project] = java.lang.ref.WeakReference(primer)
     }
 
+    private val describers: MutableMap<Project, java.lang.ref.WeakReference<(org.jetbrains.kotlin.psi.KtDeclaration) -> Unit>> =
+        KtoxRunState.programMemo()
+
+    /** Registered by the parser alongside its provider — see [describe]. */
+    fun registerDescriber(
+        project: Project,
+        describer: (org.jetbrains.kotlin.psi.KtDeclaration) -> Unit,
+    ) {
+        describers[project] = java.lang.ref.WeakReference(describer)
+    }
+
+    /**
+     * Has the frontend read the signature of the top-level [declaration] NOW, as it has to before the declaration is taken
+     * out of its file: its package's scope lists the declaration whatever becomes of the file, reads it at the first call
+     * of that name anywhere in the package, and cannot read one that is in no file.
+     */
+    fun describe(declaration: org.jetbrains.kotlin.psi.KtDeclaration) {
+        describers[declaration.project]?.get()?.invoke(declaration)
+    }
+
     private val emittedClasspathDeclarations: MutableMap<Project, Set<String>> =
         KtoxRunState.programMemo()
 

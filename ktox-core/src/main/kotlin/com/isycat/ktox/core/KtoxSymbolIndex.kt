@@ -221,10 +221,7 @@ class KtoxSymbolIndex private constructor(
             // reads go through the accessor the literal carries. (A literal of plain values keeps the interface a shape
             // over data, read as fields.)
             for (f in allFiles) {
-                for (literal in org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.collectElementsOfType(
-                    f,
-                    org.jetbrains.kotlin.psi.KtObjectLiteralExpression::class.java,
-                )) {
+                for (literal in PsiWalks.ofType(f, org.jetbrains.kotlin.psi.KtObjectLiteralExpression::class.java)) {
                     val declaration = literal.objectDeclaration
                     val answersWithGetter =
                         declaration.body?.properties.orEmpty().any {
@@ -239,11 +236,13 @@ class KtoxSymbolIndex private constructor(
             }
             val enums =
                 allFiles.flatMap { f ->
-                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                        .collectElementsOfType(f, org.jetbrains.kotlin.psi.KtClass::class.java)
+                    PsiWalks
+                        .ofType(f, org.jetbrains.kotlin.psi.KtClass::class.java)
                         .filter {
                             it.isEnum() && !it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD) && !it.isDefinitionSuppressed()
                         }
+                        // As the source lists them: an enum before the one it holds.
+                        .sortedBy { it.textRange.startOffset }
                 }
             return KtoxSymbolIndex(short, deep, fqn, supertypes, enums.filter { it.superTypeListEntries.isNotEmpty() }, enums)
         }

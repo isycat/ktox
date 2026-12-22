@@ -1,11 +1,12 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.com.intellij.openapi.util.Key
-import org.jetbrains.kotlin.com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import java.io.File
 
 /**
@@ -189,18 +190,22 @@ class KtoxKotlinRuntime private constructor(
                 if (import.isAllUnder) programs.addAll(declared[fqn].orEmpty()) else programs.add(fqn.substringAfterLast('.'))
             }
             named.removeAll(programs)
+            file.putUserData(CHOSEN, true)
             // What a taken function calls of the runtime is taken with it.
             val chosen = LinkedHashSet<RuntimeFunction>()
-            val queue = ArrayDeque(functions.filter { it.name in named })
+            // What a file is known to reach is all it is given: the frontend never sees the rest ([settle]).
+            val known = file.getUserData(KNOWN)
+            val queue = ArrayDeque(functions.filter { if (known == null) it.name in named else it.id in known })
             while (queue.isNotEmpty()) {
                 val next = queue.removeFirst()
-                if (!chosen.add(next)) continue
+                if (!chosen.add(next) || known != null) continue
                 queue.addAll(functions.filter { it.name in next.words && it.name !in programs && it !in chosen })
             }
             for (function in chosen) {
                 file.add(factory.createNewLine(2))
                 val added = file.add(factory.createFunction("private " + function.text)) as KtNamedFunction
                 added.putUserData(DECLARED, true)
+                added.putUserData(ID, function.id)
             }
         }
     }
@@ -257,7 +262,10 @@ class KtoxKotlinRuntime private constructor(
         val words: Set<String>,
         /** Whether its signature names a `Sequence` - its receiver, a parameter or what it answers. */
         val overSequences: Boolean,
-    )
+    ) {
+        /** What tells the function from its overloads, and from itself as another version of the runtime wrote it. */
+        val id: String = "$name@${Integer.toHexString(text.hashCode())}"
+    }
 
     /** The runtime's functions, read once: what they say is text, the same for every parser that asks. */
     private fun functionsOf(factory: KtPsiFactory): List<RuntimeFunction> =
@@ -306,8 +314,35 @@ class KtoxKotlinRuntime private constructor(
         /** On a file [declareIn] has read, whatever it declared there. */
         private val READ: Key<Boolean> = Key.create("ktox.kotlinRuntime.read")
 
-        /** On a file [settle] has been through. */
-        private val SETTLED: Key<Boolean> = Key.create("ktox.kotlinRuntime.settled")
+        /** On a function [declareIn] wrote into a file: which of the runtime's it is ([RuntimeFunction.id]). */
+        private val ID: Key<String> = Key.create("ktox.kotlinRuntime.id")
+
+        /** On a file [settle] has been through: the ids of the functions it left. */
+        private val SETTLED: Key<Set<String>> = Key.create("ktox.kotlinRuntime.settled")
+
+        /** On a file [declareIn] chose functions for, whether [settle] left it any. */
+        private val CHOSEN: Key<Boolean> = Key.create("ktox.kotlinRuntime.chosen")
+
+        /**
+         * Whether [file] no longer is its source: it was given the functions its calls bind to in ONE state of the
+         * program, and another state may bind them elsewhere.
+         */
+        fun hasChosenFor(file: KtFile): Boolean = file.getUserData(CHOSEN) == true
+
+        /** On a file whose functions are known before the frontend has seen it: their ids ([recall]). */
+        private val KNOWN: Key<Set<String>> = Key.create("ktox.kotlinRuntime.known")
+
+        /**
+         * Has [declareIn] give [file] exactly the functions with these [ids], which an earlier run's [settle] left it. Of a
+         * file whose calls bind now as they did then ([KtoxRuntimeUses]).
+         */
+        fun recall(
+            file: KtFile,
+            ids: Set<String>,
+        ) = file.putUserData(KNOWN, ids)
+
+        /** The ids of the runtime's functions [file] reaches, or null where [settle] has not said. */
+        fun reachedIn(file: KtFile): Set<String>? = file.getUserData(SETTLED)
 
         private val WORD = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
@@ -379,29 +414,37 @@ class KtoxKotlinRuntime private constructor(
         /**
          * Takes out of each of [files] every function of the runtime that nothing in the file reaches: not the
          * program's own code, and not a runtime function the program's code reaches. The frontend's bindings say
-         * which, so the file's declarations are analyzed here. Nothing else has listed the file yet, and what is
-         * taken out was never in it for anything that reads it afterwards.
+         * which, so the declarations that spell one of the names are analyzed here, and no others: an edit to one file
+         * settles every file of the program. Nothing else has listed the file yet, and what is taken out was never in it
+         * for anything that reads it afterwards.
          */
         fun settle(files: Collection<KtFile>) {
             for (file in files) {
-                if (file.getUserData(SETTLED) == true) continue
-                file.putUserData(SETTLED, true)
+                if (file.getUserData(SETTLED) != null) continue
+                val known = file.getUserData(KNOWN)
+                file.putUserData(SETTLED, known ?: emptySet())
+                if (known != null) continue
                 val declared = file.declarations.filterIsInstance<KtNamedFunction>().filter { it.getUserData(DECLARED) == true }
                 if (declared.isEmpty()) continue
-                for (declaration in file.declarations) KtoxAnalysis.prime(declaration)
                 val named = declared.mapNotNullTo(HashSet()) { it.name }
                 val reached = HashSet<KtNamedFunction>()
-                val pending = ArrayDeque<PsiElement>(file.declarations.filter { it.getUserData(DECLARED) != true })
+                val pending = ArrayDeque<KtDeclaration>(file.declarations.filter { it.getUserData(DECLARED) != true })
                 while (pending.isNotEmpty()) {
-                    val references =
-                        pending.removeFirst().collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() in named }
-                    for (reference in references) {
+                    val declaration = pending.removeFirst()
+                    val spelled = declaration.collectDescendantsOfType<KtSimpleNameExpression> { it.getReferencedName() in named }
+                    if (spelled.isEmpty()) continue
+                    KtoxAnalysis.prime(declaration)
+                    for (reference in spelled) {
+                        if (reference !is KtNameReferenceExpression) continue
                         val target = KtoxAnalysis.declarationOfReference(reference) as? KtNamedFunction ?: continue
                         if (target.getUserData(DECLARED) == true && reached.add(target)) pending.addLast(target)
                     }
                 }
+                file.putUserData(SETTLED, reached.mapNotNullTo(LinkedHashSet()) { it.getUserData(ID) })
                 for (function in declared) {
-                    if (function !in reached) function.delete()
+                    if (function in reached) continue
+                    KtoxAnalysis.describe(function)
+                    function.delete()
                 }
             }
         }

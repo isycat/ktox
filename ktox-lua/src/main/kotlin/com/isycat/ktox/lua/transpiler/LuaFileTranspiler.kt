@@ -1161,7 +1161,7 @@ class LuaFileTranspiler(
         // the name: the name alone also matches a user's own `fun Grid.coerceAtLeast(…)`, which
         // requires nothing from the math lib.
         val usesMathHelper =
-            PsiTreeUtil.collectElementsOfType(file, KtCallExpression::class.java).any { call ->
+            com.isycat.ktox.core.PsiWalks.ofType(file, KtCallExpression::class.java).any { call ->
                 val n = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
                 (n in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS && call.lambdaArguments.isEmpty()) ||
                     call.getUserData(KtoxLoweringPass.COERCE_LOWERING) != null

@@ -361,6 +361,8 @@ object KtoxTranspileRunner {
             val recorded = if (params.incremental) com.isycat.ktox.core.KtoxDeclarationShapes.read(params.stateDir) else null
             var runIncremental = params.incremental
             var affected: Set<File> = emptySet()
+            // The files whose own analysis the change can reach, resolution context included.
+            var reached: Set<File> = params.changedFiles
             var changedNames: Set<String> = emptySet()
             if (params.incremental && recorded == null) {
                 runIncremental = false
@@ -380,6 +382,7 @@ object KtoxTranspileRunner {
                                 shapes = shapeIds.mapValues { (_, id) -> shapes.files.getValue(id) },
                             )
                         changedNames = result.names
+                        reached = params.changedFiles + result.affected
                         affected = result.affected.filterTo(LinkedHashSet()) { it in allKtFiles } - params.changedFiles
                     }
                 }
@@ -442,6 +445,18 @@ object KtoxTranspileRunner {
                     }
                 }
 
+            // Step 2.8 — what the untouched files are known to use of the Kotlin runtime, which saves their analysis.
+            val sourceHashes = parser.parsedSnapshot()
+            val recordedUses =
+                if (runIncremental) com.isycat.ktox.core.KtoxRuntimeUses.read(params.stateDir) else emptyMap()
+            for ((file, ktFile) in parsedFiles) {
+                if (file in reached) continue
+                val uses = recordedUses[shapeIds.getValue(file)] ?: continue
+                if (uses.sourceHash == sourceHashes[file.absolutePath]) {
+                    com.isycat.ktox.core.KtoxKotlinRuntime.recall(ktFile, uses.functions)
+                }
+            }
+
             // Step 3 — Language-specific transpilation.
             // Delegated to the WorkAction via the doTranspile lambda so that each
             // language can apply its own transpiler, symbol index, and options.
@@ -452,6 +467,12 @@ object KtoxTranspileRunner {
             // Recorded only after a successful emission: a run that threw must not convince the
             // next one that the tree on disk matches these shapes.
             com.isycat.ktox.core.KtoxDeclarationShapes.write(params.stateDir, shapes)
+            // A run that emitted nothing settled nothing, and what was known still holds of the files it left alone.
+            com.isycat.ktox.core.KtoxRuntimeUses.write(
+                params.stateDir,
+                recordedUses.filterKeys { it in shapeIds.values } +
+                    com.isycat.ktox.core.KtoxRuntimeUses.of(parsedFiles, shapeIds, sourceHashes),
+            )
 
             // Step 3.5 — Runtime libs required by the deployed output.
             // Companion-lib detection (step 0.5) only sees the current module's `.kt`

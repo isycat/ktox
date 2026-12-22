@@ -934,8 +934,8 @@ abstract class KtFileTranspiler(
     fun collectEnumClassNames(): Set<String> =
         KtoxBatch.sharedEmissionFact("enumClassNames", allFiles) {
             allFiles.flatMapTo(mutableSetOf()) { f ->
-                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                    .findChildrenOfType(f, KtClass::class.java)
+                PsiWalks
+                    .ofType(f, KtClass::class.java)
                     .filter { it.isEnum() }
                     .mapNotNull { it.name }
             }
