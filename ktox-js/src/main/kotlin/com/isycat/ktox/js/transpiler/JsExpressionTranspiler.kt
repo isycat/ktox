@@ -3032,9 +3032,9 @@ class JsExpressionTranspiler(
         }
         // An implicit `operator fun invoke` on a PROPERTY's value (`h.handle(5)`), classified by
         // core as on the bare face: the value is an object, so the method form is "not a
-        // function" — the class's own `invoke` is the call. lua rides the emitted `__call`.
+        // function" — the class's own `invoke` is the call, trailing block included.
         if (call.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
-            return if (args.isEmpty()) "$receiver.$funcName.invoke()" else "$receiver.$funcName.invoke($args)"
+            return "$receiver.$funcName.invoke(${callArguments()})"
         }
         // A runtime class's companion static (core's RUNTIME_CLASS_STATIC): the runtime class's own, `ktox_Result.success(x)`.
         call.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC)?.let { cls -> return "ktox_$cls.$funcName($args)" }

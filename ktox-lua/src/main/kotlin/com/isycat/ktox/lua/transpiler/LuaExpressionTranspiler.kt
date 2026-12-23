@@ -1933,10 +1933,7 @@ class LuaExpressionTranspiler(
                     // receiver as the stored lambda's first argument (KTOX-ISSUES #11).
                     "${luaDot(receiver, funcName)}($args)"
                 } else if (selectorCall.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
-                    // Implicit `operator fun invoke` on a source-class VALUE: the emitted class
-                    // carries `__call`, so the DOT form calls the value; the colon form would look
-                    // up a method named after the PROPERTY and die.
-                    "${luaDot(receiver, funcName)}($args)"
+                    operatorInvokeOn(luaDot(receiver, funcName), selectorCall, args)
                 } else if (selectorCall.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC) != null) {
                     // A runtime class's companion static (`Result.success(x)`): the runtime table's own function.
                     "ktox_${selectorCall.getUserData(KtoxLoweringPass.RUNTIME_CLASS_STATIC)}.$funcName($args)"
@@ -4108,6 +4105,8 @@ class LuaExpressionTranspiler(
                     // receiver is the ARGUMENT — the class table the colon form would dispatch
                     // through may never exist as a global in the running VM.
                     if (args.isEmpty()) "$nativeName($receiver)" else "$nativeName($receiver, $args)"
+                } else if (selector.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
+                    operatorInvokeOn(luaDot(receiver, nativeName), selector, args)
                 } else if (receiver in staticReceivers || receiverIsStaticObject || isStdlibReceiver || calleeIsStatic) {
                     "${luaDot(receiver, nativeName)}($args)"
                 } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
@@ -4117,11 +4116,6 @@ class LuaExpressionTranspiler(
                 } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
                     // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153).
                     "$receiver($args)"
-                } else if (selector.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
-                    // Implicit `operator fun invoke` on a source-class VALUE (`Quests.woo(...) {}`):
-                    // the emitted class carries `__call` — the DOT form calls the VALUE; the colon
-                    // form would look up a method named after the PROPERTY and die.
-                    "${luaDot(receiver, nativeName)}($args)"
                 } else if (nativeName in fileTranspiler?.extensionFreeFaceNames.orEmpty()) {
                     // A FREE FACE can never be dispatched through the receiver: the name lives in
                     // the module, not on the handle, so the colon form indexes a field nothing put
@@ -4540,10 +4534,8 @@ class LuaExpressionTranspiler(
                 if (selector.getUserData(KtoxLoweringPass.RECEIVER_FUNCTION_VALUE_CALL) == true) {
                     return safeValue(receiver, freeExtensionCall(funcName, receiver, args), selector)
                 }
-                // Implicit `operator fun invoke` on a source-class VALUE: DOT-call the value —
-                // the emitted class's `__call` dispatches it (see the plain-dot chain).
                 if (selector.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
-                    return safeValue(receiver, "$receiver.$funcName($args)", selector)
+                    return safeValue(receiver, operatorInvokeOn(luaDot(receiver, funcName), selector, args), selector)
                 }
                 // The FINAL callee name, already resolved by CORE and passed in.
                 val nativeName = funcName
@@ -5113,6 +5105,24 @@ class LuaExpressionTranspiler(
             return luaDot("self", sourceCallee)
         }
         return null
+    }
+
+    /**
+     * `recv.value(args)` where the class of the property `value` has an `operator fun invoke` (core's
+     * OPERATOR_INVOKE_CALL): that member, called on the [value] read. The plain call `recv.value(args)` needs a `__call`
+     * on the value's own class table, which lua looks up raw: a class that INHERITS its invoke, from a base class or an
+     * interface, has none, and neither has an object expression.
+     */
+    private fun operatorInvokeOn(
+        value: String,
+        call: KtCallExpression,
+        args: String,
+    ): String {
+        val callee = call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)
+        val member = callee?.memberEmission?.name ?: KotlinInfix.INVOKE
+        // A named object's members take no `self`.
+        val static = callee?.staticOwner?.let { !it.instanceLike && !it.hostMade } == true
+        return if (static) "${luaDot(value, member)}($args)" else luaMethodCall(value, member, args)
     }
 
     /**
