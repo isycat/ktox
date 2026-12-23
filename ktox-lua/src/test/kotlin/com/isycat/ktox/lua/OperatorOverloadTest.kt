@@ -284,7 +284,7 @@ class OperatorOverloadTest {
     }
 
     @Test
-    fun `operator invoke calls emit value calls, not constructor or method calls`() {
+    fun `operator invoke calls invoke the value, not a constructor or a method of the property's name`() {
         val lua = transpileSource("""
             class Handle {
                 operator fun invoke(a: Int = 0, b: Int = 0, content: (() -> Unit)? = null): Handle = this
@@ -301,6 +301,6 @@ class OperatorOverloadTest {
         assertTrue(lua.contains("THE_HANDLE:invoke(nil, 2, function()"), "bare handle call invokes the value (Kotlin's invoke, never a ctor):\n" + lua)
         assertTrue(!lua.contains("THE_HANDLE:new"), "operator-invoke must not hit the ctor path:\n" + lua)
         // Qualified handle: the colon form would look up a method named after the property.
-        assertTrue(lua.contains("Registry.woo(nil, 2, function()"), "qualified handle call must DOT-call the value:\n" + lua)
+        assertTrue(lua.contains("Registry.woo:invoke(nil, 2, function()"), "qualified handle call invokes the value it reads:\n" + lua)
     }
 }
